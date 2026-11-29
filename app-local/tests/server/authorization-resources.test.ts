@@ -1389,6 +1389,8 @@ test('R-013: booting the authorization resources provider twice registers once',
     // R-021 波 1 加片：请购单头表与明细表。
     'purchaseRequests',
     'purchaseRequestLines',
+    // R-079：操作记录表，只登记 read。
+    'operationLogs',
     // R-070：采购检验单头与明细。
     'inspectionOrders', 'inspectionLines',
     // R-023 W3-1：七张基础设置表。
@@ -1476,6 +1478,13 @@ test('R-013: booting the authorization resources provider twice registers once',
         .sort(),
     ).toEqual(['print', 'printPrice']);
   }
+  // R-079：新窄动作只声明一个 query；操作记录表只登记 read，角色编辑器选不出改删授权。
+  const operationLogs = registered.composites.find((composite) => composite.name === 'operationLogs');
+  expect(operationLogs, 'operationLogs 资源没有登记').toBeDefined();
+  expect(operationLogs?.actions.map((action) => action.name)).toEqual(['query']);
+  const logs = registered.collections.find((collection) => collection.name === 'operationLogs');
+  expect(logs, 'operationLogs 表没有登记').toBeDefined();
+  expect(logs?.actions, '操作记录表只登记 read').toEqual(['read']);
 
   await expect(provider.boot()).resolves.toBeUndefined();
   expect(registrationSnapshot(authz)).toEqual(registered);

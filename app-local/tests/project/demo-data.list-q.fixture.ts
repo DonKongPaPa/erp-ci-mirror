@@ -46,6 +46,21 @@ export const LIST_Q_FIELDS: Readonly<Record<string, readonly string[]>> = {
 
   // providers/mes-settings.ts · DatabaseMesSettingsService.listPrices()：不认 q，只按 itemId/operationId 精确过滤。
   'operation-prices': [],
+
+  // 波 3 的新端点，出处逐个核对服务端列表实现：
+  // providers/production-orders.ts · listWorkOrders()：只按 status/salesOrderId/productId/from/to 过滤，没有 q。
+  'work-orders': [],
+  // providers/work-reports.ts · list()：只按 workOrderId/shiftId/employeeUserId/from/to 过滤，没有 q。
+  'work-reports': [],
+  // providers/outsourcing.ts · DatabaseOutsourcingReader.list() / routes/outsourcing-schemas.ts OutsourceListQuery：
+  // 只按 status/partnerId/from/to 过滤，没有 q（回查按 remark 拉全量表头）。
+  'outsourcing-orders': [],
+  // providers/production-materials.ts · paged()（listIssues 共用）：q 搜 doc_no 与 remark。
+  'production-issues': ['docNo', 'remark'],
+  // providers/material-shortage.ts · list()：ShortageListQuery 只有 status/from/to，没有 q。
+  'material-shortages': [],
+  // routes/shifts.ts · ShiftListQuery：只有 includeInactive/page/pageSize，没有 q。
+  shifts: [],
 };
 
 /**

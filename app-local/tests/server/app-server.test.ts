@@ -99,6 +99,7 @@ import { apiRoutes as approvalRoutes } from '../../server/routes/approvals.js';
 import { apiRoutes as bomRoutes } from '../../server/routes/boms.js';
 import { apiRoutes as docPrintRoutes } from '../../server/routes/doc-print.js';
 import { apiRoutes as importRoutes } from '../../server/routes/import-tool.js';
+import { apiRoutes as operationLogRoutes } from '../../server/routes/operation-logs.js';
 import { apiRoutes as purchaseRequestRoutes } from '../../server/routes/purchase-requests.js';
 import { apiRoutes as orderReviewRoutes } from '../../server/routes/order-reviews.js';
 import { apiRoutes as productionDashboardRoutes } from '../../server/routes/production-dashboard.js';
@@ -110,6 +111,7 @@ import ApprovalNotificationsProvider from '../../server/providers/approval-notif
 import ApprovalTimeoutProvider from '../../server/providers/approval-timeout.js';
 import DocPrintProvider from '../../server/providers/doc-print.js';
 import ImportToolProvider from '../../server/providers/import-tool.js';
+import OperationLogProvider from '../../server/providers/operation-logs.js';
 import PurchaseRequestsProvider from '../../server/providers/purchase-requests.js';
 import OrderReviewsProvider from '../../server/providers/order-reviews.js';
 import OrderLedgerProvider from '../../server/providers/order-ledger.js';
@@ -340,6 +342,7 @@ describe('app server', () => {
       importRoutes,
       purchaseRequestRoutes,
       orderReviewRoutes,
+      operationLogRoutes,
       iqcRoutes,
       productionDashboardRoutes,
     ];
@@ -357,6 +360,7 @@ describe('app server', () => {
       PurchaseRequestsProvider,
       OrderReviewsProvider,
       OrderLedgerProvider,
+      OperationLogProvider,
       IqcProvider,
       ProductionDashboardProvider,
     ];

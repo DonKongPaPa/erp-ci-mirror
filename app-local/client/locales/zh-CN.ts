@@ -2230,6 +2230,7 @@ const zhCN: AppResource = {
     sections: {
       quality: '质量管理',
       organization: '组织',
+      audit: '审查与操作记录',
     },
     fqc: {
       title: 'FQC 质量反馈',
@@ -2352,6 +2353,12 @@ const zhCN: AppResource = {
         print: '打印采购入库单',
         printPrice: '打印采购入库单（含价格）',
       },
+    },
+    // R-079：操作记录全局查询，默认只有管理员；本片没有页面。
+    operationLogs: {
+      title: '操作记录',
+      tables: { logs: '操作记录' },
+      actions: { query: '查询操作记录' },
     },
     // R-021/R-022：采购与销售订单资源；本片不做页面，也不进角色编辑器目录。
     purchaseOrders: {
@@ -3745,6 +3752,7 @@ const zhCN: AppResource = {
     status: { draft: '草稿', posted: '已过账' },
     employee: {
       selfHint: '只能为自己报工，不能代别人报工。',
+      unlinked: '未关联员工',
     },
     filters: {
       workOrder: '工单',
@@ -3894,6 +3902,8 @@ const zhCN: AppResource = {
       addLine: '加成品行',
       removeLine: '删除第 {{row}} 行',
       convert: '转请购',
+      retry: '重试',
+      cancelCalculation: '取消计算',
     },
     status: { draft: '草稿', converted: '已转出', void: '已作废' },
     statusBar: {
@@ -3914,6 +3924,12 @@ const zhCN: AppResource = {
     filters: { status: '状态', from: '开始日期', to: '结束日期' },
     empty: '还没有缺料查询单。新建一张即可计算物料缺口。',
     resultEmpty: '这些成品没有展开出物料。',
+    resultHint: '填好成品与组数后点「重新计算」，才会计算缺料结果。',
+    progress: {
+      calculating: '正在计算缺料，请稍候…',
+      longWait: '服务端还没有返回。可以重试或取消本次计算。',
+      cancelled: '已取消本次计算，没有保存任何内容。',
+    },
     voidTitle: '作废查询单 {{name}}？',
     voidDescription: '单据保留为已作废，不放回库存占用，也不回滚下游请购单。',
     convertTitle: '从 {{name}} 生成请购单？',

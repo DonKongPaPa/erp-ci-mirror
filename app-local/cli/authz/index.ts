@@ -31,6 +31,7 @@ import AuthzUpgradeR064 from './upgrade-r064.js';
 import AuthzUpgradeR072 from './upgrade-r072.js';
 import AuthzUpgradeR025 from './upgrade-r025.js';
 import AuthzUpgradeR076 from './upgrade-r076.js';
+import AuthzUpgradeR079OperationLog from './upgrade-r079-operation-log.js';
 import AuthzUpgradeR070Iqc from './upgrade-r070-iqc.js';
 import AuthzUpgradeR078Reports from './upgrade-r078-reports.js';
 import AuthzUpgradeR078Pages from './upgrade-r078-pages.js';
@@ -115,6 +116,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r022-quotation': AuthzUpgradeR022Quotation,
     // R-076：给已有环境的仓管、采购、销售补三类单据的打印授权（仓管不给价格）。可单独跑、可重跑。
     'upgrade-r076': AuthzUpgradeR076,
+    // R-079：给已有环境的 root 补 operationLogs.query，可单独跑、可重跑。
+    'upgrade-r079-operation-log': AuthzUpgradeR079OperationLog,
     // R-070：给四个现成角色补检验单动作，可单独跑、可重跑。
     'upgrade-r070-iqc': AuthzUpgradeR070Iqc,
     // R-078：给五个岗位补报表入口动作并补齐第一批定义，可单独跑、可重跑。

@@ -280,6 +280,48 @@ describe('缺料查询页面（R-019 W3-5）', () => {
     expect(stored.created).not.toHaveProperty('docNo');
   });
 
+  it('新建页：重算按钮未填完也可见禁用、无假加载；请求在途禁用可见并有说明，返回后出结果', async () => {
+    const user = userEvent.setup();
+    let release!: (value: unknown) => void;
+    const held = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    handlers = { ...handlers, 'POST material-shortages': () => held };
+    try {
+      await renderAt('/material-shortages/new', planner);
+
+      // 没选成品之前按钮就应该在页面上（禁用），结果区也不是无请求的「加载中」。
+      const idle = await screen.findByRole('button', { name: L.actions.recalculate }, WAIT);
+      expect(idle).toBeVisible();
+      expect(idle).toBeDisabled();
+      expect(await screen.findByText(L.resultHint, {}, WAIT)).toBeVisible();
+      expect(screen.queryByRole('status', { name: '加载中' })).toBeNull();
+
+      await choose(user, L.fields.product.replace('{{row}}', '1'), `${PRODUCT.code} ${PRODUCT.name}`);
+      await user.type(
+        await screen.findByRole('textbox', { name: L.fields.sets.replace('{{row}}', '1') }, WAIT),
+        '88',
+      );
+      await user.click(idle);
+      await waitFor(
+        () => expect(calls('POST', 'material-shortages')).toHaveLength(1),
+        WAIT,
+      );
+
+      const during = await screen.findByRole('button', { name: L.actions.recalculate }, WAIT);
+      expect(during).toBeVisible();
+      expect(during).toBeDisabled();
+      expect(await screen.findByText(L.progress.calculating, {}, WAIT)).toBeVisible();
+      expect(screen.queryByTestId('shortage-line')).toBeNull();
+
+      release(detail());
+      const table = await screen.findByTestId('shortage-table', {}, WAIT);
+      expect(within(table).getAllByTestId('shortage-line')).toHaveLength(1);
+    } finally {
+      release(detail());
+    }
+  });
+
   it('结果表：缺口大于零的行高亮且可勾选，缺料为零不可勾，已转出显示请购单链接', async () => {
     handlers = {
       ...handlers,

@@ -179,11 +179,11 @@ describe('DataTable cards follow the container width', () => {
     await screen.findByRole('list');
     expect(screen.getByText('Page 1 of 2')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Go to next page' }));
-    // eslint-disable-next-line app-local/no-sync-query-after-action -- 浏览器端分页，点击后同步重渲染
+    // eslint-disable-next-line app-local/no-sync-query-after-action -- 查的是组件本地 state，交互后同步重渲染，不依赖异步请求
     const list = screen.getByRole('list');
-    // eslint-disable-next-line app-local/no-sync-query-after-action -- 浏览器端分页，点击后同步重渲染
+    // eslint-disable-next-line app-local/no-sync-query-after-action -- 查的是组件本地 state，交互后同步重渲染，不依赖异步请求
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
-    // eslint-disable-next-line app-local/no-sync-query-after-action -- 浏览器端分页，点击后同步重渲染
+    // eslint-disable-next-line app-local/no-sync-query-after-action -- 查的是组件本地 state，交互后同步重渲染，不依赖异步请求
     expect(within(list).getByRole('link', { name: 'doc-10' })).toBeVisible();
   });
 

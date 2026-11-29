@@ -34,6 +34,7 @@ import ProductUnitsProvider from './product-units.js';
 import ProductionMaterialsProvider from './production-materials.js';
 import ProductionDashboardProvider from './production-dashboard.js';
 import NotificationManagementProvider from './notification-management.js';
+import OperationLogProvider from './operation-logs.js';
 import OrdersProvider from './orders.js';
 import PurchaseRequestsProvider from './purchase-requests.js';
 import QuotationsProvider from './quotations.js';
@@ -131,6 +132,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   OrderLedgerProvider,
   AuthorizationResourcesProvider,
   NotificationManagementProvider,
+  // R-079：操作记录的只读服务（写由各端点在事务内调 recordOperation）；无调用方时也可解析。
+  OperationLogProvider,
   QualityScreeningProvider,
   // R-002：代填服务与它的模型网关。开关默认关着；关着的时候代填不碰网关。
   QualityModelGatewayProvider,

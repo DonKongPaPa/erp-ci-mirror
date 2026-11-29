@@ -16,7 +16,8 @@ import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
 import { today } from '../orders/model.js';
-import { CellField, NumberInput, PageField, SelectField } from '../returns/fields.js';
+import { CellField, NumberInput, PageField } from '../returns/fields.js';
+import { SelectField } from './fields.js';
 import {
   ProductionMaterialsClient,
   type ExplodeTotal,

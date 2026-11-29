@@ -39,6 +39,7 @@ import { apiRoutes as outsourcingRoutes } from './outsourcing.js';
 import { apiRoutes as unitRoutes } from './units.js';
 import { apiRoutes as itemCategoryRoutes } from './item-categories.js';
 import { apiRoutes as importRoutes } from './import-tool.js';
+import { apiRoutes as operationLogRoutes } from './operation-logs.js';
 
 const routes: readonly AppRouteContribution<Application>[] = [
   // R-017 M3：静态段（mine / tasks / :id/candidates）要在 /approvals/:id 之前。
@@ -97,6 +98,7 @@ const routes: readonly AppRouteContribution<Application>[] = [
   itemCategoryRoutes,
   // R-068：/imports/:kind/* 是工程工具，放在业务路由之后；没有删除端点。
   importRoutes,
+  operationLogRoutes,
   applicationApiKeyRoutes,
 ];
 

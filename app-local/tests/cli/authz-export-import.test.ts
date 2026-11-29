@@ -44,6 +44,7 @@ import AuthzUpgradeR070IpqcFqc from '../../cli/authz/upgrade-r070-ipqc-fqc.js';
 import AuthzUpgradeR091Dashboard from '../../cli/authz/upgrade-r091-dashboard.js';
 import AuthzUpgradeR064 from '../../cli/authz/upgrade-r064.js';
 import AuthzUpgradeR072 from '../../cli/authz/upgrade-r072.js';
+import AuthzUpgradeR079OperationLog from '../../cli/authz/upgrade-r079-operation-log.js';
 import cliPlugins from '../../cli/plugins.js';
 import {
   appRoot,
@@ -105,6 +106,7 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r076',
     'upgrade-r078-pages',
     'upgrade-r078-reports',
+    'upgrade-r079-operation-log',
     // 命令列表按名字排序输出；这三条是波 3 的片带进来的，期望清单也按名字排。
     'upgrade-r091-dashboard',
     // R-092：给计划、仓管、车间补单台码动作，可单独跑、可重跑。
@@ -128,6 +130,8 @@ test('R-013: the authz commands are registered under their own topic', () => {
   // R-078 页面片：给五个岗位补报表中心页面授权，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r078-pages']).toBe(AuthzUpgradeR078Pages);
   expect(AuthzUpgradeR078Pages.description).toContain('reports');
+  expect(plugin!.commands['upgrade-r079-operation-log']).toBe(AuthzUpgradeR079OperationLog);
+  expect(AuthzUpgradeR079OperationLog.description).toContain('operationLogs.query');
   // R-091 的升级步骤：给七个岗位补看板只读动作，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r091-dashboard']).toBe(AuthzUpgradeR091Dashboard);
   expect(AuthzUpgradeR091Dashboard.description).toContain('productionDashboards.view');

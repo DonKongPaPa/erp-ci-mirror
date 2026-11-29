@@ -242,7 +242,7 @@ describe('业务分组图标画在三种形态里', () => {
       ).not.toBeNull();
     // 组内的页面不再摊平到侧栏；入口已由上面的 findByRole 等到，结构稳定。
     expect(
-      // eslint-disable-next-line app-local/no-sync-query-after-action -- 查的是上面已等到的静态导航结构，不依赖异步请求
+      // eslint-disable-next-line app-local/no-sync-query-after-action -- 查的是动作前就存在的节点（点击受体、静态结构或已显示的内容）
       screen.queryByRole('link', { name: 'navigation.purchaseOrders' }),
     ).toBeNull();
     fireEvent.mouseEnter(triggers[1]);

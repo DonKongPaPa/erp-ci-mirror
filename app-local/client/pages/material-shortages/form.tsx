@@ -1,11 +1,18 @@
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
-import { CalculatorIcon, PlusIcon, SendIcon, XIcon } from 'lucide-react';
+import {
+  CalculatorIcon,
+  LoaderCircleIcon,
+  PlusIcon,
+  SendIcon,
+  XIcon,
+} from 'lucide-react';
 import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
 } from 'react';
@@ -142,6 +149,9 @@ export default function ShortageFormPage({
   const [selectionDirty, setSelectionDirty] = useState(false);
   const [departmentId, setDepartmentId] = useState('');
   const [busy, setBusy] = useState(false);
+  const [recalculating, setRecalculating] = useState(false);
+  const [slowCalculation, setSlowCalculation] = useState(false);
+  const calculationRef = useRef<AbortController | undefined>(undefined);
   const [error, setError] = useState<string>();
   const [convertOpen, setConvertOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
@@ -177,6 +187,13 @@ export default function ShortageFormPage({
       live = false;
     };
   }, [editing, view.can, client, id, t]);
+
+  // 10 秒还没回来才说明原因并给重试 / 取消；短请求只转圈、不闪提示。
+  useEffect(() => {
+    if (!recalculating) return;
+    const timer = setTimeout(() => setSlowCalculation(true), 10_000);
+    return () => clearTimeout(timer);
+  }, [recalculating]);
 
   const patchRow = useCallback((key: string, patch: Partial<DraftRow>): void => {
     setRows((current) =>
@@ -230,29 +247,61 @@ export default function ShortageFormPage({
 
   const recalculate = async (): Promise<void> => {
     setBusy(true);
+    setRecalculating(true);
+    setSlowCalculation(false);
     setError(undefined);
+    const controller = new AbortController();
+    calculationRef.current = controller;
     const bodyProducts = rows.map(inputOf);
     try {
       if (editing) {
         apply(
-          await client.update(id, {
-            products: bodyProducts,
-            ...(selectionDirty ? { selectedLineIds: [...selected] } : {}),
-          }),
+          await client.update(
+            id,
+            {
+              products: bodyProducts,
+              ...(selectionDirty ? { selectedLineIds: [...selected] } : {}),
+            },
+            controller.signal,
+          ),
         );
         toaster.show({
           type: 'success',
           title: t('materialShortages.toasts.recalculated'),
         });
       } else {
-        const created = await client.create({ products: bodyProducts });
+        const created = await client.create(
+          { products: bodyProducts },
+          controller.signal,
+        );
+        // 建单成功后的跳转不是放弃草稿，不能再弹「放弃修改」把人拦在新建页。
+        leave.allow();
         void navigate(`/material-shortages/${encodeURIComponent(created.id)}`);
       }
     } catch (cause) {
-      setError(ruleText(cause, t));
+      setError(
+        controller.signal.aborted
+          ? t('materialShortages.progress.cancelled')
+          : ruleText(cause, t),
+      );
     } finally {
+      calculationRef.current = undefined;
+      setRecalculating(false);
       setBusy(false);
     }
+  };
+
+  const cancelCalculation = (): void => {
+    calculationRef.current?.abort();
+    calculationRef.current = undefined;
+    setRecalculating(false);
+    setSlowCalculation(false);
+    setBusy(false);
+    setError(t('materialShortages.progress.cancelled'));
+  };
+  const retryCalculation = (): void => {
+    cancelCalculation();
+    void recalculate();
   };
 
   const runConvert = async (): Promise<void> => {
@@ -389,8 +438,12 @@ export default function ShortageFormPage({
               {t('actions.cancel')}
             </Button>
           ) : null}
-          {canRecalculate && (editing ? editable : true) ? (
-            <Button type='button' disabled={busy} onClick={() => void recalculate()}>
+          {editable ? (
+            <Button
+              type='button'
+              disabled={busy || !canRecalculate}
+              onClick={() => void recalculate()}
+            >
               <CalculatorIcon data-icon='inline-start' aria-hidden='true' />
               {t('materialShortages.actions.recalculate')}
             </Button>
@@ -515,8 +568,43 @@ export default function ShortageFormPage({
           <p className='text-sm text-muted-foreground'>
             {t('materialShortages.hints.stockBasis')}
           </p>
-          {result === undefined ? (
-            <p role='status'>{t('status.loading')}</p>
+          {recalculating ? (
+            <div className='flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-sm'>
+              <p role='status' className='flex items-center gap-2'>
+                <LoaderCircleIcon
+                  className='animate-spin'
+                  aria-hidden='true'
+                />
+                {t('materialShortages.progress.calculating')}
+              </p>
+              {slowCalculation ? (
+                <>
+                  <p className='text-muted-foreground'>
+                    {t('materialShortages.progress.longWait')}
+                  </p>
+                  <div className='flex flex-wrap gap-2'>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      onClick={retryCalculation}
+                    >
+                      {t('materialShortages.actions.retry')}
+                    </Button>
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      onClick={cancelCalculation}
+                    >
+                      {t('materialShortages.actions.cancelCalculation')}
+                    </Button>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : result === undefined ? (
+            <p className='text-muted-foreground'>
+              {t('materialShortages.resultHint')}
+            </p>
           ) : result.lines.length === 0 ? (
             <p role='status'>{t('materialShortages.resultEmpty')}</p>
           ) : (

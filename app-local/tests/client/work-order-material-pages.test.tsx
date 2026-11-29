@@ -9,7 +9,7 @@ import {
 } from '@nocobase/app-plugin-authorization/client';
 import { apiClientToken } from '@nocobase/app-client';
 import { answerApi, renderWithApp, type ApiCall } from '@nocobase/app-testing/client';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -135,7 +135,9 @@ beforeEach(() => {
     'GET items': () => page(ITEM),
     'GET work-orders': (call) => page({
       ...WORK_ORDER,
-      docNo: call.query?.status === 'completed' ? 'WO-20261129-0002' : WORK_ORDER.docNo,
+      ...(call.query?.status === 'completed'
+        ? { id: 'wo2', docNo: 'WO-20261129-0002' }
+        : {}),
     }),
     'GET work-orders/wo1': () => WORK_ORDER,
     'GET boms/explode': () => EXPLODE,
@@ -177,6 +179,39 @@ async function renderAt(route: string, grants: AuthorizationSnapshot, locale = '
     },
   );
 }
+
+describe('R-020 工单领料 / 退料页面：控制台', () => {
+  it('新建页数据回来后没有 Select 受控状态切换的控制台错误', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const user = userEvent.setup();
+    try {
+      for (const route of ['/production-issue-docs/new', '/material-return-docs/new']) {
+        const page = await renderAt(route, maker);
+        // 选到具体值才真正触发 undefined → 有值的切换；等选项出现确保数据已经回来。
+        await user.click(await screen.findByRole(
+          'combobox', { name: enUS.productionMaterials.fields.workOrder }, WAIT,
+        ));
+        await user.click(await screen.findByRole(
+          'option', { name: /WO-20261129-0001/u }, WAIT,
+        ));
+        await user.click(await screen.findByRole(
+          'combobox', { name: enUS.productionMaterials.fields.warehouse }, WAIT,
+        ));
+        await user.click(await screen.findByRole(
+          'option', { name: /Sample main warehouse/u }, WAIT,
+        ));
+        await act(async () => { await Promise.resolve(); });
+        page.unmount();
+      }
+      const uncontrolled = errors.mock.calls.filter((call) =>
+        call.some((part) => String(part).toLowerCase().includes('uncontrolled')),
+      );
+      expect(uncontrolled).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+});
 
 describe('R-020 工单领料 / 退料页面：路由与入口', () => {
   it('两张单据登记在生产分组末尾，接在工单、看板与委外加工单之后', () => {

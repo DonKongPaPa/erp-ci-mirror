@@ -71,7 +71,25 @@ export function WorkReportForm({
   const [busy, setBusy] = useState(false);
 
   const sessionUserId = String(session?.user?.id ?? '');
-  const sessionName = session?.user?.name ?? '';
+  // 会话只带账号标识与显示名；不为了显示一个人名去给别的角色加 employees.view。
+  const linkedSelf = employees.find((person) => person.userId === sessionUserId);
+  const selfLabel =
+    linkedSelf?.name?.trim() ||
+    session?.user?.name?.trim() ||
+    t('workReports.employee.unlinked');
+  const optionLabel = (person: EmployeeOption): string =>
+    person.name?.trim() || t('workReports.employee.unlinked');
+  // 管理员默认报工人可能没有员工档案：补一条同 id 的选项，让下拉显示名字而不是 UUID。
+  const extraOptions: EmployeeOption[] = [];
+  if (sessionUserId) extraOptions.push({ userId: sessionUserId, name: selfLabel });
+  if (initial && !extraOptions.some((option) => option.userId === initial.employee.userId))
+    extraOptions.push(initial.employee);
+  const employeeOptions = [
+    ...extraOptions,
+    ...employees.filter(
+      (person) => !extraOptions.some((option) => option.userId === person.userId),
+    ),
+  ];
   // 代报只认会话身份：非 root 的请求体一律写自己，界面也不给换人的入口。
   const reporter = root.can ? employeeId : sessionUserId;
 
@@ -278,9 +296,9 @@ export function WorkReportForm({
               {t('workReports.fields.employee')}
             </span>
             <Select
-              items={employees.map((person) => ({
+              items={employeeOptions.map((person) => ({
                 value: person.userId,
-                label: person.name ?? person.userId,
+                label: optionLabel(person),
               }))}
               value={employeeId}
               onValueChange={(next) => setEmployeeId(String(next))}
@@ -289,9 +307,9 @@ export function WorkReportForm({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className={SELECT_CONTENT_CLASS}>
-                {employees.map((person) => (
+                {employeeOptions.map((person) => (
                   <SelectItem key={person.userId} value={person.userId}>
-                    {person.name ?? person.userId}
+                    {optionLabel(person)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -302,7 +320,7 @@ export function WorkReportForm({
             <span className='text-sm font-medium'>
               {t('workReports.fields.employeeReadOnly')}
             </span>
-            <span className='text-sm'>{sessionName || sessionUserId}</span>
+            <span className='text-sm'>{selfLabel}</span>
             <span className='text-xs text-muted-foreground'>
               {t('workReports.employee.selfHint')}
             </span>

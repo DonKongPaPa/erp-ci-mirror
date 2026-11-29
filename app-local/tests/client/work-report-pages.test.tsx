@@ -64,7 +64,11 @@ const workshop: AuthorizationSnapshot = {
   ],
 };
 
-const SELF = { id: 'u-self', name: 'Self Operator' };
+/** 与界面检查里管理员账号一致：userId 是 UUID，名字由会话给出，员工名单里没有这个人。 */
+const SELF = {
+  id: 'b2935a87-9668-4f49-b075-611ae07e54fb',
+  name: 'Self Operator',
+};
 const WORK_ORDER = {
   id: 'wo1',
   docNo: 'GD-20261129-0001',
@@ -157,9 +161,10 @@ let localeResource: Record<string, unknown>;
 let detailRow: Record<string, unknown>;
 let writeError: Response | undefined;
 let answer: (call: ApiCall) => unknown;
-const getSession = vi.fn(async () => ({
+const namedSession = async () => ({
   data: { user: SELF, session: { id: 'session-self' } },
-}));
+});
+const getSession = vi.fn(namedSession);
 const api = vi.fn((call: ApiCall) =>
   call.path === 'authorization/permissions'
     ? { data: permissions }
@@ -304,6 +309,42 @@ describe('R-023 W3-4 报工页', () => {
         ),
       WAIT,
     );
+  });
+
+  it('新建页默认报工人显示姓名而不是会话 ID', async () => {
+    await renderAt('/work-reports/new', { grants: root });
+    const employee = await screen.findByRole(
+      'combobox',
+      { name: L.fields.employee },
+      WAIT,
+    );
+    // 员工名单里没有当前管理员，旧代码把 value（UUID）直接显示出来。
+    await waitFor(
+      () => expect(employee).toHaveTextContent(SELF.name),
+      WAIT,
+    );
+    expect(employee).not.toHaveTextContent(SELF.id);
+  });
+
+  it('会话没有姓名时报工人显示「未关联员工」而不是 UUID', async () => {
+    getSession.mockImplementation(async () => ({
+      data: { user: { id: SELF.id }, session: { id: 'session-self' } },
+    }));
+    try {
+      await renderAt('/work-reports/new', { grants: root });
+      const employee = await screen.findByRole(
+        'combobox',
+        { name: L.fields.employee },
+        WAIT,
+      );
+      await waitFor(
+        () => expect(employee).toHaveTextContent(L.employee.unlinked),
+        WAIT,
+      );
+      expect(employee).not.toHaveTextContent(SELF.id);
+    } finally {
+      getSession.mockImplementation(namedSession);
+    }
   });
 
   it('root 能换成别的员工，请求体带换员工后的编号', async () => {

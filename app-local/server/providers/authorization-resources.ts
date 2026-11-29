@@ -113,6 +113,10 @@ import {
   financeRequests as financeRequestsResource,
 } from '../finance-request-resources.js';
 import { FINANCE_REQUEST_RECORD_ACCESS } from '../finance-request-record-access.js';
+import {
+  OPERATION_LOG_COLLECTIONS,
+  operationLogs as operationLogsResource,
+} from '../operation-logs-resources.js';
 import { departmentServiceToken } from './departments.js';
 
 /**
@@ -169,6 +173,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       ...TRANSFER_COLLECTIONS,
       ...RETURN_COLLECTIONS,
       ...PURCHASE_REQUEST_COLLECTIONS,
+      // R-079：操作记录表只登记 read；不给任何角色改、删记录的授权入口。
+      ...OPERATION_LOG_COLLECTIONS,
       // R-070：采购检验单头与明细。
       ...IQC_COLLECTIONS,
       // R-023 W3-1：七张基础设置表。
@@ -236,6 +242,9 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     authz.compositeResources.define(purchaseRequestsResource);
     // R-066：请款单资源只声明、不 ui.place；staff 通过「仅本人」范围键收窄。
     authz.compositeResources.define(financeRequestsResource);
+    // R-079：全局查询的新窄动作，默认只有管理员；资源正常放在角色编辑器里，
+    // 管理员可以在后续按用户裁决把 query 授给别的角色（本片不给）。
+    const operationLogsReference = authz.compositeResources.define(operationLogsResource);
     // R-070 IQC：只声明资源与六个动作，不做 ui.place（本片没有页面）。
     authz.compositeResources.define(inspectionOrdersResource);
     // R-023 W3-1：mesSettings 只有 view / maintain / priceView 三个动作，不做 ui.place。
@@ -288,6 +297,11 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       title: { key: 'authorization.sections.materials', ns: 'app-local' },
       parent: 'business',
     });
+    authz.ui.sections.add({
+      name: 'audit',
+      title: { key: 'authorization.sections.audit', ns: 'app-local' },
+      parent: 'business',
+    });
     authz.ui.place(reference, { section: 'quality' });
     authz.ui.place(departmentsReference, { section: 'organization' });
     authz.ui.place(employeesReference, { section: 'organization' });
@@ -295,6 +309,7 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     authz.ui.place(customersReference, { section: 'organization' });
     authz.ui.place(suppliersReference, { section: 'organization' });
     authz.ui.place(itemsReference, { section: 'materials' });
+    authz.ui.place(operationLogsReference, { section: 'audit' });
     this.registered = true;
     return Promise.resolve();
   }

@@ -674,10 +674,7 @@ const expectedProcessDocAdditions = {
 } as const;
 
 /** R-023 W3-3/4：034 种子给六个角色追加工单与报工授权，排在 032 之后。 */
-/** R-091：040 种子给七个现成岗位各补一个看板只读动作。 */
-const dashboardAdditions = (role: string) =>
-  (DASHBOARD_ROLES as readonly string[]).includes(role) ? dashboardGrantsFor(role) : [];
-
+/** R-091：040 种子给七个现成岗位各补一个看板只读动作，见 SEED_ADDITIONS。 */
 const expectedWorkOrderAdditions: Readonly<Record<string, readonly unknown[]>> =
   Object.fromEntries(WORK_ORDER_ROLES.map((role) => [role, workOrderGrantsFor(role)]));
 
@@ -744,6 +741,126 @@ const expectedBomPageGrants = {
   craft: [expectedBomPageGrant],
   planning: [expectedBomPageGrant],
 } as const;
+
+/**
+ * D-086：每颗种子给各角色追加的授权只在这一处声明。
+ *
+ * 键是种子文件名（去掉 .ts），前缀的日期序号即执行顺序 —— 框架的种子加载器按
+ * seed.name 排序执行，而 seed.name 必须等于文件名，所以字典序就是执行顺序。
+ * 001 基础种子的授权仍放在 expectedRoles 里；003 的 planning、022 的 craft、
+ * 031 的 production 是新角色，它们的第一份授权写在建角色的那颗种子条目里。
+ * 新种子只往这张映射加一项，不再去改几处长长的展开清单。
+ */
+type RoleGrants = Readonly<Record<string, readonly PermissionGrant[]>>;
+
+const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
+  '202611280001_seed_business_permission_sets': {},
+  '202611280002_seed_staff_approval_grants': {
+    staff: [APPROVAL_GRANT],
+  },
+  '202611280003_seed_order_review_grants': {
+    planning: expectedNewRoles.planning.grants,
+    sales: expectedSalesAdditions,
+  },
+  '202611280004_seed_finance_page_grants': {
+    finance: expectedFinancePageGrants,
+  },
+  '202611280006_seed_doc_print_grants': expectedDocPrintGrants,
+  '202611280007_seed_purchase_request_grants': expectedPurchaseRequestAdditions,
+  '202611280009_seed_quotation_grants': {
+    sales: expectedQuotationGrants,
+  },
+  '202611280010_seed_stocktaking_transfer_grants': expectedStocktakingGrantsByRole,
+  '202611280012_seed_purchase_request_page_grants': expectedPurchaseRequestPageGrants,
+  '202611280013_seed_stocktaking_transfer_page_grants': expectedStocktakingPageGrants,
+  '202611280015_seed_order_review_page_grants': expectedPageGrantsByRole,
+  '202611280016_seed_quotation_page_grants': {
+    sales: expectedQuotationPageGrants,
+  },
+  '202611280017_seed_finance_request_grants': expectedFinanceRequestAdditions,
+  '202611280018_seed_finance_request_page_grants': expectedFinanceRequestPageGrants,
+  '202611280019_seed_finance_reconciliation_grants': {
+    finance: expectedReconciliationGrants,
+  },
+  '202611280020_seed_returns_grants': expectedReturnsGrantsByRole,
+  '202611280021_seed_iqc_grants': expectedIqcAdditions,
+  '202611280022_seed_bom_grants': expectedBomAdditions,
+  '202611280023_seed_reports_grants': Object.fromEntries(
+    REPORT_ROLES.map((role) => [role, [reportEntryGrant]]),
+  ),
+  '202611280025_seed_iqc_page_grants': Object.fromEntries(
+    IQC_PAGE_TARGETS.map((role) => [role, [inspectionsPageGrant]]),
+  ),
+  '202611280026_seed_bom_page_grants': expectedBomPageGrants,
+  '202611280027_seed_returns_page_grants': expectedReturnsPageGrants,
+  '202611280028_seed_finance_reconciliation_page_grants': {
+    finance: expectedReconciliationPageGrants,
+  },
+  '202611280029_seed_reports_page_grants': expectedReportsPageGrantByRole,
+  '202611280031_seed_mes_grants': expectedMesAdditions,
+  '202611280033_seed_material_shortage_grants': expectedShortageAdditions,
+  '202611280034_seed_work_order_grants': expectedWorkOrderAdditions,
+  '202611280035_seed_outsourcing_grants': Object.fromEntries(
+    OUTSOURCE_ROLES.map((role) => [role, [outsourcingGrant(role)]]),
+  ),
+  '202611280036_seed_product_unit_grants': Object.fromEntries(
+    allRoleKeys.map((role) => [role, productUnitGrantsFor(role)]),
+  ),
+  '202611280037_seed_work_order_material_grants': expectedProductionMaterialAdditions,
+  '202611280038_seed_ipqc_fqc_grants': expectedIpqcFqcAdditions,
+  '202611280039_seed_process_document_grants': expectedProcessDocAdditions,
+  '202611280040_seed_production_dashboard_grants': Object.fromEntries(
+    DASHBOARD_ROLES.map((role) => [role, dashboardGrantsFor(role)]),
+  ),
+};
+
+/** 基础种子里已有的角色取 expectedRoles；craft 由 022 建、planning 由 003 建、production 由 031 建。 */
+const BASE_GRANTS: RoleGrants = Object.fromEntries(
+  roleKeys.map((key) => [key, expectedRoles[key as keyof typeof expectedRoles].grants]),
+);
+
+/** 种子文件名顺序：日期序号等长，字典序就是执行顺序。 */
+const seedNamesInOrder = Object.keys(SEED_ADDITIONS).sort();
+
+/** 期望清单由映射生成：基础一份 + 按种子顺序把各段依次接上。 */
+const expectedGrantsFor = (role: string): PermissionGrant[] => {
+  const grants: PermissionGrant[] = [...(BASE_GRANTS[role] ?? [])];
+  for (const seedName of seedNamesInOrder) {
+    grants.push(...(SEED_ADDITIONS[seedName]![role] ?? []));
+  }
+  return grants;
+};
+
+/** 键排序的稳定序列化：比较结构，不受对象字面量里键的先后影响。 */
+const stableJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, nested]) => `${JSON.stringify(key)}:${stableJson(nested)}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value);
+};
+
+/**
+ * 把授权拍平成「资源类型、资源 id、动作、范围」四元组的多重集合再排序。
+ * 每一条动作（连同它的 policy）都参与比较，顺序与分组不参与 —— 两颗种子的
+ * 先后即使与清单行序不一致，也不会因为行序而红。
+ */
+const normalizeGrants = (grants: readonly PermissionGrant[]): string[] =>
+  grants
+    .flatMap((grant) =>
+      grant.actions.map((entry) =>
+        stableJson([
+          grant.resource.type,
+          grant.resource.id,
+          entry.action,
+          entry.policy ?? null,
+        ]),
+      ),
+    )
+    .sort();
 
 const test = createAppTest({
   createServer: createStandaloneServer,
@@ -1415,49 +1532,10 @@ test('R-013: the seed creates the designed roles', async ({ app }) => {
     const set = stored.find((entry) => entry.key === key);
     expect(set, `seed 没有建出角色 ${key}`).toBeDefined();
     expect(set?.title).toEqual(expected.title);
-    // 几颗种子都跑过：staff 在 M3 补了审批的两个仅本人动作；sales 在原种子的授权后面
-    // 多出 R-064 的两条只读授权；warehouse / purchase / sales 再按 R-076 各补一份打印授权；
-    // finance 再按 R-065 的页面片补两条页面授权（支出与到票两个页面）；
-    // planning / staff / purchase 最后按 R-021 波 1 各补一条请购单授权；
-    // staff 与 finance 的请款单授权来自 017，排在按整份授权判幂等的页面种子之后。
-    expect(set?.grants).toEqual([
-      ...expected.grants,
-      ...(key === 'staff' ? [APPROVAL_GRANT] : []),
-      ...(key === 'sales' ? expectedSalesAdditions : []),
-      ...(key === 'finance' ? expectedFinancePageGrants : []),
-      ...(expectedDocPrintGrants[key as keyof typeof expectedDocPrintGrants] ?? []),
-      ...(expectedPurchaseRequestAdditions[key as keyof typeof expectedPurchaseRequestAdditions] ?? []),
-      ...(expectedStocktakingGrantsByRole[key as keyof typeof expectedStocktakingGrantsByRole] ?? []),
-      ...(key === 'sales' ? expectedQuotationGrants : []),
-      ...(expectedStocktakingPageGrants[key as keyof typeof expectedStocktakingPageGrants] ?? []),
-      ...(expectedPurchaseRequestPageGrants[key as keyof typeof expectedPurchaseRequestPageGrants] ?? []),
-      ...(expectedPageGrantsByRole[key as keyof typeof expectedPageGrantsByRole] ?? []),
-      ...(key === 'sales' ? expectedQuotationPageGrants : []),
-      ...(expectedFinanceRequestAdditions[key as keyof typeof expectedFinanceRequestAdditions] ?? []),
-      ...(expectedFinanceRequestPageGrants[key as keyof typeof expectedFinanceRequestPageGrants] ?? []),
-      ...(key === 'finance' ? expectedReconciliationGrants : []),
-      ...(expectedReturnsGrantsByRole[key as keyof typeof expectedReturnsGrantsByRole] ?? []),
-      ...(expectedIqcAdditions[key as keyof typeof expectedIqcAdditions] ?? []),
-      ...((REPORT_ROLES as readonly string[]).includes(key) ? [reportEntryGrant] : []),
-      // R-070 页面片：025 紧跟 021 跑，给这三个角色各补一条检验单页面授权。
-      ...((IQC_PAGE_TARGETS as readonly string[]).includes(key) ? [inspectionsPageGrant] : []),
-      ...(expectedBomPageGrants[key as keyof typeof expectedBomPageGrants] ?? []),
-      ...(expectedReturnsPageGrants[key as keyof typeof expectedReturnsPageGrants] ?? []),
-      ...(key === 'finance' ? expectedReconciliationPageGrants : []),
-      ...(expectedReportsPageGrantByRole[key] ?? []),
-      ...(expectedMesAdditions[key as keyof typeof expectedMesAdditions] ?? []),
-      // R-019 加片二：033 新种子最后跑，给四个角色各补一条缺料授权。
-      ...(expectedShortageAdditions[key as keyof typeof expectedShortageAdditions] ?? []),
-      // R-094：委外授权新种子按本条授权追加到这五个现成角色。
-      ...(expectedWorkOrderAdditions[key] ?? []),
-      ...((OUTSOURCE_ROLES as readonly string[]).includes(key) ? [outsourcingGrant(key)] : []),
-      // R-092：036 种子只给 planning / warehouse / production 补单台码动作。
-      ...productUnitGrantsFor(key),
-      ...(expectedProductionMaterialAdditions[key] ?? []),
-      ...(expectedIpqcFqcAdditions[key] ?? []),
-      ...(expectedProcessDocAdditions[key as keyof typeof expectedProcessDocAdditions] ?? []),
-      ...dashboardAdditions(key),
-    ]);
+    // 全面库：基础一份 + 映射里每颗种子给这个角色的追加，逐条比到（见 SEED_ADDITIONS）。
+    expect(normalizeGrants(set?.grants ?? [])).toEqual(
+      normalizeGrants(expectedGrantsFor(key)),
+    );
   }
 });
 
@@ -1471,38 +1549,14 @@ test('R-064: the new seed creates planning and adds the two sales grants on a fr
   const planning = stored.find((entry) => entry.key === 'planning');
   expect(planning, '新种子没有建出 planning').toBeDefined();
   expect(planning?.title).toEqual(expectedNewRoles.planning.title);
-  expect(planning?.grants).toEqual([
-    ...expectedNewRoles.planning.grants,
-    ...expectedPurchaseRequestAdditions.planning,
-    ...expectedPurchaseRequestPageGrants.planning,
-    ...expectedPlanningPageGrants,
-    ...expectedBomAdditions.planning,
-    reportEntryGrant,
-    ...expectedBomPageGrants.planning,
-    ...expectedReportsPageGrantByRole.planning,
-    ...expectedMesAdditions.planning,
-    ...expectedShortageAdditions.planning,
-    ...workOrderGrantsFor('planning'),
-    ...[outsourcingGrant('planning')],
-    ...productUnitGrantsFor('planning'),
-    ...productionMaterialGrantsFor('planning'),
-    ...expectedProcessDocAdditions.planning,
-    ...dashboardGrantsFor('planning'),
-  ]);
+  expect(normalizeGrants(planning?.grants ?? [])).toEqual(
+    normalizeGrants(expectedGrantsFor('planning')),
+  );
 
   const sales = stored.find((entry) => entry.key === 'sales');
-  expect(sales?.grants).toEqual([
-    ...expectedRoles.sales.grants,
-    ...expectedSalesAdditions,
-    ...salesDocPrintGrants,
-    ...expectedQuotationGrants,
-    ...expectedSalesPageGrants,
-    ...expectedQuotationPageGrants,
-    ...expectedReturnsGrantsByRole.sales,
-    reportEntryGrant,
-    ...expectedReturnsPageGrants.sales,
-    ...expectedReportsPageGrantByRole.sales,
-  ]);
+  expect(normalizeGrants(sales?.grants ?? [])).toEqual(
+    normalizeGrants(expectedGrantsFor('sales')),
+  );
 
   // 重跑什么都不写：角色与授权都已经存在。
   expect(await persistOrderReviewGrants(connection.query)).toEqual({
@@ -1519,41 +1573,34 @@ test('R-064: the new seed creates planning and adds the two sales grants on a fr
  */
 test('R-064 页面片 / R-021 波 2 / R-022 波 2: 015 先于 016 执行，sales 同时拿到两份页面授权', async ({
   app,
+  connection,
 }) => {
   const sets = app.container.resolve(authorizationToken).permissionSets;
   const stored = new Map((await sets.list()).map((set) => [set.key, set]));
 
-  expect(stored.get('planning')?.grants, 'planning 同时拿到 012 与 015 的授权').toEqual([
-    ...expectedNewRoles.planning.grants,
-    ...expectedPurchaseRequestAdditions.planning,
-    ...expectedPurchaseRequestPageGrants.planning,
-    ...expectedPlanningPageGrants,
-    ...expectedBomAdditions.planning,
-    reportEntryGrant,
-    ...expectedBomPageGrants.planning,
-    ...expectedReportsPageGrantByRole.planning,
-    ...expectedMesAdditions.planning,
-    ...expectedShortageAdditions.planning,
-    ...workOrderGrantsFor('planning'),
-    ...[outsourcingGrant('planning')],
-    ...productUnitGrantsFor('planning'),
-    ...productionMaterialGrantsFor('planning'),
-    ...expectedProcessDocAdditions.planning,
-    ...dashboardGrantsFor('planning'),
-  ]);
+  // 顺序不靠下面清单的行序证明，单独查应用记录的种子执行表：id 就是执行先后。
+  const seedHistory = await connection.query
+    .selectFrom<{ id: number; name: string }>('__nocobase_seeds')
+    .select(['id', 'name'])
+    .execute();
+  const seedId = (name: string) => {
+    const row = seedHistory.find((entry) => entry.name === name);
+    expect(row, `${name} 没有执行记录`).toBeDefined();
+    return Number(row!.id);
+  };
+  expect(seedId(orderReviewPageGrantsSeed.name), '015 必须早于 016 执行').toBeLessThan(
+    seedId(quotationPageGrantsSeed.name),
+  );
 
-  expect(stored.get('sales')?.grants, 'sales 同时拿到 015 的总台账页与 016 的报价单页').toEqual([
-    ...expectedRoles.sales.grants,
-    ...expectedSalesAdditions,
-    ...salesDocPrintGrants,
-    ...expectedQuotationGrants,
-    ...expectedSalesPageGrants,
-    ...expectedQuotationPageGrants,
-    ...expectedReturnsGrantsByRole.sales,
-    reportEntryGrant,
-    ...expectedReturnsPageGrants.sales,
-    ...expectedReportsPageGrantByRole.sales,
-  ]);
+  expect(
+    normalizeGrants(stored.get('planning')?.grants ?? []),
+    'planning 同时拿到 012 与 015 的授权',
+  ).toEqual(normalizeGrants(expectedGrantsFor('planning')));
+
+  expect(
+    normalizeGrants(stored.get('sales')?.grants ?? []),
+    'sales 同时拿到 015 的总台账页与 016 的报价单页',
+  ).toEqual(normalizeGrants(expectedGrantsFor('sales')));
 
   for (const key of [
     'quality_manager',
@@ -1564,38 +1611,10 @@ test('R-064 页面片 / R-021 波 2 / R-022 波 2: 015 先于 016 执行，sales
     'purchase',
     'finance',
   ] as const) {
-    expect(stored.get(key)?.grants, `${key} 不该被页面种子改动`).toEqual([
-      ...expectedRoles[key].grants,
-      ...(key === 'staff' ? [APPROVAL_GRANT] : []),
-      ...(key === 'finance' ? expectedFinancePageGrants : []),
-      ...(expectedDocPrintGrants[key as keyof typeof expectedDocPrintGrants] ?? []),
-      ...(expectedPurchaseRequestAdditions[key as keyof typeof expectedPurchaseRequestAdditions] ?? []),
-      ...(expectedStocktakingGrantsByRole[key as keyof typeof expectedStocktakingGrantsByRole] ?? []),
-      ...(expectedPurchaseRequestPageGrants[key as keyof typeof expectedPurchaseRequestPageGrants] ?? []),
-      ...(expectedStocktakingPageGrants[key as keyof typeof expectedStocktakingPageGrants] ?? []),
-      ...(expectedFinanceRequestAdditions[key as keyof typeof expectedFinanceRequestAdditions] ?? []),
-      ...(expectedFinanceRequestPageGrants[key as keyof typeof expectedFinanceRequestPageGrants] ?? []),
-      ...(key === 'finance' ? expectedReconciliationGrants : []),
-      ...(expectedReturnsGrantsByRole[key as keyof typeof expectedReturnsGrantsByRole] ?? []),
-      ...(expectedIqcAdditions[key as keyof typeof expectedIqcAdditions] ?? []),
-      ...((REPORT_ROLES as readonly string[]).includes(key) ? [reportEntryGrant] : []),
-      // R-070 页面片：025 紧跟 021 跑，给这三个角色各补一条检验单页面授权。
-      ...((IQC_PAGE_TARGETS as readonly string[]).includes(key) ? [inspectionsPageGrant] : []),
-      ...(expectedReturnsPageGrants[key as keyof typeof expectedReturnsPageGrants] ?? []),
-      ...(key === 'finance' ? expectedReconciliationPageGrants : []),
-      ...(expectedReportsPageGrantByRole[key] ?? []),
-      ...(expectedMesAdditions[key as keyof typeof expectedMesAdditions] ?? []),
-      // R-019 加片二：033 新种子最后跑，给四个角色各补一条缺料授权。
-      ...(expectedShortageAdditions[key as keyof typeof expectedShortageAdditions] ?? []),
-      ...(expectedWorkOrderAdditions[key] ?? []),
-      ...((OUTSOURCE_ROLES as readonly string[]).includes(key) ? [outsourcingGrant(key)] : []),
-      // R-092：036 种子只给 planning / warehouse / production 补单台码动作。
-      ...productUnitGrantsFor(key),
-      ...(expectedProductionMaterialAdditions[key] ?? []),
-      ...(expectedIpqcFqcAdditions[key] ?? []),
-      ...(expectedProcessDocAdditions[key as keyof typeof expectedProcessDocAdditions] ?? []),
-      ...dashboardAdditions(key),
-    ]);
+    expect(
+      normalizeGrants(stored.get(key)?.grants ?? []),
+      `${key} 不该被页面种子改动`,
+    ).toEqual(normalizeGrants(expectedGrantsFor(key)));
   }
 });
 

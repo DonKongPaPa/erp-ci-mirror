@@ -59,6 +59,9 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // R-019 波 2：BOM 授权新种子，排在 018 之后；随本片入库后同样不可改。
   '202611280022_seed_bom_grants.ts':
     'e0f6e4a0364b7da8365bc96c68c549b54465d095ce78f00ff3bde4cd7dd6a958',
+  // R-079：操作记录授权新种子，排在 022 之后、026 之前；随本片入库后同样不可改。
+  '202611280024_seed_operation_log_grants.ts':
+    'd47d6a47a7b9453602af3458da4da56c86eb3848388acda92c18e02708eb5084',
   // R-019 波 2 页面片：BOM 页面授权新种子，排在 022 之后；随本片入库后同样不可改。
   '202611280026_seed_bom_page_grants.ts':
     '8a9e740bef680e3862fd5e386fb8ff62619dddb39ce0317dc0543a3ae281b2f6',

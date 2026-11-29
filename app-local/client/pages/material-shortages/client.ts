@@ -104,20 +104,29 @@ export class MaterialShortagesClient {
     });
   }
 
-  create(input: CreateShortageInput): Promise<ShortageView> {
+  create(
+    input: CreateShortageInput,
+    signal?: AbortSignal,
+  ): Promise<ShortageView> {
     return this.api.request<ShortageView>({
       path: 'material-shortages',
       method: 'POST',
       json: input,
+      signal,
     });
   }
 
   /** 改草稿会全量重算 lines；勾选只发这次点中的行 id。 */
-  update(id: string, input: UpdateShortageInput): Promise<ShortageView> {
+  update(
+    id: string,
+    input: UpdateShortageInput,
+    signal?: AbortSignal,
+  ): Promise<ShortageView> {
     return this.api.request<ShortageView>({
       path: `material-shortages/${encodeURIComponent(id)}`,
       method: 'PATCH',
       json: input,
+      signal,
     });
   }
 

@@ -2381,6 +2381,7 @@ const enUS = {
     sections: {
       quality: 'Quality management',
       organization: 'Organization',
+      audit: 'Audit and operation logs',
     },
     fqc: {
       title: 'FQC quality feedback',
@@ -2506,6 +2507,12 @@ const enUS = {
         print: 'Print purchase receipts',
         printPrice: 'Print purchase receipts with prices',
       },
+    },
+    // R-079: operation log global query; admin only by default, no page in this slice.
+    operationLogs: {
+      title: 'Operation logs',
+      tables: { logs: 'Operation logs' },
+      actions: { query: 'Query operation logs' },
     },
     // R-021/R-022: order resources; no page placement in this MVP.
     purchaseOrders: {
@@ -3972,6 +3979,7 @@ const enUS = {
     status: { draft: 'Draft', posted: 'Posted' },
     employee: {
       selfHint: 'You can only report for yourself.',
+      unlinked: 'No linked employee',
     },
     filters: {
       workOrder: 'Work order',
@@ -4128,6 +4136,8 @@ const enUS = {
       addLine: 'Add product',
       removeLine: 'Remove product {{row}}',
       convert: 'Create purchase request',
+      retry: 'Retry',
+      cancelCalculation: 'Cancel calculation',
     },
     status: { draft: 'Draft', converted: 'Converted', void: 'Voided' },
     statusBar: {
@@ -4150,6 +4160,14 @@ const enUS = {
     filters: { status: 'Status', from: 'From', to: 'To' },
     empty: 'No shortage queries yet. Create one to calculate material shortages.',
     resultEmpty: 'No materials were found for these products.',
+    resultHint:
+      'Fill in products and set counts, then choose Recalculate to calculate shortages.',
+    progress: {
+      calculating: 'Calculating shortages…',
+      longWait:
+        'The server has not answered yet. You can retry or cancel this calculation.',
+      cancelled: 'Calculation cancelled. Nothing was saved.',
+    },
     voidTitle: 'Void query {{name}}?',
     voidDescription:
       'The query is kept as voided. No stock is released and no purchase request is changed.',
