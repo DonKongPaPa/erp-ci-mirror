@@ -1,5 +1,6 @@
 import type { AppClientRegisteredRoute } from '@nocobase/app-client/plugins';
 import {
+  Gauge,
   Handshake,
   Layers3,
   ShieldAlert,
@@ -36,7 +37,9 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
     titleKey: 'navigation.businessPurchase',
     // 不与首个子页「采购订单」的 ShoppingCart 重复，也不与盘点单的 ClipboardList 重复。
     icon: ShoppingBasket,
-    pages: ['purchaseOrders', 'purchaseRequests'],
+    // 缺料查询（R-019 W3-5）是计划用的查询，当前没有「计划」分组，先归「采购」；
+    // 它的请购下游就在同组，将来有「计划」分组时再挪，路由与页面授权 id 不变。
+    pages: ['purchaseOrders', 'purchaseRequests', 'materialShortages'],
   },
   {
     name: 'businessSales',
@@ -67,6 +70,33 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
     icon: ShieldAlert,
     // 来料检验（R-070）是质量业务页：按 R-085 归进可收起的组，不占侧栏顶层。
     pages: ['quality', 'inspections', 'feedbacks'],
+  },
+  {
+    name: 'businessProduction',
+    titleKey: 'navigation.businessProduction',
+    // 第一个子页「工作中心」用 Factory，组图标取 Gauge，避免重复。
+    icon: Gauge,
+    // 六个 MES 设置页之后依次是 W3-3 工单、W3-4 报工、R-091 的两个只读看板、R-094 的委外加工单；
+    // 工价页的窄读授权与各入口的显隐都由路由的动作决定，无权的会话看不到入口。
+    pages: [
+      'mesWorkCenters',
+      'mesOperations',
+      'mesProcessRoutes',
+      'mesDefectItems',
+      'mesReportRules',
+      'mesOperationPrices',
+      // W3-3 工单与 W3-4 报工：排在 MES 设置页之后，先工单后报工。
+      'workOrders',
+      'workReports',
+      // R-091：两个只读看板。
+      'productionBoard',
+      'productionStats',
+      // R-094：整单委外加工单。
+      'outsourcingOrders',
+      // R-020 W3-2：领料单与退料单接在 MES 设置页之后。
+      'productionIssueDocs',
+      'materialReturnDocs',
+    ],
   },
 ];
 

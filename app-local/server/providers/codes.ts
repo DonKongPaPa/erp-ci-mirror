@@ -25,6 +25,8 @@ export const CODE_PREFIXES = {
   product: 'P',
   // R-019 波 2：BOM 编号的占位前缀（随 R-016 待裁一并定）。
   bom: 'BOM',
+  // R-019 波 3 加片二：缺料查询单号前缀占位（随 R-016 待裁一并定）。
+  materialShortage: 'QL',
   customer: 'CU',
   supplier: 'SU',
   purchaseOrder: 'CG',
@@ -51,6 +53,16 @@ export const CODE_PREFIXES = {
   // R-023 W3-1：不良品项与工艺流程编号，服务端发号（与 CG/XS/JY 同一套机制）。
   defectItem: 'BL',
   processRoute: 'GY',
+  // R-094 第一片：整单委外加工单号前缀（旧系统无材料，按主会话裁决用 WW）。
+  outsourcingOrder: 'WW',
+  // R-023 W3-3/4：内部生产单、生产工单、报工单号。设计只点名 docNo、未给前缀，
+  // 取旧系统单据的二字口径（SC 生产 / GD 工单 / BG 报工），随 R-016 同一套发号器。
+  internalProductionOrder: 'SC',
+  workOrder: 'GD',
+  workReport: 'BG',
+  // R-020 复刻波 3：领料单与退料单的前缀；设计列为占位，随 R-016 待裁一并定。
+  productionIssue: 'LL',
+  materialReturn: 'TL',
 } as const;
 
 /** 计数器行的周期：按日重置存 yyyymmdd（列宽 8 正好），不带日期存空串。 */

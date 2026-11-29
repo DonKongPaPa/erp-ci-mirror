@@ -48,6 +48,15 @@ import {
 import { IQC_COLLECTIONS, inspectionOrders as inspectionOrdersResource } from '../iqc-resources.js';
 import { ITEM_COLLECTIONS, items as itemsResource } from '../items-resources.js';
 import { BOM_COLLECTIONS, boms as bomsResource } from '../bom-resources.js';
+import {
+  MATERIAL_SHORTAGE_COLLECTIONS,
+  materialShortages as materialShortagesResource,
+} from '../material-shortage-resources.js';
+import { MATERIAL_SHORTAGE_RECORD_ACCESS } from '../material-shortage-record-access.js';
+import {
+  PROCESS_DOC_COLLECTIONS,
+  processDocuments as processDocumentsResource,
+} from '../process-docs-resources.js';
 import { REPORT_COLLECTIONS, reports as reportsResource } from '../reports-resources.js';
 import {
   ORDER_COLLECTIONS,
@@ -64,6 +73,23 @@ import {
 } from '../order-review-resources.js';
 import { SHIFT_COLLECTIONS, shifts as shiftsResource } from '../shift-resources.js';
 import { MES_COLLECTIONS, mesSettings as mesSettingsResource } from '../mes-resources.js';
+import {
+  OUTSOURCING_COLLECTIONS,
+  outsourcingOrders as outsourcingOrdersResource,
+} from '../outsourcing-resources.js';
+import {
+  PRODUCTION_COLLECTIONS,
+  PRODUCTION_RESOURCES,
+} from '../production-resources.js';
+import { productionDashboards } from '../production-dashboard-resources.js';
+import {
+  PRODUCT_UNIT_COLLECTIONS,
+  PRODUCT_UNIT_RESOURCES,
+} from '../product-units-resources.js';
+import {
+  PRODUCTION_MATERIAL_COLLECTIONS,
+  PRODUCTION_MATERIAL_RESOURCES,
+} from '../production-material-resources.js';
 import {
   STOCKTAKING_COLLECTIONS,
   stocktakings as stocktakingsResource,
@@ -125,6 +151,10 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       ...PARTNER_COLLECTIONS,
       ...ITEM_COLLECTIONS,
       ...BOM_COLLECTIONS,
+      // R-019 波 3 加片二：缺料查询单头、成品行与计算行三张表。
+      ...MATERIAL_SHORTAGE_COLLECTIONS,
+      // R-067 第一片：工艺文件两表（一行一版本 + 只追加的变更记录）。
+      ...PROCESS_DOC_COLLECTIONS,
       ...INVENTORY_COLLECTIONS,
       ...ORDER_COLLECTIONS,
       // R-022 复刻波 1：报价单头与明细两张表。
@@ -143,6 +173,14 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       ...IQC_COLLECTIONS,
       // R-023 W3-1：七张基础设置表。
       ...MES_COLLECTIONS,
+      // R-094 第一片：整单委外单头与两区明细。
+      ...OUTSOURCING_COLLECTIONS,
+      // R-023 W3-3/4：内部生产单、工单、工单工序与报工五张表。
+      ...PRODUCTION_COLLECTIONS,
+      // R-092：单台产品码一张表。
+      ...PRODUCT_UNIT_COLLECTIONS,
+      // R-020 复刻波 3：领料单与退料单四张表。
+      ...PRODUCTION_MATERIAL_COLLECTIONS,
       // R-078：报表定义表只读（四个入口动作各挂同一条窄读）。
       ...REPORT_COLLECTIONS,
     ]) {
@@ -161,6 +199,10 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     const itemsReference = authz.compositeResources.define(itemsResource);
     // R-019 波 2：BOM 资源只声明，不 ui.place —— 本片没有页面。
     authz.compositeResources.define(bomsResource);
+    // R-019 波 3 加片二：缺料资源只声明，不 ui.place —— 本片没有页面。
+    authz.compositeResources.define(materialShortagesResource);
+    // R-067 第一片：工艺文件三个动作只声明，不做 ui.place —— 本片不做页面。
+    authz.compositeResources.define(processDocumentsResource);
     // R-020：库存资源只声明，不 ui.place —— 本片没有页面，也不改角色编辑器目录。
     authz.compositeResources.define(inventoryResource);
     // R-021/R-022：采购与销售订单各一份资源，同样不做页面目录。
@@ -198,11 +240,21 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     authz.compositeResources.define(inspectionOrdersResource);
     // R-023 W3-1：mesSettings 只有 view / maintain / priceView 三个动作，不做 ui.place。
     authz.compositeResources.define(mesSettingsResource);
+    // R-094 第一片：委外单六个动作（含 feeView 窄读），不做 ui.place（页面另片）。
+    authz.compositeResources.define(outsourcingOrdersResource);
+    // R-023 W3-3/4：内部生产单、工单、报工三份资源只声明动作，不做 ui.place。
+    for (const resource of PRODUCTION_RESOURCES) authz.compositeResources.define(resource);
+    // R-092：单台码四个动作只声明、不做 ui.place（本片没有页面）。
+    for (const resource of PRODUCT_UNIT_RESOURCES) authz.compositeResources.define(resource);
+    // R-020 复刻波 3：领料与退料两份资源只声明动作，不做 ui.place（本片没有页面）。
+    for (const resource of PRODUCTION_MATERIAL_RESOURCES) authz.compositeResources.define(resource);
     // R-076：三类打印单据各两个动作（print / printPrice）；表沿用 inventory 已登记的
     // stockDocs / stockDocLines，不重复登记，也不做页面目录（打印视图按 docType 自检动作）。
     for (const resource of DOC_PRINT_RESOURCES) authz.compositeResources.define(resource);
     // R-078：报表只声明四个入口动作，不做 ui.place；每张报表再按自己的 baseActions 二次判定。
     authz.compositeResources.define(reportsResource);
+    // R-091：看板只有一个只读动作，不做 ui.place —— 本片没有页面。
+    authz.compositeResources.define(productionDashboards);
     const departmentService = this.app.container.resolve(
       departmentServiceToken,
     );
@@ -213,6 +265,9 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       authz.recordAccess.define(access);
     }
     for (const access of PURCHASE_REQUEST_RECORD_ACCESS) {
+      authz.recordAccess.define(access);
+    }
+    for (const access of MATERIAL_SHORTAGE_RECORD_ACCESS) {
       authz.recordAccess.define(access);
     }
     for (const access of FINANCE_REQUEST_RECORD_ACCESS) {

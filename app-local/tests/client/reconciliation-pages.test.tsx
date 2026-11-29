@@ -29,6 +29,7 @@ import ReceivableReconsPage from '../../client/pages/receivable-recons/index.js'
 import PayableReconsPage from '../../client/pages/payable-recons/index.js';
 import ReceivableReconNewPage from '../../client/pages/receivable-recons/new.js';
 import SaleInvoiceRecordsPage from '../../client/pages/sale-invoice-records/index.js';
+import SaleInvoiceRecordNewPage from '../../client/pages/sale-invoice-records/new.js';
 import { today } from '../../client/pages/orders/model.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 import { NavigationMenu } from '../../client/layouts/components/navigation-menu';
@@ -148,7 +149,9 @@ async function renderAt(route: string, grants: AuthorizationSnapshot) {
           <Route path='new' element={<IncomeRecordNewPage />} />
           <Route path=':incomeRecordId' element={<IncomeRecordDetailPage />} />
         </Route>
-        <Route path='/sale-invoice-records' element={<SaleInvoiceRecordsPage />} />
+        <Route path='/sale-invoice-records' element={<SaleInvoiceRecordsPage />}>
+          <Route path='new' element={<SaleInvoiceRecordNewPage />} />
+        </Route>
         <Route path='/receivable-recons' element={<ReceivableReconsPage />}>
           <Route path='new' element={<ReceivableReconNewPage />} />
           <Route path=':receivableReconId' element={<ReceivableReconDetailPage />} />
@@ -404,6 +407,39 @@ describe('R-065 reconciliation pages', () => {
 });
 
 
+describe('取消按钮与金额列', () => {
+  it('renders the cancel action with an icon on the income record form', async () => {
+    await renderAt('/income-records/new', finance());
+    const cancel = await screen.findByRole('button', { name: enUS.actions.cancel }, WAIT);
+    expect(cancel.querySelector('svg')).not.toBeNull();
+    expect(cancel.querySelector('[data-icon="inline-start"]')).not.toBeNull();
+  });
+
+  it('renders the cancel action with an icon on the sale invoice form', async () => {
+    await renderAt('/sale-invoice-records/new', finance());
+    const cancel = await screen.findByRole('button', { name: enUS.actions.cancel }, WAIT);
+    expect(cancel.querySelector('svg')).not.toBeNull();
+    expect(cancel.querySelector('[data-icon="inline-start"]')).not.toBeNull();
+  });
+
+  it('renders amounts with thousands separators and keeps the header right-aligned', async () => {
+    answer = (call) => (call.path === 'income-records'
+      ? pageOf([
+          income({ id: 'in2', docNo: 'INCM-20261128-0002', totalAmount: 1200 }),
+          income({ id: 'in3', docNo: 'INCM-20261128-0003', totalAmount: undefined }),
+        ])
+      : lookups(call));
+    await renderAt('/income-records', finance());
+
+    const amount = await screen.findByText('1,200.00', {}, WAIT);
+    expect(amount).toHaveClass('text-right');
+    expect(amount).toHaveClass('tabular-nums');
+    const header = await screen.findByRole('columnheader', { name: enUS.reconciliation.totalAmount }, WAIT);
+    expect(header.querySelector('.text-right')).not.toBeNull();
+    expect(screen.queryByText('0.00')).toBeNull();
+  });
+});
+
 /** 前端自适应：文案、限宽、金额、空态、窄屏、脏表单离开。 */
 describe('finance list and form adaptation', () => {
   it('shows localized binding mode labels instead of raw values', async () => {
@@ -471,7 +507,8 @@ describe('finance list and form adaptation', () => {
     answer = (call) => (call.path === 'income-records' ? pageOf([income()]) : lookups(call));
     await renderAt('/income-records', finance());
     const list = await screen.findByRole('list', {}, WAIT);
-    const cards = within(list).getAllByRole('article');
+    // Skeleton rows are cards too now; wait for the real record's article.
+    const cards = await within(list).findAllByRole('article', {}, WAIT);
     expect(cards).toHaveLength(1);
     expect(cards[0]).toHaveTextContent('INCM-20261128-0001');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();

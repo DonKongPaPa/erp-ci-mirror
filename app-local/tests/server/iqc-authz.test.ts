@@ -62,7 +62,7 @@ const actionsOf = (
     .flatMap((grant) => grant.actions.map((action) => action.action))
     .sort();
 
-test('IQC 资源注册：两张表不登记删除，六个动作齐全且不做页面目录', async ({ app }) => {
+test('IQC 资源注册：两张表不登记删除，七个动作齐全且不做页面目录', async ({ app }) => {
   const authz = app.container.resolve(authorizationToken);
   const definition = authz.database.collections.list()
     .find((entry) => entry.name === 'inspectionOrders');
@@ -75,7 +75,9 @@ test('IQC 资源注册：两张表不登记删除，六个动作齐全且不做�
   expect(
     authz.compositeResources.list().find((entry) => entry.name === 'inspectionOrders')
       ?.actions.map((action) => action.name).sort(),
-  ).toEqual(['complete', 'create', 'receiveView', 'update', 'view', 'void']);
+  ).toEqual([
+    'complete', 'create', 'fqcReceiveView', 'receiveView', 'update', 'view', 'void',
+  ]);
   expect(
     authz.ui.placementOf({ type: 'composite', id: 'inspectionOrders' }),
     '本片没有页面，不该进角色编辑器',
@@ -94,7 +96,8 @@ test('IQC 授权逐条在、禁止的逐条不在，别的角色没有本片资�
   ]);
   expect(iqcActions('quality_manager')).toEqual(['view', 'void']);
   expect(iqcActions('purchase')).toEqual(['view']);
-  expect(iqcActions('warehouse')).toEqual(['receiveView']);
+  expect(iqcActions('warehouse')).toEqual(['fqcReceiveView', 'receiveView']);
+  expect(iqcActions('production')).toEqual(['view']);
   for (const role of ['sales', 'finance', 'staff', 'dept_manager', 'planning']) {
     expect(iqcActions(role), `${role} 不该拿到检验资源`).toEqual([]);
   }

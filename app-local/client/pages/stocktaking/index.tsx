@@ -27,6 +27,7 @@ import { useReferencePage, type WarehouseOption } from '../orders/reference.js';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { Input } from '#components/ui/input';
+import { Skeleton } from '#components/ui/skeleton';
 
 import { StocktakingClient, type StocktakingSummary } from './client.js';
 import { StocktakingStatusBadge } from './fields.js';
@@ -234,6 +235,40 @@ export function StocktakingListPage(): ReactElement {
         filtered={list.filtered}
         pagination={!skeleton}
         showSelectedCount={false}
+        renderCard={(row, card) =>
+          skeleton ? (
+            <article className='flex flex-col gap-2 rounded-lg border border-border p-4'>
+              <Skeleton aria-hidden='true' className='h-5 w-3/5' />
+              <Skeleton aria-hidden='true' className='h-4 w-1/2' />
+            </article>
+          ) : (
+            <article className='flex min-w-0 flex-col gap-2 rounded-lg border border-border p-4 text-sm'>
+              <div className='flex min-w-0 items-start justify-between gap-2'>
+                <RecordLink
+                  to={{
+                    pathname: detailLink(row.original),
+                    search: location.search,
+                  }}
+                  className='min-w-0 break-words'
+                >
+                  {row.original.docNo}
+                </RecordLink>
+                <div className='min-w-0 shrink-0'>
+                  <StocktakingStatusBadge status={row.original.status} />
+                </div>
+              </div>
+              <div className='flex min-w-0 flex-col gap-1 text-muted-foreground'>
+                <span className='truncate'>{row.original.warehouse.name}</span>
+                <span className='tabular-nums'>
+                  {formatDateTime(row.original.docDate, locale)}
+                </span>
+              </div>
+              {card.actions ? (
+                <div className='flex justify-end'>{card.actions}</div>
+              ) : null}
+            </article>
+          )
+        }
         emptyMessage={t('stocktaking.empty')}
         search={
           <ListSearch

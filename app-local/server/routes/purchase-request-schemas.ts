@@ -83,6 +83,8 @@ export const PurchaseRequestSchema = z.object({
   description: z.string(),
   approvalId: z.string().nullable(), convertedOrderId: z.string().nullable(),
   totalQty: z.number().nullable(), estimatedTotal: z.number().nullable(),
+  // R-019 波 3 加片二：缺料转出的请购单才有回链，普通单据是 null。
+  shortageQueryId: z.string().nullable(),
   createdAt: z.string(), updatedAt: z.string(),
   lines: z.array(RequestLine),
   files: z.array(FileView),

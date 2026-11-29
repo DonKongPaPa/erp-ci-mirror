@@ -13,7 +13,8 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
-import { IqcRuleError, reserveInspection } from './iqc.js';
+import { IqcRuleError, reserveFqcInspection, reserveInspection } from './iqc.js';
+import { productUnitsToken, type ProductUnitsMutations } from './product-units.js';
 
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import {
@@ -25,6 +26,7 @@ import {
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { syncOrderProgress } from './order-progress.js';
+import { syncOutsourcingProgress } from './outsourcing-progress.js';
 
 /**
  * R-020 MVP：仓库、单据、现存量与流水的读写服务。
@@ -61,7 +63,9 @@ export type StockRuleCode =
   | 'line-price-invalid'
   | 'discount-invalid'
   | 'dict-code-invalid'
-  | 'person-invalid';
+  | 'person-invalid'
+  | 'receipt-no-good'
+  | 'receipt-exceed-good';
 
 export class StockRuleError extends Error {
   public constructor(
@@ -88,7 +92,15 @@ export type DocReason =
   | 'internal_use'
   | 'purchase_return'
   | 'other_out';
-export type SourceType = 'purchase_order' | 'sales_order';
+export type SourceType =
+  | 'purchase_order'
+  | 'sales_order'
+  // R-094：整单委外发料/回厂带来源的单据。
+  | 'outsourcingOrder'
+  // R-020 复刻波 3：领料出库、退料入库、完工入库的来源单据约定。
+  | 'productionIssue'
+  | 'materialReturn'
+  | 'workOrder';
 export type WarehouseStatus = 'active' | 'inactive';
 
 export interface WarehouseRecord {
@@ -117,6 +129,8 @@ export interface StockDocLineRecord {
   readonly productionDate: string | null;
   readonly expiryDate: string | null;
   readonly note: string | null;
+  /** 退料入库行指向原领料行；其它原因留空。 */
+  readonly issueLineId?: string | null;
   readonly taxRate: number | null;
   /** 价格与金额只在持有 stockPriceView 时出现。 */
   readonly taxIncludedPrice?: number | null;
@@ -165,8 +179,15 @@ export interface StockDocRecord {
   readonly stocktakingId?: string;
   readonly transferDocId?: string;
   readonly returnDocId?: string;
+  /** R-094：委外生成的单据才带这个键；普通单据没有。 */
+  readonly outsourcingOrderId?: string;
+  readonly workOrderId?: string | null;
+  readonly productionIssueId?: string | null;
+  readonly materialReturnId?: string | null;
   /** R-070：带检验单建的入库单才带这个键；普通单据的响应与加片前一致。 */
   readonly inspectionId?: string;
+  /** R-070 加片二：带 FQC 建的完工入库单才带这个键；明细不写检验列。 */
+  readonly fqcInspectionId?: string;
   readonly files?: readonly DocFileView[];
   readonly lines: readonly StockDocLineRecord[];
 }
@@ -253,9 +274,13 @@ export interface StockLineInput {
   readonly taxRate?: number | null;
   /** R-070：带检验单建采购入库时指到检验明细行；普通入库不传。 */
   readonly inspectionLineId?: string;
+  /** R-070 加片二：带 FQC 建完工入库时指到检验明细行；不写库，仅用于校验。 */
+  readonly fqcInspectionLineId?: string;
   readonly productionDate?: string | null;
   readonly expiryDate?: string | null;
   readonly note?: string | null;
+  /** R-020 复刻波 3：退料入库行回指原领料行；不是请求体里的公开键。 */
+  readonly issueLineId?: string | null;
 }
 interface DocExtraInput {
   readonly docDate?: string | null;
@@ -273,8 +298,19 @@ interface DocExtraInput {
   readonly stocktakingId?: string;
   readonly transferDocId?: string;
   readonly returnDocId?: string;
+  /** R-094：委外服务建单时写入；普通单据不带这个键。 */
+  readonly outsourcingOrderId?: string;
   /** R-070：只在带该可选键建单时写入，普通入库没有这个键。 */
   readonly inspectionId?: string;
+  /** R-070 加片二：只在带该可选键建完工入库单时写入，不带时行为逐字节不变。 */
+  readonly fqcInspectionId?: string;
+  /** 完工入库挂的工单：R-020 复刻波 3 用它锁定入库上限并写进 stock_docs.work_order_id；
+   *  R-092 扫单台码时与 productUnitCodes 一起带。领料/退料单由各自服务内部写入另两列。 */
+  readonly workOrderId?: string;
+  /** R-092：只在完工入库带这个键时绑定单台码；不写库存表的新列。 */
+  readonly productUnitCodes?: readonly string[];
+  readonly productionIssueId?: string;
+  readonly materialReturnId?: string;
 }
 export interface CreateDocInput extends DocExtraInput {
   readonly docType: DocType;
@@ -316,9 +352,14 @@ export interface StockMutations {
     byUserId: string,
     transaction?: DatabaseConnection,
   ): Promise<StockDocRecord>;
-  updateDoc(id: string, input: UpdateDocInput, byUserId: string): Promise<StockDocRecord>;
+  updateDoc(
+    id: string,
+    input: UpdateDocInput,
+    byUserId: string,
+    transaction?: DatabaseConnection,
+  ): Promise<StockDocRecord>;
   post(id: string, byUserId: string, transaction?: DatabaseConnection): Promise<StockDocRecord>;
-  void(id: string, byUserId: string): Promise<StockDocRecord>;
+  void(id: string, byUserId: string, transaction?: DatabaseConnection): Promise<StockDocRecord>;
 }
 
 const iso = (value: string | Date | null | undefined): string | null =>
@@ -394,7 +435,12 @@ interface DocRow {
   stocktaking_id: string | null;
   transfer_doc_id: string | null;
   return_doc_id: string | null;
+  outsourcing_order_id: string | null;
   inspection_id: string | null;
+  fqc_inspection_id: string | null;
+  work_order_id: string | null;
+  production_issue_id: string | null;
+  material_return_id: string | null;
 }
 interface LineRow {
   id: string;
@@ -406,6 +452,7 @@ interface LineRow {
   production_date: string | Date | null;
   expiry_date: string | Date | null;
   note: string | null;
+  issue_line_id: string | null;
   tax_rate: string | number | null;
   tax_included_price: string | number | null;
   tax_excluded_price: string | number | null;
@@ -467,6 +514,9 @@ function lineView(row: LineRow, withPrice: boolean): StockDocLineRecord {
     productionDate: nullIfDate(row.production_date),
     expiryDate: nullIfDate(row.expiry_date),
     note: row.note ?? null,
+    ...(row.issue_line_id === null || row.issue_line_id === undefined
+      ? {}
+      : { issueLineId: row.issue_line_id }),
     taxRate: nullableNum(row.tax_rate),
     ...(withPrice
       ? {
@@ -549,9 +599,24 @@ function docView(
     ...(row.stocktaking_id === null ? {} : { stocktakingId: row.stocktaking_id }),
     ...(row.transfer_doc_id === null ? {} : { transferDocId: row.transfer_doc_id }),
     ...(row.return_doc_id === null ? {} : { returnDocId: row.return_doc_id }),
+    ...(row.outsourcing_order_id === null || row.outsourcing_order_id === undefined
+      ? {}
+      : { outsourcingOrderId: row.outsourcing_order_id }),
     ...(row.inspection_id === null || row.inspection_id === undefined
       ? {}
       : { inspectionId: row.inspection_id }),
+    ...(row.fqc_inspection_id === null || row.fqc_inspection_id === undefined
+      ? {}
+      : { fqcInspectionId: row.fqc_inspection_id }),
+    ...(row.work_order_id === null || row.work_order_id === undefined
+      ? {}
+      : { workOrderId: row.work_order_id }),
+    ...(row.production_issue_id === null || row.production_issue_id === undefined
+      ? {}
+      : { productionIssueId: row.production_issue_id }),
+    ...(row.material_return_id === null || row.material_return_id === undefined
+      ? {}
+      : { materialReturnId: row.material_return_id }),
     ...(withPrice
       ? {
           discountAmount: num(row.discount_amount ?? 0),
@@ -602,7 +667,9 @@ const REASONS = [
   'purchase_receipt', 'production_receipt', 'sales_return', 'other_in',
   'sales_issue', 'internal_use', 'purchase_return', 'other_out',
 ] as const;
-const SOURCE_TYPES = ['purchase_order', 'sales_order'] as const;
+const SOURCE_TYPES = [
+  'purchase_order', 'sales_order', 'outsourcingOrder', 'productionIssue', 'materialReturn', 'workOrder',
+] as const;
 const WAREHOUSE_STATUSES = ['active', 'inactive'] as const;
 const IN_REASONS: readonly DocReason[] = [
   'purchase_receipt', 'production_receipt', 'sales_return', 'other_in',
@@ -610,7 +677,10 @@ const IN_REASONS: readonly DocReason[] = [
 const OUT_REASONS: readonly DocReason[] = [
   'sales_issue', 'internal_use', 'purchase_return', 'other_out',
 ];
-const SOURCE_ALLOWED: readonly DocReason[] = ['purchase_receipt', 'sales_issue'];
+// R-094 与 R-020 复刻波 3（集成分支取并集）：这些原因才允许带来源；不带来源的单据行为逐字节不变。
+const SOURCE_ALLOWED: readonly DocReason[] = [
+  'purchase_receipt', 'sales_issue', 'other_out', 'other_in', 'internal_use', 'production_receipt',
+];
 
 function validateWarehouseCode(input: string): string {
   const code = input.trim();
@@ -766,10 +836,47 @@ async function assertSourceRules(
   input: CreateDocInput | UpdateDocInput,
   excludeDocId?: string,
 ): Promise<void> {
-  if (input.reason !== undefined && !SOURCE_ALLOWED.includes(input.reason) && input.sourceType !== undefined) {
-    return fail('source-not-allowed', input.reason);
+  if (input.sourceType !== undefined && input.reason !== undefined) {
+    // R-020 复刻波 3：三种生产来源各只允许自己的原因；订单来源仍只配原来的两种原因，
+    // 不带来源的既有单据逐字段不变。
+    if (input.sourceType === 'purchase_order' || input.sourceType === 'sales_order') {
+      if (['purchase_receipt', 'sales_issue'].includes(input.reason) === false) {
+        return fail('source-not-allowed', input.reason);
+      }
+    } else if (
+      input.sourceType === 'productionIssue' &&
+      !['internal_use', 'other_in'].includes(input.reason)
+    ) {
+      return fail('source-not-allowed', input.reason);
+    } else if (input.sourceType === 'materialReturn' && input.reason !== 'other_in') {
+      return fail('source-not-allowed', input.reason);
+    } else if (input.sourceType === 'workOrder' && input.reason !== 'production_receipt') {
+      return fail('source-not-allowed', input.reason);
+    } else if (!SOURCE_ALLOWED.includes(input.reason)) {
+      return fail('source-not-allowed', input.reason);
+    }
   }
+  // R-094：委外单据的按行累计上限在过账事务里由委外服务检查（OUTSOURCE_ISSUE_EXCEED /
+  // OUTSOURCE_RECEIPT_EXCEED），这里不按订单来源重算，否则会把委外单误当销售订单查。
+  if (input.sourceType === 'outsourcingOrder') return;
   if (input.sourceType === undefined || input.sourceId === undefined) return;
+  // R-020 复刻波 3：生产来源的单据数量上限由领料/退料/完工服务在自己的事务里校验，
+  // 这里只确认来源单据存在且未作废，不借用订单行的数量口径。
+  if (
+    input.sourceType === 'productionIssue' ||
+    input.sourceType === 'materialReturn' ||
+    input.sourceType === 'workOrder'
+  ) {
+    const table = input.sourceType === 'productionIssue'
+      ? 'production_issue_docs'
+      : input.sourceType === 'materialReturn'
+        ? 'material_return_docs'
+        : 'work_orders';
+    const source = await knex<{ id: string; status: string }>(table)
+      .select('id', 'status').where({ id: input.sourceId }).first();
+    if (source === undefined || source.status === 'void') return fail('source-invalid', input.sourceId);
+    return;
+  }
   const config = input.sourceType === 'purchase_order'
     ? { header: 'purchase_orders', lines: 'purchase_order_lines' }
     : { header: 'sales_orders', lines: 'sales_order_lines' };
@@ -797,6 +904,41 @@ async function assertSourceRules(
       return fail('source-qty-exceeds', itemId);
     }
   }
+}
+
+/**
+ * R-020 复刻波 3：完工入库只对末道工序（stepNo 最大）的累计良品负责，
+ * 已经入库的数量按已过账的 production_receipt 单据求和；不把各工序良品相加。
+ * `lock` 为真时先锁工单行，两个会话同时入库按库里最新累计串行判定。
+ */
+async function assertReceiptQty(
+  knex: Knex,
+  workOrderId: string,
+  qty: number,
+  excludeDocId?: string,
+  lock = false,
+): Promise<void> {
+  if (lock) {
+    await knex.raw('select id from work_orders where id = ? for update', [workOrderId]);
+  }
+  const operations = await knex<{ step_no: number; good_qty: string | number }>(
+    'work_order_operations',
+  ).select('step_no', 'good_qty').where('work_order_id', workOrderId);
+  if (operations.length === 0) return fail('receipt-no-good', workOrderId);
+  const lastStep = Math.max(...operations.map((row) => Number(row.step_no)));
+  const good = operations
+    .filter((row) => Number(row.step_no) === lastStep)
+    .reduce((sum, row) => sum + num(row.good_qty), 0);
+  if (!(good > 0)) return fail('receipt-no-good', workOrderId);
+  const received = await knex.raw<{ rows?: readonly { qty: string | number }[] }>(
+    `select coalesce(sum(l.qty), 0) as qty
+       from stock_doc_lines l join stock_docs d on d.id = l.doc_id
+      where d.work_order_id = ? and d.reason = 'production_receipt'
+        and d.status = 'posted' and d.id <> ?`,
+    [workOrderId, excludeDocId ?? ''],
+  );
+  const remaining = good - num(received.rows?.[0]?.qty ?? 0);
+  if (qty > remaining) return fail('receipt-exceed-good', workOrderId);
 }
 
 /**
@@ -952,6 +1094,7 @@ export class DatabaseStockMutations implements StockMutations {
     private readonly database: DatabaseManager,
     private readonly codes: CodeService,
     private readonly docFiles: DocFiles,
+    private readonly productUnits: Pick<ProductUnitsMutations, 'bindReceipt' | 'assertCodesReceivable'>,
   ) {}
 
   private async knex(tx?: DatabaseConnection): Promise<Knex> {
@@ -1037,12 +1180,52 @@ export class DatabaseStockMutations implements StockMutations {
       await this.requireWarehouses(knex, input.lines);
       await assertItemsActive(knex, input.lines.map((line) => line.itemId));
       await assertPartnerReason(knex, input.reason, input.partnerId);
-      await assertSourceRules(knex, input);
+      const workOrderId = input.workOrderId ?? null;
+      // 不带 workOrderId 的普通 production_receipt 沿用既有行为；挂工单时才走本片规则。
+      // 完工入库的来源单据约定固定为 workOrder，不接受请求里另带订单来源。
+      const sourceType = input.reason === 'production_receipt' && workOrderId !== null
+        ? 'workOrder' as SourceType
+        : input.sourceType;
+      const sourceId = input.reason === 'production_receipt' && workOrderId !== null
+        ? workOrderId
+        : input.sourceId;
+      await assertSourceRules(knex, { ...input, sourceType, sourceId });
+      // R-092 与 R-020 加片三的先后（波 3 集成分支合并两片时定）：带单台码的完工入库先把码的归属与状态判清楚，
+      // 再判数量上限 —— 作废、跨工单、已入库的码不能被「没有良品可入」盖掉原因。两条规则本身不变。
+      if (input.productUnitCodes !== undefined) {
+        await this.productUnits.assertCodesReceivable(knex, {
+          workOrderId: input.workOrderId ?? '',
+          codes: input.productUnitCodes,
+        });
+      }
+      if (input.reason === 'production_receipt' && workOrderId !== null) {
+        await assertReceiptQty(
+          knex,
+          workOrderId,
+          input.lines.reduce((sum, line) => sum + line.qty, 0),
+        );
+      }
       await reserveInspection(knex, {
         inspectionId: input.inspectionId,
         sourceId: input.sourceType === 'purchase_order' ? input.sourceId : undefined,
         lines: input.lines,
       });
+      // 加片二：只有带 fqcInspectionId 才走 FQC 校验；不带时这段完全不执行，老路径不变。
+      if (input.fqcInspectionId !== undefined) {
+        if (input.reason !== 'production_receipt' || workOrderId === null) {
+          throw new IqcRuleError('fqc-not-releasable', 'reason-or-workOrder');
+        }
+        await reserveFqcInspection(knex, {
+          fqcInspectionId: input.fqcInspectionId,
+          workOrderId,
+          reason: input.reason,
+          lines: input.lines.map((line) => ({
+            itemId: line.itemId,
+            qty: line.qty,
+            fqcInspectionLineId: line.fqcInspectionLineId,
+          })),
+        });
+      }
       await assertStockDicts(tx, input.projectCode);
       let handlerUserId: string | null = null;
       if (input.handlerUserId !== undefined && input.handlerUserId !== null) {
@@ -1072,8 +1255,8 @@ export class DatabaseStockMutations implements StockMutations {
         reason: input.reason,
         status: 'draft',
         remark: input.remark ?? '',
-        source_type: input.sourceType ?? null,
-        source_id: input.sourceId ?? null,
+        source_type: sourceType ?? null,
+        source_id: sourceId ?? null,
         created_by_id: byUserId,
         doc_date: input.docDate ?? today(),
         partner_id: input.partnerId ?? null,
@@ -1094,11 +1277,33 @@ export class DatabaseStockMutations implements StockMutations {
         stocktaking_id: input.stocktakingId ?? null,
         transfer_doc_id: input.transferDocId ?? null,
         return_doc_id: input.returnDocId ?? null,
+        outsourcing_order_id: input.outsourcingOrderId ?? null,
         inspection_id: input.inspectionId ?? null,
+        fqc_inspection_id: input.fqcInspectionId ?? null,
+        work_order_id: workOrderId,
+        production_issue_id: input.productionIssueId ?? null,
+        material_return_id: input.materialReturnId ?? null,
         created_at: now,
         updated_at: now,
       });
       await this.insertLines(knex, id, input.lines, amounts);
+      if (input.productUnitCodes !== undefined) {
+        // R-092：先有行 id 才能把批次与入库行回填到码上；绑定与建单同一事务。
+        const boundLines = await knex('stock_doc_lines')
+          .select(['id', 'item_id as itemId', 'batch_no as batchNo', 'qty'])
+          .where({ doc_id: id }).orderBy('id', 'asc') as readonly {
+            id: string; itemId: string; batchNo: string; qty: number | string;
+          }[];
+        await this.productUnits.bindReceipt(tx, {
+          workOrderId: input.workOrderId ?? '',
+          codes: input.productUnitCodes,
+          stockDocId: id,
+          lines: boundLines.map((line) => ({
+            id: String(line.id), itemId: String(line.itemId),
+            batchNo: String(line.batchNo ?? ''), qty: Number(line.qty),
+          })),
+        });
+      }
       await this.docFiles.bind(knex, 'stock_doc', id, input.fileIds, byUserId);
       return await this.detailIn(tx, id, true, this.docFiles);
     });
@@ -1108,8 +1313,9 @@ export class DatabaseStockMutations implements StockMutations {
     id: string,
     input: UpdateDocInput,
     byUserId: string,
+    transaction?: DatabaseConnection,
   ): Promise<StockDocRecord> {
-    return await this.inTransaction(undefined, async (tx) => {
+    return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
       // 先看单据状态，再校验内容：已过账的草稿无论带什么内容都回 doc-not-draft。
       await this.requireDraft(knex, id);
@@ -1136,6 +1342,27 @@ export class DatabaseStockMutations implements StockMutations {
           sourceId: effectiveSourceType === 'purchase_order' ? effectiveSourceId : undefined,
           lines: input.lines,
           excludeDocId: id,
+        });
+      }
+      // 加片二：改草稿时用库里最新占用重查 FQC 可入库上限，排除本单原行；
+      // 换检验单显式拒绝，不静默忽略。不带 FQC 键的草稿逐字节照旧。
+      const storedFqcInspectionId = current.fqc_inspection_id;
+      if (input.fqcInspectionId !== undefined &&
+          input.fqcInspectionId !== storedFqcInspectionId) {
+        throw new IqcRuleError('fqc-not-releasable', 'fqcInspectionId cannot be changed');
+      }
+      if (storedFqcInspectionId !== null && storedFqcInspectionId !== undefined) {
+        await reserveFqcInspection(knex, {
+          fqcInspectionId: storedFqcInspectionId,
+          workOrderId: current.work_order_id ?? effectiveSourceId,
+          reason: effectiveReason,
+          mode: 'patch',
+          excludeDocId: id,
+          lines: input.lines.map((line) => ({
+            itemId: line.itemId,
+            qty: line.qty,
+            fqcInspectionLineId: line.fqcInspectionLineId,
+          })),
         });
       }
       await assertPartnerReason(knex, effectiveReason,
@@ -1221,6 +1448,17 @@ export class DatabaseStockMutations implements StockMutations {
       const lines = await knex<LineRow>('stock_doc_lines')
         .where({ doc_id: id })
         .orderBy('id', 'asc');
+      // R-020 复刻波 3：完工入库在过账这一刻再锁工单重查一次上限，
+      // 两张草稿分别建单后同时过账也不能把末道工序良品入库两遍。
+      if (header.reason === 'production_receipt' && header.work_order_id !== null) {
+        await assertReceiptQty(
+          knex,
+          header.work_order_id,
+          lines.reduce((sum, line) => sum + num(line.qty), 0),
+          id,
+          true,
+        );
+      }
       const at = new Date();
       for (const line of lines) {
         // 没有现存量行就先插零行；ON CONFLICT 会等到另一事务提交后才继续。
@@ -1269,20 +1507,62 @@ export class DatabaseStockMutations implements StockMutations {
       });
       // R-021/R-022：来源单据是订单时，在同一个事务里回写订单进度。
       await syncOrderProgress(knex, header);
+      // R-094：委外来源单据过账时按行核对上限并推进委外单状态，同事务回滚。
+      await syncOutsourcingProgress(knex, header, lines);
       return await this.detailIn(tx, id, true, this.docFiles);
     });
   }
 
-  public async void(id: string, _byUserId: string): Promise<StockDocRecord> {
-    return await this.inTransaction(undefined, async (tx) => {
+  public async void(
+    id: string,
+    byUserId: string,
+    transaction?: DatabaseConnection,
+  ): Promise<StockDocRecord> {
+    return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
-      await this.requireDraft(knex, id);
+      const header = await this.requireVoidable(knex, id);
+      if (header.status === 'posted') {
+        // 加片二：带 FQC 的已过账完工入库作废必须冲回库存与流水，不能只翻状态放回占用。
+        // 照 R-020 加片三的做法生成一张反向出库单走过账，fqcInspectionId 留在原单上。
+        const lines = await this.linesAsInputs(knex, id);
+        const reverse = await this.createDoc({
+          docType: 'out',
+          reason: 'other_out',
+          remark: 'FQC 完工入库作废冲回',
+          lines,
+        }, byUserId, tx);
+        await this.post(String(reverse.id), byUserId, tx);
+      }
       await knex('stock_docs').where({ id }).update({
         status: 'void',
         updated_at: new Date(),
       });
       return await this.detailIn(tx, id, true, this.docFiles);
     });
+  }
+
+  /** 草稿照旧只翻状态；只有带 fqcInspectionId 的已过账完工入库才额外允许作废并冲回。 */
+  private async requireVoidable(
+    knex: Knex,
+    id: string,
+  ): Promise<{ status: string; reason: string; fqc_inspection_id: string | null }> {
+    const result = await knex.raw<{
+      rows?: readonly { status: string; reason: string; fqc_inspection_id: string | null }[];
+    }>(
+      `select status, reason, fqc_inspection_id from stock_docs where id = ? for update`,
+      [id],
+    );
+    const row = result.rows?.[0];
+    if (row === undefined) return fail('doc-not-found');
+    if (row.status === 'void') return fail('doc-not-draft');
+    if (row.status === 'posted') {
+      const canReverse = row.reason === 'production_receipt' &&
+        row.fqc_inspection_id !== null && row.fqc_inspection_id !== undefined;
+      if (!canReverse) return fail('doc-not-draft');
+      return row;
+    }
+    if (row.status !== 'draft') return fail('doc-not-draft');
+    return row;
   }
 
   private async requireDraft(
@@ -1297,6 +1577,7 @@ export class DatabaseStockMutations implements StockMutations {
     source_id: string | null;
     taker_department_id: string | null;
     taker_user_id: string | null;
+    work_order_id: string | null;
   }> {
     const result = await knex.raw<{
       rows?: readonly {
@@ -1308,10 +1589,12 @@ export class DatabaseStockMutations implements StockMutations {
         source_id: string | null;
         taker_department_id: string | null;
         taker_user_id: string | null;
+        work_order_id: string | null;
       }[];
     }>(
       `select doc_no, doc_type, status, reason, source_type, source_id,
-              taker_department_id, taker_user_id from stock_docs where id = ? for update`,
+              taker_department_id, taker_user_id, work_order_id
+         from stock_docs where id = ? for update`,
       [id],
     );
     const row = result.rows?.[0];
@@ -1344,6 +1627,7 @@ export class DatabaseStockMutations implements StockMutations {
         production_date: line.productionDate ?? null,
         expiry_date: line.expiryDate ?? null,
         note: line.note ?? null,
+        issue_line_id: line.issueLineId ?? null,
       });
     }
   }
@@ -1402,7 +1686,10 @@ export default class InventoryProvider extends ServiceProvider<Application> {
     this.app.container.singleton(stockMutationsToken, () => {
       const database = this.app.container.resolve(databaseManagerToken);
       const codes = this.app.container.resolve(codeServiceToken);
-      return new DatabaseStockMutations(database, codes, this.app.container.resolve(docFilesToken));
+      return new DatabaseStockMutations(
+        database, codes, this.app.container.resolve(docFilesToken),
+        this.app.container.resolve(productUnitsToken),
+      );
     });
   }
 }

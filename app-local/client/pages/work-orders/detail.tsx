@@ -1,0 +1,352 @@
+import {
+  useApiClient,
+  usePageBreadcrumb,
+  useToaster,
+} from '@nocobase/app-client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
+import type { ColumnDef } from '@tanstack/react-table';
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { Outlet, useParams } from 'react-router';
+
+import { ActionGlyph } from '#components/action-glyph';
+import { ConfirmDialog } from '#components/erp/confirm';
+import {
+  DocumentPage,
+  DocumentSection,
+  DocumentStatusBar,
+  DocumentHeaderFields,
+  LinesTable,
+} from '#components/erp/document';
+import type { DetailField } from '#components/erp/detail';
+import { useOptionPage } from '#components/erp/options';
+import { PendingButton } from '#components/pending-button';
+import { Button } from '#components/ui/button';
+import { StatusBadge } from '#components/status-badge';
+
+import { formatNumber } from '../orders/model.js';
+import { useListData } from '#hooks/use-list-data';
+import { WorkOrdersClient } from './client.js';
+import {
+  operationTone,
+  statusTone,
+  workOrderErrorText,
+  workOrderActions,
+  type WorkOrder,
+  type WorkOrderOperation,
+} from './model.js';
+import { WORK_ORDERS_PATH } from './page-id.js';
+
+interface OperationOption {
+  readonly id: string;
+  readonly defaultWorkCenterId?: string | null;
+}
+interface WorkCenterOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+type ConfirmAction =
+  | { readonly kind: 'workOrder'; readonly action: 'online' | 'complete' | 'close' }
+  | { readonly kind: 'reopen'; readonly operationId: string };
+
+const DASH = <span className='text-muted-foreground'>—</span>;
+
+/** 工单详情：四态徽标、工序累计、锁版摘要与销售订单摘要；操作按状态与动作授权显隐，没有删除。 */
+export default function WorkOrderDetailPage(): ReactElement {
+  const { t } = useTranslation();
+  const { locale } = useLocale();
+  const api = useApiClient();
+  const toaster = useToaster();
+  const id = useParams().workOrderId ?? '';
+  const client = useMemo(() => new WorkOrdersClient(api), [api]);
+  const view = useCan({
+    resource: { type: 'composite', id: 'workOrders' },
+    action: 'view',
+  });
+  const operate = useCan({
+    resource: { type: 'composite', id: 'workOrders' },
+    action: 'operate',
+  });
+  const record = useListData<WorkOrder>(`work-orders/${encodeURIComponent(id)}`, {
+    active: view.can && !view.isPending,
+  });
+  const workOrder = record.data;
+  // 服务端工序摘要不带工作中心；按工序的默认工作中心补一列名字，取不到就是「—」。
+  const operationOptions = useOptionPage<OperationOption>('operations', view.can);
+  const workCenters = useOptionPage<WorkCenterOption>('work-centers', view.can);
+  const [confirm, setConfirm] = useState<ConfirmAction>();
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string>();
+
+  usePageBreadcrumb([
+    { label: t('workOrders.title'), to: WORK_ORDERS_PATH },
+    { label: workOrder?.docNo ?? t('workOrders.detailTitle') },
+  ]);
+
+  const run = useCallback(
+    async (target: ConfirmAction): Promise<void> => {
+      setBusy(true);
+      setActionError(undefined);
+      try {
+        if (target.kind === 'workOrder') {
+          await client.operate(id, target.action);
+          toaster.show({
+            type: 'success',
+            title: t(`workOrders.toasts.${target.action}`),
+          });
+        } else {
+          await client.reopen(id, target.operationId);
+          toaster.show({ type: 'success', title: t('workOrders.toasts.reopen') });
+        }
+        setConfirm(undefined);
+        record.reload();
+      } catch (error) {
+        setActionError(workOrderErrorText(error, t));
+        setConfirm(undefined);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, id, record, t, toaster],
+  );
+
+  const qty = useCallback(
+    (value: number): ReactNode => (
+      <span className='tabular-nums'>{formatNumber(value, locale)}</span>
+    ),
+    [locale],
+  );
+  const workCenterOf = useCallback(
+    (operationId: string): string => {
+      const operation = (operationOptions.items ?? []).find(
+        (one) => one.id === operationId,
+      );
+      const centerId = operation?.defaultWorkCenterId;
+      if (!centerId) return '';
+      return (
+        (workCenters.items ?? []).find((one) => one.id === centerId)?.name ??
+        centerId
+      );
+    },
+    [operationOptions.items, workCenters.items],
+  );
+
+  const columns = useMemo<ColumnDef<WorkOrderOperation>[]>(
+    () => [
+      {
+        id: 'operation',
+        header: t('workOrders.operation.fields.name'),
+        cell: ({ row }) => (
+          <span className='flex min-w-0 flex-col'>
+            <span className='font-medium tabular-nums'>
+              {row.original.operation?.code ?? row.original.operationId}
+            </span>
+            <span className='wrap-anywhere'>
+              {row.original.operation?.name ?? ''}
+            </span>
+          </span>
+        ),
+      },
+      {
+        id: 'workCenter',
+        header: t('workOrders.operation.fields.workCenter'),
+        cell: ({ row }) => workCenterOf(row.original.operationId) || DASH,
+      },
+      {
+        id: 'planQty',
+        header: t('workOrders.operation.fields.planQty'),
+        cell: ({ row }) => qty(row.original.planQty),
+      },
+      {
+        id: 'goodQty',
+        header: t('workOrders.operation.fields.goodQty'),
+        cell: ({ row }) => qty(row.original.goodQty),
+      },
+      {
+        id: 'badQty',
+        header: t('workOrders.operation.fields.badQty'),
+        cell: ({ row }) => qty(row.original.badQty),
+      },
+      {
+        id: 'reopenCount',
+        header: t('workOrders.operation.fields.reopenCount'),
+        cell: ({ row }) => qty(row.original.reopenCount),
+      },
+      {
+        id: 'status',
+        header: t('erp.fields.status'),
+        cell: ({ row }) => (
+          <StatusBadge size='sm' tone={operationTone(row.original.status)}>
+            {t(`workOrders.operation.status.${row.original.status}`)}
+          </StatusBadge>
+        ),
+      },
+    ],
+    [t, qty, workCenterOf],
+  );
+
+  const status: ReactNode =
+    !view.isPending && !view.can ? (
+      <DocumentStatusBar tone='destructive'>
+        {t('erp.errors.denied')}
+      </DocumentStatusBar>
+    ) : !workOrder ? (
+      <DocumentStatusBar tone='destructive'>
+        {record.error !== undefined ? (
+          workOrderErrorText(record.error, t)
+        ) : (
+          <p role='status'>{t('status.loading')}</p>
+        )}
+      </DocumentStatusBar>
+    ) : (
+      <DocumentStatusBar tone={statusTone(workOrder.status) === 'neutral' ? 'neutral' : 'info'}>
+        {t(`workOrders.status.${workOrder.status}`)}
+      </DocumentStatusBar>
+    );
+
+  const fields: (DetailField | false)[] = workOrder
+    ? [
+        { label: t('workOrders.fields.docNo'), value: workOrder.docNo },
+        {
+          label: t('workOrders.fields.salesOrder'),
+          value: workOrder.salesOrder?.orderNo ?? DASH,
+        },
+        {
+          label: t('workOrders.fields.salesOrderDate'),
+          value: workOrder.salesOrder?.orderDate?.slice(0, 10) ?? DASH,
+        },
+        {
+          label: t('workOrders.fields.product'),
+          value: `${workOrder.product.code} ${workOrder.product.name}`,
+        },
+        { label: t('workOrders.fields.planQty'), value: qty(workOrder.planQty) },
+        {
+          label: t('workOrders.fields.demandDate'),
+          value: workOrder.demandDate?.slice(0, 10) ?? DASH,
+        },
+        {
+          label: t('workOrders.fields.lockedBom'),
+          value: `${workOrder.lockedBom.docNo || '—'} / ${workOrder.lockedBomVersion ?? '—'}`,
+        },
+        {
+          label: t('workOrders.fields.effectiveFrom'),
+          value: workOrder.lockedBom.effectiveFrom?.slice(0, 10) ?? DASH,
+        },
+        {
+          label: t('workOrders.fields.priority'),
+          value: workOrder.priority || DASH,
+        },
+                {
+          label: t('workOrders.fields.remark'),
+          value: workOrder.remark || DASH,
+          wide: true,
+        },
+      ]
+    : [];
+
+  const actions = workOrder
+    ? workOrderActions(workOrder.status).map((action) => ({
+        key: action,
+        label: t(`workOrders.actions.${action}`),
+        node: (
+          <PendingButton
+            key={action}
+            variant={action === 'close' ? 'outline' : 'default'}
+            busy={busy}
+            onClick={() => setConfirm({ kind: 'workOrder', action })}
+          >
+            {t(`workOrders.actions.${action}`)}
+          </PendingButton>
+        ),
+      }))
+    : [];
+  const confirmLabel = (() => {
+    if (confirm === undefined) return '';
+    if (confirm.kind === 'reopen') return t('workOrders.actions.reopenConfirm');
+    return t(`workOrders.actions.${confirm.action}Confirm`);
+  })();
+  const confirmTitle = (() => {
+    if (confirm === undefined) return '';
+    if (confirm.kind === 'reopen')
+      return t('workOrders.confirm.reopen', { docNo: workOrder?.docNo ?? '' });
+    return t(`workOrders.confirm.${confirm.action}`, {
+      docNo: workOrder?.docNo ?? '',
+    });
+  })();
+
+  return (
+    <>
+      <DocumentPage
+        title={workOrder?.docNo ?? t('workOrders.detailTitle')}
+        badge={
+          workOrder ? (
+            <StatusBadge size='sm' tone={statusTone(workOrder.status)}>
+              {t(`workOrders.status.${workOrder.status}`)}
+            </StatusBadge>
+          ) : undefined
+        }
+        status={status}
+        actions={
+          operate.can && actions.length > 0 ? (
+            <>{actions.map((one) => one.node)}</>
+          ) : undefined
+        }
+      >
+        {workOrder ? (
+          <>
+            <DocumentSection title={t('workOrders.sections.header')}>
+              <DocumentHeaderFields fields={fields} />
+            </DocumentSection>
+            <DocumentSection title={t('workOrders.sections.operations')}>
+              <LinesTable<WorkOrderOperation>
+                columns={columns}
+                rows={workOrder.operations ?? []}
+                getRowId={(row) => row.id}
+                emptyMessage={t('workOrders.operations.empty')}
+              />
+              {workOrder.status === 'online' && operate.can ? (
+                <div className='flex flex-wrap gap-2 pt-3'>
+                  {(workOrder.operations ?? [])
+                    .filter((op) => op.status === 'completed')
+                    .map((op) => (
+                      <Button
+                        key={op.id}
+                        variant='outline'
+                        size='sm'
+                        aria-label={t('workOrders.actions.reopen')}
+                        disabled={busy}
+                        onClick={() =>
+                          setConfirm({ kind: 'reopen', operationId: op.operationId })
+                        }
+                      >
+                        <ActionGlyph action='review' />
+                        {t('workOrders.actions.reopen')} ·{' '}
+                        {op.operation?.code ?? op.operationId}
+                      </Button>
+                    ))}
+                </div>
+              ) : null}
+            </DocumentSection>
+          </>
+        ) : null}
+      </DocumentPage>
+      <ConfirmDialog
+        open={confirm !== undefined}
+        title={confirmTitle}
+        description={t('workOrders.confirm.description')}
+        confirmLabel={confirmLabel}
+        busy={busy}
+        error={actionError ? <span role='alert'>{actionError}</span> : undefined}
+        onCancel={() => {
+          setConfirm(undefined);
+          setActionError(undefined);
+        }}
+        onConfirm={() => {
+          if (confirm !== undefined) void run(confirm);
+        }}
+      />
+      <Outlet />
+    </>
+  );
+}

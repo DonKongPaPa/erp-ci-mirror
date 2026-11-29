@@ -46,6 +46,38 @@ export interface BoardSnapshot {
   readonly requirements: readonly BoardItem[];
 }
 
+/** R-088 倾向画像：字段与 `GET /dev/tendencies` 一致，追加在看板模型后面。 */
+export interface TendencyDimension {
+  readonly id: string;
+  readonly label: string;
+  readonly samples: number;
+  readonly accepted: number;
+  readonly overturned: number;
+  readonly supplemented: number;
+  readonly defect: number;
+  readonly silent: number;
+  readonly conclusion: string;
+  readonly evidence: readonly string[];
+}
+
+export interface TendencySignal {
+  readonly id: string;
+  readonly source: string;
+  readonly dimension: string | null;
+  readonly direction: string;
+  readonly text: string;
+}
+
+export interface TendencySnapshot {
+  readonly generatedAt: string;
+  readonly dimensions: readonly TendencyDimension[];
+  readonly signals: {
+    readonly total: number;
+    readonly unmapped: number;
+    readonly items: readonly TendencySignal[];
+  };
+}
+
 /** 权重次序：P0 到 P4，最后是「无」。看板上「无」不显示标签。 */
 const WEIGHT_RANK: Readonly<Record<string, number>> = {
   P0: 0,

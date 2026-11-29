@@ -50,8 +50,8 @@ describe('R-066: 请款单与报销单的迁移', () => {
     sources,
     up: async ({ connection, expectCollection }) => {
       const docs = await expectCollection('financeRequestDocs').toExist();
-      expect(Object.keys(docs.fields).sort()).toEqual(FIELDS);
-      expect(docs.primaryKey).toEqual(['id']);
+      for (const field of FIELDS) await expectCollection('financeRequestDocs').toHaveField(field);
+            expect(docs.primaryKey).toEqual(['id']);
       expect(docs.foreignKeys).toHaveLength(0);
 
       await expectCollection('financeRequestDocs').toHaveIndex(['docNo'], { unique: true });

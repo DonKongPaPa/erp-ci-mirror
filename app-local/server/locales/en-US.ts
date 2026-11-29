@@ -292,6 +292,27 @@ const enUS = {
       body: 'Approval {{approvalId}} of {{workflowKey}}, submitted by {{applicantName}}, is still waiting for your review.',
     },
   },
+  // R-067 第一片：工艺文件变更的站内通知模板词条；只发站内，邮件是预案。
+  processDocumentNotifications: {
+    contributor: 'Process documents',
+    category: 'Process documents',
+    businessRule: 'Sent once after a change is recorded; replaying the same idempotency key does not resend. No recipients means no message, but the change is still written.',
+    languagePolicy: 'One message in the application default language.',
+    channel: 'Inbox',
+    variables: {
+      documentName: 'Document name',
+      fromVersion: 'Previous version',
+      toVersion: 'New version',
+      reason: 'Change reason',
+    },
+    changed: {
+      name: 'Process document changed',
+      trigger: 'After a new version of a process document is uploaded.',
+      recipients: 'Active users assigned to the planning, quality and production permission sets (deduplicated).',
+      title: '{{documentName}} v{{toVersion}} uploaded',
+      body: '{{documentName}} changed from v{{fromVersion}} to v{{toVersion}}. Reason: {{reason}}',
+    },
+  },
   // R-021 波 1 加片：请购单规则码文案；端点在缺键时用英文原句兜底。
   purchaseRequest: {
     errors: {
@@ -377,6 +398,22 @@ const enUS = {
       fileUnavailable: 'That attachment cannot be attached here.',
     },
   },
+  // R-019 波 3 加片二：缺料查询规则码文案；端点在缺键时用英文原句兜底。
+  materialShortage: {
+    errors: {
+      invalidInput: 'The material shortage field is invalid: {{reason}}.',
+      notFound: 'That shortage query does not exist.',
+      notDraft: 'Only a draft shortage query can be changed or converted.',
+      converted: 'This shortage query has already been converted.',
+      tooManyProducts: 'A shortage query accepts at most 20 products.',
+      bomNotEffective: 'No BOM version is effective on the query date.',
+      bomCycle: 'The BOM points back to itself or forms a cycle.',
+      noSelected: 'Select at least one line with a positive shortage.',
+      departmentInvalid: 'That purchase department does not exist or is inactive.',
+      productInvalid: 'The product must be an active product item.',
+      convertFailed: 'The purchase request could not be created: {{reason}}.',
+    },
+  },
   // R-070：来料检验规则码文案。
   iqc: {
     errors: {
@@ -389,6 +426,13 @@ const enUS = {
       iqcReleasableExceed: 'The receipt quantity exceeds what the inspection line still allows.',
       iqcOrderInvalid: 'The purchase order does not exist, is still a draft or was cancelled.',
       iqcPersonInvalid: 'The inspector is not an active employee.',
+      inspectionNotFound: 'That inspection does not exist.',
+      inspectionNotPending: 'Only a pending inspection can be changed, completed or voided.',
+      inspectionSourceInvalid: 'The inspection source is not in a valid state or type.',
+      inspectionVerdictInvalid: 'The verdict must be pass or fail.',
+      inspectionReleasableExceed: 'The saved quantity exceeds what the inspection line still allows.',
+      fqcNotReleasable: 'The FQC inspection is not releasable for this production receipt.',
+      fqcReleasableExceed: 'The receipt quantity exceeds what the FQC inspection line still allows.',
       itemNotFound: 'That item does not exist.',
       itemInactive: 'That item is inactive.',
       documentNotFound: 'That attachment does not exist.',
@@ -509,6 +553,53 @@ const enUS = {
       fieldInvalid: 'A filter, dimension or measure is invalid.',
       pageInvalid: 'Invalid pagination.',
       exportFailed: 'Export failed; no trace was recorded.',
+    },
+  },
+  outsourcing: {
+    errors: {
+      'not-found': 'The outsourcing order does not exist.',
+      'state-invalid': 'The outsourcing order status does not allow this action.',
+      'issue-exceed': 'Issued material exceeds the remaining material detail line.',
+      'receipt-exceed': 'Received product exceeds the remaining product detail line.',
+      'qty-invalid': 'A quantity or detail line is invalid.',
+      'warehouse-invalid': 'The warehouse does not exist or is inactive.',
+      'partner-invalid': 'The partner is not an active supplier.',
+      'already-received': 'The receipt document already exists.',
+      'not-draft': 'Only a draft outsourcing order can be changed or voided.',
+      'fee-forbidden': 'Reading the processing fee requires outsourcingOrders.feeView.',
+    },
+  },
+  // R-091: read-only dashboard rule messages; the route also supplies a defaultValue.
+  productionDashboard: {
+    errors: {
+      dimensionInvalid: 'Dimension must be workCenter, operation, shift or item.',
+      rangeInvalid: 'Both from and to are required, and from must not be after to.',
+      pageInvalid: 'page and pageSize must be between 1 and 100.',
+    },
+  },
+  // R-023 W3-1: process route step rules; missing keys fall back to the route's defaultValue.
+  mesSettings: {
+    errors: {
+      'step-no-duplicate': 'A process route cannot use the same step number twice.',
+      'step-no-gap': 'Step numbers must be contiguous starting from 1.',
+      'operation-not-active': 'Every step must use an active operation.',
+      'step-operation-duplicate': 'An operation cannot appear twice in one process route.',
+    },
+  },
+  productionMaterials: {
+    errors: {
+      notFound: 'The document does not exist.',
+      workOrderInvalid: 'Issues can only be created from an online or completed work order.',
+      warehouseInvalid: 'The warehouse is missing or inactive.',
+      qtyInvalid: 'The quantity must be positive.',
+      notDraft: 'Only a draft can be changed or voided.',
+      issueRequired: 'A material return line must point at an existing issue line.',
+      issueMismatch: 'The issue line belongs to another work order.',
+      returnExceed: 'The returned quantity exceeds the unreturned issued quantity.',
+      bomNotEffective: 'The BOM version locked on the work order cannot be exploded.',
+      bomFailed: 'The BOM version locked on the work order cannot be exploded.',
+      receiptNoGood: 'The last operation has no accumulated good quantity to receive.',
+      receiptExceedGood: 'The receipt exceeds the remaining good quantity of the last operation.',
     },
   },
 } as const;

@@ -20,7 +20,8 @@ const docReason = z.enum([
   'purchase_receipt', 'production_receipt', 'sales_return', 'other_in',
   'sales_issue', 'internal_use', 'purchase_return', 'other_out',
 ]);
-const sourceType = z.enum(['purchase_order', 'sales_order']);
+// R-094：委外来源单据复用既有出入库端点，sourceType 扩到 outsourcingOrder。
+const sourceType = z.enum(['purchase_order', 'sales_order', 'outsourcingOrder']);
 const warehouseStatus = z.enum(['active', 'inactive']);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 const headerExtras = {
@@ -38,6 +39,10 @@ const headerExtras = {
   fileIds: FileIdsSchema,
   // R-070：可选挂点。不带这个键的建单请求逐字节照旧。
   inspectionId: z.string().min(1).max(64).optional(),
+  // R-070 加片二：完工入库可选挂 FQC 检验单；不带这个键的路径逐字节照旧。
+  fqcInspectionId: z.string().min(1).max(64).optional(),
+  // R-020 复刻波 3：完工入库可选挂工单；reason=production_receipt 时必须给。
+  workOrderId: z.string().min(1).max(64).optional(),
 } as const;
 
 export const WarehouseListQuery = z.object({
@@ -75,6 +80,8 @@ export const StockLineBody = z.object({
   qty: z.number(),
   // R-070：只对带 inspectionId 的采购入库生效，服务端校验后不落明细列。
   inspectionLineId: z.string().min(1).max(64).optional(),
+  // R-070 加片二：只对带 fqcInspectionId 的完工入库生效，服务端校验后不落明细列。
+  fqcInspectionLineId: z.string().min(1).max(64).optional(),
   taxIncludedPrice: z.number().nullable().optional(),
   taxExcludedPrice: z.number().nullable().optional(),
   taxRate: z.number().nullable().optional(),
@@ -89,6 +96,8 @@ export const CreateStockDocBody = z.object({
   remark: z.string().max(1000).optional(),
   sourceType: sourceType.optional(),
   sourceId: z.string().min(1).max(64).optional(),
+  // R-092：完工入库扫单台码时与 workOrderId（在 headerExtras 里）一起传入；两个键要么一起有，要么都不带。
+  productUnitCodes: z.array(z.string().min(1).max(64)).max(100).optional(),
   ...headerExtras,
   lines: z.array(StockLineBody).default([]),
 });

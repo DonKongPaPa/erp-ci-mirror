@@ -260,6 +260,19 @@ describe('R-066 请款单与报销单页面', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('right-aligns the amount column and shows two decimals with thousands separators', async () => {
+    handlers = {
+      ...handlers,
+      'GET finance-requests': () => page(listRow({ amount: 1200 })),
+    };
+    await renderAt('/finance-requests', writer);
+
+    const amount = await screen.findByText(/1,200\.00/u, {}, WAIT);
+    expect(amount).toHaveClass('text-right');
+    const header = await screen.findByRole('columnheader', { name: L.fields.amount }, WAIT);
+    expect(header.querySelector('.text-right')).not.toBeNull();
+  });
+
   it('新建两种类型各提交一条契约形状的请求体', async () => {
     const user = userEvent.setup();
     const created: unknown[] = [];

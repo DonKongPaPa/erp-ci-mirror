@@ -17,20 +17,33 @@ const sources: readonly MigrationSource[] = [
 describeMigration('202610060001_create_device_code', {
   sources,
   up: async ({ connection, expectCollection }) => {
+    // This migration creates the table: assert each of its own columns, not a whole-table list.
     const deviceCode = await expectCollection('deviceCode').toExist();
-    expect(Object.keys(deviceCode.fields)).toEqual([
-      'id',
-      'deviceCode',
-      'userCode',
-      'userId',
-      'expiresAt',
-      'status',
-      'lastPolledAt',
-      'pollingInterval',
-      'clientId',
-      'scope',
-    ]);
     expect(deviceCode.primaryKey).toEqual(['id']);
+    await expectCollection('deviceCode').toHaveField('id', {
+      type: 'string', length: 64, nullable: false,
+    });
+    await expectCollection('deviceCode').toHaveField('deviceCode', {
+      type: 'string', length: 191, nullable: false,
+    });
+    await expectCollection('deviceCode').toHaveField('userCode', {
+      type: 'string', length: 191, nullable: false,
+    });
+    await expectCollection('deviceCode').toHaveField('status', {
+      type: 'string', length: 32, nullable: false,
+    });
+    await expectCollection('deviceCode').toHaveField('lastPolledAt', {
+      type: 'datetime', nullable: true,
+    });
+    await expectCollection('deviceCode').toHaveField('pollingInterval', {
+      type: 'integer', nullable: true,
+    });
+    await expectCollection('deviceCode').toHaveField('clientId', {
+      type: 'string', length: 255, nullable: true,
+    });
+    await expectCollection('deviceCode').toHaveField('scope', {
+      type: 'text', nullable: true,
+    });
     await expectCollection('deviceCode').toHaveField('userId', {
       nullable: true,
     });

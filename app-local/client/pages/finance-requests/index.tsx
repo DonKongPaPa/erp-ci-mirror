@@ -216,11 +216,13 @@ export default function FinanceRequestsPage(): ReactElement {
       },
       {
         id: 'amount',
-        header: t('financeRequestDocs.fields.amount'),
+        header: () => <span className='block text-right'>{t('financeRequestDocs.fields.amount')}</span>,
         cell: ({ row }) => (
-          <span className='tabular-nums'>
+          <span className='tabular-nums text-right'>
             {t('financeRequestDocs.money', {
-              amount: formatAmount(row.original.amount, locale),
+              amount: typeof row.original.amount === 'number'
+                ? formatAmount(row.original.amount, locale)
+                : '',
             })}
           </span>
         ),

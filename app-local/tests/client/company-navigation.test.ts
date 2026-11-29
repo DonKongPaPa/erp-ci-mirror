@@ -17,9 +17,7 @@ const routes = resolveAppClientContributions([
   { packageName: app, source: 'application', routes: applicationRoutes },
 ]).routes;
 
-function denyPagesExcept(
-  allowed: readonly string[],
-): ReadonlySet<string> {
+function denyPagesExcept(allowed: readonly string[]): ReadonlySet<string> {
   const allow = new Set(allowed);
   const denied = new Set<string>();
   const visit = (nodes: readonly AppClientRegisteredRoute[]): void => {
@@ -53,11 +51,35 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       'businessSales',
       'businessFinance',
       'businessQuality',
+      // R-023 W3-1：生产设置作为质量之后的新分组。
+      'businessProduction',
       'inventory',
       'approvals',
+      // R-078 报表中心按主会话决定保留在侧栏顶层，与 inventory、approvals 同级。
+      'reports',
       'settingsHome',
     ]);
     expect(menu.some(({ route }) => route.name === 'ai')).toBe(false);
+    // R-023 W3-3：工单入口在生产组里，排在六个 MES 设置页之后，不占侧栏顶层。
+    const production = menu.find(
+      ({ route }) => route.name === 'businessProduction',
+    );
+    expect(production?.children.map(({ route }) => route.name)).toEqual([
+      'mesWorkCenters',
+      'mesOperations',
+      'mesProcessRoutes',
+      'mesDefectItems',
+      'mesReportRules',
+      'mesOperationPrices',
+      // 侧栏按路由登记次序排列：两个只读看板在工单与报工之前，委外与两张单据收在最后。
+      'workOrders',
+      'workReports',
+      'productionBoard',
+      'productionStats',
+      'outsourcingOrders',
+      'productionIssueDocs',
+      'materialReturnDocs',
+    ]);
   });
 
   it('puts the five AI pages in the settings AI category and keeps settings selected there', () => {
@@ -86,18 +108,22 @@ describe('R-085 加片：侧栏只放公司事务', () => {
     const skills = findRoute(routes)!;
     // 设置入口的代表键里要含 AI 页面，否则打开 /skills 时侧栏没有选中项。
     expect(settings?.activeRouteKeys).toEqual(
-      expect.arrayContaining([`${skills.packageName}:${skills.path}:${skills.id}`]),
+      expect.arrayContaining([
+        `${skills.packageName}:${skills.path}:${skills.id}`,
+      ]),
     );
     for (const path of ['/models', '/agents', '/runtimes', '/skills', '/usage'])
-      expect(selectedNavigationId(routes, path)).toBe(routeKey(settings!.route));
+      expect(selectedNavigationId(routes, path)).toBe(
+        routeKey(settings!.route),
+      );
   });
 
   it('hides AI modules with their page grants while keeping the settings entry', () => {
     const denied = denyPagesExcept(['partners']);
     const catalog = buildSettingsCatalog(routes, denied);
-    expect(catalog.some((category) => category.route.name === 'settingsAi')).toBe(
-      false,
-    );
+    expect(
+      catalog.some((category) => category.route.name === 'settingsAi'),
+    ).toBe(false);
     const menu = buildRouteNavigation(routes, denied);
     expect(menu.some(({ route }) => route.name === 'ai')).toBe(false);
     expect(menu.some(({ route }) => route.name === 'ai')).toBe(false);
@@ -107,24 +133,42 @@ describe('R-085 加片：侧栏只放公司事务', () => {
     {
       role: 'purchase',
       allowed: [
-        'partners', 'warehouses', 'items', 'purchaseOrders',
-        'purchaseRequests', 'financeRequests', 'feedback',
+        'partners',
+        'warehouses',
+        'items',
+        'purchaseOrders',
+        'purchaseRequests',
+        'financeRequests',
+        'feedback',
       ],
       links: 10,
     },
     {
       role: 'sales',
       allowed: [
-        'partners', 'warehouses', 'items', 'purchaseRequests', 'salesOrders',
-        'quotations', 'orderLedger', 'financeRequests', 'feedback',
+        'partners',
+        'warehouses',
+        'items',
+        'purchaseRequests',
+        'salesOrders',
+        'quotations',
+        'orderLedger',
+        'financeRequests',
+        'feedback',
       ],
       links: 12,
     },
     {
       role: 'warehouse',
       allowed: [
-        'stock', 'inboundOrders', 'outboundOrders', 'warehouses',
-        'stocktakings', 'transfers', 'purchaseRequests', 'financeRequests',
+        'stock',
+        'inboundOrders',
+        'outboundOrders',
+        'warehouses',
+        'stocktakings',
+        'transfers',
+        'purchaseRequests',
+        'financeRequests',
         'feedback',
       ],
       links: 12,
@@ -132,17 +176,58 @@ describe('R-085 加片：侧栏只放公司事务', () => {
     {
       role: 'finance',
       allowed: [
-        'stocktakings', 'financeRequests', 'expenses', 'invoiceReceipts',
+        'stocktakings',
+        'financeRequests',
+        'expenses',
+        'invoiceReceipts',
       ],
       links: 7,
     },
-  ])('keeps the $role sidebar fully expanded with $links links', ({ allowed, links }) => {
-    const menu = buildRouteNavigation(routes, denyPagesExcept(allowed));
-    const all = menu.flatMap(function flatten(item): readonly { route: AppClientRegisteredRoute }[] {
-      return [item, ...item.children.flatMap(flatten)];
-    });
-    expect(pages(all)).toBe(links);
-    // 业务角色没有可折叠组：所有一级组作为节直接展开，页面一下可达。
-    expect(menu.filter(({ route }) => route.componentLoader).length).toBe(1);
+  ])(
+    'keeps the $role sidebar fully expanded with $links links',
+    ({ allowed, links }) => {
+      const menu = buildRouteNavigation(routes, denyPagesExcept(allowed));
+      const all = menu.flatMap(function flatten(item): readonly {
+        route: AppClientRegisteredRoute;
+      }[] {
+        return [item, ...item.children.flatMap(flatten)];
+      });
+      expect(pages(all)).toBe(links);
+      // 业务角色没有可折叠组：所有一级组作为节直接展开，页面一下可达。
+      expect(menu.filter(({ route }) => route.componentLoader).length).toBe(1);
+    },
+  );
+
+  it('puts the two read-only dashboards after work orders and work reports', () => {
+    const production = buildRouteNavigation(routes, none).find(
+      ({ route }) => route.name === 'businessProduction',
+    );
+    expect(production?.children.map(({ route }) => route.name)).toEqual([
+      'mesWorkCenters',
+      'mesOperations',
+      'mesProcessRoutes',
+      'mesDefectItems',
+      'mesReportRules',
+      'mesOperationPrices',
+      'workOrders',
+      'workReports',
+      'productionBoard',
+      'productionStats',
+      'outsourcingOrders',
+      'productionIssueDocs',
+      'materialReturnDocs',
+    ]);
+  });
+
+  it('groups the issue and return documents under production after MES settings', () => {
+    const menu = buildRouteNavigation(
+      routes,
+      denyPagesExcept(['productionIssues', 'materialReturns']),
+    );
+    const group = menu.find((item) => item.route.name === 'businessProduction');
+    expect(group?.children.map((item) => item.route.name)).toEqual([
+      'productionIssueDocs',
+      'materialReturnDocs',
+    ]);
   });
 });

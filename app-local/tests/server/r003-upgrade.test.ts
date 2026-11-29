@@ -17,6 +17,9 @@ import AuthzUpgradeR003, {
 } from '../../cli/authz/upgrade-r003.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
+
 /**
  * R-003 的升级步骤（第一步，只做加法）。
  *

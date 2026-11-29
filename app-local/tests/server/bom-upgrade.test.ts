@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { authorizationToken } from '@nocobase/app-plugin-authorization';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 
 import {
   upgradeR019Bom,
@@ -12,6 +12,9 @@ import {
 } from '../../cli/authz/upgrade-r019-bom-pages.js';
 import { createAppTest } from '../helpers/test-app.js';
 import { createStandaloneServer } from '../../server/standalone.js';
+
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
 
 /**
  * R-019 波 2 验收 7：`upgrade-r019-bom` 在旧环境建 craft（同名只补授权）、

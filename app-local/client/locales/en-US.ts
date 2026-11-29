@@ -41,12 +41,14 @@ const enUS = {
     boms: 'BOMs',
     purchaseOrders: 'Purchase orders',
     purchaseRequests: 'Purchase requests',
+    materialShortages: 'Material shortage queries',
     inspections: 'Incoming inspections',
     financeRequests: 'Payment requests & expense claims',
     salesOrders: 'Sales orders',
     quotations: 'Quotations',
     orderLedger: 'Order ledger',
     reports: 'Report center',
+    outsourcingOrders: 'Outsourcing orders',
     bizDict: 'Business dictionary',
     expenses: 'Expense records',
     invoiceReceipts: 'Invoice receipt records',
@@ -68,6 +70,21 @@ const enUS = {
     businessSales: 'Sales',
     businessFinance: 'Finance',
     businessQuality: 'Quality',
+    businessProduction: 'Production',
+    mesWorkCenters: 'Work centers',
+    mesOperations: 'Operations',
+    mesProcessRoutes: 'Process routes',
+    mesDefectItems: 'Defect items',
+    mesReportRules: 'Report rules',
+    mesOperationPrices: 'Operation prices',
+    // R-091：两个只读看板，标题与菜单同名。
+    productionBoard: 'Work order progress board',
+    productionStats: 'Production statistics board',
+    workReports: 'Work reports',
+    workOrders: 'Work orders',
+    // R-020 W3-2：按工单领料单与退料单。
+    productionIssueDocs: 'Issue documents',
+    materialReturnDocs: 'Material returns',
   },
   settings: {
     ...systemEnUS.settings,
@@ -706,9 +723,11 @@ const enUS = {
   // 基座 ERP 各模块页面共用的话（《基座ERP前端设计》第二节）。
   expenses: {
     title: 'Expense records',
-    description: 'Record payments against purchase orders. Registering writes the paid amount back to the order.',
+    description:
+      'Record payments against purchase orders. Registering writes the paid amount back to the order.',
     newTitle: 'New expense record',
-    newDescription: 'Save a draft or register it directly; registering updates the purchase order.',
+    newDescription:
+      'Save a draft or register it directly; registering updates the purchase order.',
     editTitle: 'Edit expense record',
     editDescription: '{{docNo}} · Only a draft can be changed.',
     detailTitle: 'Expense record details',
@@ -721,9 +740,11 @@ const enUS = {
   },
   invoiceReceipts: {
     title: 'Invoice receipt records',
-    description: 'Record invoices received against purchase orders. Registering writes the invoiced amount back to the order.',
+    description:
+      'Record invoices received against purchase orders. Registering writes the invoiced amount back to the order.',
     newTitle: 'New invoice receipt record',
-    newDescription: 'Save a draft or register it directly; registering updates the purchase order.',
+    newDescription:
+      'Save a draft or register it directly; registering updates the purchase order.',
     editTitle: 'Edit invoice receipt record',
     editDescription: '{{docNo}} · Only a draft can be changed.',
     detailTitle: 'Invoice receipt details',
@@ -757,7 +778,8 @@ const enUS = {
     handler: 'Handler',
     header: 'Header',
     lines: 'Lines',
-    linesHint: 'Select a payable purchase order for each line, then enter the amount for this payment.',
+    linesHint:
+      'Select a payable purchase order for each line, then enter the amount for this payment.',
     upstreamOrder: 'Upstream order',
     expenseAmount: 'Expense amount',
     invoiceAmount: 'Invoice amount',
@@ -773,18 +795,23 @@ const enUS = {
     register: 'Register',
     void: 'Void',
     notDraft: 'This record is no longer a draft, so it cannot be changed.',
-    draftStatus: 'Draft. Registration writes the amount back to the purchase order.',
-    confirmedStatus: 'Registered at {{time}}. The purchase order has been updated.',
+    draftStatus:
+      'Draft. Registration writes the amount back to the purchase order.',
+    confirmedStatus:
+      'Registered at {{time}}. The purchase order has been updated.',
     voidStatus: 'This record is void and no longer affects the purchase order.',
     confirmTitle: 'Register {{docNo}}?',
     voidTitle: 'Void {{docNo}}?',
-    confirmDescription: 'Registration writes this amount back to the selected purchase orders. It cannot be undone except by voiding.',
-    voidDescription: 'Voiding recomputes the paid or invoiced amount of the selected orders. The record stays for auditing.',
+    confirmDescription:
+      'Registration writes this amount back to the selected purchase orders. It cannot be undone except by voiding.',
+    voidDescription:
+      'Voiding recomputes the paid or invoiced amount of the selected orders. The record stays for auditing.',
     noLines: 'No lines',
     pick: 'Select',
     pickOrder: 'Select order {{orderNo}}',
     pickOrderTitle: 'Select a purchase order',
-    pickOrderHint: 'Only orders that are not drafts or cancelled are listed. Lines, unit prices, remarks and handlers are hidden.',
+    pickOrderHint:
+      'Only orders that are not drafts or cancelled are listed. Lines, unit prices, remarks and handlers are hidden.',
     pickOrderSearch: 'Search by order number',
     noPayableOrders: 'No payable purchase orders',
     dateFrom: 'Date from',
@@ -795,7 +822,8 @@ const enUS = {
       orderRequired: 'Select a purchase order.',
       orderDuplicated: 'The same order can appear on only one line.',
       amountRequired: 'Fill in the amount.',
-      amountInvalid: 'Enter an amount greater than 0, with at most two decimals.',
+      amountInvalid:
+        'Enter an amount greater than 0, with at most two decimals.',
     },
   },
   erp: {
@@ -855,7 +883,8 @@ const enUS = {
       previous: 'Previous file',
       next: 'Next file',
       hint: 'Images and PDFs only, up to 10 MB each and {{count}} files at most.',
-      invalid: 'Only images and PDFs up to 10 MB can be attached, at most 10 files.',
+      invalid:
+        'Only images and PDFs up to 10 MB can be attached, at most 10 files.',
     },
     errors: {
       invalid: 'Some values are not valid. Check them and try again.',
@@ -1127,7 +1156,8 @@ const enUS = {
       receiptInvalid:
         'Enter 0 or a positive quantity, with at most four decimals.',
       receiptExceeds: 'The quantity cannot exceed what is not yet {{done}}.',
-      taxRateInvalid: 'The tax rate must be between 0 and 100, with at most two decimals.',
+      taxRateInvalid:
+        'The tax rate must be between 0 and 100, with at most two decimals.',
       noteTooLong: 'The line note is too long.',
     },
     money: '¥{{amount}}',
@@ -1201,7 +1231,8 @@ const enUS = {
     newTitle: 'New purchase request',
     newDescription: 'Fill in the header and lines; saving keeps it a draft.',
     editTitle: 'Edit purchase request',
-    editDescription: '{{docNo}} · Only a draft or a rejected request can be changed.',
+    editDescription:
+      '{{docNo}} · Only a draft or a rejected request can be changed.',
     detailTitle: 'Purchase request details',
     empty: 'No purchase requests yet',
     approvalTab: { title: 'Purchase request' },
@@ -1238,8 +1269,10 @@ const enUS = {
     },
     statusBar: {
       draft: 'Draft. The header and lines can still be changed.',
-      approving: 'Submitted for approval. Nothing can be changed while it is being reviewed.',
-      approved: 'Approved. Purchasing can convert it into a draft purchase order.',
+      approving:
+        'Submitted for approval. Nothing can be changed while it is being reviewed.',
+      approved:
+        'Approved. Purchasing can convert it into a draft purchase order.',
       rejected: 'Rejected. Change it and submit it again.',
       void: 'This request was voided. Nothing more can be done with it.',
       converted: 'This request has been converted into a purchase order.',
@@ -1278,7 +1311,8 @@ const enUS = {
       converted: 'Converted purchase request "{{name}}" into a purchase order',
     },
     voidTitle: 'Void purchase request "{{name}}"?',
-    voidDescription: 'A voided request can no longer be submitted or converted.',
+    voidDescription:
+      'A voided request can no longer be submitted or converted.',
     money: '{{amount}}',
     errors: {
       departmentRequired: 'Choose a requesting department.',
@@ -1299,11 +1333,13 @@ const enUS = {
     description:
       'Inspect received goods against the purchase order. The releasable quantity is computed by the server and carried into purchase receipts.',
     newTitle: 'New inspection',
-    newDescription: 'Choose a purchase order and fill in the inspection quantities.',
+    newDescription:
+      'Choose a purchase order and fill in the inspection quantities.',
     editTitle: 'Edit inspection',
     editDescription: '{{docNo}} · Only a pending inspection can be edited.',
     detailTitle: 'Inspection detail',
-    empty: 'No inspections yet. Create one to inspect a received purchase order.',
+    empty:
+      'No inspections yet. Create one to inspect a received purchase order.',
     search: 'Search inspection number or remark',
     actionsFor: 'Actions for {{name}}',
     actions: {
@@ -1369,11 +1405,13 @@ const enUS = {
       itemRequired: 'Choose an item.',
       itemDuplicated: 'That item is already on a line.',
       qtyInvalid: 'Enter a valid quantity.',
-      qtyPositive: 'Received and inspected quantities must be greater than zero.',
+      qtyPositive:
+        'Received and inspected quantities must be greater than zero.',
       inspectionExceed: 'Inspected quantity cannot exceed received quantity.',
       qualifiedExceed: 'Qualified quantity cannot exceed inspected quantity.',
       samplingExceed: 'Sampled quantity cannot exceed inspected quantity.',
-      samplingQualifiedExceed: 'Sampled qualified quantity cannot exceed sampled quantity.',
+      samplingQualifiedExceed:
+        'Sampled qualified quantity cannot exceed sampled quantity.',
       samplingRequired: 'Enter a sampled quantity for a sampled inspection.',
       noteTooLong: 'The note is too long.',
     },
@@ -1403,13 +1441,15 @@ const enUS = {
       voided: 'Voided {{name}}',
     },
     pickPurchaseOrder: 'Choose a purchase order to inspect',
-    pickOrderHint: 'Only orders that can be inspected are listed; pick one to bring in its lines.',
+    pickOrderHint:
+      'Only orders that can be inspected are listed; pick one to bring in its lines.',
     pickOrderSearch: 'Search order number',
     pickOrder: 'Choose order {{orderNo}}',
     pick: 'Choose',
     noOrdersToPick: 'No purchase orders to inspect.',
     voidTitle: 'Void {{name}}',
-    voidDescription: 'This inspection will be voided. This cannot be undone here.',
+    voidDescription:
+      'This inspection will be voided. This cannot be undone here.',
   },
   // R-066: payment requests and expense claims share one document type and one page.
   financeRequestDocs: {
@@ -1420,7 +1460,8 @@ const enUS = {
     newDescription:
       'Choose the document type and fill in the fields; saving keeps it a draft.',
     editTitle: 'Edit finance request',
-    editDescription: '{{docNo}} · Only a draft or a rejected request can be changed.',
+    editDescription:
+      '{{docNo}} · Only a draft or a rejected request can be changed.',
     detailTitle: 'Finance request details',
     empty: 'No finance requests yet',
     approvalTab: { title: 'Finance request' },
@@ -1450,7 +1491,8 @@ const enUS = {
     },
     statusBar: {
       draft: 'Draft. The fields can still be changed.',
-      approving: 'Submitted for approval. Nothing can be changed while it is being reviewed.',
+      approving:
+        'Submitted for approval. Nothing can be changed while it is being reviewed.',
       approved: 'Approved. Finance can convert it into a draft expense record.',
       rejected: 'Rejected. Change it and submit it again.',
       void: 'This request was voided. Nothing more can be done with it.',
@@ -1490,13 +1532,15 @@ const enUS = {
       converted: 'Converted {{name}} into an expense record',
     },
     voidTitle: 'Void {{name}}?',
-    voidDescription: 'A voided request can no longer be submitted or converted.',
+    voidDescription:
+      'A voided request can no longer be submitted or converted.',
     money: '{{amount}}',
     errors: {
       docTypeRequired: 'Choose a document type.',
       dateRequired: 'Enter the request date.',
       dateInvalid: 'Enter a valid date.',
-      amountInvalid: 'Enter an amount greater than zero with at most two decimals.',
+      amountInvalid:
+        'Enter an amount greater than zero with at most two decimals.',
     },
   },
   // R-022: the sales order pages (ERP front-end design 3.5); the same frame as purchase orders.
@@ -1653,7 +1697,8 @@ const enUS = {
     newTitle: 'New quotation',
     newDescription: 'Fill in the header and lines; saving keeps it a draft.',
     editTitle: 'Edit quotation',
-    editDescription: '{{docNo}} · Only a draft can be changed; it stays a draft after saving.',
+    editDescription:
+      '{{docNo}} · Only a draft can be changed; it stays a draft after saving.',
     detailTitle: 'Quotation details',
     empty: 'No quotations yet',
     searchLabel: 'Search by quotation number or customer order number',
@@ -1699,8 +1744,10 @@ const enUS = {
     },
     statusBar: {
       draft: 'Draft. The header and lines can still be changed.',
-      confirmed: 'Confirmed. A salesperson can convert it once into a draft sales order.',
-      converted: 'Converted into a sales order. Nothing more can be done with it.',
+      confirmed:
+        'Confirmed. A salesperson can convert it once into a draft sales order.',
+      converted:
+        'Converted into a sales order. Nothing more can be done with it.',
       void: 'This quotation was voided. Nothing more can be done with it.',
     },
     filters: {
@@ -1735,19 +1782,23 @@ const enUS = {
       converted: 'Converted quotation "{{name}}" into a sales order',
     },
     voidTitle: 'Void quotation "{{name}}"?',
-    voidDescription: 'A voided quotation can no longer be confirmed or converted.',
+    voidDescription:
+      'A voided quotation can no longer be confirmed or converted.',
     money: '¥{{amount}}',
     errors: {
       dateRequired: 'Fill in the quote date.',
       dateInvalid: 'Write the date as YYYY-MM-DD, for example 2026-11-27.',
-      validityInvalid: 'The valid-until date cannot be earlier than the quote date.',
+      validityInvalid:
+        'The valid-until date cannot be earlier than the quote date.',
       linesRequired: 'Add at least one line.',
       itemRequired: 'Choose an item.',
       itemDuplicated: 'An item can appear on only one line.',
       qtyRequired: 'Fill in the quantity.',
-      qtyInvalid: 'The quantity must be greater than 0, with at most four decimals.',
+      qtyInvalid:
+        'The quantity must be greater than 0, with at most four decimals.',
       priceInvalid: 'The price cannot be negative, with at most four decimals.',
-      taxRateInvalid: 'The tax rate must be between 0 and 100, with at most two decimals.',
+      taxRateInvalid:
+        'The tax rate must be between 0 and 100, with at most two decimals.',
       noteTooLong: 'The line note is too long.',
     },
   },
@@ -1883,6 +1934,7 @@ const enUS = {
     },
     reports: {
       empty: 'No favorite reports yet. Set them in the report center.',
+      open: 'Open the report center',
     },
   },
   // R-012: the department maintenance page. Rejections say what to do next, not just what failed.
@@ -1899,7 +1951,8 @@ const enUS = {
       newDescription: 'The code cannot be changed later.',
       editTitle: 'Edit warehouse',
       editDescription: 'The code {{code}} cannot be changed.',
-      editFromList: 'Open this page from the Edit action on the warehouse list.',
+      editFromList:
+        'Open this page from the Edit action on the warehouse list.',
       codeHint:
         'Uppercase letters, digits, hyphens or underscores. It cannot be changed later.',
     },
@@ -2046,21 +2099,25 @@ const enUS = {
     pickPurchaseOrder: 'Select a purchase order',
     pickSalesOrder: 'Select a sales order',
     pickOrder: 'Select order {{orderNo}}',
-    pickOrderHint: 'Only orders with a quantity still outstanding are listed. No prices or remarks are shown.',
+    pickOrderHint:
+      'Only orders with a quantity still outstanding are listed. No prices or remarks are shown.',
     pickOrderSearch: 'Search by order number',
     noOrdersToPick: 'No orders with an outstanding quantity',
     // R-070：采购入库从检验单选择，只拿窄读；「已占用」以尚可入库数量显示。
     pickInspection: 'Select an inspection',
     pickInspectionTitle: 'Select a passed inspection',
-    pickInspectionHint: 'Only passed or partially qualified inspections with a remaining releasable quantity are listed. Quantities already used are excluded.',
+    pickInspectionHint:
+      'Only passed or partially qualified inspections with a remaining releasable quantity are listed. Quantities already used are excluded.',
     pickInspectionSearch: 'Search by inspection number',
     pickInspectionDocNo: 'Inspection number',
     pickInspectionDate: 'Inspection date',
     pickInspectionRemaining: 'Still releasable',
     pickInspectionLine: 'Select inspection {{docNo}}',
     noInspectionsToPick: 'No inspections with a releasable quantity',
-    sourceRequired: 'A sales issue must come from a sales order before it can be posted.',
-    takerRequired: 'Internal use needs a department and a person taking the goods before it can be posted.',
+    sourceRequired:
+      'A sales issue must come from a sales order before it can be posted.',
+    takerRequired:
+      'Internal use needs a department and a person taking the goods before it can be posted.',
     in: {
       title: 'Inbound orders',
       docDate: 'Inbound date',
@@ -2112,7 +2169,8 @@ const enUS = {
       batchTooLong: 'The batch must be at most 64 characters.',
       remarkTooLong: 'The remark must be at most 1000 characters.',
       invalidDate: 'Write the date as YYYY-MM-DD.',
-      expiryBeforeProduction: 'The expiry date cannot be earlier than the production date.',
+      expiryBeforeProduction:
+        'The expiry date cannot be earlier than the production date.',
     },
   },
   departments: {
@@ -2285,7 +2343,8 @@ const enUS = {
       activate: 'Activate',
       deactivate: 'Deactivate',
       deactivateTitle: 'Deactivate “{{name}}”?',
-      deactivateDescription: 'Inactive values cannot be picked in new documents.',
+      deactivateDescription:
+        'Inactive values cannot be picked in new documents.',
     },
     form: {
       newTitle: 'New entry',
@@ -2313,10 +2372,10 @@ const enUS = {
     reports: {
       title: 'Report center',
       actions: {
-      view: 'View reports',
-      run: 'Run reports',
-      export: 'Export',
-      favorite: 'Favorite',
+        view: 'View reports',
+        run: 'Run reports',
+        export: 'Export',
+        favorite: 'Favorite',
       },
     },
     sections: {
@@ -2400,35 +2459,53 @@ const enUS = {
     // R-020 wave 2: purchase and sales returns; initiation, posting and finance view are separate actions.
     purchaseReturns: {
       title: 'Purchase returns',
-      tables: { docs: 'Purchase return documents', lines: 'Purchase return lines' },
+      tables: {
+        docs: 'Purchase return documents',
+        lines: 'Purchase return lines',
+      },
       actions: {
-        view: 'View purchase returns', create: 'Create purchase returns',
-        update: 'Edit draft purchase returns', post: 'Post purchase returns',
-        void: 'Void purchase returns', postView: 'View purchase returns awaiting posting',
+        view: 'View purchase returns',
+        create: 'Create purchase returns',
+        update: 'Edit draft purchase returns',
+        post: 'Post purchase returns',
+        void: 'Void purchase returns',
+        postView: 'View purchase returns awaiting posting',
       },
     },
     salesReturns: {
       title: 'Sales returns',
       tables: { docs: 'Sales return documents', lines: 'Sales return lines' },
       actions: {
-        view: 'View sales returns', create: 'Create sales returns',
-        update: 'Edit draft sales returns', post: 'Post sales returns',
-        void: 'Void sales returns', postView: 'View sales returns awaiting posting',
+        view: 'View sales returns',
+        create: 'Create sales returns',
+        update: 'Edit draft sales returns',
+        post: 'Post sales returns',
+        void: 'Void sales returns',
+        postView: 'View sales returns awaiting posting',
         financeView: 'View sales returns for receivables',
       },
     },
     // R-076: three narrow print resources, each with print and printPrice.
     docPrintInternalIssue: {
       title: 'Print internal issues',
-      actions: { print: 'Print internal issues', printPrice: 'Print internal issues with prices' },
+      actions: {
+        print: 'Print internal issues',
+        printPrice: 'Print internal issues with prices',
+      },
     },
     docPrintSalesIssue: {
       title: 'Print sales issues',
-      actions: { print: 'Print sales issues', printPrice: 'Print sales issues with prices' },
+      actions: {
+        print: 'Print sales issues',
+        printPrice: 'Print sales issues with prices',
+      },
     },
     docPrintPurchaseReceipt: {
       title: 'Print purchase receipts',
-      actions: { print: 'Print purchase receipts', printPrice: 'Print purchase receipts with prices' },
+      actions: {
+        print: 'Print purchase receipts',
+        printPrice: 'Print purchase receipts with prices',
+      },
     },
     // R-021/R-022: order resources; no page placement in this MVP.
     purchaseOrders: {
@@ -2505,12 +2582,24 @@ const enUS = {
     expenses: {
       title: 'Expenses',
       tables: { records: 'Expenses', lines: 'Expenses lines' },
-      actions: { view: 'View expenses', create: 'Create expenses', update: 'Edit draft expenses', confirm: 'Confirm expenses', void: 'Void expenses' },
+      actions: {
+        view: 'View expenses',
+        create: 'Create expenses',
+        update: 'Edit draft expenses',
+        confirm: 'Confirm expenses',
+        void: 'Void expenses',
+      },
     },
     invoiceReceipts: {
       title: 'Invoice receipts',
       tables: { records: 'Invoice receipts', lines: 'Invoice receipts lines' },
-      actions: { view: 'View invoice receipts', create: 'Create invoice receipts', update: 'Edit draft invoice receipts', confirm: 'Confirm invoice receipts', void: 'Void invoice receipts' },
+      actions: {
+        view: 'View invoice receipts',
+        create: 'Create invoice receipts',
+        update: 'Edit draft invoice receipts',
+        confirm: 'Confirm invoice receipts',
+        void: 'Void invoice receipts',
+      },
     },
     // R-019: items, units of measure and item categories are one business resource; view reads, manage writes.
     items: {
@@ -2529,7 +2618,10 @@ const enUS = {
     bizDict: {
       title: 'Business dictionary',
       tables: { entries: 'Dictionary values' },
-      actions: { view: 'View business dictionary', manage: 'Manage business dictionary' },
+      actions: {
+        view: 'View business dictionary',
+        manage: 'Manage business dictionary',
+      },
     },
     bizOptions: {
       title: 'Business options',
@@ -2821,7 +2913,11 @@ const enUS = {
     dryRun: 'Dry run',
     commit: 'Confirm import',
     parsed: 'Parsed {{count}} row(s)',
-    mode: { label: 'Duplicate mode', skip: 'Skip existing', update: 'Update existing' },
+    mode: {
+      label: 'Duplicate mode',
+      skip: 'Skip existing',
+      update: 'Update existing',
+    },
     report: {
       created: 'Created {{count}}',
       skipped: 'Skipped {{count}}',
@@ -2980,11 +3076,13 @@ const enUS = {
   },
   stocktaking: {
     title: 'Stocktaking documents',
-    description: 'Record physical counts and settle the gains and losses with generated stock documents.',
+    description:
+      'Record physical counts and settle the gains and losses with generated stock documents.',
     newTitle: 'New stocktaking',
     editTitle: 'Edit stocktaking',
     detailTitle: 'Stocktaking',
-    newDescription: 'Choose a warehouse, add items and enter the counted quantities. The count date is filled by the server.',
+    newDescription:
+      'Choose a warehouse, add items and enter the counted quantities. The count date is filled by the server.',
     editDescription: 'Edit the staged stocktaking {{docNo}}.',
     searchLabel: 'Search by document number or remark',
     empty: 'No stocktaking documents yet.',
@@ -3059,9 +3157,11 @@ const enUS = {
       actualInvalid: 'Counted quantity cannot be negative.',
     },
     voidTitle: 'Void stocktaking {{docNo}}',
-    voidDescription: 'The stocktaking becomes void and can no longer be finished.',
+    voidDescription:
+      'The stocktaking becomes void and can no longer be finished.',
     finishTitle: 'Finish stocktaking',
-    finishDescription: 'Choose the supervisor who witnessed the count. Finishing generates the gain and loss stock documents.',
+    finishDescription:
+      'Choose the supervisor who witnessed the count. Finishing generates the gain and loss stock documents.',
     generated: {
       title: 'Generated stock documents',
       profit: 'Gain (inbound):',
@@ -3076,11 +3176,13 @@ const enUS = {
   },
   transfer: {
     title: 'Transfer documents',
-    description: 'Move stock between warehouses. Posting is what actually changes the balances.',
+    description:
+      'Move stock between warehouses. Posting is what actually changes the balances.',
     newTitle: 'New transfer',
     editTitle: 'Edit transfer',
     detailTitle: 'Transfer',
-    newDescription: 'Three blank lines are provided. Fill the source and destination warehouses and the quantities.',
+    newDescription:
+      'Three blank lines are provided. Fill the source and destination warehouses and the quantities.',
     editDescription: 'Edit the draft transfer {{docNo}}.',
     searchLabel: 'Search by document number or remark',
     empty: 'No transfer documents yet.',
@@ -3150,7 +3252,8 @@ const enUS = {
       transferQtyExceeds: 'Transferred qty cannot exceed the requested qty.',
     },
     postTitle: 'Post transfer {{docNo}}',
-    postDescription: 'Posting generates the outgoing and incoming stock documents and changes both warehouses immediately. This cannot be undone.',
+    postDescription:
+      'Posting generates the outgoing and incoming stock documents and changes both warehouses immediately. This cannot be undone.',
     voidTitle: 'Void transfer {{docNo}}',
     voidDescription: 'The draft becomes void and can no longer be posted.',
     generated: {
@@ -3171,7 +3274,8 @@ const enUS = {
     errors: {
       returnNotFound: 'The return document does not exist.',
       returnNotDraft: 'Only a draft return can be changed, posted or voided.',
-      qtyExceed: 'The returned quantity exceeds what the source line still allows.',
+      qtyExceed:
+        'The returned quantity exceeds what the source line still allows.',
       sourceInvalid: 'The return source or its line is invalid.',
       partnerMixed: 'One return cannot mix different business partners.',
       warehouseNotFound: 'The warehouse does not exist.',
@@ -3179,14 +3283,16 @@ const enUS = {
       itemNotFound: 'The item does not exist.',
       itemInactive: 'The item is inactive.',
       personInvalid: 'The handler is not an active employee.',
-      insufficient: 'The stock balance is insufficient; the whole return was rejected.',
+      insufficient:
+        'The stock balance is insufficient; the whole return was rejected.',
       emptyUpdate: 'The update contains no changes.',
       qtyInvalid: 'Enter a positive quantity with at most four decimals.',
       remarkTooLong: 'The remark is too long.',
       noteTooLong: 'The line note is too long.',
       linesRequired: 'Add at least one return line.',
     },
-    description: 'Initiate returns from received or shipped documents; the warehouse keeper posts them.',
+    description:
+      'Initiate returns from received or shipped documents; the warehouse keeper posts them.',
     empty: 'No return documents here.',
     emptyHint: 'Create a return to start from a received or shipped document.',
     searchLabel: 'Search by return number or remark',
@@ -3194,7 +3300,8 @@ const enUS = {
     newTitle: 'New return',
     editTitle: 'Edit return draft',
     detailTitle: 'Return detail',
-    newDescription: 'Pick a source document, then fill in the returned quantity for each line.',
+    newDescription:
+      'Pick a source document, then fill in the returned quantity for each line.',
     editDescription: 'Editing {{docNo}}',
     title: 'Returns',
     columns: {
@@ -3280,7 +3387,8 @@ const enUS = {
     discardKeep: 'Keep editing',
     discardConfirm: 'Discard',
     voidTitle: 'Void {{docNo}}',
-    voidDescription: 'A voided draft creates no stock movement. State the reason before confirming.',
+    voidDescription:
+      'A voided draft creates no stock movement. State the reason before confirming.',
     generated: { title: 'Generated stock document' },
   },
 
@@ -3404,7 +3512,8 @@ const enUS = {
 
   reports: {
     title: 'Report center',
-    description: 'Choose a report, set filters and dimensions, then generate the result.',
+    description:
+      'Choose a report, set filters and dimensions, then generate the result.',
     groups: {
       title: 'Report groups',
       purchase: 'Purchase',
@@ -3429,10 +3538,94 @@ const enUS = {
     runFailed: 'Could not generate the report.',
   },
 
+  // R-091 工单进度板：磁贴口径见 productionBoard.totals.*，服务端目前没给全量 totals。
+  productionBoard: {
+    description:
+      'Track work order plans, output and progress by work center and sales order.',
+    loading: 'Loading…',
+    denied: 'You do not have access to the work order progress board.',
+    empty: 'No work orders match these filters.',
+    filters: {
+      status: 'Status',
+      workCenterId: 'Work center ID',
+      salesOrderId: 'Sales order ID',
+      from: 'Created from (YYYY-MM-DD)',
+      to: 'Created to (YYYY-MM-DD)',
+    },
+    columns: {
+      docNo: 'Work order',
+      product: 'Product',
+      salesOrderNo: 'Sales order',
+      status: 'Status',
+      planQty: 'Planned',
+      goodQty: 'Good',
+      badQty: 'Bad',
+      progressPct: 'Progress',
+      workCenterName: 'Work center',
+    },
+    status: {
+      issued: 'Issued',
+      online: 'In production',
+      completed: 'Completed',
+      closed: 'Closed',
+    },
+    totals: {
+      title: 'Summary',
+      plan: 'Planned qty',
+      good: 'Good qty',
+      bad: 'Bad qty',
+      orders: 'Work orders',
+      pageScope: 'Current page only (the endpoint does not return all-order totals)',
+      allScope: 'All work orders',
+    },
+  },
+
+  // R-091 生产统计看板：四个规则码按 error.reason 映射，不显示后端原文。
+  productionStats: {
+    description: 'Slice posted production reports by dimension and date range.',
+    loading: 'Loading…',
+    denied: 'You do not have access to the production statistics board.',
+    empty: 'No statistics for these filters.',
+    loadFailed: 'Could not load production statistics.',
+    dimension: 'Dimension',
+    dimensionPlaceholder: 'Select a dimension',
+    dimensions: {
+      workCenter: 'Work center',
+      operation: 'Operation',
+      shift: 'Shift',
+      item: 'Product',
+    },
+    from: 'From (YYYY-MM-DD)',
+    to: 'To (YYYY-MM-DD)',
+    workCenterId: 'Work center ID',
+    guidanceDimension:
+      'Choose a dimension (work center / operation / shift / product), then set a date range to load statistics.',
+    guidanceDates: 'Choose a date range (from and to) to load statistics.',
+    columns: {
+      label: 'Name',
+      outputQty: 'Output',
+      goodQty: 'Good',
+      badQty: 'Bad',
+      goodRate: 'Good rate',
+      hours: 'Hours',
+    },
+    rules: {
+      dimensionInvalid:
+        'The dimension is invalid. Please choose work center, operation, shift or product.',
+      rangeInvalid:
+        'The date range is invalid. Fill in both dates, and the start must not be after the end.',
+      pageInvalid: 'The page number is invalid. Please use a value between 1 and 100.',
+      forbidden:
+        'You do not have access to production statistics. Ask an administrator for access.',
+    },
+  },
+
   // R-065 第二片：四张财务页面的标题与空态。
   incomeRecords: {
-    emptyHint: 'There are no income records yet. Create one to record a payment.',
-    description: 'Record incoming payments against sales orders or confirmed statements.',
+    emptyHint:
+      'There are no income records yet. Create one to record a payment.',
+    description:
+      'Record incoming payments against sales orders or confirmed statements.',
     newTitle: 'New income record',
     editTitle: 'Edit income record',
     detailTitle: 'Income record',
@@ -3440,8 +3633,10 @@ const enUS = {
     empty: 'No income records yet',
   },
   saleInvoiceRecords: {
-    emptyHint: 'There are no sale invoices yet. Create one to record an invoice.',
-    description: 'Record issued invoices against sales orders or confirmed statements.',
+    emptyHint:
+      'There are no sale invoices yet. Create one to record an invoice.',
+    description:
+      'Record issued invoices against sales orders or confirmed statements.',
     newTitle: 'New sale invoice record',
     editTitle: 'Edit sale invoice record',
     detailTitle: 'Sale invoice record',
@@ -3449,8 +3644,10 @@ const enUS = {
     empty: 'No sale invoice records yet',
   },
   receivableRecons: {
-    emptyHint: 'There are no receivable statements yet. Create one from posted outbound documents.',
-    description: 'Confirm customer statements from posted sales outbound documents.',
+    emptyHint:
+      'There are no receivable statements yet. Create one from posted outbound documents.',
+    description:
+      'Confirm customer statements from posted sales outbound documents.',
     newTitle: 'New receivable statement',
     editTitle: 'Edit receivable statement',
     detailTitle: 'Receivable statement',
@@ -3458,8 +3655,10 @@ const enUS = {
     empty: 'No receivable statements yet',
   },
   payableRecons: {
-    emptyHint: 'There are no payable statements yet. Create one from posted inbound documents.',
-    description: 'Confirm supplier statements from posted purchase inbound documents.',
+    emptyHint:
+      'There are no payable statements yet. Create one from posted inbound documents.',
+    description:
+      'Confirm supplier statements from posted purchase inbound documents.',
     newTitle: 'New payable statement',
     editTitle: 'Edit payable statement',
     detailTitle: 'Payable statement',
@@ -3499,7 +3698,8 @@ const enUS = {
     bindReceivableRecon: 'Bind a receivable statement',
     bindNone: 'No binding',
     lines: 'Lines',
-    linesHint: 'Pick upstream documents, then fill in each amount. Over-collecting is not blocked.',
+    linesHint:
+      'Pick upstream documents, then fill in each amount. Over-collecting is not blocked.',
     upstream: 'Upstream document',
     orderPayable: 'Payable after discount',
     receivedBefore: 'Received before',
@@ -3521,10 +3721,13 @@ const enUS = {
     reconciledPaidAmount: 'Reconciled payments',
     status: { draft: 'Draft', confirmed: 'Registered', void: 'Void' },
     reconStatusValues: {
-      unsettled: 'Not settled', partial: 'Partially settled', settled: 'Settled',
+      unsettled: 'Not settled',
+      partial: 'Partially settled',
+      settled: 'Settled',
     },
     snapshotLines: 'Snapshot lines',
-    snapshotHint: 'The lines are a read-only snapshot of the posted documents selected below.',
+    snapshotHint:
+      'The lines are a read-only snapshot of the posted documents selected below.',
     sourceDoc: 'Source document',
     item: 'Item',
     qty: 'Quantity',
@@ -3536,7 +3739,8 @@ const enUS = {
     dateFrom: 'From',
     dateTo: 'To',
     draftStatus: 'Draft. Register when the amounts are final.',
-    confirmedStatus: 'Registered at {{time}}. The upstream amounts have been recalculated.',
+    confirmedStatus:
+      'Registered at {{time}}. The upstream amounts have been recalculated.',
     voidStatus: 'Void. The upstream amounts are back to their original values.',
     registeredToast: 'Registered "{{docNo}}"',
     savedToast: 'Saved "{{docNo}}"',
@@ -3544,35 +3748,44 @@ const enUS = {
     confirmTitle: 'Register {{docNo}}?',
     confirmReconTitle: 'Confirm statement {{docNo}}?',
     voidTitle: 'Void {{docNo}}?',
-    confirmDescription: 'The upstream amounts will be recalculated from confirmed records only.',
-    voidDescription: 'The record is kept, but its amounts no longer count toward reconciliation.',
+    confirmDescription:
+      'The upstream amounts will be recalculated from confirmed records only.',
+    voidDescription:
+      'The record is kept, but its amounts no longer count toward reconciliation.',
     pickOutbound: 'Select sales outbound documents',
     pickInbound: 'Select purchase inbound documents',
-    pickSourceHint: 'Only posted documents are listed. The snapshot is fixed after confirmation.',
+    pickSourceHint:
+      'Only posted documents are listed. The snapshot is fixed after confirmation.',
     pickSourceSearch: 'Search by document number',
     pickSourceDoc: 'Select document {{docNo}}',
     addSelected: 'Add selected documents',
     pickSalesOrder: 'Select a sales order',
-    pickOrderHint: 'Only orders that are not drafts or cancelled are listed. Lines and prices are hidden.',
+    pickOrderHint:
+      'Only orders that are not drafts or cancelled are listed. Lines and prices are hidden.',
     pickOrderSearch: 'Search by order number',
     pickOrder: 'Select order {{orderNo}}',
     pick: 'Select',
     pickRecon: 'Select a receivable statement',
-    pickReconHint: 'Only confirmed statements are listed, with their two reconciled amounts.',
+    pickReconHint:
+      'Only confirmed statements are listed, with their two reconciled amounts.',
     pickReconSearch: 'Search by statement number',
     pickReconDoc: 'Select statement {{docNo}}',
     errors: {
       dateRequired: 'A date is required.',
       dateInvalid: 'Enter a valid date (YYYY-MM-DD).',
-      amountInvalid: 'Enter an amount greater than zero with at most two decimals.',
+      amountInvalid:
+        'Enter an amount greater than zero with at most two decimals.',
       linesRequired: 'Add at least one line.',
       upstreamRequired: 'Pick an upstream document.',
-      upstreamDuplicated: 'The same upstream document is already on this record.',
+      upstreamDuplicated:
+        'The same upstream document is already on this record.',
       partnerRequired: 'Pick a customer or supplier.',
       sourceRequired: 'Pick at least one posted document.',
-      notFound: 'This record no longer exists. Go back to the list and check the number.',
+      notFound:
+        'This record no longer exists. Go back to the list and check the number.',
       notDraft: 'This record is no longer a draft and cannot be edited.',
-      generic: 'The request was rejected by a finance rule. Check the record and try again.',
+      generic:
+        'The request was rejected by a finance rule. Check the record and try again.',
     },
     discardTitle: 'Discard changes to {{docNo}}?',
     discardDescription: 'Your changes have not been saved and will be lost.',
@@ -3580,6 +3793,602 @@ const enUS = {
     discardConfirm: 'Discard',
   },
 
+  mesSettings: {
+    workCenters: {
+      title: 'Work centers',
+      description: 'Keep the work centers used by operations and work orders.',
+      search: 'Search code or name',
+      empty: 'No work centers yet. Create one to start the production setup.',
+      actions: { new: 'New work center' },
+      form: {
+        newTitle: 'New work center',
+        editTitle: 'Edit work center',
+        description:
+          'The code is fixed after creation; the other fields can be changed.',
+      },
+    },
+    operations: {
+      title: 'Operations',
+      description:
+        'Operations are the steps a process route can carry. The six current columns are stored as entered.',
+      search: 'Search code or name',
+      empty: 'No operations yet. Create one before building a process route.',
+      actions: { new: 'New operation' },
+      form: {
+        newTitle: 'New operation',
+        editTitle: 'Edit operation',
+        description:
+          'The code is fixed after creation. Switch columns are kept as entered without adding business meaning.',
+      },
+    },
+    processRoutes: {
+      fields: { docNo: 'Route number' },
+      title: 'Process routes',
+      description:
+        'A process route carries operations in step order; its number is issued by the server.',
+      search: 'Search number or name',
+      empty:
+        'No process routes yet. Create one to arrange operations in order.',
+      actions: { new: 'New process route' },
+      form: {
+        newTitle: 'New process route',
+        editTitle: 'Edit process route',
+        description:
+          'The route number is assigned by the server and cannot be changed.',
+      },
+    },
+    defectItems: {
+      title: 'Defect items',
+      description:
+        'Defect items recorded on work reports; the code is issued by the server.',
+      search: 'Search code or name',
+      empty: 'No defect items yet. Create one for reporting bad quantity.',
+      actions: { new: 'New defect item' },
+      form: {
+        newTitle: 'New defect item',
+        editTitle: 'Edit defect item',
+        description:
+          'The code is assigned by the server and cannot be changed.',
+      },
+    },
+    reportRules: {
+      title: 'Report rules',
+      description:
+        'Four fixed rules: change a value with the drop-down on its row.',
+      empty: 'The four report rules are not available yet. Reload the list.',
+      values: {
+        unrestricted: 'Unrestricted',
+        restricted: 'Restricted',
+        none: 'None',
+        limited: 'Limited',
+        hidden: 'Hidden',
+        shown: 'Shown',
+        no: 'No',
+        yes: 'Yes',
+      },
+      form: {
+        editTitle: 'Edit report rule',
+        description: 'Rule {{code}}: pick one of the values below.',
+      },
+    },
+    operationPrices: {
+      title: 'Operation prices',
+      description:
+        'Prices are kept per item and operation; the unit price is only shown to readers with the narrow price action.',
+      search: 'Search item or operation',
+      empty:
+        'No operation prices yet. Add an item and operation pair to store a price.',
+      actions: { new: 'New operation price' },
+      form: {
+        newTitle: 'Operation price',
+        description:
+          'Saving replaces the price of the same item and operation pair.',
+      },
+    },
+    fields: {
+      code: 'Code',
+      name: 'Name',
+      note: 'Note',
+      sortOrder: 'Sort order',
+      manager: 'Manager',
+      workerCount: 'Workers',
+      defaultWorkCenter: 'Default work center',
+      unitHourlyCapacity: 'Unit hourly capacity',
+      displayStatus: 'Display status',
+      productId: 'Product ID',
+      itemId: 'Item ID',
+      operationId: 'Operation ID',
+      unitPrice: 'Unit price',
+      value: 'Value',
+      yes: 'Yes',
+      no: 'No',
+      equipmentRequired: 'Equipment required',
+      handoverConfirm: 'Handover confirmation',
+      inspectionFree: 'Inspection free',
+      autoComplete: 'Auto complete',
+      currentReportLimit: 'Current report limit',
+      previousReportLimit: 'Previous report limit',
+      stepNo: 'Step',
+      operationIdLine: 'Operation of step {{n}}',
+      stepNoLine: 'Step number {{n}}',
+      noteLine: 'Note of step {{n}}',
+    },
+    errors: {
+      inUse:
+        'This operation is still used by a process route. Remove it from the route before deactivating it.',
+      writeFailed: 'The change was rejected. Check the value and try again.',
+      invalidRule: 'This is not one of the four report rules.',
+    },
+    toasts: { saved: 'Saved {{name}}', created: 'Created {{name}}' },
+    steps: {
+      title: 'Process route steps',
+      description: 'Arrange the operations of this route by step number.',
+      actions: { add: 'Add step', remove: 'Remove', edit: 'Edit steps' },
+      empty: 'This route has no operation steps yet. Add one to set its order.',
+      toasts: { saved: 'Saved the process route steps' },
+    },
+  },
+  workReports: {
+    title: 'Work reports',
+    description: 'Report good and bad quantities for one operation of a work order.',
+    newTitle: 'New work report',
+    newDescription: 'Pick an online work order and its operation, shift and reporter.',
+    editTitle: 'Edit draft',
+    editDescription: 'Only a draft can be changed; the plan limit is rechecked on save.',
+    detailTitle: 'Work report',
+    detailDescription: 'A posted report is read-only. There is no delete or quantity change.',
+    empty: 'No work reports yet. Create one for an operation of an online work order.',
+    fields: {
+      docNo: 'Report no.',
+      workOrder: 'Work order',
+      operation: 'Operation row',
+      operationRow: 'Operation',
+      shift: 'Shift',
+      employee: 'Employee',
+      employeeReadOnly: 'Reporter',
+      goodQty: 'Good qty',
+      badQty: 'Bad qty',
+      defectItem: 'Defect item',
+      simultaneousComplete: 'Complete the operation at the same time',
+      goodRate: 'Good rate',
+      status: 'Status',
+      reportedAt: 'Reported at',
+      plan: 'Planned',
+      accumulatedGood: 'Accumulated good',
+      accumulatedBad: 'Accumulated bad',
+    },
+    operation: {
+      option:
+        'Step {{step}} · {{name}} · good {{good}}, bad {{bad}}, plan {{plan}}',
+    },
+    actions: {
+      new: 'New work report',
+      saveDraft: 'Save draft',
+      post: 'Post',
+      edit: 'Edit',
+      back: 'Back to list',
+      confirmPost: 'Confirm post',
+    },
+    status: { draft: 'Draft', posted: 'Posted' },
+    employee: {
+      selfHint: 'You can only report for yourself.',
+    },
+    filters: {
+      workOrder: 'Work order',
+      shift: 'Shift',
+      employee: 'Reporter ID',
+      from: 'From',
+      to: 'To',
+    },
+    errors: {
+      REPORT_NOT_FOUND: 'This work report does not exist.',
+      REPORT_QTY_INVALID: 'Good quantity must be positive and bad quantity cannot exceed the plan.',
+      REPORT_EXCEED_PLAN: 'Accumulated good quantity exceeds the operation plan.',
+      REPORT_NOT_DRAFT: 'Only a draft can be changed or posted.',
+      REPORT_DEFECT_REQUIRED: 'Select a defect item when the bad quantity is greater than zero.',
+      REPORT_DEFECT_INVALID: 'The defect item does not exist or is no longer active.',
+      REPORT_INVALID_INPUT: 'The work report contains an invalid value.',
+      REPORT_EMPLOYEE_MISMATCH: 'You can only report for yourself.',
+      WO_NOT_FOUND: 'This work order does not exist.',
+      WO_STATE_INVALID: 'The work order state does not allow reporting.',
+      WO_BOM_NOT_EFFECTIVE: 'No effective BOM version exists on the issue date.',
+      WO_NOT_EDITABLE: 'The locked BOM version of an issued work order cannot be changed.',
+      WO_OPERATION_NOT_IN_ROUTE: 'This operation is not part of the work order process route.',
+      MES_SETTING_IN_USE: 'This setting is in use and cannot be deactivated.',
+      MES_PRICE_FORBIDDEN: 'You do not have permission to view prices.',
+      required: 'Select an operation and a shift before saving.',
+    },
+    confirm: {
+      postTitle: 'Post {{docNo}}?',
+      postDescription: 'Posting is irreversible. Quantities cannot be changed afterwards.',
+    },
+    toasts: { saved: 'Draft saved', posted: 'Posted {{docNo}}' },
+  },
+  workOrders: {
+    title: 'Work orders',
+    description:
+      'Create from a sales order and follow the four states and locked BOM version.',
+    newTitle: 'New work order',
+    newDescription:
+      'Pick a sales order to bring out the product and quantity, or create one manually; operations come from an active route of the same product.',
+    detailTitle: 'Work order detail',
+    empty:
+      'No work orders yet. Someone with create access can start one from a sales order.',
+    actions: {
+      new: 'New work order',
+      online: 'Start',
+      complete: 'Complete',
+      close: 'Close',
+      reopen: 'Reopen operation',
+      onlineConfirm: 'Confirm start',
+      completeConfirm: 'Confirm completion',
+      closeConfirm: 'Confirm close',
+      reopenConfirm: 'Confirm reopen',
+    },
+    status: {
+      issued: 'Issued',
+      online: 'Online',
+      completed: 'Completed',
+      closed: 'Closed',
+    },
+    operation: {
+      status: { issued: 'Issued', online: 'Online', completed: 'Done' },
+      fields: {
+        name: 'Operation',
+        workCenter: 'Work center',
+        planQty: 'Planned',
+        goodQty: 'Good',
+        badQty: 'Bad',
+        reopenCount: 'Reworks',
+      },
+    },
+    operations: { empty: 'This work order has no operation lines yet.' },
+    fields: {
+      docNo: 'Work order no.',
+      salesOrder: 'Sales order',
+      salesOrderDate: 'Order date',
+      product: 'Product',
+      planQty: 'Planned qty',
+      demandDate: 'Demand date',
+      lockedBom: 'Locked BOM',
+      effectiveFrom: 'Effective from',
+      priority: 'Priority',
+      mode: 'Create mode',
+      processRoute: 'Process route',
+      operations: 'Operations',
+      remark: 'Remark',
+    },
+    filters: {
+      status: 'Status',
+      salesOrder: 'Sales order',
+      product: 'Product',
+      from: 'From date',
+      to: 'To date',
+    },
+    sections: { header: 'Details', operations: 'Operations' },
+    mode: { sales: 'From a sales order', manual: 'Create manually' },
+    confirm: {
+      online: 'Start work order {{docNo}}?',
+      complete: 'Complete work order {{docNo}}?',
+      close: 'Close work order {{docNo}}?',
+      reopen: 'Reopen this operation of {{docNo}}?',
+      description: 'This takes effect immediately and cannot be undone.',
+    },
+    toasts: {
+      created: 'Work order created',
+      online: 'Work order started',
+      complete: 'Work order completed',
+      close: 'Work order closed',
+      reopen: 'Operation reopened',
+    },
+    rules: {
+      WO_NOT_FOUND: 'The work order does not exist or was removed',
+      WO_STATE_INVALID: 'This action is not allowed in the current state',
+      WO_BOM_NOT_EFFECTIVE: 'No effective BOM version on the issue date',
+      WO_NOT_EDITABLE: 'An issued work order cannot change its locked BOM',
+      WO_OPERATION_NOT_IN_ROUTE: 'The operation is not in the selected route',
+      WO_INVALID_INPUT: 'Check the values you entered',
+    },
+    errors: {
+      generic: 'The action was rejected. Check your input and try again.',
+      notFound: 'This work order does not exist. Return to the list and check the number.',
+    },
+  },
+  materialShortages: {
+    title: 'Material shortage queries',
+    description: 'Enter products and set counts, then calculate demand, stock on hand and shortages.',
+    newTitle: 'New shortage query',
+    detailTitle: 'Shortage query',
+    actionsFor: 'Actions for {{name}}',
+    noAccess: 'You do not have permission to open this query.',
+    notProvided: '—',
+    columns: {
+      docNo: 'Query no.',
+      queryDate: 'Query date',
+      creator: 'Created by',
+    },
+    fields: {
+      product: 'Product {{row}}',
+      sets: 'Sets {{row}}',
+      item: 'Material',
+      spec: 'Spec',
+      unit: 'Unit',
+      demandQty: 'Demand',
+      onHandQty: 'On hand',
+      shortageQty: 'Shortage',
+      transfer: 'Transfer',
+      selectLine: 'Select shortage line',
+      purchaseRequest: 'Purchase request',
+      department: 'Department',
+    },
+    actions: {
+      new: 'New query',
+      void: 'Void',
+      recalculate: 'Recalculate',
+      addLine: 'Add product',
+      removeLine: 'Remove product {{row}}',
+      convert: 'Create purchase request',
+    },
+    status: { draft: 'Draft', converted: 'Converted', void: 'Voided' },
+    statusBar: {
+      draft: 'Draft: edit products and recalculate as needed.',
+      converted: 'Converted: this query can no longer be changed or transferred.',
+      void: 'Voided: this query is read-only.',
+    },
+    sections: { products: 'Products and set counts', result: 'Shortage results' },
+    hints: {
+      maxRows: 'At most 20 products per query.',
+      stockBasis:
+        'Demand = sets × BOM usage. Shortage = max(0, demand − stock on hand); in transit and reserved stock are not deducted.',
+      selectedOnly:
+        'Only selected rows with a positive shortage go to the purchase request.',
+      converted:
+        'Already transferred to a purchase request; it cannot be transferred again.',
+      readOnly: 'Only drafts can be changed.',
+    },
+    form: { choose: 'Choose a product', chooseDepartment: 'Choose a department' },
+    filters: { status: 'Status', from: 'From', to: 'To' },
+    empty: 'No shortage queries yet. Create one to calculate material shortages.',
+    resultEmpty: 'No materials were found for these products.',
+    voidTitle: 'Void query {{name}}?',
+    voidDescription:
+      'The query is kept as voided. No stock is released and no purchase request is changed.',
+    convertTitle: 'Create a purchase request from {{name}}?',
+    convertDescription:
+      'Selected shortage lines become one draft purchase request for the chosen department, with no expected price.',
+    toasts: {
+      recalculated: 'Shortage results recalculated.',
+      converted: 'Created {{count}} purchase request.',
+      voided: 'Query {{name}} voided.',
+    },
+    rules: {
+      invalidInput: 'Check the entered values; a field was rejected.',
+      notFound: 'The query no longer exists. Return to the list.',
+      notDraft: 'Only draft queries can be changed or transferred.',
+      converted: 'This query has already been transferred.',
+      tooManyProducts: 'A query holds at most 20 products.',
+      bomNotEffective: 'No effective BOM exists for the query date.',
+      bomCycle: 'The BOM has a circular reference and cannot be expanded.',
+      noSelected: 'Select at least one line with a positive shortage.',
+      departmentInvalid: 'Choose an active department.',
+      productInvalid: 'Pick an active product from the item master.',
+      convertFailed: 'The purchase request could not be created. Nothing was changed.',
+    },
+  },
+
+
+  // R-094 整单委外。
+  outsourcing: {
+    title: 'Outsourcing orders',
+    description:
+      'Send materials to a supplier for processing, then receive the finished goods.',
+    newTitle: 'New outsourcing order',
+    newDescription: 'Record the header and both detail sections, then save as a draft.',
+    editTitle: 'Edit outsourcing order',
+    editDescription: 'Editing {{docNo}}. Only a draft order can be changed.',
+    detailTitle: 'Outsourcing order',
+    empty: 'No outsourcing orders yet. Create one to get started.',
+    actions: {
+      new: 'New outsourcing order',
+      create: 'Create outsourcing order',
+      complete: 'Complete',
+      void: 'Void',
+    },
+    columns: { docNo: 'Order no.', createdAt: 'Created at' },
+    fields: {
+      recordDate: 'Record date',
+      partner: 'Supplier',
+      sourceWarehouse: 'Source warehouse',
+      targetWarehouse: 'Target warehouse',
+      processingFee: 'Processing fee',
+      remark: 'Remark',
+      item: 'Item',
+      batchNo: 'Batch no.',
+      qty: 'Quantity',
+      note: 'Note',
+    },
+    status: {
+      draft: 'Draft',
+      issued: 'Issued',
+      completed: 'Completed',
+      void: 'Voided',
+    },
+    statusBar: {
+      draft: 'Draft. The material issue draft is not posted until a warehouse user posts it.',
+      issued: 'Materials issued. Completing this order creates a receipt draft.',
+      completed: 'Completed. The receipt draft is not posted until a warehouse user posts it.',
+      void: 'Voided. No further action is available.',
+    },
+    filters: { status: 'Status', partner: 'Supplier', from: 'From', to: 'To' },
+    lines: {
+      product: 'Finished products',
+      material: 'Consumed materials',
+      addProduct: 'Add finished product',
+      addMaterial: 'Add consumed material',
+      remove: 'Remove line',
+      empty: 'No lines yet. Add one to continue.',
+    },
+    form: {
+      header: 'Header',
+      choose: 'Select',
+      notEditable: 'Only a draft outsourcing order can be edited.',
+    },
+    generated: {
+      title: 'Generated stock documents',
+      issue: 'Material issue document',
+      receipt: 'Finished goods receipt document',
+      receiptLink: 'Open receipt document',
+    },
+    toasts: {
+      created: 'Created {{docNo}}',
+      saved: 'Saved {{docNo}}',
+      completed: 'Created the finished goods receipt draft',
+      voided: 'Voided {{docNo}}',
+    },
+    voidTitle: 'Void {{docNo}}?',
+    voidDescription:
+      'The material issue draft is voided in the same step. This cannot be undone.',
+    errors: {
+      notFound: 'The outsourcing order does not exist.',
+      stateInvalid: 'The current status does not allow this action.',
+      issueExceed: 'The issued quantity exceeds the remaining material line quantity.',
+      receiptExceed: 'The received quantity exceeds the remaining finished product line quantity.',
+      qtyInvalid: 'Quantity must be positive and valid.',
+      warehouseInvalid: 'The selected warehouse is not active.',
+      partnerInvalid: 'The selected supplier is not active.',
+      alreadyReceived: 'A finished goods receipt has already been created.',
+      notDraft: 'Only a draft outsourcing order can be changed or voided.',
+      feeForbidden: 'Reading the processing fee requires additional permission.',
+      dateRequired: 'Enter the record date.',
+      dateInvalid: 'Enter a valid record date.',
+      partnerRequired: 'Select a supplier.',
+      warehouseRequired: 'Select a warehouse.',
+      feeInvalid: 'Enter a non-negative processing fee.',
+      productRequired: 'Add at least one finished product line.',
+      materialRequired: 'Add at least one consumed material line.',
+      itemRequired: 'Select an item.',
+      itemDuplicated: 'This item is already on the line list.',
+      qtyPositive: 'Enter a quantity greater than zero.',
+      expiryBeforeProduction: 'Expiry date cannot be before production date.',
+      noteTooLong: 'The note is too long.',
+    },
+  },
+
+  productionMaterials: {
+    status: { draft: 'Draft', posted: 'Posted', void: 'Void' },
+    statusBar: {
+      draft: 'Draft — the warehouse keeper posts this document in the stock document page.',
+      posted: 'Posted — the stock movement has been recorded.',
+      void: 'Void — this document no longer takes part in stock or occupancy.',
+    },
+    labels: {
+      overIssued: 'Over-issued',
+      outboundOrders: 'Outbound orders',
+      inboundOrders: 'Inbound orders',
+    },
+    columns: {
+      docNo: 'Document no.',
+      workOrder: 'Work order',
+      qty: 'Quantity',
+      createdAt: 'Created at',
+    },
+    fields: {
+      workOrder: 'Work order',
+      warehouse: 'Warehouse',
+      issueDate: 'Issue date',
+      returnDate: 'Return date',
+      item: 'Item',
+      batchNo: 'Batch',
+      thisQty: 'Quantity to issue',
+      returnQty: 'Quantity to return',
+      issuedQty: 'Issued so far',
+      remainQty: 'Still returnable',
+      plannedQty: 'Planned consumption (limit)',
+      overIssued: 'Over-issued',
+      issueLine: 'Source issue line',
+      note: 'Line note',
+      remark: 'Remark',
+      takerDepartment: 'Department',
+    },
+    filters: {
+      status: 'Status',
+      workOrder: 'Work order',
+      from: 'Date from',
+      to: 'Date to',
+    },
+    actions: {
+      newIssue: 'New issue',
+      newReturn: 'New return',
+      save: 'Save draft',
+      void: 'Void',
+      confirmVoid: 'Confirm void',
+      addLine: 'Add line',
+    },
+    placeholders: {
+      workOrder: 'Select an online or completed work order',
+      warehouse: 'Select an active warehouse',
+      item: 'Select an item',
+    },
+    sections: {
+      header: 'Header',
+      lines: 'Issue lines',
+      returnLines: 'Return lines',
+    },
+    hints: {
+      issueLines: '{{count}} issue line(s) — planned quantity and issued so far come from the server.',
+      overIssue: 'The cumulative issued quantity exceeds the plan. This is allowed and marked as over-issued.',
+      takerDepartment: 'Derived by the server from the work order; not sent in the request.',
+      destination: 'To post this document, go to the stock document page:',
+    },
+    description: {
+      issue: 'Issue materials against a work order; only online or completed work orders can be selected.',
+      return: 'Return issued materials against their original issue lines; never more than the unreturned balance.',
+    },
+    empty: {
+      issue: 'No issue documents here.',
+      return: 'No return documents here.',
+    },
+    emptyHint: 'Create a draft to start issuing or returning materials for a work order.',
+    searchLabel: 'Search by document number or remark',
+    newIssueTitle: 'New issue document',
+    newIssueDescription: 'Select a work order, then issue materials within its planned consumption.',
+    newReturnTitle: 'New return document',
+    newReturnDescription: 'Select an issue line and return no more than its unreturned balance.',
+    detailTitle: { issue: 'Issue detail', return: 'Return detail' },
+    voidTitle: 'Void {{docNo}}?',
+    voidDescription: 'Voiding a draft releases its stock occupancy and cannot be undone.',
+    notices: {
+      noPermission: 'You do not have access to these production documents.',
+    },
+    errors: {
+      linesRequired: 'Add at least one line.',
+      qtyInvalid: 'Enter a positive quantity with at most four decimals.',
+      qtyExceed: 'The cumulative issued quantity exceeds the planned consumption (over-issued).',
+      returnExceed: 'The returned quantity exceeds the unreturned issued quantity.',
+      remarkTooLong: 'The remark is too long.',
+      noteTooLong: 'The line note is too long.',
+      rules: {
+        ISSUE_NOT_FOUND: 'The issue document does not exist.',
+        ISSUE_WORK_ORDER_INVALID: 'Issues can only be created from an online or completed work order.',
+        ISSUE_WAREHOUSE_INVALID: 'The warehouse is missing or inactive.',
+        ISSUE_QTY_INVALID: 'The quantity must be positive.',
+        ISSUE_NOT_DRAFT: 'Only a draft can be changed or voided.',
+        RETURN_ISSUE_REQUIRED: 'A return line must point at an existing issue line.',
+        RETURN_ISSUE_MISMATCH: 'The issue line belongs to another work order.',
+        RETURN_EXCEED_ISSUED: 'The returned quantity exceeds the unreturned issued quantity.',
+        RECEIPT_NO_GOOD: 'The last operation has no accumulated good quantity to receive.',
+        RECEIPT_EXCEED_GOOD: 'The receipt exceeds the remaining good quantity of the last operation.',
+        ISSUE_BOM_NOT_EFFECTIVE: 'The BOM version locked on the work order cannot be exploded.',
+        STOCK_INSUFFICIENT: 'The stock balance is insufficient; the whole document was rejected.',
+      },
+    },
+    toasts: {
+      issueCreated: 'Draft issue created',
+      returnCreated: 'Draft return created',
+      issueVoided: 'Issue voided',
+      returnVoided: 'Return voided',
+    },
+  },
 };
 
 /**
@@ -3589,6 +4398,5 @@ const enUS = {
  * without each plugin repeating it.
  */
 export type AppResource = LocaleResource<typeof enUS>;
-
 
 export default enUS;

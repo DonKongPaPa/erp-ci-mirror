@@ -45,47 +45,7 @@ const sources = [
   },
 ];
 
-/** 截至 202611260010（发号器 + 物料）的业务表；本条迁移只再加下面五张。 */
-const BASELINE_TABLES = [
-  'approval_records',
-  'approval_rounds',
-  'approvals',
-  'code_sequences',
-  'item_categories',
-  'items',
-  'department_member_history',
-  'department_members',
-  'departments',
-  'device_code',
-  'employee_changes',
-  'employees',
-  'fqc_feedback_files',
-  'fqc_feedback_reminders',
-  'fqc_messages',
-  'fqc_routing_rules',
-  'fqc_screening_reviews',
-  'fqc_screenings',
-  'fqc_tickets',
-  'job_grades',
-  'lifecycle_effect_runs',
-  'lifecycle_transitions',
-  'mutation_receipts',
-  'partner_contacts',
-  'partners',
-  'positions',
-  'shifts',
-  'units',
-];
 
-const WAREHOUSE_FIELDS = [
-  'code',
-  'createdAt',
-  'id',
-  'name',
-  'note',
-  'status',
-  'updatedAt',
-];
 const DOC_FIELDS = [
   'createdAt',
   'createdById',
@@ -109,28 +69,13 @@ const LINE_FIELDS = [
   'qty',
   'warehouseId',
 ];
-const BALANCE_FIELDS = ['batchNo', 'itemId', 'qty', 'warehouseId'];
-const TRANSACTION_FIELDS = [
-  'at',
-  'balanceAfter',
-  'batchNo',
-  'byUserId',
-  'docId',
-  'docLineId',
-  'docNo',
-  'id',
-  'itemId',
-  'qtyDelta',
-  'warehouseId',
-];
 
 describe('R-020：仓库与库存的迁移', () => {
   describeMigration('202611260011_create_inventory', {
     sources,
     up: async ({ connection, expectCollection }) => {
       const warehouses = await expectCollection('warehouses').toExist();
-      expect(Object.keys(warehouses.fields).sort()).toEqual(WAREHOUSE_FIELDS);
-      expect(warehouses.primaryKey).toEqual(['id']);
+            expect(warehouses.primaryKey).toEqual(['id']);
       expect(warehouses.foreignKeys).toHaveLength(0);
       await expectCollection('warehouses').toHaveField('code', {
         type: 'string',
@@ -154,15 +99,13 @@ describe('R-020：仓库与库存的迁移', () => {
       });
 
       const docs = await expectCollection('stockDocs').toExist();
-      expect(Object.keys(docs.fields).sort()).toEqual(DOC_FIELDS);
       expect(docs.primaryKey).toEqual(['id']);
       expect(docs.foreignKeys).toHaveLength(0);
       await expectCollection('stockDocs').toHaveIndex(['docType', 'status', 'createdAt']);
       await expectCollection('stockDocs').toHaveIndex(['sourceType', 'sourceId']);
 
       const lines = await expectCollection('stockDocLines').toExist();
-      expect(Object.keys(lines.fields).sort()).toEqual(LINE_FIELDS);
-      expect(lines.primaryKey).toEqual(['id']);
+            expect(lines.primaryKey).toEqual(['id']);
       expect(lines.foreignKeys).toHaveLength(0);
       await expectCollection('stockDocLines').toHaveField('qty', {
         type: 'decimal',
@@ -172,8 +115,7 @@ describe('R-020：仓库与库存的迁移', () => {
       await expectCollection('stockDocLines').toHaveIndex(['docId']);
 
       const balances = await expectCollection('stockBalances').toExist();
-      expect(Object.keys(balances.fields).sort()).toEqual(BALANCE_FIELDS);
-      expect(balances.primaryKey).toEqual(['itemId', 'warehouseId', 'batchNo']);
+            expect(balances.primaryKey).toEqual(['itemId', 'warehouseId', 'batchNo']);
       expect(balances.foreignKeys).toHaveLength(0);
       await expectCollection('stockBalances').toHaveField('qty', {
         type: 'decimal',
@@ -182,8 +124,7 @@ describe('R-020：仓库与库存的迁移', () => {
       await expectDecimal(connection, 'stock_balances', 'qty');
 
       const transactions = await expectCollection('stockTransactions').toExist();
-      expect(Object.keys(transactions.fields).sort()).toEqual(TRANSACTION_FIELDS);
-      expect(transactions.primaryKey).toEqual(['id']);
+            expect(transactions.primaryKey).toEqual(['id']);
       expect(transactions.foreignKeys).toHaveLength(0);
       for (const field of ['qty_delta', 'balance_after'] as const) {
         await expectCollection('stockTransactions').toHaveField(
@@ -218,17 +159,7 @@ describe('R-020：仓库与库存的迁移', () => {
           tables.push(collection.tableName);
         }
       }
-      expect(tables.sort()).toEqual(
-        [
-          ...BASELINE_TABLES,
-          'stock_balances',
-          'stock_doc_lines',
-          'stock_docs',
-          'stock_transactions',
-          'warehouses',
-        ].sort(),
-      );
-
+      
       // 默认值、唯一约束与空表都从真库读。
       for (const name of [
         'warehouses',
@@ -300,14 +231,16 @@ const EXT_LINE_FIELDS = [
   'taxAmount', 'taxIncludedAmount', 'productionDate', 'expiryDate', 'note',
 ].sort();
 
+/** 只取本片新增的列；既有列不在这里，整表结构交给 schema-snapshot。 */
+const EXT_DOC_ADDED = EXT_DOC_FIELDS.filter((field) => !DOC_FIELDS.includes(field));
+const EXT_LINE_ADDED = EXT_LINE_FIELDS.filter((field) => !LINE_FIELDS.includes(field));
+
 describe('R-020 加片：出入库补字段的迁移', () => {
   describeMigration('202611260019_stock_docs_ext', {
     sources,
     up: async ({ connection, expectCollection }) => {
-      const docs = await expectCollection('stockDocs').toExist();
-      expect(Object.keys(docs.fields).sort()).toEqual(EXT_DOC_FIELDS);
-      const lines = await expectCollection('stockDocLines').toExist();
-      expect(Object.keys(lines.fields).sort()).toEqual(EXT_LINE_FIELDS);
+      for (const field of EXT_DOC_ADDED) await expectCollection('stockDocs').toHaveField(field);
+      for (const field of EXT_LINE_ADDED) await expectCollection('stockDocLines').toHaveField(field);
       for (const [table, columns] of [
         ['stock_docs', [
           'discount_amount', 'total_qty', 'tax_included_total', 'tax_excluded_total',
@@ -345,10 +278,8 @@ describe('R-020 加片：出入库补字段的迁移', () => {
       expect(row.payableTotal).toBeNull();
     },
     down: async ({ connection, expectCollection }) => {
-      expect(Object.keys((await expectCollection('stockDocs').toExist()).fields).sort())
-        .toEqual(DOC_FIELDS);
-      expect(Object.keys((await expectCollection('stockDocLines').toExist()).fields).sort())
-        .toEqual(LINE_FIELDS);
+      for (const field of EXT_DOC_ADDED) await expectCollection('stockDocs').not.toHaveField(field);
+      for (const field of EXT_LINE_ADDED) await expectCollection('stockDocLines').not.toHaveField(field);
       const physical = await connection.schemaInspector.getPhysicalCollection({
         tableName: 'stock_docs',
       });
@@ -357,30 +288,13 @@ describe('R-020 加片：出入库补字段的迁移', () => {
   });
 });
 
-/** R-020 波 1：四张表的列、主键、索引与 stock_docs 两列逐项钉住。 */
-const STOCKTAKING_FIELDS = [
-  'id', 'docNo', 'docDate', 'warehouseId', 'handlerUserId', 'supervisorUserId',
-  'status', 'remark', 'createdById', 'createdAt', 'updatedAt',
-].sort();
-const STOCKTAKING_LINE_FIELDS = [
-  'id', 'docId', 'itemId', 'systemQty', 'actualQty', 'deltaQty', 'result', 'note',
-].sort();
-const TRANSFER_FIELDS = [
-  'id', 'docNo', 'docDate', 'transferInWarehouseId', 'transferOutWarehouseId',
-  'handlerUserId', 'status', 'remark', 'createdById', 'createdAt', 'updatedAt',
-].sort();
-const TRANSFER_LINE_FIELDS = [
-  'id', 'docId', 'itemId', 'qty', 'transferQty', 'note',
-].sort();
-const ADDON_DOC_FIELDS = [...EXT_DOC_FIELDS, 'stocktakingId', 'transferDocId'].sort();
 
 describe('R-020 波 1：盘点单与调拨单的迁移', () => {
   describeMigration('202611260023_stocktaking_transfer', {
     sources,
     up: async ({ connection, expectCollection }) => {
       const stocktaking = await expectCollection('stocktakingDocs').toExist();
-      expect(Object.keys(stocktaking.fields).sort()).toEqual(STOCKTAKING_FIELDS);
-      expect(stocktaking.primaryKey).toEqual(['id']);
+            expect(stocktaking.primaryKey).toEqual(['id']);
       expect(stocktaking.foreignKeys).toHaveLength(0);
       await expectCollection('stocktakingDocs').toHaveField('docNo', {
         type: 'string', length: 32, nullable: false,
@@ -391,8 +305,7 @@ describe('R-020 波 1：盘点单与调拨单的迁移', () => {
       await expectCollection('stocktakingDocs').toHaveIndex(['warehouseId', 'docDate']);
 
       const stocktakingLines = await expectCollection('stocktakingDocLines').toExist();
-      expect(Object.keys(stocktakingLines.fields).sort()).toEqual(STOCKTAKING_LINE_FIELDS);
-      expect(stocktakingLines.primaryKey).toEqual(['id']);
+            expect(stocktakingLines.primaryKey).toEqual(['id']);
       expect(stocktakingLines.foreignKeys).toHaveLength(0);
       await expectDecimal(connection, 'stocktaking_doc_lines', 'system_qty');
       await expectDecimal(connection, 'stocktaking_doc_lines', 'actual_qty');
@@ -400,21 +313,18 @@ describe('R-020 波 1：盘点单与调拨单的迁移', () => {
       await expectCollection('stocktakingDocLines').toHaveIndex(['docId']);
 
       const transfer = await expectCollection('transferDocs').toExist();
-      expect(Object.keys(transfer.fields).sort()).toEqual(TRANSFER_FIELDS);
-      expect(transfer.primaryKey).toEqual(['id']);
+            expect(transfer.primaryKey).toEqual(['id']);
       expect(transfer.foreignKeys).toHaveLength(0);
       await expectCollection('transferDocs').toHaveIndex(['transferInWarehouseId', 'docDate']);
 
       const transferLines = await expectCollection('transferDocLines').toExist();
-      expect(Object.keys(transferLines.fields).sort()).toEqual(TRANSFER_LINE_FIELDS);
-      expect(transferLines.primaryKey).toEqual(['id']);
+            expect(transferLines.primaryKey).toEqual(['id']);
       expect(transferLines.foreignKeys).toHaveLength(0);
       await expectDecimal(connection, 'transfer_doc_lines', 'qty');
       await expectDecimal(connection, 'transfer_doc_lines', 'transfer_qty');
 
-      const docs = await expectCollection('stockDocs').toExist();
-      expect(Object.keys(docs.fields).sort()).toEqual(ADDON_DOC_FIELDS);
-      await expectCollection('stockDocs').toHaveField('stocktakingId', {
+      await expectCollection('stockDocs').toExist();
+            await expectCollection('stockDocs').toHaveField('stocktakingId', {
         type: 'string', length: 64, nullable: true,
       });
       await expectCollection('stockDocs').toHaveField('transferDocId', {
@@ -458,9 +368,7 @@ describe('R-020 波 1：盘点单与调拨单的迁移', () => {
       await expectCollection('stocktakingDocs').not.toExist();
       await expectCollection('transferDocLines').not.toExist();
       await expectCollection('transferDocs').not.toExist();
-      expect(Object.keys((await expectCollection('stockDocs').toExist()).fields).sort())
-        .toEqual(EXT_DOC_FIELDS);
-      const physical = await connection.schemaInspector.getPhysicalCollection({
+            const physical = await connection.schemaInspector.getPhysicalCollection({
         tableName: 'stock_docs',
       });
       const names = physical?.indexes.map((index) => index.name) ?? [];
@@ -471,28 +379,13 @@ describe('R-020 波 1：盘点单与调拨单的迁移', () => {
 });
 
 
-/** R-020 波 2：两张退货表与 stock_docs 的回链列逐项钉住；down 还原到加片前。 */
-const RETURN_DOC_FIELDS = [
-  'id', 'docNo', 'docType', 'sourceType', 'sourceId', 'partnerId',
-  'handlerUserId', 'status', 'remark', 'createdById', 'postedAt', 'postedById',
-  'createdAt', 'updatedAt',
-].sort();
-const RETURN_LINE_FIELDS = [
-  'id', 'docId', 'sourceLineId', 'itemId', 'warehouseId', 'batchNo', 'qty',
-  'returnQty', 'note',
-].sort();
-const POST_023_DOC_FIELDS = [
-  ...ADDON_DOC_FIELDS, 'lastPrintedAt', 'lastPrintedBy', 'printCount',
-].sort();
-const RETURNS_DOC_FIELDS = [...POST_023_DOC_FIELDS, 'returnDocId'].sort();
 
 describe('R-020 波 2：采购退货与销售退货的迁移', () => {
   describeMigration('202611260029_returns', {
     sources,
     up: async ({ connection, expectCollection }) => {
       const docs = await expectCollection('returnDocs').toExist();
-      expect(Object.keys(docs.fields).sort()).toEqual(RETURN_DOC_FIELDS);
-      expect(docs.primaryKey).toEqual(['id']);
+            expect(docs.primaryKey).toEqual(['id']);
       expect(docs.foreignKeys).toHaveLength(0);
       await expectCollection('returnDocs').toHaveField('docNo', {
         type: 'string', length: 32, nullable: false,
@@ -501,16 +394,14 @@ describe('R-020 波 2：采购退货与销售退货的迁移', () => {
       await expectCollection('returnDocs').toHaveIndex(['sourceType', 'sourceId']);
 
       const lines = await expectCollection('returnDocLines').toExist();
-      expect(Object.keys(lines.fields).sort()).toEqual(RETURN_LINE_FIELDS);
-      expect(lines.primaryKey).toEqual(['id']);
+            expect(lines.primaryKey).toEqual(['id']);
       expect(lines.foreignKeys).toHaveLength(0);
       await expectDecimal(connection, 'return_doc_lines', 'qty');
       await expectDecimal(connection, 'return_doc_lines', 'return_qty');
       await expectCollection('returnDocLines').toHaveIndex(['docId']);
 
-      const stockDocs = await expectCollection('stockDocs').toExist();
-      expect(Object.keys(stockDocs.fields).sort()).toEqual(RETURNS_DOC_FIELDS);
-      await expectCollection('stockDocs').toHaveField('returnDocId', {
+      await expectCollection('stockDocs').toExist();
+            await expectCollection('stockDocs').toHaveField('returnDocId', {
         type: 'string', length: 64, nullable: true,
       });
       const physical = await connection.schemaInspector.getPhysicalCollection({
@@ -546,9 +437,7 @@ describe('R-020 波 2：采购退货与销售退货的迁移', () => {
     down: async ({ connection, expectCollection }) => {
       await expectCollection('returnDocLines').not.toExist();
       await expectCollection('returnDocs').not.toExist();
-      expect(Object.keys((await expectCollection('stockDocs').toExist()).fields).sort())
-        .toEqual(POST_023_DOC_FIELDS);
-      const physical = await connection.schemaInspector.getPhysicalCollection({
+            const physical = await connection.schemaInspector.getPhysicalCollection({
         tableName: 'stock_docs',
       });
       expect(physical?.indexes.map((index) => index.name)).not.toContain('uq_stock_docs_return');

@@ -18,6 +18,9 @@ import {
 import { createAppTest } from '../helpers/test-app.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
+
 /**
  * R-021 / R-022 页面片的升级命令 `upgrade-r021-page`：已有环境里 seed 不会给采购、销售补订单页的页面授权，
  * 靠这条命令补。每个用例从 seed 的形状出发，用 SQL 把两条页面授权删掉，再跑命令；断言有效权限 `can()`、

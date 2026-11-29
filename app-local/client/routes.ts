@@ -9,8 +9,10 @@ import { BIZ_DICT_PAGE_ID } from './pages/biz-dict/page-id.js';
 import { PURCHASE_ORDERS_PAGE_ID } from './pages/purchase-orders/page-id.js';
 import { PURCHASE_REQUESTS_PAGE_ID } from './pages/purchase-requests/page-id.js';
 import { INSPECTIONS_PAGE_ID } from './pages/inspections/page-id.js';
+import { MATERIAL_SHORTAGES_PAGE_ID } from './pages/material-shortages/page-id.js';
 import { FINANCE_REQUESTS_PAGE_ID } from './pages/finance-requests/page-id.js';
 import { REPORTS_PAGE_ID } from './pages/reports/page-id.js';
+import { OUTSOURCING_ORDERS_PAGE_ID } from './pages/outsourcing-orders/page-id.js';
 import { SALES_ORDERS_PAGE_ID } from './pages/sales-orders/page-id.js';
 import { QUOTATIONS_PAGE_ID } from './pages/quotations/page-id.js';
 import { ORDER_LEDGER_PAGE_ID } from './pages/order-ledger/page-id.js';
@@ -30,13 +32,16 @@ import {
   INVOICE_RECEIPTS_PAGE_ID,
 } from './pages/finance/page-id.js';
 import {
-  INCOME_RECORDS_PAGE_ID, SALE_INVOICE_RECORDS_PAGE_ID,
-  RECEIVABLE_RECONS_PAGE_ID, PAYABLE_RECONS_PAGE_ID,
+  INCOME_RECORDS_PAGE_ID,
+  SALE_INVOICE_RECORDS_PAGE_ID,
+  RECEIVABLE_RECONS_PAGE_ID,
+  PAYABLE_RECONS_PAGE_ID,
 } from './pages/reconciliation/page-id.js';
 import {
   ArrowDownToLine,
   ArrowLeftRight,
   ArrowUpFromLine,
+  Archive,
   BookOpen,
   Banknote,
   BadgePercent,
@@ -46,11 +51,20 @@ import {
   FileCheck2,
   Bot,
   ChartColumn,
+  ChartGantt,
+  ChartNoAxesCombined,
+  ChartPie,
   ClipboardCheck,
   ClipboardList,
+  ClipboardPenLine,
   Clock,
+  Cog,
   Cpu,
+  CircleDollarSign,
+  Factory,
   FilePlus2,
+  HardHat,
+  Hammer,
   HandCoins,
   Home,
   IdCard,
@@ -60,17 +74,25 @@ import {
   MonitorSmartphone,
   Network,
   Package,
+  PackageMinus,
+  Receipt,
+  PackageSearch,
   ReceiptText,
   RotateCcw,
+  Route,
   ShieldAlert,
+  SlidersHorizontal,
   ShieldCheck,
   ShoppingCart,
+  TableProperties,
   Undo2,
   Users,
   WalletCards,
   Warehouse,
   Wrench,
   Wallet,
+  TriangleAlert,
+  Truck,
 } from 'lucide-react';
 import {
   agentsRoute,
@@ -235,7 +257,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     // 物料（R-019）由另一片加进这个分组，常用的在前、主数据在后。
     auth: 'required',
     name: 'inventory',
-    navigation: { title: 'navigation.inventory', icon: Package },
+    navigation: { title: 'navigation.inventory', icon: Archive },
     children: [
       {
         // R-020 库存查询：页面授权 `stock` 默认只给仓管；打开之后读要 inventory.stockView，只读。
@@ -704,6 +726,36 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     ],
   },
   {
+    // R-019 波 3 加片二缺料查询：列表一页，新建与详情是盖在列表上的子页。页面授权 `materialShortages`
+    // 给计划、经办与采购只读等角色（种子另补）；打开之后读、建、改、转请购、作废按业务资源动作分。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: MATERIAL_SHORTAGES_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'navigation.materialShortages' },
+    componentLoader: () => import('./pages/material-shortages/index.js'),
+    name: 'materialShortages',
+    navigation: { title: 'navigation.materialShortages', icon: PackageSearch },
+    path: '/material-shortages',
+    children: [
+      {
+        name: 'materialShortageNew',
+        path: 'new',
+        breadcrumb: { title: 'materialShortages.newTitle' },
+        presentation: { kind: 'child-page' },
+        componentLoader: () => import('./pages/material-shortages/new.js'),
+      },
+      {
+        name: 'materialShortage',
+        path: ':shortageId',
+        breadcrumb: { title: 'materialShortages.detailTitle' },
+        presentation: { kind: 'child-page' },
+        componentLoader: () => import('./pages/material-shortages/detail.js'),
+      },
+    ],
+  },
+  {
     // R-070 来料检验：列表一页，新建、详情、编辑是盖在列表上的子页。页面授权 `inspectionOrders`
     // 给质量员、质量主管与采购；打开之后建、改、完成、作废按业务动作分别显隐，仓管不拿这一页。
     auth: 'required',
@@ -839,7 +891,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     breadcrumb: { title: 'navigation.orderLedger' },
     componentLoader: () => import('./pages/order-ledger/index.js'),
     name: 'orderLedger',
-    navigation: { title: 'navigation.orderLedger', icon: ReceiptText },
+    navigation: { title: 'navigation.orderLedger', icon: TableProperties },
     path: '/order-ledger',
   },
   {
@@ -957,7 +1009,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     breadcrumb: { title: 'navigation.invoiceReceipts' },
     componentLoader: () => import('./pages/invoice-receipts/index.js'),
     name: 'invoiceReceipts',
-    navigation: { title: 'navigation.invoiceReceipts', icon: ReceiptText },
+    navigation: { title: 'navigation.invoiceReceipts', icon: Receipt },
     path: '/invoice-receipts',
     children: [
       {
@@ -972,7 +1024,8 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         path: ':invoiceReceiptId',
         breadcrumb: { title: 'invoiceReceipts.detailTitle' },
         presentation: { kind: 'child-page' },
-        componentLoader: () => import('./pages/invoice-receipts/detail/index.js'),
+        componentLoader: () =>
+          import('./pages/invoice-receipts/detail/index.js'),
         children: [
           {
             name: 'invoiceReceiptEdit',
@@ -988,7 +1041,10 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
   {
     // R-065 第二片：incomeRecords，页面授权只给财务与 root；子路由继承列表页授权。
     auth: 'required',
-    authz: { resource: { type: 'page', id: INCOME_RECORDS_PAGE_ID }, action: 'access' },
+    authz: {
+      resource: { type: 'page', id: INCOME_RECORDS_PAGE_ID },
+      action: 'access',
+    },
     breadcrumb: { title: 'navigation.incomeRecords' },
     componentLoader: () => import('./pages/income-records/index.js'),
     name: 'incomeRecords',
@@ -1023,7 +1079,10 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
   {
     // R-065 第二片：saleInvoiceRecords，页面授权只给财务与 root；子路由继承列表页授权。
     auth: 'required',
-    authz: { resource: { type: 'page', id: SALE_INVOICE_RECORDS_PAGE_ID }, action: 'access' },
+    authz: {
+      resource: { type: 'page', id: SALE_INVOICE_RECORDS_PAGE_ID },
+      action: 'access',
+    },
     breadcrumb: { title: 'navigation.saleInvoiceRecords' },
     componentLoader: () => import('./pages/sale-invoice-records/index.js'),
     name: 'saleInvoiceRecords',
@@ -1042,14 +1101,16 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         path: ':saleInvoiceRecordId',
         breadcrumb: { title: 'saleInvoiceRecords.detailTitle' },
         presentation: { kind: 'child-page' },
-        componentLoader: () => import('./pages/sale-invoice-records/detail/index.js'),
+        componentLoader: () =>
+          import('./pages/sale-invoice-records/detail/index.js'),
         children: [
           {
             name: 'saleInvoiceRecordEdit',
             path: 'edit',
             breadcrumb: { title: 'saleInvoiceRecords.editTitle' },
             presentation: { kind: 'child-page' },
-            componentLoader: () => import('./pages/sale-invoice-records/edit.js'),
+            componentLoader: () =>
+              import('./pages/sale-invoice-records/edit.js'),
           },
         ],
       },
@@ -1058,7 +1119,10 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
   {
     // R-065 第二片：receivableRecons，页面授权只给财务与 root；子路由继承列表页授权。
     auth: 'required',
-    authz: { resource: { type: 'page', id: RECEIVABLE_RECONS_PAGE_ID }, action: 'access' },
+    authz: {
+      resource: { type: 'page', id: RECEIVABLE_RECONS_PAGE_ID },
+      action: 'access',
+    },
     breadcrumb: { title: 'navigation.receivableRecons' },
     componentLoader: () => import('./pages/receivable-recons/index.js'),
     name: 'receivableRecons',
@@ -1077,7 +1141,8 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         path: ':receivableReconId',
         breadcrumb: { title: 'receivableRecons.detailTitle' },
         presentation: { kind: 'child-page' },
-        componentLoader: () => import('./pages/receivable-recons/detail/index.js'),
+        componentLoader: () =>
+          import('./pages/receivable-recons/detail/index.js'),
         children: [
           {
             name: 'receivableReconEdit',
@@ -1093,7 +1158,10 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
   {
     // R-065 第二片：payableRecons，页面授权只给财务与 root；子路由继承列表页授权。
     auth: 'required',
-    authz: { resource: { type: 'page', id: PAYABLE_RECONS_PAGE_ID }, action: 'access' },
+    authz: {
+      resource: { type: 'page', id: PAYABLE_RECONS_PAGE_ID },
+      action: 'access',
+    },
     breadcrumb: { title: 'navigation.payableRecons' },
     componentLoader: () => import('./pages/payable-recons/index.js'),
     name: 'payableRecons',
@@ -1197,6 +1265,386 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
       },
     ],
   },
+  // R-023 W3-1：六个 MES 基础设置页。路由授权直接用业务资源 mesSettings 的动作，
+  // 与设计授权表同一判定：五个设置页要 view，工价页另要窄读 priceView；页面授权没有单独种子。
+  // 六页在侧栏由 business-navigation.ts 的「生产」组收拢，和其余业务组同一机制。
+  {
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'mesSettings' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.mesWorkCenters' },
+    componentLoader: () => import('./pages/mes/work-centers/index.js'),
+    name: 'mesWorkCenters',
+    navigation: { title: 'navigation.mesWorkCenters', icon: Factory },
+    path: '/mes/work-centers',
+    children: [
+      {
+        componentLoader: () => import('./pages/mes/work-centers/new.js'),
+        name: 'mesWorkCenterNew',
+        path: 'new',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.workCenters.form.newTitle',
+        },
+      },
+      {
+        componentLoader: () => import('./pages/mes/work-centers/edit.js'),
+        name: 'mesWorkCenterEdit',
+        path: ':entryId/edit',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.workCenters.form.editTitle',
+        },
+      },
+    ],
+  },
+  {
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'mesSettings' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.mesOperations' },
+    componentLoader: () => import('./pages/mes/operations/index.js'),
+    name: 'mesOperations',
+    navigation: { title: 'navigation.mesOperations', icon: Cog },
+    path: '/mes/operations',
+    children: [
+      {
+        componentLoader: () => import('./pages/mes/operations/new.js'),
+        name: 'mesOperationNew',
+        path: 'new',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.operations.form.newTitle',
+        },
+      },
+      {
+        componentLoader: () => import('./pages/mes/operations/edit.js'),
+        name: 'mesOperationEdit',
+        path: ':entryId/edit',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.operations.form.editTitle',
+        },
+      },
+    ],
+  },
+  {
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'mesSettings' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.mesProcessRoutes' },
+    componentLoader: () => import('./pages/mes/process-routes/index.js'),
+    name: 'mesProcessRoutes',
+    navigation: { title: 'navigation.mesProcessRoutes', icon: Route },
+    path: '/mes/process-routes',
+    children: [
+      {
+        componentLoader: () => import('./pages/mes/process-routes/new.js'),
+        name: 'mesProcessRouteNew',
+        path: 'new',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.processRoutes.form.newTitle',
+        },
+      },
+      {
+        componentLoader: () => import('./pages/mes/process-routes/edit.js'),
+        name: 'mesProcessRouteEdit',
+        path: ':entryId/edit',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.processRoutes.form.editTitle',
+        },
+      },
+      {
+        componentLoader: () => import('./pages/mes/process-routes/steps.js'),
+        name: 'mesProcessRouteSteps',
+        path: ':routeId/steps',
+        breadcrumb: { title: 'mesSettings.steps.title' },
+        presentation: { kind: 'child-page' },
+      },
+    ],
+  },
+  {
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'mesSettings' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.mesDefectItems' },
+    componentLoader: () => import('./pages/mes/defect-items/index.js'),
+    name: 'mesDefectItems',
+    navigation: { title: 'navigation.mesDefectItems', icon: TriangleAlert },
+    path: '/mes/defect-items',
+    children: [
+      {
+        componentLoader: () => import('./pages/mes/defect-items/new.js'),
+        name: 'mesDefectItemNew',
+        path: 'new',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.defectItems.form.newTitle',
+        },
+      },
+      {
+        componentLoader: () => import('./pages/mes/defect-items/edit.js'),
+        name: 'mesDefectItemEdit',
+        path: ':entryId/edit',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.defectItems.form.editTitle',
+        },
+      },
+    ],
+  },
+  {
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'mesSettings' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.mesReportRules' },
+    componentLoader: () => import('./pages/mes/report-rules/index.js'),
+    name: 'mesReportRules',
+    navigation: { title: 'navigation.mesReportRules', icon: SlidersHorizontal },
+    path: '/mes/report-rules',
+    children: [
+      {
+        componentLoader: () => import('./pages/mes/report-rules/edit.js'),
+        name: 'mesReportRuleEdit',
+        path: ':code/edit',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.reportRules.form.editTitle',
+        },
+      },
+    ],
+  },
+  {
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'mesSettings' },
+      action: 'priceView',
+    },
+    breadcrumb: { title: 'navigation.mesOperationPrices' },
+    componentLoader: () => import('./pages/mes/operation-prices/index.js'),
+    name: 'mesOperationPrices',
+    navigation: {
+      title: 'navigation.mesOperationPrices',
+      icon: CircleDollarSign,
+    },
+    path: '/mes/operation-prices',
+    children: [
+      {
+        componentLoader: () => import('./pages/mes/operation-prices/new.js'),
+        name: 'mesOperationPriceNew',
+        path: 'new',
+        presentation: {
+          kind: 'dialog',
+          title: 'mesSettings.operationPrices.form.newTitle',
+        },
+      },
+    ],
+  },
+  {
+    // R-023 W3-3：生产工单。页面进入要 workOrders.view；建单与四个流转动作在页面内按各自动作再判。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'workOrders' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.workOrders' },
+    componentLoader: () => import('./pages/work-orders/index.js'),
+    name: 'workOrders',
+    navigation: { title: 'navigation.workOrders', icon: Hammer },
+    path: '/work-orders',
+    children: [
+      {
+        componentLoader: () => import('./pages/work-orders/new.js'),
+        name: 'workOrderNew',
+        path: 'new',
+        breadcrumb: { title: 'workOrders.newTitle' },
+        presentation: { kind: 'child-page' },
+      },
+      {
+        componentLoader: () => import('./pages/work-orders/detail.js'),
+        name: 'workOrder',
+        path: ':workOrderId',
+        breadcrumb: { title: 'workOrders.detailTitle' },
+        presentation: { kind: 'child-page' },
+      },
+    ],
+  },
+  {
+    // R-023 W3-4 电脑端报工：列表一页，新建、详情、草稿编辑是盖在列表上的子页，
+    // 都继承这一页的业务资源授权（view 进列表，create / post 决定页面里的按钮）。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'workReports' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.workReports' },
+    componentLoader: () => import('./pages/work-reports/index.js'),
+    name: 'workReports',
+    navigation: { title: 'navigation.workReports', icon: HardHat },
+    path: '/work-reports',
+    children: [
+      {
+        name: 'workReportNew',
+        path: 'new',
+        breadcrumb: { title: 'workReports.newTitle' },
+        presentation: { kind: 'child-page' },
+        componentLoader: () => import('./pages/work-reports/new.js'),
+      },
+      {
+        name: 'workReport',
+        path: ':reportId',
+        breadcrumb: { title: 'workReports.detailTitle' },
+        presentation: { kind: 'child-page' },
+        componentLoader: () => import('./pages/work-reports/detail.js'),
+        children: [
+          {
+            name: 'workReportEdit',
+            path: 'edit',
+            breadcrumb: { title: 'workReports.editTitle' },
+            presentation: { kind: 'child-page' },
+            componentLoader: () => import('./pages/work-reports/edit.js'),
+          },
+        ],
+      },
+    ],
+  },
+  {
+    // R-091 工单进度板：只读看板，授权复用服务端那一个只读动作；
+    // 没有动作的角色既看不到侧栏入口，直接调端点也被服务端先 403。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'productionDashboards' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.productionBoard' },
+    componentLoader: () => import('./pages/production/board.js'),
+    name: 'productionBoard',
+    navigation: { title: 'navigation.productionBoard', icon: ChartGantt },
+    path: '/production/board',
+  },
+  {
+    // R-091 生产统计看板：同样只读，维度、日期是页面内的必填前置，服务端另做规则码校验。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'productionDashboards' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.productionStats' },
+    componentLoader: () => import('./pages/production/stats.js'),
+    name: 'productionStats',
+    navigation: { title: 'navigation.productionStats', icon: ChartPie },
+    path: '/production/stats',
+  },
+  {
+    // R-094 整单委外：页面授权用业务资源 outsourcingOrders 的 view 动作；建、改、完成、作废、
+    // 加工费窄读再按同一资源的各动作在页面里显隐。列表与新建、详情、编辑都是盖在列表上的子页。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: OUTSOURCING_ORDERS_PAGE_ID },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.outsourcingOrders' },
+    componentLoader: () => import('./pages/outsourcing-orders/index.js'),
+    name: 'outsourcingOrders',
+    navigation: { title: 'navigation.outsourcingOrders', icon: Truck },
+    path: '/outsourcing-orders',
+    children: [
+      {
+        name: 'outsourcingOrderNew',
+        path: 'new',
+        breadcrumb: { title: 'outsourcing.newTitle' },
+        presentation: { kind: 'child-page' },
+        componentLoader: () => import('./pages/outsourcing-orders/new.js'),
+      },
+      {
+        name: 'outsourcingOrder',
+        path: ':orderId',
+        breadcrumb: { title: 'outsourcing.detailTitle' },
+        presentation: { kind: 'child-page' },
+        componentLoader: () => import('./pages/outsourcing-orders/detail.js'),
+        children: [
+          {
+            name: 'outsourcingOrderEdit',
+            path: 'edit',
+            breadcrumb: { title: 'outsourcing.editTitle' },
+            presentation: { kind: 'child-page' },
+            componentLoader: () => import('./pages/outsourcing-orders/edit.js'),
+          },
+        ],
+      },
+    ],
+  },
+  {
+    // R-020 W3-2：按工单领料单。页面授权直接取业务资源 view，不依赖本片没有登记的页面授权种子。
+    // 新建与详情是盖在列表上的子页；过账不在本片，详情只给出去向。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'productionIssues' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.productionIssueDocs' },
+    componentLoader: () => import('./pages/production-issue-docs/index.js'),
+    name: 'productionIssueDocs',
+    navigation: { title: 'navigation.productionIssueDocs', icon: ClipboardPenLine },
+    path: '/production-issue-docs',
+    children: [
+      {
+        componentLoader: () => import('./pages/production-issue-docs/new.js'),
+        name: 'productionIssueDocNew',
+        path: 'new',
+        breadcrumb: { title: 'productionMaterials.newIssueTitle' },
+        presentation: { kind: 'child-page' },
+      },
+      {
+        componentLoader: () => import('./pages/production-issue-docs/detail.js'),
+        name: 'productionIssueDoc',
+        path: ':issueId',
+        breadcrumb: { title: 'productionMaterials.detailTitle.issue' },
+        presentation: { kind: 'child-page' },
+      },
+    ],
+  },
+  {
+    // R-020 W3-2：退料单。退的是已领的物料，必须指向原领料行且不超过未退余额。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'materialReturns' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.materialReturnDocs' },
+    componentLoader: () => import('./pages/material-return-docs/index.js'),
+    name: 'materialReturnDocs',
+    navigation: { title: 'navigation.materialReturnDocs', icon: PackageMinus },
+    path: '/material-return-docs',
+    children: [
+      {
+        componentLoader: () => import('./pages/material-return-docs/new.js'),
+        name: 'materialReturnDocNew',
+        path: 'new',
+        breadcrumb: { title: 'productionMaterials.newReturnTitle' },
+        presentation: { kind: 'child-page' },
+      },
+      {
+        componentLoader: () => import('./pages/material-return-docs/detail.js'),
+        name: 'materialReturnDoc',
+        path: ':returnId',
+        breadcrumb: { title: 'productionMaterials.detailTitle.return' },
+        presentation: { kind: 'child-page' },
+      },
+    ],
+  },
   {
     // R-078 报表中心：跨模块工具，按主会话决定保留在侧栏顶层，与 inventory、approvals 同级。
     // 页面授权只管能不能进来；列表、出数与导出再按每张报表的 baseActions 与列动作逐次判定。
@@ -1208,7 +1656,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     breadcrumb: { title: 'navigation.reports' },
     componentLoader: () => import('./pages/reports/index.js'),
     name: 'reports',
-    navigation: { title: 'navigation.reports', icon: ChartColumn },
+    navigation: { title: 'navigation.reports', icon: ChartNoAxesCombined },
     path: '/reports',
   },
   {

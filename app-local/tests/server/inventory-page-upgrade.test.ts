@@ -17,6 +17,9 @@ import AuthzUpgradeR020Page, {
 import { createAppTest } from '../helpers/test-app.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
+
 /**
  * R-020 页面片的升级命令：已有环境里 seed 不会给 warehouse / purchase / sales 补页面授权，靠这条命令补。
  * 先补业务授权（upgrade-r020、upgrade-r021），再补页面授权；幂等、带 revision、声明对不上整条跳过、只加不改。

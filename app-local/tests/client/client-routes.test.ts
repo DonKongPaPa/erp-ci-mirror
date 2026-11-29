@@ -258,6 +258,10 @@ describe('app client routes', () => {
       { name: 'purchaseRequestNew', authorizedAs: 'purchaseRequests' },
       { name: 'purchaseRequest', authorizedAs: 'purchaseRequests' },
       { name: 'purchaseRequestEdit', authorizedAs: 'purchaseRequests' },
+      // R-019 波 3 加片二：缺料查询页面授权 `materialShortages`；新建与详情子页继承它。
+      { name: 'materialShortages', authorizedAs: 'materialShortages' },
+      { name: 'materialShortageNew', authorizedAs: 'materialShortages' },
+      { name: 'materialShortage', authorizedAs: 'materialShortages' },
       // R-070 来料检验：新建、详情、编辑继承列表页的页面授权。
       { name: 'inspections', authorizedAs: 'inspectionOrders' },
       { name: 'inspectionNew', authorizedAs: 'inspectionOrders' },
@@ -318,6 +322,48 @@ describe('app client routes', () => {
       { name: 'approvalMine', authorizedAs: null },
       { name: 'approvalTasks', authorizedAs: null },
       { name: 'approvalDetail', authorizedAs: null },
+      // R-023 W3-1：六个设置页用业务资源 mesSettings 授权，子路由继承；工价页另要 priceView。
+      { name: 'mesWorkCenters', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkCenterNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkCenterEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperations', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperationNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperationEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesProcessRoutes', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesProcessRouteNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesProcessRouteEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesProcessRouteSteps', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesDefectItems', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesDefectItemNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesDefectItemEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesReportRules', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesReportRuleEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperationPrices', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperationPriceNew', authorizedAs: 'composite:mesSettings' },
+      // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
+      // R-023 W3-4：报工列表与三个子页继承同一个业务资源授权。
+      { name: 'workOrders', authorizedAs: 'composite:workOrders' },
+      { name: 'workOrderNew', authorizedAs: 'composite:workOrders' },
+      { name: 'workOrder', authorizedAs: 'composite:workOrders' },
+      { name: 'workReports', authorizedAs: 'composite:workReports' },
+      { name: 'workReportNew', authorizedAs: 'composite:workReports' },
+      { name: 'workReport', authorizedAs: 'composite:workReports' },
+      { name: 'workReportEdit', authorizedAs: 'composite:workReports' },
+      { name: 'productionBoard', authorizedAs: 'composite:productionDashboards' },
+      { name: 'productionStats', authorizedAs: 'composite:productionDashboards' },
+      // R-023 W3-3：工单页进入要 workOrders.view，新建与详情子页继承同一授权。
+      // R-094 整单委外：列表与新建、详情、编辑的子页继承 outsourcingOrders.view 页面授权。
+      { name: 'outsourcingOrders', authorizedAs: 'composite:outsourcingOrders' },
+      { name: 'outsourcingOrderNew', authorizedAs: 'composite:outsourcingOrders' },
+      { name: 'outsourcingOrder', authorizedAs: 'composite:outsourcingOrders' },
+      { name: 'outsourcingOrderEdit', authorizedAs: 'composite:outsourcingOrders' },
+      // R-020 W3-2：领料单与退料单的子页继承各自业务资源的 view 授权。
+      { name: 'productionIssueDocs', authorizedAs: 'composite:productionIssues' },
+      { name: 'productionIssueDocNew', authorizedAs: 'composite:productionIssues' },
+      { name: 'productionIssueDoc', authorizedAs: 'composite:productionIssues' },
+      { name: 'materialReturnDocs', authorizedAs: 'composite:materialReturns' },
+      { name: 'materialReturnDocNew', authorizedAs: 'composite:materialReturns' },
+      { name: 'materialReturnDoc', authorizedAs: 'composite:materialReturns' },
       // R-078：报表中心按主会话决定留在侧栏顶层，审批之后、系统设置之前；页面授权 id 为 reports。
       { name: 'reports', authorizedAs: 'reports' },
       { name: 'apiKeysManagement', authorizedAs: null },
@@ -481,6 +527,10 @@ describe('app client routes', () => {
       { name: 'purchaseRequestNew', authorizedAs: 'purchaseRequests' },
       { name: 'purchaseRequest', authorizedAs: 'purchaseRequests' },
       { name: 'purchaseRequestEdit', authorizedAs: 'purchaseRequests' },
+      // R-019 波 3 加片二：缺料查询页面授权 `materialShortages`；新建与详情子页继承它。
+      { name: 'materialShortages', authorizedAs: 'materialShortages' },
+      { name: 'materialShortageNew', authorizedAs: 'materialShortages' },
+      { name: 'materialShortage', authorizedAs: 'materialShortages' },
       // R-070 来料检验：新建、详情、编辑继承列表页的页面授权。
       { name: 'inspections', authorizedAs: 'inspectionOrders' },
       { name: 'inspectionNew', authorizedAs: 'inspectionOrders' },
@@ -541,6 +591,48 @@ describe('app client routes', () => {
       { name: 'approvalMine', authorizedAs: null },
       { name: 'approvalTasks', authorizedAs: null },
       { name: 'approvalDetail', authorizedAs: null },
+      // R-023 W3-1：六个设置页用业务资源 mesSettings 授权，子路由继承；工价页另要 priceView。
+      { name: 'mesWorkCenters', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkCenterNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkCenterEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperations', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperationNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperationEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesProcessRoutes', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesProcessRouteNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesProcessRouteEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesProcessRouteSteps', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesDefectItems', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesDefectItemNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesDefectItemEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesReportRules', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesReportRuleEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperationPrices', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesOperationPriceNew', authorizedAs: 'composite:mesSettings' },
+      // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
+      // R-023 W3-4：报工列表与三个子页继承同一个业务资源授权。
+      { name: 'workOrders', authorizedAs: 'composite:workOrders' },
+      { name: 'workOrderNew', authorizedAs: 'composite:workOrders' },
+      { name: 'workOrder', authorizedAs: 'composite:workOrders' },
+      { name: 'workReports', authorizedAs: 'composite:workReports' },
+      { name: 'workReportNew', authorizedAs: 'composite:workReports' },
+      { name: 'workReport', authorizedAs: 'composite:workReports' },
+      { name: 'workReportEdit', authorizedAs: 'composite:workReports' },
+      { name: 'productionBoard', authorizedAs: 'composite:productionDashboards' },
+      { name: 'productionStats', authorizedAs: 'composite:productionDashboards' },
+      // R-023 W3-3：工单页进入要 workOrders.view，新建与详情子页继承同一授权。
+      // R-094 整单委外：列表与新建、详情、编辑的子页继承 outsourcingOrders.view 页面授权。
+      { name: 'outsourcingOrders', authorizedAs: 'composite:outsourcingOrders' },
+      { name: 'outsourcingOrderNew', authorizedAs: 'composite:outsourcingOrders' },
+      { name: 'outsourcingOrder', authorizedAs: 'composite:outsourcingOrders' },
+      { name: 'outsourcingOrderEdit', authorizedAs: 'composite:outsourcingOrders' },
+      // R-020 W3-2：领料单与退料单的子页继承各自业务资源的 view 授权。
+      { name: 'productionIssueDocs', authorizedAs: 'composite:productionIssues' },
+      { name: 'productionIssueDocNew', authorizedAs: 'composite:productionIssues' },
+      { name: 'productionIssueDoc', authorizedAs: 'composite:productionIssues' },
+      { name: 'materialReturnDocs', authorizedAs: 'composite:materialReturns' },
+      { name: 'materialReturnDocNew', authorizedAs: 'composite:materialReturns' },
+      { name: 'materialReturnDoc', authorizedAs: 'composite:materialReturns' },
       // R-078：报表中心按主会话决定留在侧栏顶层，审批之后、系统设置之前；页面授权 id 为 reports。
       { name: 'reports', authorizedAs: 'reports' },
       { name: 'apiKeysManagement', authorizedAs: null },
@@ -662,3 +754,31 @@ function pageAuthorizations(
     ...pageAuthorizations(route.children ?? []),
   ]);
 }
+
+describe('MES settings route actions', () => {
+  it('gates the five setting pages on mesSettings.view and the price page on priceView', () => {
+    const walk = (routes: readonly any[]): any[] =>
+      routes.flatMap((route) => [route, ...walk(route.children ?? [])]);
+    const flattened = walk(resolveRoutes().routes);
+    const find = (name: string) => {
+      const route = flattened.find((item) => item.name === name);
+      expect(route, `${name} is missing`).toBeDefined();
+      return route!;
+    };
+    for (const name of [
+      'mesWorkCenters',
+      'mesOperations',
+      'mesProcessRoutes',
+      'mesDefectItems',
+      'mesReportRules',
+    ])
+      expect(find(name).authz).toEqual({
+        resource: { type: 'composite', id: 'mesSettings' },
+        action: 'view',
+      });
+    expect(find('mesOperationPrices').authz).toEqual({
+      resource: { type: 'composite', id: 'mesSettings' },
+      action: 'priceView',
+    });
+  });
+});

@@ -1,0 +1,408 @@
+import { useApiClient, useToaster } from '@nocobase/app-client';
+import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useTranslation } from '@nocobase/i18n/client';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
+
+import { PendingButton } from '#components/pending-button';
+import { Checkbox } from '#components/ui/checkbox';
+import { Input } from '#components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '#components/ui/select';
+
+import {
+  WorkReportsClient,
+  type DefectRow,
+  type EmployeeOption,
+  type ShiftRow,
+  type WorkOrderDetail,
+  type WorkOrderOperationRow,
+  type WorkOrderRow,
+  type WorkReportRow,
+} from './client.js';
+import { workReportErrorText } from './errors.js';
+import { operationOptionText } from './model.js';
+
+const SELECT_CONTENT_CLASS =
+  'w-auto max-w-[min(var(--container-sm),var(--available-width))] min-w-(--anchor-width) [&_[data-slot=select-item]>:first-child]:whitespace-normal';
+
+/** 新建与草稿编辑共用的一张报工单。请求体的键、类型与服务端 schema 逐字段对齐。 */
+export function WorkReportForm({
+  mode,
+  initial,
+  onDone,
+}: {
+  readonly mode: 'create' | 'edit';
+  readonly initial?: WorkReportRow;
+  readonly onDone?: () => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const api = useApiClient();
+  const toaster = useToaster();
+  const { session } = useAuthentication();
+  const root = useCan('unrestricted');
+  const client = useMemo(() => new WorkReportsClient(api), [api]);
+
+  const [orders, setOrders] = useState<readonly WorkOrderRow[]>([]);
+  const [orderId, setOrderId] = useState(initial?.workOrderId ?? '');
+  const [detail, setDetail] = useState<WorkOrderDetail>();
+  const [operationId, setOperationId] = useState(
+    initial?.workOrderOperationId ?? '',
+  );
+  const [shifts, setShifts] = useState<readonly ShiftRow[]>([]);
+  const [shiftId, setShiftId] = useState(initial?.shiftId ?? '');
+  const [defects, setDefects] = useState<readonly DefectRow[]>([]);
+  const [defectItemId, setDefectItemId] = useState(initial?.defectItemId ?? '');
+  const [employees, setEmployees] = useState<readonly EmployeeOption[]>([]);
+  const [employeeId, setEmployeeId] = useState(initial?.employee.userId ?? '');
+  const [goodQty, setGoodQty] = useState(
+    initial ? String(initial.goodQty) : '',
+  );
+  const [badQty, setBadQty] = useState(initial ? String(initial.badQty) : '');
+  const [simultaneousComplete, setSimultaneousComplete] = useState(
+    initial?.simultaneousComplete ?? false,
+  );
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  const sessionUserId = String(session?.user?.id ?? '');
+  const sessionName = session?.user?.name ?? '';
+  // 代报只认会话身份：非 root 的请求体一律写自己，界面也不给换人的入口。
+  const reporter = root.can ? employeeId : sessionUserId;
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const [orderPage, shiftPage, defectPage] = await Promise.all([
+          client.reportableWorkOrders(),
+          client.shifts(),
+          client.defectItems(),
+        ]);
+        if (!alive) return;
+        setOrders(orderPage.items);
+        setShifts(shiftPage.items.filter((shift) => shift.active));
+        setDefects(defectPage.items.filter((defect) => defect.active));
+      } catch (next) {
+        if (alive) setError(workReportErrorText(next, t));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [client, t]);
+
+  // 只有不受限权限集的指派人能换员工，这份名单也只在这时才取。
+  useEffect(() => {
+    if (root.isPending || !root.can) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const result = await client.employees();
+        if (!alive) return;
+        setEmployees(result.data);
+        setEmployeeId((old) => (old ? old : sessionUserId));
+      } catch (next) {
+        if (alive) setError(workReportErrorText(next, t));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [client, root.can, root.isPending, sessionUserId, t]);
+
+  // 编辑时回填那张报工所属工单的工序行；新建时由用户选工单后触发。
+  useEffect(() => {
+    if (mode !== 'edit' || !orderId) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const result = await client.workOrder(orderId);
+        if (alive) setDetail(result);
+      } catch (next) {
+        if (alive) setError(workReportErrorText(next, t));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [client, mode, orderId, t]);
+
+  const pickOrder = async (id: string): Promise<void> => {
+    setOrderId(id);
+    setDetail(undefined);
+    setOperationId('');
+    if (!id) return;
+    try {
+      setDetail(await client.workOrder(id));
+    } catch (next) {
+      setError(workReportErrorText(next, t));
+    }
+  };
+
+  const good = Number(goodQty);
+  const bad = Number(badQty);
+  const operations: readonly WorkOrderOperationRow[] = detail?.operations ?? [];
+
+  const submit = async (status: 'draft' | 'posted'): Promise<void> => {
+    if (!operationId || !shiftId || !reporter) {
+      setError(t('workReports.errors.required'));
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (mode === 'create') {
+        await client.create({
+          workOrderOperationId: operationId,
+          shiftId,
+          employeeUserId: reporter,
+          goodQty: good,
+          badQty: bad,
+          defectItemId: bad > 0 ? defectItemId || null : null,
+          simultaneousComplete,
+          status,
+        });
+      } else {
+        await client.update(String(initial?.id ?? ''), {
+          shiftId,
+          employeeUserId: reporter,
+          goodQty: good,
+          badQty: bad,
+          defectItemId: bad > 0 ? defectItemId || null : null,
+          simultaneousComplete,
+        });
+      }
+      toaster.show({
+        type: 'success',
+        title: t(
+          status === 'posted'
+            ? 'workReports.toasts.posted'
+            : 'workReports.toasts.saved',
+        ),
+      });
+      onDone?.();
+    } catch (next) {
+      setError(workReportErrorText(next, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className='flex max-w-3xl flex-col gap-6'>
+      <div className='grid gap-4 sm:grid-cols-2'>
+        <label className='flex flex-col gap-1.5'>
+          <span className='text-sm font-medium'>
+            {t('workReports.fields.workOrder')}
+          </span>
+          <Select
+            items={orders.map((order) => ({
+              value: order.id,
+              label: `${order.docNo} ${order.product?.name ?? ''}`.trim(),
+            }))}
+            value={orderId}
+            onValueChange={(next) => void pickOrder(String(next))}
+          >
+            <SelectTrigger className='w-full' aria-label={t('workReports.fields.workOrder')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className={SELECT_CONTENT_CLASS}>
+              {orders.map((order) => (
+                <SelectItem key={order.id} value={order.id}>
+                  {`${order.docNo} ${order.product?.name ?? ''}`.trim()}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+
+        <label className='flex flex-col gap-1.5'>
+          <span className='text-sm font-medium'>
+            {t('workReports.fields.operation')}
+          </span>
+          <Select
+            items={operations.map((option) => ({
+              value: option.id,
+              label: operationOptionText(t, option),
+            }))}
+            value={operationId}
+            onValueChange={(next) => setOperationId(String(next))}
+          >
+            <SelectTrigger className='w-full' aria-label={t('workReports.fields.operation')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className={SELECT_CONTENT_CLASS}>
+              {operations.map((option) => (
+                <SelectItem key={option.id} value={option.id}>
+                  {operationOptionText(t, option)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+
+        <label className='flex flex-col gap-1.5'>
+          <span className='text-sm font-medium'>
+            {t('workReports.fields.shift')}
+          </span>
+          <Select
+            items={shifts.map((shift) => ({
+              value: shift.id,
+              label: shift.title,
+            }))}
+            value={shiftId}
+            onValueChange={(next) => setShiftId(String(next))}
+          >
+            <SelectTrigger className='w-full' aria-label={t('workReports.fields.shift')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className={SELECT_CONTENT_CLASS}>
+              {shifts.map((shift) => (
+                <SelectItem key={shift.id} value={shift.id}>
+                  {shift.title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+
+        {root.can ? (
+          <label className='flex flex-col gap-1.5'>
+            <span className='text-sm font-medium'>
+              {t('workReports.fields.employee')}
+            </span>
+            <Select
+              items={employees.map((person) => ({
+                value: person.userId,
+                label: person.name ?? person.userId,
+              }))}
+              value={employeeId}
+              onValueChange={(next) => setEmployeeId(String(next))}
+            >
+              <SelectTrigger className='w-full' aria-label={t('workReports.fields.employee')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className={SELECT_CONTENT_CLASS}>
+                {employees.map((person) => (
+                  <SelectItem key={person.userId} value={person.userId}>
+                    {person.name ?? person.userId}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+        ) : (
+          <div className='flex flex-col gap-1.5'>
+            <span className='text-sm font-medium'>
+              {t('workReports.fields.employeeReadOnly')}
+            </span>
+            <span className='text-sm'>{sessionName || sessionUserId}</span>
+            <span className='text-xs text-muted-foreground'>
+              {t('workReports.employee.selfHint')}
+            </span>
+          </div>
+        )}
+
+        <label className='flex flex-col gap-1.5'>
+          <span className='text-sm font-medium'>
+            {t('workReports.fields.goodQty')}
+          </span>
+          <Input
+            type='number'
+            min={0}
+            step={1}
+            aria-label={t('workReports.fields.goodQty')}
+            value={goodQty}
+            onChange={(event) => setGoodQty(event.target.value)}
+          />
+        </label>
+
+        <label className='flex flex-col gap-1.5'>
+          <span className='text-sm font-medium'>
+            {t('workReports.fields.badQty')}
+          </span>
+          <Input
+            type='number'
+            min={0}
+            step={1}
+            aria-label={t('workReports.fields.badQty')}
+            value={badQty}
+            onChange={(event) => setBadQty(event.target.value)}
+          />
+        </label>
+      </div>
+
+      {bad > 0 ? (
+        <label className='flex max-w-sm flex-col gap-1.5'>
+          <span className='text-sm font-medium'>
+            {t('workReports.fields.defectItem')}
+          </span>
+          <Select
+            items={defects.map((defect) => ({
+              value: defect.id,
+              label: `${defect.code ?? ''} ${defect.name}`.trim(),
+            }))}
+            value={defectItemId}
+            onValueChange={(next) => setDefectItemId(String(next))}
+          >
+            <SelectTrigger
+              className='w-full'
+              aria-label={t('workReports.fields.defectItem')}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className={SELECT_CONTENT_CLASS}>
+              {defects.map((defect) => (
+                <SelectItem key={defect.id} value={defect.id}>
+                  {`${defect.code ?? ''} ${defect.name}`.trim()}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+      ) : null}
+
+      <label className='flex items-center gap-2 text-sm'>
+        <Checkbox
+          checked={simultaneousComplete}
+          onCheckedChange={(next) => setSimultaneousComplete(next === true)}
+        />
+        {t('workReports.fields.simultaneousComplete')}
+      </label>
+
+      {error ? (
+        <p role='alert' className='text-sm text-destructive'>
+          {error}
+        </p>
+      ) : null}
+
+      <div className='flex flex-wrap gap-3'>
+        <PendingButton
+          type='button'
+          busy={busy}
+          action='save'
+          onClick={() => void submit('draft')}
+        >
+          {t('workReports.actions.saveDraft')}
+        </PendingButton>
+        {mode === 'create' ? (
+          <PendingButton
+            type='button'
+            variant='outline'
+            busy={busy}
+            action='post'
+            onClick={() => void submit('posted')}
+          >
+            {t('workReports.actions.post')}
+          </PendingButton>
+        ) : null}
+      </div>
+    </div>
+  );
+}

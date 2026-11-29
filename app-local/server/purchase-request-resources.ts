@@ -28,6 +28,8 @@ const REQUEST_READ = [
   'id', 'docNo', 'requestDate', 'departmentId', 'requesterUserId',
   'projectCode', 'customText1', 'customText2', 'description', 'status',
   'approvalId', 'convertedOrderId', 'totalQty', 'estimatedTotal',
+  // R-019 波 3 加片二：转出请购单的缺料回链列。
+  'shortageQueryId',
   'createdAt', 'updatedAt',
 ] as const;
 const REQUEST_CREATE = [...REQUEST_READ, 'createdById'] as const;

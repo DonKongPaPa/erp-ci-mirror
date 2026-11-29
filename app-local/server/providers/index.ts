@@ -21,10 +21,18 @@ import InventoryProvider from './inventory.js';
 import ItemsProvider from './items.js';
 import BomsProvider from './boms.js';
 import BomExplodeProvider from './bom-explode.js';
+import MaterialShortageProvider from './material-shortage.js';
+import ProcessDocumentsProvider from './process-documents.js';
+import ProcessDocumentNotificationsProvider from './process-document-notifications.js';
 import IqcProvider from './iqc.js';
 import KnowledgeAccessProvider from './knowledge-access.js';
 import LifecycleProvider from './lifecycles.js';
 import MesSettingsProvider from './mes-settings.js';
+import ProductionOrdersProvider from './production-orders.js';
+import WorkReportsProvider from './work-reports.js';
+import ProductUnitsProvider from './product-units.js';
+import ProductionMaterialsProvider from './production-materials.js';
+import ProductionDashboardProvider from './production-dashboard.js';
 import NotificationManagementProvider from './notification-management.js';
 import OrdersProvider from './orders.js';
 import PurchaseRequestsProvider from './purchase-requests.js';
@@ -41,6 +49,7 @@ import StaffBaselineProvider from './staff-baseline.js';
 import StocktakingProvider from './stocktaking.js';
 import TransferProvider from './transfer.js';
 import ReturnsProvider from './returns.js';
+import OutsourcingProvider from './outsourcing.js';
 import SubmissionProvider from './submission.js';
 import TicketNotificationsProvider from './ticket-notifications.js';
 import type { ApplicationServiceProviderConstructor } from '@nocobase/app-server/application';
@@ -78,6 +87,11 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   // R-019 波 2：BOM 读写、版本选取与唯一的递归展开服务；登记顺序无关。
   BomsProvider,
   BomExplodeProvider,
+  // R-019 波 3 加片二：缺料查询读写、需求计算与转请购；登记顺序无关。
+  MaterialShortageProvider,
+  // R-067 第一片：工艺文件的读写服务与站内通知；依赖附件层与人员查询，顺序无关。
+  ProcessDocumentsProvider,
+  ProcessDocumentNotificationsProvider,
   // R-020：仓库、单据、现存量与流水的读服务与写服务；过账在写服务里取行锁。
   InventoryProvider,
   // R-070：采购检验单的读写服务；入库挂点在库存写服务里按需调用，顺序无关。
@@ -87,6 +101,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   TransferProvider,
   // R-020 波 2：退货单复用库存过账，登记顺序无关。
   ReturnsProvider,
+  // R-094 第一片：整单委外；生成出入库草稿复用库存写服务，登记顺序无关。
+  OutsourcingProvider,
   // R-068：导入工具，进程内令牌 + 三步端点共用的写服务；无页面资源、无种子。
   ImportToolProvider,
   // R-021/R-022：订单读写服务；生成单据复用库存写服务，回写由 order-progress 挂在过账事务里。
@@ -101,6 +117,15 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   BizDictProvider,
   // R-023 W3-1：基础设置的读写服务；发号器复用 CodesProvider，顺序无关。
   MesSettingsProvider,
+  // R-023 W3-3/4：工单与报工读写服务；复用发号器、BOM 版本服务与员工服务，顺序无关。
+  ProductionOrdersProvider,
+  WorkReportsProvider,
+  // R-092：单台码与两个扫码入口的服务；依赖发号器与员工只读服务，登记顺序无关。
+  ProductUnitsProvider,
+  // R-020 复刻波 3：领料、退料与完工入库复用库存过账和发号器，登记顺序无关。
+  ProductionMaterialsProvider,
+  // R-091：看板只读聚合服务；唯一的聚合实现，登记顺序无关。
+  ProductionDashboardProvider,
   // R-064：订单评审的读写服务与总台账的只读投影；无调用方时也能被容器解析。
   OrderReviewsProvider,
   OrderLedgerProvider,

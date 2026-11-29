@@ -3,6 +3,7 @@ import {
 } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
+import { X as XIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
@@ -275,6 +276,7 @@ function DocForm({
           actions={
             <>
               <Button variant='outline' disabled={busy} onClick={() => void navigate({ pathname: '..', search: location.search }, { replace: true })}>
+                <XIcon data-icon='inline-start' aria-hidden='true' />
                 {t('actions.cancel')}
               </Button>
               {canConfirm ? (

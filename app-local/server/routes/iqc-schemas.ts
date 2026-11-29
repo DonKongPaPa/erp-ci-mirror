@@ -21,10 +21,17 @@ const lineInput = z.object({
   lossQty: z.number().optional(),
   retainedQty: z.number().optional(),
   note: z.string().max(500).nullable().optional(),
+  workOrderOperationId: id.nullable().optional(),
+  sourceLineId: id.nullable().optional(),
 });
+const scene = z.enum(['iqc', 'ipqc', 'fqc']);
+// 业务判定码由服务层校验成 422 INSPECTION_VERDICT_INVALID，不在 zod 里先回 400。
+const verdict = z.string().max(16);
 
 export const InspectionListQuery = z.object({
   status: status.optional(),
+  scene: scene.optional(),
+  workOrderId: id.optional(),
   purchaseOrderId: id.optional(),
   supplierId: id.optional(),
   inspectorUserId: id.optional(),
@@ -40,6 +47,13 @@ export const ReceivableQuery = z.object({
   page,
   pageSize,
 });
+/** R-070 加片二：仓管建完工入库单的 FQC 可入库窄读查询。 */
+export const FqcReceivableQuery = z.object({
+  workOrderId: id.optional(),
+  q: z.string().min(1).max(128).optional(),
+  page,
+  pageSize,
+});
 /** 页面片新增：新建检验单时选采购订单行的窄读查询，授权仍走 inspectionOrders.view。 */
 export const OrderOptionsQuery = z.object({
   q: z.string().min(1).max(128).optional(),
@@ -48,7 +62,10 @@ export const OrderOptionsQuery = z.object({
 });
 export const CreateInspectionBody = z.object({
   inspectionDate: day.nullable().optional(),
-  purchaseOrderId: id,
+  scene: scene.optional(),
+  sourceId: id.nullable().optional(),
+  verdict: verdict.nullable().optional(),
+  purchaseOrderId: id.nullable().optional(),
   inspectorUserId: id.nullable().optional(),
   remark: z.string().max(1000).optional(),
   fileIds: FileIdsSchema,
@@ -57,6 +74,7 @@ export const CreateInspectionBody = z.object({
 export const UpdateInspectionBody = z.object({
   inspectionDate: day.nullable().optional(),
   inspectorUserId: id.nullable().optional(),
+  verdict: verdict.nullable().optional(),
   remark: z.string().max(1000).optional(),
   fileIds: FileIdsSchema,
   lines: z.array(lineInput).optional(),

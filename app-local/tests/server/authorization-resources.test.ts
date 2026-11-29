@@ -1340,6 +1340,13 @@ test('R-013: booting the authorization resources provider twice registers once',
     // R-019 波 2：BOM 头与行两张表。
     'boms',
     'bomLines',
+    // R-019 波 3 加片二：缺料查询单头、成品行与计算行三张表。
+    'materialShortageQueries',
+    'materialShortageProducts',
+    'materialShortageLines',
+    // R-067 第一片：工艺文件一行一版本 + 只追加的变更记录两张表。
+    'processDocuments',
+    'processDocumentChanges',
     // R-020：仓库与库存五张表。
     'warehouses',
     'stockDocs',
@@ -1387,9 +1394,61 @@ test('R-013: booting the authorization resources provider twice registers once',
     // R-023 W3-1：七张基础设置表。
     'workCenters', 'operations', 'processRoutes', 'processRouteSteps',
     'defectItems', 'reportRules', 'operationPrices',
+    // R-094 第一片：整单委外单头与两区明细。
+    'outsourcingOrders', 'outsourcingProductLines', 'outsourcingMaterialLines',
+    // R-023 W3-3/4：内部生产单、工单、工单工序与报工五张表。
+    'internalProductionOrders', 'internalProductionOrderLines',
+    'workOrders', 'workOrderOperations', 'workReports',
+    // R-092：单台产品码表。
+    'productUnits',
+    // R-020 复刻波 3：领料单与退料单四张表。
+    'productionIssueDocs', 'productionIssueLines',
+    'materialReturnDocs', 'materialReturnLines',
     // R-078：报表定义表（四个入口动作各挂同一条窄读）。
     'reportDefinitions',
   ]);
+  // R-023 W3-3/4：三份资源只声明动作，没有删除、撤销与改数；也不进角色编辑器。
+  const productionActions = (name: string): readonly string[] =>
+    registered.composites.find((composite) => composite.name === name)
+      ?.actions.map((action) => action.name).sort() ?? [];
+  expect(productionActions('internalProductionOrders')).toEqual([
+    'create', 'issue', 'update', 'view',
+  ]);
+  expect(productionActions('workOrders')).toEqual([
+    'create', 'operate', 'receiptView', 'view',
+  ]);
+  expect(productionActions('workReports')).toEqual(['create', 'post', 'view']);
+  // R-092：四个动作写全，没有删除与回退；追溯不在这里声明整项读动作。
+  expect(productionActions('productUnits')).toEqual(['generate', 'lookup', 'view', 'void']);
+  // R-020 复刻波 3：两份新资源各五个动作，没有删除与改已过账单据。
+  expect(productionActions('productionIssues')).toEqual([
+    'create', 'post', 'update', 'view', 'void',
+  ]);
+  expect(productionActions('materialReturns')).toEqual([
+    'create', 'post', 'update', 'view', 'void',
+  ]);
+  // R-091：看板只声明一个只读动作，没有删除，也不登记新表。
+  expect(productionActions('productionDashboards')).toEqual(['view']);
+  for (const name of [
+    'internalProductionOrders', 'internalProductionOrderLines',
+    'workOrders', 'workOrderOperations', 'workReports',
+  ]) {
+    expect(
+      registered.collections.find((collection) => collection.name === name)?.actions,
+      `${name} 不该登记删除`,
+    ).toEqual(['read', 'create', 'update']);
+  }
+  for (const name of ['productionIssueDocs', 'materialReturnDocs']) {
+    expect(
+      registered.collections.find((collection) => collection.name === name)?.actions,
+      `${name} 不该登记删除`,
+    ).toEqual(['read', 'create', 'update']);
+  }
+  for (const name of ['productionIssueLines', 'materialReturnLines']) {
+    expect(
+      registered.collections.find((collection) => collection.name === name)?.actions,
+    ).toEqual(['read', 'create', 'update', 'delete']);
+  }
   expect(registered.composites.map((composite) => composite.name)).toContain(
     'fqc',
   );
@@ -1461,8 +1520,8 @@ test('R-065: 采购与销售各有自己的窄 financeView，不是借同一份�
   expect(actionsOf('salesOrders')).toContain('financeView');
 });
 
-/** R-070 IQC：六个动作逐一登记，两张表不登记删除，不进角色编辑器目录。 */
-test('R-070: registers inspectionOrders with six actions and no delete', async ({ app }) => {
+/** R-070 IQC 与加片二：七个动作逐一登记，两张表不登记删除，不进角色编辑器目录。 */
+test('R-070: registers inspectionOrders with seven actions and no delete', async ({ app }) => {
   const authz = app.container.resolve(authorizationToken);
   const actionsOf = (id: string): readonly string[] =>
     authz.compositeResources.list()
@@ -1470,7 +1529,7 @@ test('R-070: registers inspectionOrders with six actions and no delete', async (
       ?.actions.map((action) => action.name)
       .sort() ?? [];
   expect(actionsOf('inspectionOrders')).toEqual([
-    'complete', 'create', 'receiveView', 'update', 'view', 'void',
+    'complete', 'create', 'fqcReceiveView', 'receiveView', 'update', 'view', 'void',
   ]);
   for (const table of ['inspectionOrders', 'inspectionLines']) {
     const definition = authz.database.collections.list().find((entry) => entry.name === table);
@@ -1562,4 +1621,24 @@ test('R-020 波 2: registers return resources with separate initiate, post and f
   for (const id of ['purchaseReturns', 'salesReturns']) {
     expect(authz.ui.placementOf({ type: 'composite', id })).toBeUndefined();
   }
+});
+
+test('R-094: 委外资源有六个动作（feeView 窄读），三张表不登记删除也不做页面目录', async ({ app }) => {
+  const authz = app.container.resolve(authorizationToken);
+  const actionsOf = (id: string): readonly string[] =>
+    authz.compositeResources.list()
+      .find((resource) => resource.name === id)
+      ?.actions.map((action) => action.name)
+      .sort() ?? [];
+  expect(actionsOf('outsourcingOrders')).toEqual([
+    'complete', 'create', 'feeView', 'update', 'view', 'void',
+  ]);
+  for (const table of ['outsourcingOrders', 'outsourcingProductLines', 'outsourcingMaterialLines']) {
+    const definition = authz.database.collections.list().find((entry) => entry.name === table);
+    expect(definition, `${table} 没有登记`).toBeDefined();
+    if (table === 'outsourcingOrders') {
+      expect(definition?.actions, '委外单不提供删除').not.toContain('delete');
+    }
+  }
+  expect(authz.ui.placementOf({ type: 'composite', id: 'outsourcingOrders' })).toBeUndefined();
 });

@@ -16,19 +16,35 @@ const sources = [
   },
 ];
 
-const FIELDS = [
-  'id', 'ownerType', 'ownerId', 'name', 'contentType', 'size',
-  'storageKey', 'createdById', 'createdAt',
-].sort();
-
 describe('R-021：单据附件表迁移', () => {
   describeMigration('202611260020_doc_files', {
     sources,
     up: async ({ connection, expectCollection }) => {
       const collection = await expectCollection('docFiles').toExist();
-      expect(Object.keys(collection.fields).sort()).toEqual(FIELDS);
       expect(collection.primaryKey).toEqual(['id']);
       expect(collection.foreignKeys).toHaveLength(0);
+      // 本片建表：逐列断言自己的九列；整张表结构在 schema-snapshot 里。
+      await expectCollection('docFiles').toHaveField('id', {
+        type: 'string', length: 64, nullable: false,
+      });
+      await expectCollection('docFiles').toHaveField('ownerType', {
+        type: 'string', length: 32, nullable: false,
+      });
+      await expectCollection('docFiles').toHaveField('name', {
+        type: 'string', length: 255, nullable: false,
+      });
+      await expectCollection('docFiles').toHaveField('contentType', {
+        type: 'string', length: 128, nullable: false,
+      });
+      await expectCollection('docFiles').toHaveField('storageKey', {
+        type: 'string', length: 255, nullable: false,
+      });
+      await expectCollection('docFiles').toHaveField('createdById', {
+        type: 'string', length: 64, nullable: false,
+      });
+      await expectCollection('docFiles').toHaveField('createdAt', {
+        type: 'datetimeTz', nullable: false,
+      });
       await expectCollection('docFiles').toHaveField('ownerId', {
         type: 'string', length: 64, nullable: true,
       });

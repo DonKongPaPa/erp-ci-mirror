@@ -7,6 +7,7 @@ import { apiRoutes as devAccountSwitcherRoutes } from '../routes/dev-account-swi
 import { apiRoutes as devRequirementsBoardRoutes } from '../routes/dev-requirements-board.js';
 import { apiRoutes as devConfirmationsRoutes } from '../routes/dev-confirmations.js';
 import { apiRoutes as devFeedbackRoutes } from '../routes/dev-feedback.js';
+import { apiRoutes as devTendenciesRoutes } from '../routes/dev-tendencies.js';
 
 /**
  * 开发工具的登记入口（R-073）。
@@ -31,4 +32,5 @@ export function registerDevTools(
   app.addRoutes(devRequirementsBoardRoutes);
   app.addRoutes(devConfirmationsRoutes);
   app.addRoutes(devFeedbackRoutes);
+  app.addRoutes(devTendenciesRoutes);
 }

@@ -288,6 +288,27 @@ const zhCN: AppServerResource = {
       body: '{{applicantName}} 提交的 {{workflowKey}} 审批单 {{approvalId}} 仍等待你处理。',
     },
   },
+  // R-067 第一片：工艺文件变更的站内通知模板词条；只发站内，邮件是预案。
+  processDocumentNotifications: {
+    contributor: '工艺文件',
+    category: '工艺文件',
+    businessRule: '写完变更记录后发一次；同一幂等键重放不重发。没有在用收件人时不发通知，变更记录照写。',
+    languagePolicy: '按应用默认语言发送一条。',
+    channel: '站内收件箱',
+    variables: {
+      documentName: '文件名',
+      fromVersion: '原版本号',
+      toVersion: '新版本号',
+      reason: '变更原因',
+    },
+    changed: {
+      name: '工艺文件变更',
+      trigger: '上传工艺文件新版本之后。',
+      recipients: '计划、质量与生产权限集的在用指派人（去重）。',
+      title: '{{documentName}} 已上传到 v{{toVersion}}',
+      body: '{{documentName}} 从 v{{fromVersion}} 变更到 v{{toVersion}}。原因：{{reason}}',
+    },
+  },
   purchaseRequest: {
     errors: {
       notFound: '这张请购单不存在。',
@@ -374,6 +395,22 @@ const zhCN: AppServerResource = {
       fileUnavailable: '这个附件不能挂到这里。',
     },
   },
+  // R-019 波 3 加片二：缺料查询规则码文案；端点在缺键时用英文原句兜底。
+  materialShortage: {
+    errors: {
+      invalidInput: '缺料查询字段不合法：{{reason}}。',
+      notFound: '这张缺料查询单不存在。',
+      notDraft: '只有草稿状态的缺料查询单可以修改或转请购。',
+      converted: '这张缺料查询单已经转过请购。',
+      tooManyProducts: '一次缺料查询最多选择 20 个成品。',
+      bomNotEffective: '查询日期没有生效的 BOM 版本。',
+      bomCycle: 'BOM 指回自己或形成了环。',
+      noSelected: '至少勾选一行缺料数大于 0 的物料。',
+      departmentInvalid: '请购部门不存在或已停用。',
+      productInvalid: '成品必须是在用的产品物料。',
+      convertFailed: '请购单创建失败：{{reason}}。',
+    },
+  },
   // R-070：来料检验规则码文案。
   iqc: {
     errors: {
@@ -386,6 +423,13 @@ const zhCN: AppServerResource = {
       iqcReleasableExceed: '入库数量超过了检验行尚可入库的数量。',
       iqcOrderInvalid: '采购订单不存在，或者还是草稿、已经取消。',
       iqcPersonInvalid: '检验人不是在职员工。',
+      inspectionNotFound: '这张检验单不存在。',
+      inspectionNotPending: '只有待检验的检验单可以修改、完成或作废。',
+      inspectionSourceInvalid: '检验单挂点的上游单据状态或类型不对。',
+      inspectionVerdictInvalid: '判定只能是通过或不通过。',
+      inspectionReleasableExceed: '保存后的占用超过了检验行尚可入库的数量。',
+      fqcNotReleasable: '这张 FQC 检验单不能用于该完工入库。',
+      fqcReleasableExceed: '入库数量超过了 FQC 检验行尚可入库的数量。',
       itemNotFound: '物料不存在。',
       itemInactive: '物料已经停用。',
       documentNotFound: '附件不存在。',
@@ -506,6 +550,53 @@ const zhCN: AppServerResource = {
       fieldInvalid: '筛选、维度或度量里有不合法的字段。',
       pageInvalid: '分页参数不合法。',
       exportFailed: '导出失败，没有留下记录。',
+    },
+  },
+  outsourcing: {
+    errors: {
+      'not-found': '委外单不存在。',
+      'state-invalid': '委外单当前状态不允许该操作。',
+      'issue-exceed': '发料数量超过该原料明细行的剩余数量。',
+      'receipt-exceed': '回厂数量超过该成品明细行的剩余数量。',
+      'qty-invalid': '数量或明细行不合法。',
+      'warehouse-invalid': '仓库不存在或已停用。',
+      'partner-invalid': '往来单位不是在用供应商。',
+      'already-received': '回厂入库单已经生成。',
+      'not-draft': '只有草稿委外单可以修改或作废。',
+      'fee-forbidden': '读取加工费需要 outsourcingOrders.feeView 授权。',
+    },
+  },
+  // R-091：看板规则码文案；端点在缺键时用 defaultValue 兜底。
+  productionDashboard: {
+    errors: {
+      dimensionInvalid: '维度只能是工作中心、工序、班次或成品。',
+      rangeInvalid: '必须同时给出开始与结束日期，且开始不能晚于结束。',
+      pageInvalid: '页码与每页条数必须在 1 到 100 之间。',
+    },
+  },
+  // R-023 W3-1：工艺路线步骤规则码文案；缺键时端点回退到 defaultValue。
+  mesSettings: {
+    errors: {
+      'step-no-duplicate': '同一张工艺路线里步骤号不能重复。',
+      'step-no-gap': '步骤号必须从 1 开始连续，不能跳号。',
+      'operation-not-active': '每一步的工序都必须在用。',
+      'step-operation-duplicate': '同一张工艺路线里同一道工序不能出现两次。',
+    },
+  },
+  productionMaterials: {
+    errors: {
+      notFound: '这张单据不存在。',
+      workOrderInvalid: '只能从已上线或已完工的工单领料。',
+      warehouseInvalid: '仓库不存在或已停用。',
+      qtyInvalid: '数量必须大于零。',
+      notDraft: '只有草稿可以修改或作废。',
+      issueRequired: '退料明细必须指向一张领料行。',
+      issueMismatch: '这张领料行属于别的工单。',
+      returnExceed: '退料数量超过该领料行未退数量。',
+      bomNotEffective: '工单锁定的 BOM 版本无法展开。',
+      bomFailed: '工单锁定的 BOM 版本无法展开。',
+      receiptNoGood: '末道工序没有可入库的累计良品。',
+      receiptExceedGood: '入库数量超过末道工序尚可入库的良品数。',
     },
   },
 };

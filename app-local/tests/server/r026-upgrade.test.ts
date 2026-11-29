@@ -34,6 +34,9 @@ import { assignStaffBaseline } from '../../server/providers/staff-baseline.js';
 import { createAppTest } from '../helpers/test-app.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
+
 /**
  * R-026 的升级命令：已经初始化的环境里 seed 不会补授权，靠这条命令把反馈单页、
  * 「提交反馈」「维护反馈单」补给三个角色，并给存量的人补 `staff`。

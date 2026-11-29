@@ -184,7 +184,7 @@ export function SelectFilter({
         <SelectTrigger className='w-full' aria-label={label}>
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent className='w-auto max-w-[min(var(--container-sm),var(--available-width))] min-w-(--anchor-width) [&_[data-slot=select-item]>:first-child]:whitespace-normal'>
           {items.map((option) => (
             <SelectItem key={option.value} value={option.value}>
               {option.label}

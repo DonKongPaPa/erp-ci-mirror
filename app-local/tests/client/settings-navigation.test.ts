@@ -245,25 +245,25 @@ describe('System settings navigation', () => {
           ['applicationApiKeysManagement', '/settings/api-keys'],
         ],
       ],
-    [
-      'settingsAi',
       [
-        ['models', '/models'],
-        ['agents', '/agents'],
-        ['runtimes', '/runtimes'],
-        ['skills', '/skills'],
-        ['usage', '/usage'],
+        'settingsAi',
+        [
+          ['models', '/models'],
+          ['agents', '/agents'],
+          ['runtimes', '/runtimes'],
+          ['skills', '/skills'],
+          ['usage', '/usage'],
+        ],
       ],
-    ],
-    [
-      'settingsSystem',
       [
-        ['notificationManagement', '/settings/notifications/logs'],
-        ['imports', '/settings/imports'],
-        ['databaseExplorer', '/settings/database-explorer'],
+        'settingsSystem',
+        [
+          ['notificationManagement', '/settings/notifications/logs'],
+          ['imports', '/settings/imports'],
+          ['databaseExplorer', '/settings/database-explorer'],
+        ],
       ],
-    ],
-  ]);
+    ]);
     expect(
       buildRouteNavigation(routes, new Set()).map(({ route }) => route.name),
       // R-085 加片：顶层只留首页与业务组；AI 五页挪进系统设置。
@@ -275,11 +275,31 @@ describe('System settings navigation', () => {
       'businessSales',
       'businessFinance',
       'businessQuality',
+      // R-023 W3-1：生产设置作为质量之后的新分组。
+      'businessProduction',
       'inventory',
       'approvals',
       // 主会话决定（R-078）：报表中心是跨模块工具，保留在侧栏顶层，与 inventory、approvals 同级，不并入业务组。
       'reports',
       'settingsHome',
+    ]);
+    const production = buildRouteNavigation(routes, new Set()).find(
+      ({ route }) => route.name === 'businessProduction',
+    );
+    expect(production?.children.map(({ route }) => route.name)).toEqual([
+      'mesWorkCenters',
+      'mesOperations',
+      'mesProcessRoutes',
+      'mesDefectItems',
+      'mesReportRules',
+      'mesOperationPrices',
+      'workOrders',
+      'workReports',
+      'productionBoard',
+      'productionStats',
+      'outsourcingOrders',
+      'productionIssueDocs',
+      'materialReturnDocs',
     ]);
   });
 });
@@ -449,5 +469,53 @@ it('places database browsing in System and hides its card when access is denied'
         ['imports', '/settings/imports'],
       ],
     ],
+  ]);
+});
+
+it('keeps the work-orders page in production and out of the settings catalog', () => {
+  const routes = resolveAppClientContributions([
+    {
+      packageName: app,
+      source: 'application',
+      routes: createApplicationRoutes({}),
+    },
+  ]).routes;
+  const page = find(routes, 'workOrders');
+  expect(page.path).toBe('/work-orders');
+  expect(page.authz).toEqual({
+    resource: { type: 'composite', id: 'workOrders' },
+    action: 'view',
+  });
+  const modules = catalog(routes).flatMap(([, items]) =>
+    items.map(([name]) => name),
+  );
+  const paths = catalog(routes).flatMap(([, items]) =>
+    items.map(([, path]) => path),
+  );
+  expect(modules).not.toContain('workOrders');
+  expect(paths).not.toContain('/work-orders');
+});
+
+it('R-020 W3-2: 领料单与退料单排在生产分组末尾，接在工单、看板与委外加工单之后', () => {
+  const routes = resolveAppClientContributions([
+    { packageName: app, source: 'application', routes: createApplicationRoutes({}) },
+  ]).routes;
+  const production = buildRouteNavigation(routes, new Set()).find(
+    (item) => item.route.name === 'businessProduction',
+  );
+  expect(production?.children.map((item) => item.route.name)).toEqual([
+    'mesWorkCenters',
+    'mesOperations',
+    'mesProcessRoutes',
+    'mesDefectItems',
+    'mesReportRules',
+    'mesOperationPrices',
+    'workOrders',
+    'workReports',
+    'productionBoard',
+    'productionStats',
+    'outsourcingOrders',
+    'productionIssueDocs',
+    'materialReturnDocs',
   ]);
 });

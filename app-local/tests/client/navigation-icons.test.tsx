@@ -66,7 +66,10 @@ describe('侧栏导航图标齐全', () => {
     expect(groups.length).toBeGreaterThan(0);
     expect(pages.length).toBeGreaterThan(0);
     for (const group of groups)
-      expect(iconOf(group), `group ${group.route.name} has no icon`).toBeTruthy();
+      expect(
+        iconOf(group),
+        `group ${group.route.name} has no icon`,
+      ).toBeTruthy();
     for (const page of pages)
       expect(iconOf(page), `page ${page.route.name} has no icon`).toBeTruthy();
   });
@@ -112,7 +115,9 @@ describe('侧栏导航图标齐全', () => {
     ]) {
       const icon = PAGE_ICONS[name];
       expect(
-        pages.filter((page) => iconOf(page) === icon).map((page) => page.route.name),
+        pages
+          .filter((page) => iconOf(page) === icon)
+          .map((page) => page.route.name),
         `${name} still shares its icon with another sidebar page`,
       ).toEqual([name]);
     }
@@ -128,6 +133,18 @@ describe('映射表只装 lucide-react 图标', () => {
         exportedIcons.has(icon),
         `page-icons.${name} is not a lucide-react export`,
       ).toBe(true);
+  });
+
+  it('never maps two entry keys to the same icon', () => {
+    const byIcon = new Map<Lucide.LucideIcon, string[]>();
+    for (const [name, icon] of Object.entries(PAGE_ICONS))
+      byIcon.set(icon, [...(byIcon.get(icon) ?? []), name]);
+    const duplicates = [...byIcon.values()].filter((names) => names.length > 1);
+    // 失败信息直接列出抢同一个图标的键，方便决定换哪一个。
+    expect(
+      duplicates,
+      `入口图标重复：${duplicates.map((names) => names.join(' / ')).join('；')}`,
+    ).toEqual([]);
   });
 
   it('maps the main actions to their chosen lucide-react icons', () => {
@@ -156,14 +173,12 @@ describe('映射表只装 lucide-react 图标', () => {
 });
 
 describe('业务分组图标画在三种形态里', () => {
-  const labels = () => document.querySelectorAll('[data-sidebar="group-label"]');
+  const labels = () =>
+    document.querySelectorAll('[data-sidebar="group-label"]');
 
   function show(options: { collapsed?: boolean; compact?: boolean } = {}) {
     if (options.collapsed)
-      localStorage.setItem(
-        'nocobase:sidebar:collapsed:app:/main',
-        'true',
-      );
+      localStorage.setItem('nocobase:sidebar:collapsed:app:/main', 'true');
     // JSDOM 的默认高度会把菜单判成紧凑态；给足高度才能让分组走节标题那条渲染路径。
     const measurement = options.compact
       ? { availableHeight: 300, expandedHeight: 900 }
@@ -221,7 +236,10 @@ describe('业务分组图标画在三种形态里', () => {
     );
     expect(triggers).toHaveLength(BUSINESS_GROUPS.length);
     for (const trigger of triggers)
-      expect(trigger.querySelector('svg'), 'group entry has no icon').not.toBeNull();
+      expect(
+        trigger.querySelector('svg'),
+        'group entry has no icon',
+      ).not.toBeNull();
     // 组内的页面不再摊平到侧栏；入口已由上面的 findByRole 等到，结构稳定。
     expect(
       // eslint-disable-next-line app-local/no-sync-query-after-action -- 查的是上面已等到的静态导航结构，不依赖异步请求
@@ -261,9 +279,11 @@ describe('行内 ⋮ 菜单项图标', () => {
   const declarations = sourceFiles(clientRoot).flatMap((file) => {
     const source = readFileSync(file, 'utf8');
     if (!source.includes('RowActions')) return [];
-    return [...source.matchAll(
-      /\{\s*key:\s*'([^']+)'[\s\S]{0,260}?label:\s*t\(\s*[`'"]([^`'"]+)/gu,
-    )].map((match) => ({
+    return [
+      ...source.matchAll(
+        /\{\s*key:\s*'([^']+)'[\s\S]{0,260}?label:\s*t\(\s*[`'"]([^`'"]+)/gu,
+      ),
+    ].map((match) => ({
       file: path.relative(clientRoot, file),
       key: match[1],
       label: match[2],
@@ -297,9 +317,74 @@ describe('取消按钮图标', () => {
 
   it('is used by the shared form dialog footer', () => {
     const source = readFileSync(
-      path.resolve(import.meta.dirname, '../../client/components/erp/form-dialog.tsx'),
+      path.resolve(
+        import.meta.dirname,
+        '../../client/components/erp/form-dialog.tsx',
+      ),
       'utf8',
     );
     expect(source).toContain("<ActionGlyph action='cancel' />");
+  });
+});
+
+describe('生产分组的导航图标', () => {
+  it('pins every production page icon to its own lucide entry', () => {
+    const expected = {
+      mesWorkCenters: 'Factory',
+      mesOperations: 'Cog',
+      mesProcessRoutes: 'Route',
+      mesDefectItems: 'TriangleAlert',
+      mesReportRules: 'SlidersHorizontal',
+      mesOperationPrices: 'CircleDollarSign',
+      productionBoard: 'ChartGantt',
+      productionStats: 'ChartPie',
+      workReports: 'HardHat',
+      workOrders: 'Hammer',
+      outsourcingOrders: 'Truck',
+      productionIssueDocs: 'ClipboardPenLine',
+      materialReturnDocs: 'PackageMinus',
+    } as const;
+    for (const [name, iconName] of Object.entries(expected)) {
+      const icon = PAGE_ICONS[name];
+      expect(icon, `${name} is missing from page-icons`).toBe(
+        (Lucide as unknown as Record<string, Lucide.LucideIcon>)[iconName],
+      );
+    }
+    const used = Object.values(expected).map(
+      (name) => (Lucide as unknown as Record<string, Lucide.LucideIcon>)[name],
+    );
+    expect(new Set(used).size, 'production page icons must be distinct').toBe(
+      used.length,
+    );
+  });
+
+  it('puts production after quality with a group icon unlike its first child', () => {
+    const names = BUSINESS_GROUPS.map((group) => group.name);
+    expect(names.indexOf('businessProduction')).toBeGreaterThan(
+      names.indexOf('businessQuality'),
+    );
+    const group = BUSINESS_GROUPS.find(
+      (item) => item.name === 'businessProduction',
+    );
+    expect(group?.pages).toEqual([
+      'mesWorkCenters',
+      'mesOperations',
+      'mesProcessRoutes',
+      'mesDefectItems',
+      'mesReportRules',
+      'mesOperationPrices',
+      'workOrders',
+      'workReports',
+      // R-091：两个只读看板排在工单与报工之后（页面集成分支定的页序）。
+      'productionBoard',
+      'productionStats',
+      'outsourcingOrders',
+      'productionIssueDocs',
+      'materialReturnDocs',
+    ]);
+    expect(group?.icon).not.toBe(PAGE_ICONS['mesWorkCenters']);
+    expect(group?.icon).toBe(
+      (Lucide as unknown as { Gauge: Lucide.LucideIcon }).Gauge,
+    );
   });
 });

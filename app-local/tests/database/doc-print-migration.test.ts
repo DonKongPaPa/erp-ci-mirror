@@ -12,31 +12,20 @@ const sources = [
   },
 ];
 
-const BASE_DOC_FIELDS = [
-  'createdAt', 'createdById', 'docNo', 'docType', 'id', 'postedAt',
-  'postedById', 'reason', 'remark', 'sourceId', 'sourceType', 'status',
-  'updatedAt',
-];
-const EXT_FIELDS = [
-  'docDate', 'partnerId', 'contactName', 'contactPhone', 'deliveryAddress',
-  'customerOrderNo', 'projectCode', 'handlerUserId', 'takerDepartmentId',
-  'takerUserId', 'discountAmount', 'totalQty', 'taxIncludedTotal',
-  'taxExcludedTotal', 'taxTotal', 'payableTotal',
-];
-const PRINT_FIELDS = ['printCount', 'lastPrintedAt', 'lastPrintedBy'];
-/** 202611260023 先于本迁移给 stock_docs 加的两列，applies 前后都在。 */
-const STOCKTAKING_TRANSFER_FIELDS = ['stocktakingId', 'transferDocId'];
-const EXPECTED = [
-  ...BASE_DOC_FIELDS, ...EXT_FIELDS, ...PRINT_FIELDS, ...STOCKTAKING_TRANSFER_FIELDS,
-].sort();
-const BEFORE = [...BASE_DOC_FIELDS, ...EXT_FIELDS, ...STOCKTAKING_TRANSFER_FIELDS].sort();
-
 describe('R-076：单据打印痕迹的迁移', () => {
   describeMigration('202611260027_doc_print_trace', {
     sources,
     up: async ({ connection, expectCollection }) => {
-      const docs = await expectCollection('stockDocs').toExist();
-      expect(Object.keys(docs.fields).sort(), '三列全部加上，既有列不变').toEqual(EXPECTED);
+      // 本片只加这三列：存在、类型、可空逐项钉住；整张表的结构在 schema-snapshot 里。
+      await expectCollection('stockDocs').toHaveField('printCount', {
+        type: 'integer', nullable: false,
+      });
+      await expectCollection('stockDocs').toHaveField('lastPrintedAt', {
+        type: 'datetimeTz', nullable: true,
+      });
+      await expectCollection('stockDocs').toHaveField('lastPrintedBy', {
+        type: 'string', length: 64, nullable: true,
+      });
       // 只加列、不回填：打印次数默认 0，两个痕迹列为空。
       const id = `sd-print-${randomUUID()}`;
       await connection.query
@@ -61,8 +50,9 @@ describe('R-076：单据打印痕迹的迁移', () => {
       expect(row.lastPrintedBy).toBeNull();
     },
     down: async ({ expectCollection }) => {
-      const docs = await expectCollection('stockDocs').toExist();
-      expect(Object.keys(docs.fields).sort(), 'down 把三列删干净').toEqual(BEFORE);
+      for (const field of ['printCount', 'lastPrintedAt', 'lastPrintedBy']) {
+        await expectCollection('stockDocs').not.toHaveField(field);
+      }
     },
   });
 });

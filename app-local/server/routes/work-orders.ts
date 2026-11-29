@@ -1,0 +1,455 @@
+import {
+  authenticationToken,
+  type AuthEnv,
+} from '@nocobase/app-plugin-authentication';
+import {
+  authorizationToken,
+  type AuthorizationEnv,
+} from '@nocobase/app-plugin-authorization/server';
+import type { Application } from '@nocobase/app-server/application';
+import {
+  AuthorizationDeniedError,
+  type AuthorizationDecision,
+  type CompositeResourceConditions,
+} from '@nocobase/authorization/core';
+import {
+  ApiError,
+  apiErrorResponse,
+  apiValidator,
+  defineApiRoutes,
+  describeRoute,
+  resolver,
+  type ApiErrorStatus,
+  type AppApiRouteContribution,
+} from '@nocobase/app-server/router';
+import {
+  getRequestLocale,
+  getRequestTranslator,
+  type Translator,
+} from '@nocobase/i18n/server';
+import { Hono, type Context } from 'hono';
+import { z } from 'zod';
+
+import {
+  productionOrdersToken,
+  ProductionRuleError,
+  type InternalQuery,
+  type ProductionRuleCode,
+  type WorkOrderAction,
+  type WorkOrderQuery,
+} from '../providers/production-orders.js';
+
+type ContextOf = Context<AuthEnv & AuthorizationEnv>;
+type Decision = AuthorizationDecision<CompositeResourceConditions>;
+
+const RULE_STATUS: Readonly<
+  Record<ProductionRuleCode, { status: ApiErrorStatus; httpStatus?: 422 }>
+> = {
+  'not-found': { status: 'NOT_FOUND' },
+  'state-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'bom-not-effective': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'not-editable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'operation-not-in-route': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'invalid-input': { status: 'INVALID_ARGUMENT' },
+};
+const RULE_REASON: Readonly<Record<ProductionRuleCode, string>> = {
+  'not-found': 'WO_NOT_FOUND',
+  'state-invalid': 'WO_STATE_INVALID',
+  'bom-not-effective': 'WO_BOM_NOT_EFFECTIVE',
+  'not-editable': 'WO_NOT_EDITABLE',
+  'operation-not-in-route': 'WO_OPERATION_NOT_IN_ROUTE',
+  'invalid-input': 'WO_INVALID_INPUT',
+};
+
+function apiError(
+  error: unknown,
+  translate: Translator,
+  locale: string,
+): ApiError {
+  if (!(error instanceof ProductionRuleError)) throw error;
+  const rule = RULE_STATUS[error.code];
+  return new ApiError({
+    status: rule.status,
+    reason: RULE_REASON[error.code],
+    domain: 'workOrders',
+    message: error.message,
+    localizedMessage: {
+      locale,
+      message: translate(`workOrders.errors.${error.code}`, {
+        defaultValue: error.message,
+      }),
+    },
+    metadata: error.detail === undefined ? undefined : { reason: error.detail },
+    ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
+    cause: error,
+  });
+}
+
+const withMappedErrors = async <T>(
+  context: ContextOf,
+  work: () => Promise<T>,
+): Promise<T> => {
+  try {
+    return await work();
+  } catch (error) {
+    throw apiError(error, getRequestTranslator(context), getRequestLocale(context) ?? 'zh-CN');
+  }
+};
+
+/** handler 第一行先授权，再读请求内容；一次请求只授权一次。 */
+async function authorize(
+  context: ContextOf,
+  resource: 'internalProductionOrders' | 'workOrders',
+  action: string,
+): Promise<Decision> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: resource },
+    action,
+  });
+  if (decision.effect === 'deny') throw new AuthorizationDeniedError(decision);
+  return decision;
+}
+
+function actorOf(context: ContextOf): string {
+  const session = context.get('auth');
+  if (session === null || session.user.id === undefined || session.user.id === null) {
+    throw new ApiError({
+      status: 'UNAUTHENTICATED',
+      reason: 'AUTHENTICATION_REQUIRED',
+      domain: 'workOrders',
+      message: 'An authenticated user is required.',
+    });
+  }
+  return String(session.user.id);
+}
+
+const page = z.coerce.number().int().min(1).default(1);
+const pageSize = z.coerce.number().int().min(1).max(100).default(20);
+const optionalId = z.string().min(1).max(64).optional();
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
+
+export const InternalListQuery = z.object({
+  status: z.string().max(16).optional(),
+  demandDateFrom: date.optional(),
+  demandDateTo: date.optional(),
+  page,
+  pageSize,
+});
+export const WorkOrderListQuery = z.object({
+  status: z.string().max(16).optional(),
+  salesOrderId: optionalId,
+  productId: optionalId,
+  from: date.optional(),
+  to: date.optional(),
+  page,
+  pageSize,
+});
+const InternalLineBody = z.object({
+  section: z.enum(['product', 'material']),
+  itemId: z.string().min(1).max(64),
+  bomId: optionalId.nullable(),
+  plannedQty: z.number(),
+  note: z.string().max(500).nullable().optional(),
+});
+export const CreateInternalBody = z.object({
+  demandDate: date.nullable().optional(),
+  productionDepartmentId: z.string().min(1).max(64),
+  productionUserId: z.string().min(1).max(64),
+  salesOrderId: optionalId.nullable(),
+  remark: z.string().max(1000).optional(),
+  lines: z.array(InternalLineBody),
+});
+export const UpdateInternalBody = CreateInternalBody.partial().passthrough();
+export const CreateWorkOrderBody = z.object({
+  productId: z.string().min(1).max(64),
+  planQty: z.number(),
+  demandDate: date.nullable().optional(),
+  salesOrderId: optionalId.nullable(),
+  priority: z.string().max(32).nullable().optional(),
+  remark: z.string().max(1000).optional(),
+  processRouteId: optionalId.nullable(),
+  operations: z.array(z.object({
+    operationId: z.string().min(1).max(64),
+    planQty: z.number(),
+  })).optional(),
+}).passthrough();
+
+const objectResponse = (schema: Parameters<typeof resolver>[0], description: string) => ({
+  description,
+  content: { 'application/json': { schema: resolver(schema) } },
+});
+const unprocessable = objectResponse(
+  z.object({ error: z.object({ reason: z.string(), message: z.string() }) }),
+  'The request violates a production rule (422).',
+);
+const paged = objectResponse(
+  z.object({
+    items: z.array(z.object({ id: z.string() }).passthrough()),
+    total: z.number(), page: z.number(), pageSize: z.number(),
+  }),
+  'One page of production records.',
+);
+
+/**
+ * R-023 W3-3：内部生产单四端点、工单六端点 + 工序重启。
+ * 没有 DELETE 与作废端点；已下达工单不接受 lockedBomId / lockedBomVersion，回 422。
+ */
+export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((app) => {
+  const router = new Hono<AuthEnv & AuthorizationEnv>();
+  const auth = app.container.resolve(authenticationToken);
+  const authz = app.container.resolve(authorizationToken);
+  const orders = app.container.resolve(productionOrdersToken);
+
+  for (const base of [
+    '/internal-production-orders', '/internal-production-orders/*',
+    '/work-orders', '/work-orders/*',
+  ]) {
+    router.use(base, auth.required(), authz.middleware());
+  }
+
+  router.get(
+    '/internal-production-orders',
+    describeRoute({
+      tags: ['MES internal production orders'],
+      summary: 'List internal production orders (without lines)',
+      operationId: 'listInternalProductionOrders',
+      responses: {
+        '200': paged, '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+        '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    apiValidator('query', InternalListQuery),
+    async (context) => {
+      await authorize(context, 'internalProductionOrders', 'view');
+      const query = context.req.valid('query') as InternalQuery;
+      const result = await withMappedErrors(context, () => orders.listInternal(query));
+      return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+    },
+  );
+
+  router.get(
+    '/internal-production-orders/:id',
+    describeRoute({
+      tags: ['MES internal production orders'],
+      summary: 'Read one internal production order with its lines',
+      operationId: 'getInternalProductionOrder',
+      responses: {
+        '200': objectResponse(z.object({ id: z.string() }).passthrough(), 'The order'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context) => {
+      await authorize(context, 'internalProductionOrders', 'view');
+      const row = await withMappedErrors(context, () =>
+        orders.detailInternal(context.req.param('id')));
+      return context.json(row);
+    },
+  );
+
+  router.post(
+    '/internal-production-orders',
+    describeRoute({
+      tags: ['MES internal production orders'],
+      summary: 'Create a draft internal production order',
+      operationId: 'createInternalProductionOrder',
+      responses: {
+        '201': objectResponse(z.object({ id: z.string() }).passthrough(), 'The created order'),
+        '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+        '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    apiValidator('json', CreateInternalBody),
+    async (context) => {
+      await authorize(context, 'internalProductionOrders', 'create');
+      const row = await withMappedErrors(context, () =>
+        orders.createInternal(context.req.valid('json') as never, actorOf(context)));
+      return context.json(row, 201);
+    },
+  );
+
+  router.patch(
+    '/internal-production-orders/:id',
+    describeRoute({
+      tags: ['MES internal production orders'],
+      summary: 'Update a draft internal production order, replacing all lines',
+      operationId: 'updateInternalProductionOrder',
+      responses: {
+        '200': objectResponse(z.object({ id: z.string() }).passthrough(), 'The updated order'),
+        '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+        '403': apiErrorResponse(403), '404': apiErrorResponse(404),
+        '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    apiValidator('json', UpdateInternalBody),
+    async (context) => {
+      await authorize(context, 'internalProductionOrders', 'update');
+      const row = await withMappedErrors(context, () =>
+        orders.updateInternal(context.req.param('id'), context.req.valid('json') as never));
+      return context.json(row);
+    },
+  );
+
+  router.post(
+    '/internal-production-orders/:id/issue',
+    describeRoute({
+      tags: ['MES internal production orders'],
+      summary: 'Issue an internal production order into work orders (locks BOM version)',
+      operationId: 'issueInternalProductionOrder',
+      responses: {
+        '200': objectResponse(z.object({ workOrderIds: z.array(z.string()) }), 'The issued work orders'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    async (context) => {
+      await authorize(context, 'internalProductionOrders', 'issue');
+      const result = await withMappedErrors(context, () =>
+        orders.issueInternal(context.req.param('id'), actorOf(context)));
+      return context.json(result);
+    },
+  );
+
+  router.get(
+    '/work-orders',
+    describeRoute({
+      tags: ['MES work orders'],
+      summary: 'List work orders (no price columns)',
+      operationId: 'listWorkOrders',
+      responses: {
+        '200': paged, '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+        '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    apiValidator('query', WorkOrderListQuery),
+    async (context) => {
+      await authorize(context, 'workOrders', 'view');
+      const query = context.req.valid('query') as WorkOrderQuery;
+      const result = await withMappedErrors(context, () => orders.listWorkOrders(query));
+      return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+    },
+  );
+
+  router.get(
+    '/work-orders/:id',
+    describeRoute({
+      tags: ['MES work orders'],
+      summary: 'Read one work order with operations, locked BOM and sales order summary',
+      operationId: 'getWorkOrder',
+      responses: {
+        '200': objectResponse(z.object({ id: z.string() }).passthrough(), 'The work order'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context) => {
+      await authorize(context, 'workOrders', 'view');
+      const row = await withMappedErrors(context, () =>
+        orders.detailWorkOrder(context.req.param('id')));
+      return context.json(row);
+    },
+  );
+
+  router.post(
+    '/work-orders',
+    describeRoute({
+      tags: ['MES work orders'],
+      summary: 'Create a work order issued now, locking the BOM version as of demandDate or today',
+      description:
+        'Requires workOrders.create. Operations, when given, must come from processRouteSteps of the given process route. lockedBomId and lockedBomVersion are not editable and return 422 WO_NOT_EDITABLE.',
+      operationId: 'createWorkOrder',
+      responses: {
+        '201': objectResponse(z.object({ id: z.string() }).passthrough(), 'The created work order'),
+        '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+        '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    apiValidator('json', CreateWorkOrderBody),
+    async (context) => {
+      await authorize(context, 'workOrders', 'create');
+      const body = context.req.valid('json') as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(body, 'lockedBomId') ||
+          Object.prototype.hasOwnProperty.call(body, 'lockedBomVersion')) {
+        throw apiError(
+          new ProductionRuleError('not-editable', 'lockedBom'),
+          getRequestTranslator(context),
+          getRequestLocale(context) ?? 'zh-CN',
+        );
+      }
+      const row = await withMappedErrors(context, () =>
+        orders.createWorkOrder(body as never, actorOf(context)));
+      return context.json(row, 201);
+    },
+  );
+
+  const operate = (action: WorkOrderAction) => async (context: ContextOf) => {
+    await authorize(context, 'workOrders', 'operate');
+    const row = await withMappedErrors(context, () =>
+      orders.operateWorkOrder(String(context.req.param('id')), action));
+    return context.json(row);
+  };
+
+  router.post(
+    '/work-orders/:id/online',
+    describeRoute({
+      tags: ['MES work orders'], summary: 'Start a work order (issued → online)',
+      operationId: 'onlineWorkOrder',
+      responses: {
+        '200': objectResponse(z.object({ id: z.string() }).passthrough(), 'The work order'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    operate('online'),
+  );
+  router.post(
+    '/work-orders/:id/complete',
+    describeRoute({
+      tags: ['MES work orders'], summary: 'Complete a work order (online → completed)',
+      description: 'All operations must have reached their planned good + bad quantity.',
+      operationId: 'completeWorkOrder',
+      responses: {
+        '200': objectResponse(z.object({ id: z.string() }).passthrough(), 'The work order'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    operate('complete'),
+  );
+  router.post(
+    '/work-orders/:id/close',
+    describeRoute({
+      tags: ['MES work orders'], summary: 'Close a work order (completed → closed)',
+      operationId: 'closeWorkOrder',
+      responses: {
+        '200': objectResponse(z.object({ id: z.string() }).passthrough(), 'The work order'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    operate('close'),
+  );
+
+  router.post(
+    '/work-orders/:id/operations/:operationId/reopen',
+    describeRoute({
+      tags: ['MES work orders'],
+      summary: 'Reopen one completed operation of an online work order',
+      description: 'increments reopenCount and keeps the accumulated quantities.',
+      operationId: 'reopenWorkOrderOperation',
+      responses: {
+        '200': objectResponse(z.object({ id: z.string() }).passthrough(), 'The work order'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    async (context) => {
+      await authorize(context, 'workOrders', 'operate');
+      const row = await withMappedErrors(context, () =>
+        orders.reopenOperation(context.req.param('id'), context.req.param('operationId')));
+      return context.json(row);
+    },
+  );
+
+  return new Hono().route('/', router);
+});

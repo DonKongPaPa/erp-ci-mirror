@@ -10,6 +10,7 @@ import AuthzUpgradeR019Page from './upgrade-r019-page.js';
 import AuthzUpgradeR019Price from './upgrade-r019-price.js';
 import AuthzUpgradeR019Bom from './upgrade-r019-bom.js';
 import AuthzUpgradeR019BomPages from './upgrade-r019-bom-pages.js';
+import AuthzUpgradeR019Shortage from './upgrade-r019-shortage.js';
 import AuthzUpgradeR020 from './upgrade-r020.js';
 import AuthzUpgradeR020Receive from './upgrade-r020-receive.js';
 import AuthzUpgradeR020Stocktake from './upgrade-r020-stocktake.js';
@@ -35,6 +36,13 @@ import AuthzUpgradeR078Reports from './upgrade-r078-reports.js';
 import AuthzUpgradeR078Pages from './upgrade-r078-pages.js';
 import AuthzUpgradeR070IqcPages from './upgrade-r070-iqc-pages.js';
 import AuthzUpgradeR023Mes from './upgrade-r023-mes.js';
+import AuthzUpgradeR067ProcessDocs from './upgrade-r067-process-docs.js';
+import AuthzUpgradeR094Outsourcing from './upgrade-r094-outsourcing.js';
+import AuthzUpgradeR023WorkOrders from './upgrade-r023-work-orders.js';
+import AuthzUpgradeR092ProductUnits from './upgrade-r092-product-units.js';
+import AuthzUpgradeR020WorkOrderMaterials from './upgrade-r020-work-order-materials.js';
+import AuthzUpgradeR070IpqcFqc from './upgrade-r070-ipqc-fqc.js';
+import AuthzUpgradeR091Dashboard from './upgrade-r091-dashboard.js';
 
 /**
  * `authz export` / `authz import`（R-013 验收第 8 条）。
@@ -66,6 +74,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r019-bom': AuthzUpgradeR019Bom,
     // R-019 波 2 页面片：给 craft / planning 补 BOM 页授权，可重跑。
     'upgrade-r019-bom-pages': AuthzUpgradeR019BomPages,
+    // R-019 波 3 加片二：给 planning / staff / craft / purchase 补缺料动作，可重跑。
+    'upgrade-r019-shortage': AuthzUpgradeR019Shortage,
     // R-026：给三个角色补反馈单页与两个新动作，给存量的人补 staff。可单独跑、可重跑。
     'upgrade-r026': AuthzUpgradeR026,
     // R-025：给已有环境的 staff 补班次只读授权。可单独跑、可重跑。
@@ -115,6 +125,20 @@ const authzCli = defineCliPlugin({
     'upgrade-r070-iqc-pages': AuthzUpgradeR070IqcPages,
     // R-023 W3-1：建 production 权限集并补 mesSettings 的三个窄动作，可单独跑、可重跑。
     'upgrade-r023-mes': AuthzUpgradeR023Mes,
+    // R-067 第一片：给五个现成角色补 processDocuments 动作，可单独跑、可重跑。
+    'upgrade-r067-process-docs': AuthzUpgradeR067ProcessDocs,
+    // R-094 第一片：给五个现成角色补委外动作，可单独跑、可重跑。
+    'upgrade-r094-outsourcing': AuthzUpgradeR094Outsourcing,
+    // R-023 W3-3/4：给六个现成角色补工单与报工动作，可单独跑、可重跑。
+    'upgrade-r023-work-orders': AuthzUpgradeR023WorkOrders,
+    // R-092：给三个现成角色补单台码动作，可单独跑、可重跑。
+    'upgrade-r092-product-units': AuthzUpgradeR092ProductUnits,
+    // R-020 复刻波 3：给五个现成角色补领料、退料与可入库窄读动作，可单独跑、可重跑。
+    'upgrade-r020-work-order-materials': AuthzUpgradeR020WorkOrderMaterials,
+    // R-070 复刻波 3 加片二：给车间补 view、给仓管补 FQC 可入库窄读，可单独跑、可重跑。
+    'upgrade-r070-ipqc-fqc': AuthzUpgradeR070IpqcFqc,
+    // R-091：给七个岗位补看板只读动作，可单独跑、可重跑。
+    'upgrade-r091-dashboard': AuthzUpgradeR091Dashboard,
   },
 });
 

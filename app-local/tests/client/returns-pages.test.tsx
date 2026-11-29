@@ -421,7 +421,8 @@ describe('return list adaptation', () => {
     phone();
     await renderAt('/purchase-returns', purchase);
     const list = await screen.findByRole('list', {}, WAIT);
-    const cards = within(list).getAllByRole('article');
+    // Skeleton rows are cards too now; wait for the real record's article.
+    const cards = await within(list).findAllByRole('article', {}, WAIT);
     expect(cards).toHaveLength(1);
     expect(cards[0]).toHaveTextContent('TH-20261127-0001');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();

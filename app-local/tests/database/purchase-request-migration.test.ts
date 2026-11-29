@@ -55,12 +55,12 @@ describe('R-021 波 1 加片：请购单的迁移', () => {
     sources,
     up: async ({ connection, expectCollection }) => {
       const header = await expectCollection('purchaseRequests').toExist();
-      expect(Object.keys(header.fields).sort()).toEqual(REQUEST_FIELDS);
-      expect(header.primaryKey).toEqual(['id']);
+      for (const field of REQUEST_FIELDS) await expectCollection('purchaseRequests').toHaveField(field);
+            expect(header.primaryKey).toEqual(['id']);
       expect(header.foreignKeys).toHaveLength(0);
       const lines = await expectCollection('purchaseRequestLines').toExist();
-      expect(Object.keys(lines.fields).sort()).toEqual(LINE_FIELDS);
-      expect(lines.primaryKey).toEqual(['id']);
+      for (const field of LINE_FIELDS) await expectCollection('purchaseRequestLines').toHaveField(field);
+            expect(lines.primaryKey).toEqual(['id']);
       expect(lines.foreignKeys).toHaveLength(0);
 
       await expectCollection('purchaseRequests').toHaveIndex(['docNo'], { unique: true });

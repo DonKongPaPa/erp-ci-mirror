@@ -9,6 +9,7 @@ import { apiRoutes as docPrintRoutes } from './doc-print.js';
 import { apiRoutes as financeRoutes } from './finance.js';
 import { apiRoutes as reconciliationRoutes } from './reconciliation.js';
 import { apiRoutes as reportRoutes } from './reports.js';
+import { apiRoutes as productionDashboardRoutes } from './production-dashboard.js';
 import { apiRoutes as qualityRoutes } from './quality.js';
 import { apiRoutes as departmentRoutes } from './departments.js';
 import { apiRoutes as employeeRoutes } from './employees.js';
@@ -23,11 +24,18 @@ import { apiRoutes as salesOrderRoutes } from './sales-orders.js';
 import { apiRoutes as quotationRoutes } from './quotations.js';
 import { apiRoutes as itemRoutes } from './items.js';
 import { apiRoutes as bomRoutes } from './boms.js';
+import { apiRoutes as materialShortageRoutes } from './material-shortages.js';
+import { apiRoutes as processDocumentRoutes } from './process-documents.js';
 import { apiRoutes as iqcRoutes } from './iqc.js';
 import { apiRoutes as mesSettingsRoutes } from './mes-settings.js';
+import { apiRoutes as workOrderRoutes } from './work-orders.js';
+import { apiRoutes as workReportRoutes } from './work-reports.js';
+import { apiRoutes as productUnitRoutes } from './product-units.js';
+import { apiRoutes as productionMaterialRoutes } from './production-materials.js';
 import { apiRoutes as stocktakingRoutes } from './stocktaking.js';
 import { apiRoutes as transferRoutes } from './transfer.js';
 import { apiRoutes as returnsRoutes } from './returns.js';
+import { apiRoutes as outsourcingRoutes } from './outsourcing.js';
 import { apiRoutes as unitRoutes } from './units.js';
 import { apiRoutes as itemCategoryRoutes } from './item-categories.js';
 import { apiRoutes as importRoutes } from './import-tool.js';
@@ -53,6 +61,8 @@ const routes: readonly AppRouteContribution<Application>[] = [
   transferRoutes,
   // R-020 波 2：退货单的静态段（source-options / finance-options）由 Hono 区分。
   returnsRoutes,
+  // R-094 第一片：委外单六条端点；/:id/complete 与 /:id/void 是子段。
+  outsourcingRoutes,
   docPrintRoutes,
   purchaseOrderRoutes,
   // R-021 波 1 加片：请购单自己的路由，静态段在 /purchase-requests/:id 之前由 Hono 区分。
@@ -66,10 +76,23 @@ const routes: readonly AppRouteContribution<Application>[] = [
   quotationRoutes,
   itemRoutes,
   bomRoutes,
+  // R-019 波 3 加片二：缺料查询六条端点；静态段由 Hono 先于 /:id 区分。
+  materialShortageRoutes,
+  // R-067：工艺文件五条端点，路径不与物料 / BOM 冲突。
+  processDocumentRoutes,
   // R-070：/inspections/receivable-options 是静态段，Hono 会先于 /inspections/:id 匹配。
   iqcRoutes,
   // R-023 W3-1：五组设置端点 + 工价，路径不与现有模块冲突。
   mesSettingsRoutes,
+  // R-020 复刻波 3：/work-orders/receivable-options 是静态段，必须先于工单的 /work-orders/:id 注册。
+  productionMaterialRoutes,
+  // R-023 W3-3/4：内部生产单、工单与报工端点，静态段由 Hono 先于 /:id 匹配。
+  workOrderRoutes,
+  workReportRoutes,
+  // R-092：单台码端点；/product-units/lookup 是静态段，Hono 先于 /:code/trace 匹配。
+  productUnitRoutes,
+  // R-091：两个只读看板端点，路径不与生产模块冲突。
+  productionDashboardRoutes,
   unitRoutes,
   itemCategoryRoutes,
   // R-068：/imports/:kind/* 是工程工具，放在业务路由之后；没有删除端点。

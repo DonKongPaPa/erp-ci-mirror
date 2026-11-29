@@ -1,0 +1,8 @@
+import type { ReactElement } from 'react';
+
+import { MesSettingsList } from '../settings-list.js';
+
+/** R-023 W3-1：operations 设置页；列表壳与四个设置共用。 */
+export default function MesSettingsIndexPage(): ReactElement {
+  return <MesSettingsList kind='operations' />;
+}

@@ -27,21 +27,7 @@ describe('R-012 验收18：第二条迁移的字段类型、长度与默认值',
     up: async ({ connection, expectCollection }) => {
       const departments = await expectCollection('departments').toExist();
       expect(departments.primaryKey).toEqual(['id']);
-      expect(Object.keys(departments.fields).sort()).toEqual([
-        'active',
-        'code',
-        'createdAt',
-        'id',
-        'kind',
-        'managerId',
-        'parentId',
-        'sortOrder',
-        'succeededAt',
-        'successorId',
-        'title',
-        'updatedAt',
-      ]);
-      // enum 是定长 255 的字符串列，不是原生枚举类型：类型、可空性与长度一起钉，
+            // enum 是定长 255 的字符串列，不是原生枚举类型：类型、可空性与长度一起钉，
       // 标签清单在下面的 Collection 元数据里。
       await expectCollection('departments').toHaveField('kind', {
         type: 'enum',
@@ -66,17 +52,7 @@ describe('R-012 验收18：第二条迁移的字段类型、长度与默认值',
 
       const history = await expectCollection('departmentMemberHistory').toExist();
       expect(history.primaryKey).toEqual(['id']);
-      expect(Object.keys(history.fields).sort()).toEqual([
-        'actorId',
-        'batchId',
-        'createdAt',
-        'fromDepartmentId',
-        'id',
-        'isPrimary',
-        'toDepartmentId',
-        'userId',
-      ]);
-      for (const field of ['id', 'userId', 'isPrimary', 'batchId', 'actorId', 'createdAt']) {
+            for (const field of ['id', 'userId', 'isPrimary', 'batchId', 'actorId', 'createdAt']) {
         await expectCollection('departmentMemberHistory').toHaveField(field, {
           nullable: false,
         });

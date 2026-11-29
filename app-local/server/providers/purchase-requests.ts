@@ -81,6 +81,7 @@ interface RequestRow {
   convertedOrderId: string | null;
   totalQty: string | number | null;
   estimatedTotal: string | number | null;
+  shortageQueryId: string | null;
   createdById: string;
   createdAt: string | Date;
   updatedAt: string | Date;
@@ -112,6 +113,8 @@ export interface RequestLineInput {
 export interface CreateRequestInput {
   readonly requestDate?: string;
   readonly departmentId: string;
+  /** R-019 波 3 加片二：缺料转出的请购单回链；普通端点不收这个键。 */
+  readonly shortageQueryId?: string | null;
   readonly requesterUserId?: string;
   readonly projectCode?: string;
   readonly customText1?: string;
@@ -179,6 +182,7 @@ export interface PurchaseRequestView {
   readonly convertedOrderId: string | null;
   readonly totalQty: number | null;
   readonly estimatedTotal: number | null;
+  readonly shortageQueryId: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lines: readonly RequestLineView[];
@@ -311,28 +315,73 @@ export class PurchaseRequestService {
     const now = new Date();
     await this.database.connection().transaction(async (tx) => {
       const txKnex = await this.knex(tx);
-      await txKnex('purchase_requests').insert({
-        id,
-        doc_no: await this.codes.nextCode(tx, CODE_PREFIXES.purchaseRequest),
-        request_date: input.requestDate ?? today(),
-        department_id: input.departmentId,
-        requester_user_id: input.requesterUserId ?? actor.id,
-        project_code: nullable(input.projectCode),
-        custom_text1: nullable(input.customText1),
-        custom_text2: nullable(input.customText2),
-        description: input.description ?? '',
-        status: 'draft',
-        approval_id: null,
-        converted_order_id: null,
-        total_qty: null,
-        estimated_total: null,
-        created_by_id: actor.id,
-        created_at: now,
-        updated_at: now,
-      });
+      await this.insertHeader(tx, id, input, actor, now);
       await this.docFiles.bind(txKnex, 'purchase_request', id, input.fileIds, actor.id);
     });
     return this.requireView(await this.detail(id));
+  }
+
+  /**
+   * R-019 波 3 加片二：缺料转请购复用本服务的落库逻辑，在调用方给的事务里建草稿，
+   * 与缺料单回链同一事务提交。预计单价留空，不写金额；不改状态机与审批。
+   */
+  public async createFromShortage(
+    input: CreateRequestInput & { readonly shortageQueryId: string },
+    actor: { readonly id: string },
+    lines: readonly RequestLineInput[],
+    transaction: DatabaseConnection,
+  ): Promise<string> {
+    const knex = await this.knex(transaction);
+    await this.checkDepartment(knex, input.departmentId);
+    await this.checkPerson(knex, actor.id);
+    if (lines.length === 0) fail('no-lines');
+    await this.checkItems(knex, lines);
+    const id = randomUUID();
+    await this.insertHeader(transaction, id, input, actor, new Date());
+    for (const line of lines) {
+      await knex('purchase_request_lines').insert({
+        id: randomUUID(),
+        request_id: id,
+        item_id: line.itemId,
+        qty: line.qty,
+        expected_price: null,
+        expected_amount: null,
+      });
+    }
+    const totalQty = lines.reduce((sum, line) => sum + line.qty, 0);
+    await knex('purchase_requests').where('id', id).update({ total_qty: totalQty });
+    return id;
+  }
+
+  /** 建单头：普通建单与缺料转出共用这一处写入，回链列只由后者给值。 */
+  private async insertHeader(
+    tx: DatabaseConnection,
+    id: string,
+    input: CreateRequestInput,
+    actor: { readonly id: string },
+    now: Date,
+  ): Promise<void> {
+    const knex = await this.knex(tx);
+    await knex('purchase_requests').insert({
+      id,
+      doc_no: await this.codes.nextCode(tx, CODE_PREFIXES.purchaseRequest),
+      request_date: input.requestDate ?? today(),
+      department_id: input.departmentId,
+      requester_user_id: input.requesterUserId ?? actor.id,
+      project_code: nullable(input.projectCode),
+      custom_text1: nullable(input.customText1),
+      custom_text2: nullable(input.customText2),
+      description: input.description ?? '',
+      status: 'draft',
+      approval_id: null,
+      converted_order_id: null,
+      total_qty: null,
+      estimated_total: null,
+      shortage_query_id: input.shortageQueryId ?? null,
+      created_by_id: actor.id,
+      created_at: now,
+      updated_at: now,
+    });
   }
 
   public async update(
@@ -737,6 +786,7 @@ export class PurchaseRequestService {
       convertedOrderId: row.convertedOrderId,
       totalQty: row.totalQty === null ? null : num(row.totalQty),
       estimatedTotal: row.estimatedTotal === null ? null : num(row.estimatedTotal),
+      shortageQueryId: row.shortageQueryId ?? null,
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt),
       lines,

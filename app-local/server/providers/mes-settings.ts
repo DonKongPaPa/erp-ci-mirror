@@ -36,7 +36,11 @@ export type MesRuleCode =
   | 'code-taken'
   | 'empty-patch'
   | 'in-use'
-  | 'invalid-value';
+  | 'invalid-value'
+  | 'step-no-duplicate'
+  | 'step-no-gap'
+  | 'operation-not-active'
+  | 'step-operation-duplicate';
 
 export class MesRuleError extends Error {
   public constructor(
@@ -75,6 +79,22 @@ export interface MesPriceInput {
   readonly note?: string | null;
 }
 
+export interface MesStepInput {
+  readonly operationId: string;
+  readonly stepNo: number;
+  readonly note?: string | null;
+}
+
+export interface MesStepQuery {
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+export interface MesStepList {
+  readonly items: readonly MesRow[];
+  readonly total: number;
+}
+
 export interface MesSettingsReader {
   list(kind: MesListKind, query: MesListQuery): Promise<{
     readonly items: readonly MesRow[];
@@ -88,6 +108,9 @@ export interface MesSettingsReader {
     readonly total: number;
   }>;
   upsertPrice(input: MesPriceInput, actorId: string): Promise<MesRow>;
+  /** 工艺路线步骤：整单替换，服务层守住「属于本路线、stepNo 唯一且连续、工序在用」。 */
+  listSteps(routeId: string, query: MesStepQuery): Promise<MesStepList>;
+  saveSteps(routeId: string, steps: readonly MesStepInput[]): Promise<MesStepList>;
   /** 停用前的引用判定入口：现在只看 processRouteSteps，W3-3 工单在这里追加。 */
   assertOperationDeactivatable(operationId: string): Promise<void>;
 }
@@ -172,6 +195,16 @@ function priceView(row: MesRow): MesRow {
     unitPrice: decimal(row.unitPrice),
     note: row.note ?? null,
     updatedAt: iso(row.updatedAt),
+  };
+}
+
+function stepView(row: MesRow): MesRow {
+  return {
+    id: row.id,
+    routeId: row.routeId,
+    operationId: row.operationId,
+    stepNo: Number(row.stepNo),
+    note: row.note ?? null,
   };
 }
 
@@ -391,6 +424,87 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
     } catch (error) {
       if (isUniqueConstraintViolation(error)) {
         fail('code-taken', 'operationPrices');
+      }
+      throw error;
+    }
+  }
+
+  public async listSteps(routeId: string, query: MesStepQuery): Promise<MesStepList> {
+    const route = await this.database.repository<MesRow>('processRoutes').findOne({
+      filter: { id: routeId } as never,
+    });
+    if (route === undefined) fail('not-found', routeId);
+    const rows = await this.database.repository<MesRow>('processRouteSteps').findMany({
+      filter: { routeId } as never,
+    });
+    const items = rows
+      .map(stepView)
+      .sort((left, right) => Number(left.stepNo) - Number(right.stepNo));
+    return {
+      items: items.slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
+      total: items.length,
+    };
+  }
+
+  public async saveSteps(
+    routeId: string,
+    steps: readonly MesStepInput[],
+  ): Promise<MesStepList> {
+    try {
+      return await this.database.transaction(async (tx) => {
+        const route = await tx.repository<MesRow>('processRoutes').findOne({
+          filter: { id: routeId } as never,
+        });
+        if (route === undefined) fail('not-found', routeId);
+
+        const stepNos = new Set<number>();
+        const operationIds = new Set<string>();
+        for (const step of steps) {
+          if (!Number.isInteger(step.stepNo) || step.stepNo < 1) {
+            fail('invalid-value', 'stepNo');
+          }
+          if (stepNos.has(step.stepNo)) fail('step-no-duplicate', String(step.stepNo));
+          stepNos.add(step.stepNo);
+          if (operationIds.has(step.operationId)) {
+            fail('step-operation-duplicate', step.operationId);
+          }
+          operationIds.add(step.operationId);
+          const operation = await tx.repository<MesRow>('operations').findOne({
+            filter: { id: step.operationId } as never,
+          });
+          if (operation === undefined || operation.active !== true) {
+            fail('operation-not-active', step.operationId);
+          }
+        }
+        // stepNo 从 1 连续到行数；缺号即违反 ix_route_steps_route 的不变量。
+        for (let expected = 1; expected <= steps.length; expected += 1) {
+          if (!stepNos.has(expected)) fail('step-no-gap', String(expected));
+        }
+
+        const repo = tx.repository<MesRow>('processRouteSteps');
+        // 只替换这条路线自己的行；别的路线一步都不动。
+        await repo.deleteMany({ filter: { routeId } as never });
+        const created: MesRow[] = [];
+        for (const step of steps) {
+          const { record } = await repo.createOne({
+            values: {
+              id: randomUUID(),
+              routeId,
+              operationId: step.operationId,
+              stepNo: step.stepNo,
+              note: step.note ?? null,
+            } as never,
+          });
+          created.push(record);
+        }
+        const items = created
+          .map(stepView)
+          .sort((left, right) => Number(left.stepNo) - Number(right.stepNo));
+        return { items, total: items.length };
+      });
+    } catch (error) {
+      if (isUniqueConstraintViolation(error)) {
+        fail('step-operation-duplicate', 'routeId+operationId');
       }
       throw error;
     }

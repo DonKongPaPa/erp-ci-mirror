@@ -75,5 +75,7 @@ export default {
     forThisRow: '针对这一条反馈',
     betaAt: '进入测试版',
     notEnteredBeta: '还没打测试版标签',
+    registryScore: '功能分',
+    registrySortScore: '按功能分排序',
   },
 };

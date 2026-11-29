@@ -15,6 +15,9 @@ import AuthzUpgradeR020Stocktake, {
 import { createAppTest } from '../helpers/test-app.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
+
 /** R-020 波 1 升级命令：只加不改、幂等、带 revision，声明对不上整条跳过。 */
 const test = createAppTest({
   scope: 'test',

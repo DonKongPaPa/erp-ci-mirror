@@ -1,0 +1,385 @@
+import { resolveListState, useApiClient } from '@nocobase/app-client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
+import type { ColumnDef } from '@tanstack/react-table';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useSearchParams } from 'react-router';
+
+import { DataTable } from '#components/data-table';
+import { FilterRow, ListPage, SelectFilter } from '#components/erp/list-page';
+import { StatusBadge } from '#components/status-badge';
+import { Card, CardContent, CardHeader, CardTitle } from '#components/ui/card';
+import { Input } from '#components/ui/input';
+
+import {
+  qtyText,
+  searchOf,
+  totalsOf,
+  WORK_ORDER_STATUSES,
+  percentText,
+  type BoardList,
+  type BoardRow,
+  type WorkOrderStatus,
+} from './model.js';
+
+const DASHBOARD = {
+  resource: { type: 'composite', id: 'productionDashboards' },
+  action: 'view',
+} as const;
+
+const toneOf = (status: string): 'info' | 'warning' | 'success' | 'neutral' => {
+  if (status === 'issued') return 'info';
+  if (status === 'online') return 'warning';
+  if (status === 'completed') return 'success';
+  return 'neutral';
+};
+
+function pageOf(value: string | null, fallback: number): number {
+  if (value === null) return fallback;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 100
+    ? parsed
+    : fallback;
+}
+
+function FilterInput({
+  label,
+  value,
+  onChange,
+  testId,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly testId: string;
+}): ReactElement {
+  return (
+    <label className='flex w-48 flex-col gap-1.5'>
+      <span className='text-sm font-medium'>{label}</span>
+      <Input
+        data-testid={testId}
+        value={value}
+        onChange={(event) => onChange(event.currentTarget.value)}
+      />
+    </label>
+  );
+}
+
+/** R-091 工单进度板：两个只读端点之一，筛选与分页都在 URL 里，刷新可恢复。 */
+export default function ProductionBoardPage(): ReactElement {
+  const { t } = useTranslation();
+  const { locale } = useLocale();
+  const api = useApiClient();
+  const view = useCan(DASHBOARD);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const status = searchParams.get('status') ?? '';
+  const workCenterId = searchParams.get('workCenterId') ?? '';
+  const salesOrderId = searchParams.get('salesOrderId') ?? '';
+  const from = searchParams.get('from') ?? '';
+  const to = searchParams.get('to') ?? '';
+  const page = pageOf(searchParams.get('page'), 1);
+  const pageSize = pageOf(searchParams.get('pageSize'), 20);
+
+  const query = useMemo(
+    () =>
+      searchOf({
+        status,
+        workCenterId,
+        salesOrderId,
+        from,
+        to,
+        page,
+        pageSize,
+      }),
+    [status, workCenterId, salesOrderId, from, to, page, pageSize],
+  );
+
+  const [retry, setRetry] = useState(0);
+  const key = `${query}#${retry}`;
+  const [state, setState] = useState<{
+    readonly key: string;
+    readonly result?: BoardList;
+    readonly error?: unknown;
+  }>();
+  const current = state?.key === key ? state : undefined;
+  const result = current?.result;
+  const error = current?.error;
+  const pending = !view.isPending && view.can && current === undefined;
+
+  useEffect(() => {
+    if (view.isPending || !view.can) return;
+    const controller = new AbortController();
+    void api
+      .request<BoardList>({
+        path: `production/board?${query}`,
+        signal: controller.signal,
+      })
+      .then((next) => {
+        if (!controller.signal.aborted) setState({ key, result: next });
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setState({ key, error: cause });
+      });
+    return () => controller.abort();
+  }, [api, query, key, view.isPending, view.can]);
+
+  const update = (patch: Readonly<Record<string, string | number>>): void => {
+    const next = new URLSearchParams(searchParams);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === '' || (key === 'page' && value === 1)) next.delete(key);
+      else next.set(key, String(value));
+    }
+    setSearchParams(next);
+  };
+
+  const columns = useMemo<ColumnDef<BoardRow>[]>(
+    () => [
+      {
+        id: 'docNo',
+        header: t('productionBoard.columns.docNo'),
+        cell: ({ row }) => (
+          <span className='block min-w-0 break-words font-medium'>
+            {row.original.docNo}
+          </span>
+        ),
+      },
+      {
+        id: 'product',
+        header: t('productionBoard.columns.product'),
+        cell: ({ row }) => {
+          const product = row.original.product;
+          return (
+            <span className='flex min-w-0 flex-col gap-0.5'>
+              <span className='break-words'>
+                {product.code} {product.name}
+              </span>
+              <span className='break-words text-xs text-muted-foreground'>
+                {product.spec ?? '—'} · {product.unitCode}
+              </span>
+            </span>
+          );
+        },
+      },
+      {
+        id: 'salesOrderNo',
+        header: t('productionBoard.columns.salesOrderNo'),
+        cell: ({ row }) => (
+          <span className='block min-w-0 break-words'>
+            {row.original.salesOrderNo ?? '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'status',
+        header: t('productionBoard.columns.status'),
+        cell: ({ row }) => {
+          const status = row.original.status;
+          const label = WORK_ORDER_STATUSES.includes(status as WorkOrderStatus)
+            ? t(`productionBoard.status.${status}`)
+            : status;
+          return (
+            <StatusBadge
+              tone={toneOf(status)}
+              size='sm'
+              className='min-w-0 shrink'
+            >
+              <span className='truncate'>{label}</span>
+            </StatusBadge>
+          );
+        },
+      },
+      {
+        id: 'planQty',
+        header: t('productionBoard.columns.planQty'),
+        cell: ({ row }) => (
+          <span className='block text-right tabular-nums'>
+            {qtyText(row.original.planQty, locale)}
+          </span>
+        ),
+      },
+      {
+        id: 'goodQty',
+        header: t('productionBoard.columns.goodQty'),
+        cell: ({ row }) => (
+          <span className='block text-right tabular-nums'>
+            {qtyText(row.original.goodQty, locale)}
+          </span>
+        ),
+      },
+      {
+        id: 'badQty',
+        header: t('productionBoard.columns.badQty'),
+        cell: ({ row }) => (
+          <span className='block text-right tabular-nums'>
+            {qtyText(row.original.badQty, locale)}
+          </span>
+        ),
+      },
+      {
+        id: 'progressPct',
+        header: t('productionBoard.columns.progressPct'),
+        cell: ({ row }) => (
+          <span className='block text-right tabular-nums'>
+            {percentText(row.original.progressPct, locale)}
+          </span>
+        ),
+      },
+      {
+        id: 'workCenterName',
+        header: t('productionBoard.columns.workCenterName'),
+        cell: ({ row }) => (
+          <span className='block min-w-0 break-words'>
+            {row.original.workCenterName ?? '—'}
+          </span>
+        ),
+      },
+    ],
+    [t, locale],
+  );
+
+  const totals = result?.totals ?? totalsOf(result?.items ?? []);
+  const tiles = [
+    {
+      key: 'plan',
+      label: 'productionBoard.totals.plan',
+      value: totals.planQty,
+    },
+    {
+      key: 'good',
+      label: 'productionBoard.totals.good',
+      value: totals.goodQty,
+    },
+    { key: 'bad', label: 'productionBoard.totals.bad', value: totals.badQty },
+    {
+      key: 'orders',
+      label: 'productionBoard.totals.orders',
+      value: totals.orders,
+    },
+  ] as const;
+
+  return (
+    <ListPage
+      title={t('navigation.productionBoard')}
+      description={t('productionBoard.description')}
+    >
+      {view.isPending ? (
+        <p className='text-sm'>{t('productionBoard.loading')}</p>
+      ) : null}
+      {!view.isPending && !view.can ? (
+        <p role='alert' className='text-sm text-destructive'>
+          {t('productionBoard.denied')}
+        </p>
+      ) : (
+        <div className='flex flex-col gap-4'>
+          {result !== undefined ? (
+            <section
+              data-testid='board-totals'
+              aria-label={t('productionBoard.totals.title')}
+              className='flex flex-col gap-2'
+            >
+              <span
+                data-testid='board-total-scope'
+                className='text-xs text-muted-foreground'
+              >
+                {t(
+                  result.totals === undefined
+                    ? 'productionBoard.totals.pageScope'
+                    : 'productionBoard.totals.allScope',
+                )}
+              </span>
+              <div className='grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'>
+                {tiles.map((tile) => (
+                  <Card key={tile.key}>
+                    <CardHeader className='pb-2'>
+                      <CardTitle className='text-sm font-medium'>
+                        {t(tile.label)}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent
+                      data-testid={`board-total-${tile.key}`}
+                      className='text-lg font-semibold tabular-nums'
+                    >
+                      {qtyText(tile.value, locale)}
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          <DataTable<BoardRow>
+            columns={columns}
+            data={result?.items ?? []}
+            manualPagination
+            rowCount={result?.total ?? 0}
+            paginationState={{ pageIndex: page - 1, pageSize }}
+            onPaginationChange={(updater) => {
+              const next =
+                typeof updater === 'function'
+                  ? updater({ pageIndex: page - 1, pageSize })
+                  : updater;
+              update({ page: next.pageIndex + 1, pageSize: next.pageSize });
+            }}
+            pageSizeOptions={[20, 50, 100]}
+            loading={pending}
+            loadingIdentity={query}
+            listState={resolveListState(
+              { data: result, error, isPending: pending },
+              result?.items.length ?? 0,
+            )}
+            onRetry={() => setRetry((value) => value + 1)}
+            emptyMessage={t('productionBoard.empty')}
+            filtered={[status, workCenterId, salesOrderId, from, to].some(
+              (value) => value !== '',
+            )}
+            onClearFilters={() => setSearchParams(new URLSearchParams())}
+            filterCount={
+              [status, workCenterId, salesOrderId, from, to].filter(
+                (value) => value !== '',
+              ).length
+            }
+            filters={
+              <FilterRow>
+                <SelectFilter
+                  label={t('productionBoard.filters.status')}
+                  value={status}
+                  options={WORK_ORDER_STATUSES.map((item) => ({
+                    value: item,
+                    label: t(`productionBoard.status.${item}`),
+                  }))}
+                  onChange={(value) => update({ status: value })}
+                />
+                <FilterInput
+                  label={t('productionBoard.filters.workCenterId')}
+                  value={workCenterId}
+                  testId='board-filter-work-center'
+                  onChange={(value) => update({ workCenterId: value })}
+                />
+                <FilterInput
+                  label={t('productionBoard.filters.salesOrderId')}
+                  value={salesOrderId}
+                  testId='board-filter-sales-order'
+                  onChange={(value) => update({ salesOrderId: value })}
+                />
+                <FilterInput
+                  label={t('productionBoard.filters.from')}
+                  value={from}
+                  testId='board-filter-from'
+                  onChange={(value) => update({ from: value })}
+                />
+                <FilterInput
+                  label={t('productionBoard.filters.to')}
+                  value={to}
+                  testId='board-filter-to'
+                  onChange={(value) => update({ to: value })}
+                />
+              </FilterRow>
+            }
+            showSelectedCount={false}
+          />
+        </div>
+      )}
+    </ListPage>
+  );
+}

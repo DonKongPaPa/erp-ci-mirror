@@ -17,6 +17,9 @@ import AuthzUpgradeR021, {
 import { createAppTest } from '../helpers/test-app.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
+
 /**
  * R-021/R-022 升级命令：已有环境里的采购/销售角色拿不到订单授权与只读引用，
  * 靠 upgrade-r021 补齐。幂等、带 revision、声明对不上整条跳过、只加不改。

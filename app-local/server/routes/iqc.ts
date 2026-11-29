@@ -33,6 +33,7 @@ import { z } from 'zod';
 import {
   InspectionListQuery,
   CreateInspectionBody,
+  FqcReceivableQuery,
   OrderOptionsQuery,
   ReceivableQuery,
   UpdateInspectionBody,
@@ -42,6 +43,7 @@ import {
   IqcRuleError,
   inspectionMutationsToken,
   inspectionReaderToken,
+  type InspectionScene,
   type IqcRuleCode,
 } from '../providers/iqc.js';
 
@@ -49,7 +51,7 @@ import {
  * R-070 IQC：七个端点。先授权、后取内容：无授权的发非法业务值也是 403。
  * 没有删除路由，作废走状态。仓管只有 receiveView 的窄读，不拿详情。
  */
-type IqcAction = 'view' | 'create' | 'update' | 'complete' | 'void' | 'receiveView';
+type IqcAction = 'view' | 'create' | 'update' | 'complete' | 'void' | 'receiveView' | 'fqcReceiveView';
 type IqcContext = Context<AuthEnv & AuthorizationEnv>;
 type IqcDecision = AuthorizationDecision<CompositeResourceConditions>;
 
@@ -68,6 +70,13 @@ const RULE_STATUS: Readonly<
   'item-not-found': { status: 'NOT_FOUND' },
   'item-inactive': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'document-not-found': { status: 'NOT_FOUND' },
+  'inspection-not-found': { status: 'NOT_FOUND' },
+  'inspection-not-pending': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'inspection-source-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'inspection-verdict-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'inspection-releasable-exceed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'fqc-not-releasable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'fqc-releasable-exceed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 const RULE_REASON: Readonly<Record<IqcRuleCode, string>> = {
@@ -83,6 +92,13 @@ const RULE_REASON: Readonly<Record<IqcRuleCode, string>> = {
   'item-not-found': 'ITEM_NOT_FOUND',
   'item-inactive': 'ITEM_INACTIVE',
   'document-not-found': 'FILE_NOT_FOUND',
+  'inspection-not-found': 'INSPECTION_NOT_FOUND',
+  'inspection-not-pending': 'INSPECTION_NOT_PENDING',
+  'inspection-source-invalid': 'INSPECTION_SOURCE_INVALID',
+  'inspection-verdict-invalid': 'INSPECTION_VERDICT_INVALID',
+  'inspection-releasable-exceed': 'INSPECTION_RELEASABLE_EXCEED',
+  'fqc-not-releasable': 'FQC_NOT_RELEASABLE',
+  'fqc-releasable-exceed': 'FQC_RELEASABLE_EXCEED',
 };
 
 const camelOf = (code: IqcRuleCode): string =>
@@ -95,9 +111,11 @@ const item = z.object({
   id: z.string(), code: z.string(), name: z.string(),
   spec: z.string().nullable(), unitCode: z.string(),
 });
+const source = z.object({ id: z.string(), docNo: z.string(), status: z.string() });
 const line = z.object({
   id: z.string(), itemId: z.string(), item,
-  purchaseQty: z.number(), inspectionTypeCode: z.string(),
+  purchaseQty: z.number(), workOrderOperationId: z.string().nullable(),
+  sourceLineId: z.string().nullable(), inspectionTypeCode: z.string(),
   receivedQty: z.number(), inspectionQty: z.number(), qualifiedQty: z.number(),
   unqualifiedQty: z.number(), releasableQty: z.number(), returnQty: z.number(),
   samplingQty: z.number(), samplingQualifiedQty: z.number(),
@@ -105,8 +123,11 @@ const line = z.object({
 });
 const summary = z.object({
   id: z.string(), docNo: z.string(), inspectionDate: z.string(),
+  scene: z.enum(['iqc', 'ipqc', 'fqc']), sourceId: z.string().nullable(),
+  verdict: z.enum(['pass', 'fail']).nullable(),
   status: z.enum(['pending', 'passed', 'partial', 'failed', 'void']),
-  purchaseOrder: order, supplier: supplier.nullable(), inspector: person.nullable(),
+  purchaseOrder: order.nullable(), workOrder: source.nullable(), stockDoc: source.nullable(),
+  supplier: supplier.nullable(), inspector: person.nullable(),
   remark: z.string(), createdAt: z.string(), updatedAt: z.string(),
 });
 const InspectionSchema = summary.extend({
@@ -129,6 +150,20 @@ const ReceivableSchema = z.object({
 });
 const ReceivableListSchema = z.object({
   items: z.array(ReceivableSchema), total: z.number(), page: z.number(),
+  pageSize: z.number(),
+});
+// R-070 加片二：FQC 可入库窄读，没有 remark / inspector / price 等键。
+const FqcReceivableLineSchema = z.object({
+  inspectionLineId: z.string(), itemId: z.string(), warehouseId: z.string(),
+  batchNo: z.string(), releasableQty: z.number(), remainQty: z.number(),
+});
+const FqcReceivableSchema = z.object({
+  id: z.string(), docNo: z.string(), inspectionDate: z.string(),
+  status: z.enum(['passed', 'partial']), sourceId: z.string(),
+  workOrderId: z.string().nullable(), lines: z.array(FqcReceivableLineSchema),
+});
+const FqcReceivableListSchema = z.object({
+  items: z.array(FqcReceivableSchema), total: z.number(), page: z.number(),
   pageSize: z.number(),
 });
 // 页面片新增：新建检验单的选单数据源，窄形状，只回可检订单行。
@@ -233,6 +268,29 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   const reader = app.container.resolve(inspectionReaderToken);
   const mutations = app.container.resolve(inspectionMutationsToken);
 
+  /**
+   * view 是同一动作：采购只应看到 IQC 场景的行，车间看 IPQC，质量看全部。
+   * 通过请求身份实际生效的权限集判断，有质量或车间授权就看全部，root 直通；
+   * 只有采购这类「仅 IQC」授权时把查询收窄到 iqc，详情越界回 404。
+   */
+  const visibleScenes = async (
+    context: IqcContext,
+  ): Promise<readonly InspectionScene[] | undefined> => {
+    const identity = context.get('authz').identity;
+    const sets = await authz.permissionSets.getEffective({
+      principal: identity.principal,
+      subjects: identity.subjects,
+    });
+    if (sets.some((set) => authz.permissionSets.protection(set.key)?.unrestricted === true)) {
+      return undefined;
+    }
+    const keys = new Set(sets.map((set) => set.key));
+    if (['quality_inspector', 'quality_manager', 'production'].some((key) => keys.has(key))) {
+      return undefined;
+    }
+    return ['iqc'];
+  };
+
   for (const base of ['/inspections', '/inspections/*']) {
     router.use(base, auth.required(), authz.middleware());
   }
@@ -244,7 +302,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const method = context.req.method;
       const action: IqcAction | undefined =
         pathname.endsWith('/receivable-options') ? 'receiveView'
-          : method === 'GET' ? 'view'
+          : pathname.endsWith('/receivable-for-production') ? 'fqcReceiveView'
+            : method === 'GET' ? 'view'
             : method === 'PATCH' ? 'update'
               : pathname.endsWith('/complete') ? 'complete'
                 : pathname.endsWith('/void') ? 'void'
@@ -303,6 +362,27 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     },
   );
 
+  // 加片二：FQC 可入库窄读。静态段先于 /inspections/:id；只给仓管与 root。
+  router.get(
+    '/inspections/receivable-for-production',
+    describeRoute({
+      tags: ['Inspections'],
+      summary: 'List releasable FQC inspections for production receipts',
+      operationId: 'listReleasableFqcInspections',
+      responses: {
+        '200': objectResponse(FqcReceivableListSchema, 'One page of releasable FQC inspections'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    apiValidator('query', FqcReceivableQuery),
+    async (context) => {
+      await authorizeIqc(context, 'fqcReceiveView');
+      const query = context.req.valid('query');
+      const result = await reader.fqcReceivable(query);
+      return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+    },
+  );
+
   router.get(
     '/inspections',
     describeRoute({
@@ -318,7 +398,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorizeIqc(context, 'view');
       const query = context.req.valid('query');
-      const result = await reader.list(query);
+      const result = await reader.list(query, await visibleScenes(context));
       return context.json({ ...result, page: query.page, pageSize: query.pageSize });
     },
   );
@@ -337,7 +417,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     }),
     async (context) => {
       await authorizeIqc(context, 'view');
-      const row = await reader.detail(context.req.param('id'));
+      const row = await reader.detail(context.req.param('id'), await visibleScenes(context));
       if (row === undefined) {
         throw iqcApiError(
           new IqcRuleError('iqc-not-found'),

@@ -547,4 +547,11 @@ describe('R-021 请购单页面', () => {
       screen.queryByRole('button', { name: L.actions.convert }),
     ).not.toBeInTheDocument();
   });
+
+  it('gives the cancel button on the new page an icon', async () => {
+    // 2026-11-29 界面检查：别的表单的「取消」都是图标加名称，请购新建页漏了。
+    await renderAt('/purchase-requests/new', writer);
+    const cancel = await screen.findByRole('button', { name: L.actions.cancel }, WAIT);
+    expect(cancel.querySelector('svg')).not.toBeNull();
+  });
 });

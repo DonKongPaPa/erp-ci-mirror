@@ -219,6 +219,26 @@ describe('R-065 finance pages', () => {
     expect(screen.getByRole('button', { name: 'Void' })).toBeVisible();
   });
 
+  it('renders the amount column with two decimals, thousands separators and right alignment', async () => {
+    answer = (call) => {
+      if (call.path === 'expenses')
+        return pageOf([
+          record({ totalAmount: 1200 }),
+          record({ id: 'f2', docNo: 'EXP-20261128-0002', totalAmount: null }),
+        ]);
+      return lookups(call);
+    };
+    await renderAt('/expenses', finance());
+
+    const amount = await screen.findByText('1,200.00', {}, WAIT);
+    expect(amount).toHaveClass('text-right');
+    expect(amount).toHaveClass('tabular-nums');
+    const header = await screen.findByRole('columnheader', { name: 'Total amount' }, WAIT);
+    expect(header.querySelector('.text-right')).not.toBeNull();
+    // 空金额留空，不能补成 0.00。
+    expect(screen.queryByText('0.00')).toBeNull();
+  });
+
   it('registers an invoice receipt with no binding in one step', async () => {
     let created: unknown;
     answer = (call) => {

@@ -1,4 +1,11 @@
-import { Check, CircleCheck, Info, Pencil } from 'lucide-react';
+import {
+  ArrowRight,
+  ArrowUp,
+  Check,
+  CircleCheck,
+  Info,
+  Pencil,
+} from 'lucide-react';
 import { cn } from 'cn';
 import { useTranslation } from '@nocobase/i18n/client';
 import {
@@ -13,6 +20,7 @@ import {
   type RefObject,
 } from 'react';
 
+import { ActionGlyph } from '#components/action-glyph';
 import { StatusBadge } from '#components/status-badge';
 import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
@@ -198,34 +206,46 @@ function ChoiceTile({
   );
 }
 
-/** 一行里会被省略的文字：悬停看全文（第一行是它自己，后面是细节）。 */
-function Overflow({
+/**
+ * 一行里会被截断的文字：默认只渲染第一行并按两行封顶；点按或键盘 Enter 展开全文，
+ * 再点收起。不依赖悬停，触屏也能用。
+ */
+function ExpandableText({
   lines,
   className,
   testId,
+  expandLabel,
+  collapseLabel,
 }: {
   readonly lines: readonly string[];
   readonly className?: string;
   readonly testId: string;
+  readonly expandLabel: string;
+  readonly collapseLabel: string;
 }): ReactElement {
+  const [expanded, setExpanded] = useState(false);
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <span
-              data-testid={testId}
-              className={cn('min-w-0 truncate', className)}
-            />
-          }
-        >
-          {lines[0]}
-        </TooltipTrigger>
-        <TooltipContent className='max-w-sm flex-col items-start text-left whitespace-pre-line'>
-          {lines.join('\n')}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Button
+      type='button'
+      variant='ghost'
+      data-testid={testId}
+      aria-expanded={expanded}
+      aria-label={expanded ? collapseLabel : expandLabel}
+      onClick={() => setExpanded((open) => !open)}
+      className={cn(
+        'h-auto w-full min-w-0 justify-start px-0 py-0 font-normal whitespace-normal text-left break-words',
+        className,
+      )}
+    >
+      <span
+        className={cn(
+          'block min-w-0 break-words',
+          expanded ? 'whitespace-pre-line' : 'line-clamp-2',
+        )}
+      >
+        {expanded ? lines.join('\n') : (lines[0] ?? '')}
+      </span>
+    </Button>
   );
 }
 
@@ -303,9 +323,15 @@ function AwaitingCard({
         </h3>
         <SourceLink item={item} />
       </div>
-      <div data-testid={`clarify-history-${item.id}`} className='flex flex-col gap-1'>
+      <div
+        data-testid={`clarify-history-${item.id}`}
+        className='flex flex-col gap-1'
+      >
         {history.map((entry) => (
-          <p key={`${entry.at}-${entry.note}`} className='text-sm text-muted-foreground'>
+          <p
+            key={`${entry.at}-${entry.note}`}
+            className='text-sm text-muted-foreground'
+          >
             {t('devTools.confirmations.awaitingLabel', {
               at: entry.at,
               note:
@@ -442,6 +468,7 @@ function QuestionCardBase({
               disabled={busy}
               onClick={sendClarify}
             >
+              <ActionGlyph action='post' />
               {t('devTools.confirmations.clarifySend')}
             </Button>
           </div>
@@ -494,6 +521,7 @@ function QuestionCardBase({
               disabled={busy}
               onClick={onSkip}
             >
+              <ActionGlyph action='cancel' />
               {t('devTools.confirmations.skip')}
             </Button>
           ) : null}
@@ -505,6 +533,7 @@ function QuestionCardBase({
               aria-expanded={clarifyOpen}
               onClick={() => setClarifyOpen((open) => !open)}
             >
+              <ActionGlyph action='review' />
               {t('devTools.confirmations.askClarify')}
             </Button>
           ) : null}
@@ -513,6 +542,7 @@ function QuestionCardBase({
             disabled={busy || !isAnswered(draft)}
             onClick={onSubmit}
           >
+            <ActionGlyph action='submit' />
             {busy
               ? t('devTools.confirmations.submitting')
               : t(
@@ -530,7 +560,7 @@ function QuestionCardBase({
 export const QuestionCard = memo(QuestionCardBase);
 
 /**
- * 答过的收成一行：编号、问题、已答内容（超出省略，悬停看全文与细节）、处理状态、行尾「改」。
+ * 答过的收成一行：编号、问题、已答内容（两行封顶，点按/键盘展开全文与细节）、处理状态、行尾「改」。
  * 手机上拆成两行（问题一行、答复与「改」一行），宽屏上是一行。
  */
 export function AnsweredRow({
@@ -564,17 +594,21 @@ export function AnsweredRow({
       <StatusBadge tone={toneOf(item.topic)} size='sm' className='shrink-0'>
         {item.id}
       </StatusBadge>
-      <Overflow
+      <ExpandableText
         testId='row-question'
         lines={[item.question]}
+        expandLabel={t('devTools.confirmations.expandQuestion')}
+        collapseLabel={t('devTools.confirmations.collapseQuestion')}
         className='flex-1 font-medium'
       />
-      <Overflow
+      <ExpandableText
         testId='row-answer'
         lines={[
           `${answer?.answer ?? ''}${details[0] ?? ''}`,
           ...details.slice(1),
         ]}
+        expandLabel={t('devTools.confirmations.expandAnswer')}
+        collapseLabel={t('devTools.confirmations.collapseAnswer')}
         className='max-w-md text-muted-foreground'
       />
       {item.processed ? (
@@ -603,12 +637,22 @@ export function AnsweredRow({
   );
 }
 
+/** 分组答完时的下一步：跳到下一个还有未答的分组，或回到顶部重新挑分组。 */
+export interface GroupDoneActions {
+  readonly topic: string;
+  readonly nextTopic: string | null;
+  readonly onNextTopic: () => void;
+  readonly onBackToTop: () => void;
+}
+
 export function AllDone({
   left,
   doneRef,
+  group,
 }: {
   readonly left: number;
   readonly doneRef: RefObject<HTMLDivElement | null>;
+  readonly group?: GroupDoneActions;
 }): ReactElement {
   const { t } = useTranslation();
   return (
@@ -623,10 +667,34 @@ export function AllDone({
           <CircleCheck className='size-4 text-primary' aria-hidden='true' />
         </EmptyMedia>
         <EmptyTitle>{t('devTools.confirmations.allDone')}</EmptyTitle>
+        {group ? (
+          <EmptyDescription>
+            {t('devTools.confirmations.groupDone', { topic: group.topic })}
+          </EmptyDescription>
+        ) : null}
         <EmptyDescription>
           {t('devTools.confirmations.leftToDefault', { count: left })}
         </EmptyDescription>
       </EmptyHeader>
+      {group ? (
+        <div
+          data-testid='group-done-actions'
+          className='flex flex-wrap justify-center gap-2'
+        >
+          {group.nextTopic ? (
+            <Button type='button' onClick={group.onNextTopic}>
+              <ArrowRight data-icon='inline-start' aria-hidden='true' />
+              {t('devTools.confirmations.nextGroup', {
+                topic: group.nextTopic,
+              })}
+            </Button>
+          ) : null}
+          <Button type='button' variant='outline' onClick={group.onBackToTop}>
+            <ArrowUp data-icon='inline-start' aria-hidden='true' />
+            {t('devTools.confirmations.backToTop')}
+          </Button>
+        </div>
+      ) : null}
     </Empty>
   );
 }

@@ -46,6 +46,11 @@ import {
 } from './inventory-schemas.js';
 import { DocFileRuleError } from '../providers/doc-files.js';
 import { IqcRuleError } from '../providers/iqc.js';
+import { OutsourceRuleError } from '../providers/outsourcing-rules.js';
+import {
+  ProductUnitRuleError,
+  type ProductUnitRuleCode,
+} from '../providers/product-units.js';
 import {
   StockRuleError,
   stockMutationsToken,
@@ -93,6 +98,8 @@ const RULE_STATUS: Readonly<
   'discount-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'dict-code-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'receipt-no-good': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'receipt-exceed-good': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 规则码逐项写死，不用统一前缀拼：任务书点名的是 WAREHOUSE_INACTIVE 这类名字。 */
@@ -122,6 +129,8 @@ const RULE_REASON: Readonly<Record<StockRuleCode, string>> = {
   'discount-invalid': 'STOCK_DISCOUNT_INVALID',
   'dict-code-invalid': 'STOCK_DICT_CODE_INVALID',
   'person-invalid': 'STOCK_PERSON_INVALID',
+  'receipt-no-good': 'RECEIPT_NO_GOOD',
+  'receipt-exceed-good': 'RECEIPT_EXCEED_GOOD',
 };
 
 const camelOf = (code: StockRuleCode): string =>
@@ -137,11 +146,35 @@ const unprocessable = objectResponse(
   'The request violates an inventory rule (422).',
 );
 
+/** R-092：入库扫码的规则码与单台码端点用同一份原因名，客户端按 reason 分流。 */
+const UNIT_RULE_REASON: Readonly<Record<ProductUnitRuleCode, string>> = {
+  'not-found': 'UNIT_NOT_FOUND',
+  'state-invalid': 'UNIT_STATE_INVALID',
+  'exceed-plan': 'UNIT_EXCEED_PLAN',
+  'code-duplicate': 'UNIT_CODE_DUPLICATE',
+  'work-order-mismatch': 'UNIT_WORK_ORDER_MISMATCH',
+  'already-received': 'UNIT_ALREADY_RECEIVED',
+  'qty-mismatch': 'UNIT_QTY_MISMATCH',
+  'receipt-exceed-good': 'RECEIPT_EXCEED_GOOD',
+  'invalid-input': 'UNIT_INVALID_INPUT',
+};
+
 function inventoryApiError(
   error: unknown,
   translate: Translator,
   locale: string,
 ): ApiError {
+  if (error instanceof ProductUnitRuleError) {
+    return new ApiError({
+      status: error.code === 'not-found' ? 'NOT_FOUND' : 'FAILED_PRECONDITION',
+      reason: UNIT_RULE_REASON[error.code],
+      domain: 'productUnits',
+      message: error.message,
+      metadata: error.detail === undefined ? undefined : { reason: error.detail },
+      ...(error.code === 'not-found' ? {} : { httpStatus: 422 as const }),
+      cause: error,
+    });
+  }
   if (error instanceof DocFileRuleError) {
     const status = error.code === 'file-not-found'
       ? 'NOT_FOUND'
@@ -162,11 +195,36 @@ function inventoryApiError(
     });
   }
   if (error instanceof IqcRuleError) {
+    // 复用 IQC 的入库挂点时，新场景的规则码要照设计回，不能笼统落成 IQC_NOT_RELEASABLE。
+    const reasons: Partial<Record<string, string>> = {
+      'iqc-releasable-exceed': 'IQC_RELEASABLE_EXCEED',
+      'fqc-releasable-exceed': 'FQC_RELEASABLE_EXCEED',
+      'inspection-releasable-exceed': 'INSPECTION_RELEASABLE_EXCEED',
+      'fqc-not-releasable': 'FQC_NOT_RELEASABLE',
+      'inspection-source-invalid': 'INSPECTION_SOURCE_INVALID',
+      'inspection-not-pending': 'INSPECTION_NOT_PENDING',
+    };
     return new ApiError({
       status: 'FAILED_PRECONDITION',
-      reason: error.code === 'iqc-releasable-exceed'
-        ? 'IQC_RELEASABLE_EXCEED' : 'IQC_NOT_RELEASABLE',
+      reason: reasons[error.code] ?? 'IQC_NOT_RELEASABLE',
       domain: 'inspectionOrders',
+      message: error.message,
+      metadata: error.detail === undefined ? undefined : { reason: error.detail },
+      httpStatus: 422,
+      cause: error,
+    });
+  }
+  // R-094：委外过账回写抛出的按行上限错误，经既有过账端点映射成 OUTSOURCE_* 422。
+  if (error instanceof OutsourceRuleError) {
+    const reason = error.code === 'issue-exceed'
+      ? 'OUTSOURCE_ISSUE_EXCEED'
+      : error.code === 'receipt-exceed'
+        ? 'OUTSOURCE_RECEIPT_EXCEED'
+        : 'OUTSOURCE_STATE_INVALID';
+    return new ApiError({
+      status: 'FAILED_PRECONDITION',
+      reason,
+      domain: 'outsourcing',
       message: error.message,
       metadata: error.detail === undefined ? undefined : { reason: error.detail },
       httpStatus: 422,

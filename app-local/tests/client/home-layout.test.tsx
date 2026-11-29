@@ -23,10 +23,12 @@ const root: AuthorizationSnapshot = { unrestricted: true, permissions: [] };
 
 const calls: ApiCall[] = [];
 let approvalsTotals = { tasks: 0, mine: 0 };
+// 缺省按 root 放行；要验证「没有授权就不渲染」的用例先把它换掉。
+let snapshot: AuthorizationSnapshot = root;
 
 function fetchAnswers(call: ApiCall) {
   calls.push(call);
-  if (call.path === 'authorization/permissions') return { data: root };
+  if (call.path === 'authorization/permissions') return { data: snapshot };
   if (call.path === 'approvals/tasks') return { items: [], total: approvalsTotals.tasks };
   if (call.path === 'approvals/mine') return { items: [], total: approvalsTotals.mine };
   return new Response(null, { status: 404 });
@@ -59,6 +61,7 @@ beforeEach(() => {
   localStorage.clear();
   calls.length = 0;
   approvalsTotals = { tasks: 0, mine: 0 };
+  snapshot = root;
 });
 
 describe('home layout redesign', () => {
@@ -155,7 +158,7 @@ describe('home layout redesign', () => {
     );
     const grid = await screen.findByTestId('quick-access-grid', {}, WAIT);
     expect(grid.className).toContain('grid-cols-2');
-    expect(grid.className).toContain('sm:grid-cols-3');
+    expect(grid.className).toContain('md:grid-cols-3');
     expect(grid.className).toContain('xl:grid-cols-4');
     expect(grid.className).toContain('2xl:grid-cols-6');
     // 网格先出现，逐项授权落定后磁贴才挂上来：这里必须等，不能同步查。
@@ -167,6 +170,33 @@ describe('home layout redesign', () => {
     expect(tile).toHaveAttribute('href', '/purchase-orders');
     expect(tile.querySelector('svg')).not.toBeNull();
     expect(within(tile).getByText(enUS.dashboard.quick.newPurchaseOrder)).toBeVisible();
+  });
+
+  it('keeps the two-column classes below md and switches to three columns from md', async () => {
+    await renderDashboard(<Dashboard roleKey='root' />);
+    await screen.findByRole(
+      'heading',
+      { name: enUS.dashboard.widgets.quickActions },
+      WAIT,
+    );
+    const grid = await screen.findByTestId('quick-access-grid', {}, WAIT);
+    // 手机档（小于 768）是两列的基准类；三列从 md（768）起，不提前到 sm。
+    expect(grid.className).toContain('grid-cols-2');
+    expect(grid.className).not.toContain('sm:grid-cols-3');
+    expect(grid.className).toContain('md:grid-cols-3');
+  });
+
+  it('gives every quick access tile the token minimum size for both density presets', async () => {
+    await renderDashboard(<Dashboard roleKey='root' />);
+    const grid = await screen.findByTestId('quick-access-grid', {}, WAIT);
+    const tile = await within(grid).findByRole(
+      'link',
+      { name: enUS.dashboard.quick.newPurchaseOrder },
+      WAIT,
+    );
+    // min-w-26 / min-h-18：紧凑（0.225rem）约 94×65，默认（0.25rem）104×72，两套都达到 88×64。
+    expect(tile.className).toContain('min-w-26');
+    expect(tile.className).toContain('min-h-18');
   });
 
   it('shows my work as two number tiles with an icon, linking to the approval pages', async () => {
@@ -201,7 +231,7 @@ describe('home layout redesign', () => {
     expect(mineCount.className).toContain('text-2xl');
   });
 
-  it('gives the favorite reports empty state an icon and an explanation', async () => {
+  it('gives the favorite reports empty state an icon, an explanation and an entry to the report center', async () => {
     const { container } = await renderDashboard(<Dashboard roleKey='root' />);
     await screen.findByRole(
       'heading',
@@ -213,5 +243,30 @@ describe('home layout redesign', () => {
     const empty = within(block as HTMLElement).getByTestId('favorite-reports-empty');
     expect(empty.querySelector('svg')).not.toBeNull();
     expect(within(empty).getByText(enUS.dashboard.reports.empty)).toBeVisible();
+    // root 放行 reports.view：入口带图标指向报表中心。
+    const entry = await within(empty).findByRole(
+      'link',
+      { name: enUS.dashboard.reports.open },
+      WAIT,
+    );
+    expect(entry).toHaveAttribute('href', '/reports');
+    expect(entry.querySelector('svg')).not.toBeNull();
+  });
+
+  it('hides the report center entry without the reports.view grant', async () => {
+    // 什么都没授：报表查看动作是常用报表部件的显示前提（R-078），整块部件都不渲染，
+    // 更不会有报表中心的入口。
+    snapshot = { unrestricted: false, permissions: [] };
+    const { container } = await renderDashboard(<Dashboard roleKey='root' />);
+    await screen.findByRole(
+      'heading',
+      { name: enUS.dashboard.widgets.quickActions },
+      WAIT,
+    );
+    expect(cell(container, 'favoriteReports')).toBeNull();
+    expect(container.querySelector('a[href="/reports"]')).toBeNull();
+    expect(
+      screen.queryByRole('link', { name: enUS.dashboard.reports.open }),
+    ).toBeNull();
   });
 });

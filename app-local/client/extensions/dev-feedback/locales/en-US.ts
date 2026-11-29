@@ -77,5 +77,7 @@ export default {
     forThisRow: 'Feedback on this row',
     betaAt: 'Entered beta',
     notEnteredBeta: 'Not tagged for beta yet',
+    registryScore: 'Feature score',
+    registrySortScore: 'Sort by feature score',
   },
 };

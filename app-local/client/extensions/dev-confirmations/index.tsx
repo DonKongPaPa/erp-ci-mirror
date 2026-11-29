@@ -11,6 +11,8 @@ import {
   type ReactElement,
 } from 'react';
 
+import { ActionGlyph } from '#components/action-glyph';
+import type { ActionIconKey } from '#lib/action-icons';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { Button } from '#components/ui/button';
@@ -171,10 +173,14 @@ export default function ConfirmationsPage(): ReactElement {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // 当前芯片分组刚刚被答完：完成态据此给出「去下一个分组 / 回到顶部」。
+  const [completedTopic, setCompletedTopic] = useState<string | null>(null);
   const cardsRef = useRef(new Map<string, HTMLElement>());
   const handlesRef = useRef(new Map<string, QuestionCardHandle>());
   const rowsRef = useRef(new Map<string, HTMLElement>());
   const doneRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const topRef = useRef<HTMLElement | null>(null);
 
   const load = useCallback((): (() => void) => {
     const controller = new AbortController();
@@ -279,6 +285,13 @@ export default function ConfirmationsPage(): ReactElement {
     }))
     .filter((entry) => entry.count > 0);
   const sections = byTopic(paged);
+  /** 当前分组答完后，下一个还有未答的分组；没有就只剩「回到顶部」。 */
+  const nextGroup =
+    topic === null
+      ? null
+      : (topics.find(
+          (entry) => entry.topic !== topic && entry.total - entry.answered > 0,
+        )?.topic ?? null);
 
   /** 当前范围里，某道之后的下一道未答的；到末尾就绕回第一道。 */
   const nextOpenAfter = useCallback(
@@ -343,6 +356,14 @@ export default function ConfirmationsPage(): ReactElement {
             type: 'success',
             title: t('devTools.confirmations.submitted', { id: item.id }),
           });
+          // 当前芯片分组的最后一答：完成态据此给出下一步，而不是把焦点丢回卡片。
+          const groupDone =
+            topic !== null &&
+            !body.data.questions.some(
+              (candidate) =>
+                candidate.topic === topic && candidate.group === 'pending',
+            );
+          setCompletedTopic(groupDone ? topic : null);
           // 下一道还没挂载就先加载它所在的页，等它出现再聚焦。
           setPage((current) => Math.max(current, neededPage));
           setFocusTarget(
@@ -354,7 +375,7 @@ export default function ConfirmationsPage(): ReactElement {
           setSubmitFailed(true);
         });
     },
-    [api, busy, nextOpenAfter, openCards, pageOf, toaster, t],
+    [api, busy, nextOpenAfter, openCards, pageOf, toaster, t, topic],
   );
 
   const skipToNext = useCallback(
@@ -441,32 +462,48 @@ export default function ConfirmationsPage(): ReactElement {
     answered,
     total,
   });
-  const tiles = [
+  // 统计磁贴即快捷筛选：主会话裁决「已处理」切到「全部」；其余各切同名状态。
+  const tiles: readonly {
+    readonly key: string;
+    readonly status: StatusFilter;
+    readonly icon: ActionIconKey;
+    readonly label: string;
+    readonly value: number;
+  }[] = [
     {
       key: 'pending',
+      status: 'pending',
+      icon: 'review',
       label: t('devTools.confirmations.pending'),
       value: snapshot.counts.pending,
     },
     {
       key: 'awaiting',
+      status: 'awaiting',
+      icon: 'submit',
       label: t('devTools.confirmations.awaiting'),
       value: awaitingCount(snapshot),
     },
     {
       key: 'answered',
+      status: 'answered',
+      icon: 'post',
       label: t('devTools.confirmations.answered'),
       value: snapshot.counts.answered,
     },
     {
       key: 'processed',
+      status: 'all',
+      icon: 'save',
       label: t('devTools.confirmations.processed'),
       value: snapshot.counts.processed,
     },
-  ] as const;
+  ];
   const nothingLeftInView = status === 'pending' && openCards.length === 0;
 
   return (
     <PageContainer
+      ref={topRef}
       onKeyDown={onKeyDown}
       data-testid='confirmations-page'
       className='mx-auto max-w-5xl'
@@ -507,18 +544,32 @@ export default function ConfirmationsPage(): ReactElement {
         </Progress>
         <div className='grid grid-cols-2 gap-3 md:grid-cols-4'>
           {tiles.map((tile) => (
-            <div
+            <Button
               key={tile.key}
+              type='button'
               data-testid={`count-${tile.key}`}
-              className='flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card p-4'
+              aria-label={`${t('devTools.confirmations.statusFilter')}: ${tile.label} ${tile.value}`}
+              variant={status === tile.status ? 'secondary' : 'outline'}
+              aria-pressed={status === tile.status}
+              onClick={() => {
+                setStatus(tile.status);
+                setPage(1);
+                setCompletedTopic(null);
+                listRef.current?.scrollIntoView?.({
+                  block: 'start',
+                  behavior: 'smooth',
+                });
+              }}
+              className='h-auto min-h-11 w-full flex-col items-start gap-1 rounded-lg px-4 py-3 text-left'
             >
-              <span className='truncate text-xs text-muted-foreground'>
+              <span className='flex min-w-0 items-center gap-1 truncate text-xs text-muted-foreground'>
+                <ActionGlyph action={tile.icon} />
                 {tile.label}
               </span>
               <span className='text-2xl font-semibold tabular-nums'>
                 {tile.value}
               </span>
-            </div>
+            </Button>
           ))}
         </div>
       </div>
@@ -537,6 +588,7 @@ export default function ConfirmationsPage(): ReactElement {
             onClick={() => {
               setTopic(null);
               setPage(1);
+              setCompletedTopic(null);
             }}
           >
             {t('devTools.confirmations.all')}{' '}
@@ -552,6 +604,7 @@ export default function ConfirmationsPage(): ReactElement {
               onClick={() => {
                 setTopic(entry.topic);
                 setPage(1);
+                setCompletedTopic(null);
               }}
             >
               {entry.topic}{' '}
@@ -573,6 +626,7 @@ export default function ConfirmationsPage(): ReactElement {
             ) {
               setStatus(next);
               setPage(1);
+              setCompletedTopic(null);
             }
           }}
           aria-label={t('devTools.confirmations.statusFilter')}
@@ -585,133 +639,165 @@ export default function ConfirmationsPage(): ReactElement {
         </ToggleGroup>
       </div>
 
-      {submitFailed ? (
-        <p role='alert'>{t('devTools.confirmations.submitFailed')}</p>
-      ) : null}
-      {clarifyFailed ? (
-        <p role='alert'>{t('devTools.confirmations.clarifyFailed')}</p>
-      ) : null}
+      <div ref={listRef} className='flex flex-col gap-3'>
+        {submitFailed ? (
+          <p role='alert'>{t('devTools.confirmations.submitFailed')}</p>
+        ) : null}
+        {clarifyFailed ? (
+          <p role='alert'>{t('devTools.confirmations.clarifyFailed')}</p>
+        ) : null}
 
-      {/* 当前范围（整份清单或某个分组）刚答完：显示完成态；一进来就没有的，只说一句没有。 */}
-      {nothingLeftInView &&
-      (snapshot.counts.pending === 0 || rows.length > 0) ? (
-        <AllDone left={snapshot.counts.pending} doneRef={doneRef} />
-      ) : null}
-      {nothingLeftInView && snapshot.counts.pending > 0 && rows.length === 0 ? (
-        <p className='text-sm text-muted-foreground'>
-          {t('devTools.confirmations.noPendingInTopic')}
-        </p>
-      ) : null}
-      {status === 'awaiting' && visible.length === 0 ? (
-        <p className='text-sm text-muted-foreground'>
-          {t('devTools.confirmations.noAwaiting')}
-        </p>
-      ) : null}
+        {/* 当前芯片分组刚答完：完成态点名分组并给下一步；整份清单答完仍用原来的完成态。 */}
+        {nothingLeftInView && topic !== null && completedTopic === topic ? (
+          <AllDone
+            left={snapshot.counts.pending}
+            doneRef={doneRef}
+            group={{
+              topic,
+              nextTopic: nextGroup,
+              onNextTopic: () => {
+                if (!nextGroup) return;
+                setTopic(nextGroup);
+                setPage(1);
+                setCompletedTopic(null);
+                listRef.current?.scrollIntoView?.({
+                  block: 'start',
+                  behavior: 'smooth',
+                });
+              },
+              onBackToTop: () => {
+                setTopic(null);
+                setPage(1);
+                setCompletedTopic(null);
+                topRef.current?.scrollIntoView?.({
+                  block: 'start',
+                  behavior: 'smooth',
+                });
+              },
+            }}
+          />
+        ) : nothingLeftInView &&
+          (snapshot.counts.pending === 0 || rows.length > 0) ? (
+          <AllDone left={snapshot.counts.pending} doneRef={doneRef} />
+        ) : null}
+        {nothingLeftInView &&
+        snapshot.counts.pending > 0 &&
+        rows.length === 0 ? (
+          <p className='text-sm text-muted-foreground'>
+            {t('devTools.confirmations.noPendingInTopic')}
+          </p>
+        ) : null}
+        {status === 'awaiting' && visible.length === 0 ? (
+          <p className='text-sm text-muted-foreground'>
+            {t('devTools.confirmations.noAwaiting')}
+          </p>
+        ) : null}
 
-      {sections.map((section) => {
-        const entry = topics.find(
-          (candidate) => candidate.topic === section.topic,
-        );
-        const sectionAnswered = entry?.answered ?? 0;
-        const sectionTotal = entry?.total ?? 0;
-        return (
-          <Collapsible
-            key={section.topic}
-            defaultOpen
-            data-testid={`topic-section-${section.topic}`}
-            className='flex min-w-0 flex-col gap-3'
-          >
-            <div className='flex items-center gap-3'>
-              <CollapsibleTrigger
-                data-testid={`topic-toggle-${section.topic}`}
-                className='group flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50'
-              >
-                <ChevronRight
-                  className='size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90'
-                  aria-hidden='true'
-                />
-                <span className='truncate'>{section.topic}</span>{' '}
-                <span className='truncate text-xs font-normal text-muted-foreground tabular-nums'>
-                  {t('devTools.confirmations.sectionCount', {
-                    shown: section.items.length,
+        {sections.map((section) => {
+          const entry = topics.find(
+            (candidate) => candidate.topic === section.topic,
+          );
+          const sectionAnswered = entry?.answered ?? 0;
+          const sectionTotal = entry?.total ?? 0;
+          return (
+            <Collapsible
+              key={section.topic}
+              defaultOpen
+              data-testid={`topic-section-${section.topic}`}
+              className='flex min-w-0 flex-col gap-3'
+            >
+              <div className='flex items-center gap-3'>
+                <CollapsibleTrigger
+                  data-testid={`topic-toggle-${section.topic}`}
+                  className='group flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50'
+                >
+                  <ChevronRight
+                    className='size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90'
+                    aria-hidden='true'
+                  />
+                  <span className='truncate'>{section.topic}</span>{' '}
+                  <span className='truncate text-xs font-normal text-muted-foreground tabular-nums'>
+                    {t('devTools.confirmations.sectionCount', {
+                      shown: section.items.length,
+                      answered: sectionAnswered,
+                      total: sectionTotal,
+                    })}
+                  </span>
+                </CollapsibleTrigger>
+                <Progress
+                  data-testid={`topic-progress-${section.topic}`}
+                  value={percent(sectionAnswered, sectionTotal)}
+                  aria-label={t('devTools.confirmations.sectionProgress', {
                     answered: sectionAnswered,
                     total: sectionTotal,
                   })}
+                  className='w-24 shrink-0 flex-col gap-0'
+                />
+                <span className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+                  {sectionAnswered} / {sectionTotal}
                 </span>
-              </CollapsibleTrigger>
-              <Progress
-                data-testid={`topic-progress-${section.topic}`}
-                value={percent(sectionAnswered, sectionTotal)}
-                aria-label={t('devTools.confirmations.sectionProgress', {
-                  answered: sectionAnswered,
-                  total: sectionTotal,
-                })}
-                className='w-24 shrink-0 flex-col gap-0'
-              />
-              <span className='shrink-0 text-xs text-muted-foreground tabular-nums'>
-                {sectionAnswered} / {sectionTotal}
-              </span>
-            </div>
-            <CollapsibleContent className='flex min-w-0 flex-col gap-3'>
-              {section.items.map((item) => {
-                if (
-                  item.group === 'pending' ||
-                  item.group === 'awaiting' ||
-                  editing === item.id
-                ) {
+              </div>
+              <CollapsibleContent className='flex min-w-0 flex-col gap-3'>
+                {section.items.map((item) => {
+                  if (
+                    item.group === 'pending' ||
+                    item.group === 'awaiting' ||
+                    editing === item.id
+                  ) {
+                    return (
+                      <QuestionCardSlot
+                        key={item.id}
+                        item={item}
+                        busy={busy === item.id}
+                        hasNext={
+                          item.group === 'pending' &&
+                          nextOpenAfter(item.id) !== null
+                        }
+                        registerCard={registerCard}
+                        registerHandle={registerHandle}
+                        onActivate={setActiveId}
+                        submit={submit}
+                        skipToNext={skipToNext}
+                        clarify={clarify}
+                      />
+                    );
+                  }
                   return (
-                    <QuestionCardSlot
+                    <AnsweredRow
                       key={item.id}
                       item={item}
-                      busy={busy === item.id}
-                      hasNext={
-                        item.group === 'pending' &&
-                        nextOpenAfter(item.id) !== null
-                      }
-                      registerCard={registerCard}
-                      registerHandle={registerHandle}
-                      onActivate={setActiveId}
-                      submit={submit}
-                      skipToNext={skipToNext}
-                      clarify={clarify}
+                      rowRef={(node) => {
+                        if (node) rowsRef.current.set(item.id, node);
+                        else rowsRef.current.delete(item.id);
+                      }}
+                      onEdit={() => setEditing(item.id)}
                     />
                   );
-                }
-                return (
-                  <AnsweredRow
-                    key={item.id}
-                    item={item}
-                    rowRef={(node) => {
-                      if (node) rowsRef.current.set(item.id, node);
-                      else rowsRef.current.delete(item.id);
-                    }}
-                    onEdit={() => setEditing(item.id)}
-                  />
-                );
-              })}
-            </CollapsibleContent>
-          </Collapsible>
-        );
-      })}
+                })}
+              </CollapsibleContent>
+            </Collapsible>
+          );
+        })}
 
-      {hasMore ? (
-        <div className='flex flex-col items-center gap-2 border-t border-border pt-4'>
-          <span className='text-xs text-muted-foreground tabular-nums'>
-            {t('devTools.confirmations.showing', {
-              shown: paged.length,
-              total: visible.length,
-            })}
-          </span>
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() => setPage((current) => current + 1)}
-          >
-            <ChevronDown data-icon='inline-start' />
-            {t('devTools.confirmations.loadMore')}
-          </Button>
-        </div>
-      ) : null}
+        {hasMore ? (
+          <div className='flex flex-col items-center gap-2 border-t border-border pt-4'>
+            <span className='text-xs text-muted-foreground tabular-nums'>
+              {t('devTools.confirmations.showing', {
+                shown: paged.length,
+                total: visible.length,
+              })}
+            </span>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={() => setPage((current) => current + 1)}
+            >
+              <ChevronDown data-icon='inline-start' />
+              {t('devTools.confirmations.loadMore')}
+            </Button>
+          </div>
+        ) : null}
+      </div>
     </PageContainer>
   );
 }

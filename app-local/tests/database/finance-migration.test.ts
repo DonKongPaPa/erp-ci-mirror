@@ -41,9 +41,10 @@ describe('R-065：支出与到票的迁移', () => {
         ['invoiceReceiptRecordLines', 'invoice_receipt_record_lines', INVOICE_LINES],
       ] as const) {
         const found = await expectCollection(collection).toExist();
-        expect(Object.keys(found.fields).sort()).toEqual(fields);
         expect(found.primaryKey).toEqual(['id']);
         expect(found.foreignKeys).toHaveLength(0);
+        // 本片建的表：逐列断言自己的列在；整表结构交给 schema-snapshot。
+        for (const field of fields) await expectCollection(collection).toHaveField(field);
         const physical = await connection.schemaInspector.getPhysicalCollection({ tableName: table });
         expect(physical?.indexes.map((index) => index.name)).toContain(`pk_${table}`);
       }
@@ -144,9 +145,10 @@ describe('R-065 复刻波 2：对账、核销、收入与开票的迁移', () =>
         ['reconSnapshotLines', 'recon_snapshot_lines', SNAPSHOT_LINES],
       ] as const) {
         const found = await expectCollection(collection).toExist();
-        expect(Object.keys(found.fields).sort(), `${collection} 的列`).toEqual(fields);
         expect(found.primaryKey).toEqual(['id']);
         expect(found.foreignKeys).toHaveLength(0);
+        // 本片建的表：逐列断言自己的列在；整表结构交给 schema-snapshot。
+        for (const field of fields) await expectCollection(collection).toHaveField(field);
         const physical = await connection.schemaInspector.getPhysicalCollection({ tableName: table });
         expect(physical?.indexes.map((index) => index.name)).toContain(`pk_${table}`);
       }

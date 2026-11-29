@@ -1,6 +1,6 @@
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
@@ -27,6 +27,7 @@ import { RowActions } from '#components/row-actions';
 import type { EntityPage } from '#components/erp/list-state';
 
 import { DateFilter } from '../orders/fields.js';
+import { formatAmount } from '../orders/model.js';
 import { FinanceClient, type FinanceRecord, type SupplierOption } from './client.js';
 import { Dash, FinanceStatusBadge } from './fields.js';
 import type { FinanceKind } from './kinds.js';
@@ -38,6 +39,7 @@ export function FinanceListPage({
   readonly kind: FinanceKind;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const api = useApiClient();
   const location = useLocation();
   const client = useMemo(() => new FinanceClient(api), [api]);
@@ -113,9 +115,13 @@ export function FinanceListPage({
       },
       {
         id: 'totalAmount',
-        header: t('finance.totalAmount'),
+        header: () => <span className='block text-right'>{t('finance.totalAmount')}</span>,
         cell: ({ row }) => (
-          <span className='tabular-nums'>{row.original.totalAmount}</span>
+          <span className='tabular-nums text-right'>
+            {typeof row.original.totalAmount === 'number'
+              ? formatAmount(row.original.totalAmount, locale)
+              : ''}
+          </span>
         ),
       },
       {
@@ -143,7 +149,7 @@ export function FinanceListPage({
         },
       });
     return cols;
-  }, [t, kind, location.search, writable, update.can]);
+  }, [t, locale, kind, location.search, writable, update.can]);
 
   return (
     <ListPage

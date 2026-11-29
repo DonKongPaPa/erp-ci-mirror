@@ -11,6 +11,9 @@ import AuthzUpgradeR026 from '../../cli/authz/upgrade-r026.js';
 
 import { appRoot } from '../helpers/authz-transfer.js';
 
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
+
 /**
  * `authz upgrade-*` 跑完会在 stderr 打
  * `Command authz upgrade-r003 did not parse its arguments`（代码 UnparsedCommand）。

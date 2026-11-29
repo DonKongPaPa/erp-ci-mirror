@@ -24,6 +24,8 @@ import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
  */
 export type InspectionStatus = 'pending' | 'passed' | 'partial' | 'failed' | 'void';
 export type InspectionTypeCode = 'full' | 'sampling' | 'exempt';
+export type InspectionScene = 'iqc' | 'ipqc' | 'fqc';
+export type InspectionVerdict = 'pass' | 'fail';
 
 export type IqcRuleCode =
   | 'iqc-not-found'
@@ -37,7 +39,15 @@ export type IqcRuleCode =
   | 'iqc-person-invalid'
   | 'item-not-found'
   | 'item-inactive'
-  | 'document-not-found';
+  | 'document-not-found'
+  // R-070 复刻波 3 加片二：同一套检验服务上的新场景与新挂点规则。
+  | 'inspection-not-found'
+  | 'inspection-not-pending'
+  | 'inspection-source-invalid'
+  | 'inspection-verdict-invalid'
+  | 'inspection-releasable-exceed'
+  | 'fqc-not-releasable'
+  | 'fqc-releasable-exceed';
 
 export class IqcRuleError extends Error {
   public constructor(
@@ -77,6 +87,8 @@ export interface InspectionLineRecord {
   readonly itemId: string;
   readonly item: ItemRef;
   readonly purchaseQty: number;
+  readonly workOrderOperationId: string | null;
+  readonly sourceLineId: string | null;
   readonly inspectionTypeCode: InspectionTypeCode;
   readonly receivedQty: number;
   readonly inspectionQty: number;
@@ -91,12 +103,24 @@ export interface InspectionLineRecord {
   readonly note: string | null;
 }
 
+/** 上游摘要只回单号与状态，不含客户、金额、工价与经办人联系方式。 */
+export interface SourceRef {
+  readonly id: string;
+  readonly docNo: string;
+  readonly status: string;
+}
+
 export interface InspectionRecord {
   readonly id: string;
   readonly docNo: string;
   readonly inspectionDate: string;
+  readonly scene: InspectionScene;
+  readonly sourceId: string | null;
+  readonly verdict: InspectionVerdict | null;
   readonly status: InspectionStatus;
-  readonly purchaseOrder: OrderRef;
+  readonly purchaseOrder: OrderRef | null;
+  readonly workOrder: SourceRef | null;
+  readonly stockDoc: SourceRef | null;
   readonly supplier: SupplierRef | null;
   readonly inspector: PersonRef | null;
   readonly remark: string;
@@ -106,12 +130,18 @@ export interface InspectionRecord {
   readonly files: readonly DocFileView[];
 }
 
+/** 列表沿用 IQC 的非空 purchaseOrder 契约（采 8 报表按它取单号）；非 IQC 行给空摘要。 */
 export interface InspectionSummary {
   readonly id: string;
   readonly docNo: string;
   readonly inspectionDate: string;
+  readonly scene: InspectionScene;
+  readonly sourceId: string | null;
+  readonly verdict: InspectionVerdict | null;
   readonly status: InspectionStatus;
   readonly purchaseOrder: OrderRef;
+  readonly workOrder: SourceRef | null;
+  readonly stockDoc: SourceRef | null;
   readonly supplier: SupplierRef | null;
   readonly inspector: PersonRef | null;
   readonly remark: string;
@@ -135,12 +165,32 @@ export interface ReceivableInspection {
   }[];
 }
 
+/** 仓管建完工入库单用的窄读：只回可入库需要的列，没有备注、检验人、单价。 */
+export interface FqcReceivableInspection {
+  readonly id: string;
+  readonly docNo: string;
+  readonly inspectionDate: string;
+  readonly status: 'passed' | 'partial';
+  readonly sourceId: string;
+  readonly workOrderId: string | null;
+  readonly lines: readonly {
+    readonly inspectionLineId: string;
+    readonly itemId: string;
+    readonly warehouseId: string;
+    readonly batchNo: string;
+    readonly releasableQty: number;
+    readonly remainQty: number;
+  }[];
+}
+
 export interface PageQuery {
   readonly page: number;
   readonly pageSize: number;
 }
 export interface InspectionListQuery extends PageQuery {
   readonly status?: InspectionStatus;
+  readonly scene?: InspectionScene;
+  readonly workOrderId?: string;
   readonly purchaseOrderId?: string;
   readonly supplierId?: string;
   readonly inspectorUserId?: string;
@@ -150,6 +200,10 @@ export interface InspectionListQuery extends PageQuery {
 }
 export interface ReceivableQuery extends PageQuery {
   readonly purchaseOrderId?: string;
+  readonly q?: string;
+}
+export interface FqcReceivableQuery extends PageQuery {
+  readonly workOrderId?: string;
   readonly q?: string;
 }
 /** 新建检验单时选采购订单行用的窄查询；只按单号找，授权仍走 inspectionOrders.view。 */
@@ -186,10 +240,15 @@ export interface InspectionLineInput {
   readonly lossQty?: number;
   readonly retainedQty?: number;
   readonly note?: string | null;
+  readonly workOrderOperationId?: string | null;
+  readonly sourceLineId?: string | null;
 }
 export interface CreateInspectionInput {
   readonly inspectionDate?: string | null;
-  readonly purchaseOrderId: string;
+  readonly scene?: InspectionScene;
+  readonly sourceId?: string | null;
+  readonly verdict?: string | null;
+  readonly purchaseOrderId?: string | null;
   readonly inspectorUserId?: string | null;
   readonly remark?: string;
   readonly fileIds?: readonly string[];
@@ -198,15 +257,17 @@ export interface CreateInspectionInput {
 export interface UpdateInspectionInput {
   readonly inspectionDate?: string | null;
   readonly inspectorUserId?: string | null;
+  readonly verdict?: string | null;
   readonly remark?: string;
   readonly fileIds?: readonly string[];
   readonly lines?: readonly InspectionLineInput[];
 }
 
 export interface InspectionReader {
-  list(query: InspectionListQuery): Promise<Page<InspectionSummary>>;
-  detail(id: string): Promise<InspectionRecord | undefined>;
+  list(query: InspectionListQuery, scenes?: readonly InspectionScene[]): Promise<Page<InspectionSummary>>;
+  detail(id: string, scenes?: readonly InspectionScene[]): Promise<InspectionRecord | undefined>;
   receivable(query: ReceivableQuery): Promise<Page<ReceivableInspection>>;
+  fqcReceivable(query: FqcReceivableQuery): Promise<Page<FqcReceivableInspection>>;
   orderOptions(query: OrderOptionsQuery): Promise<Page<InspectionOrderOption>>;
 }
 export interface InspectionMutations {
@@ -221,7 +282,10 @@ interface HeaderRow {
   doc_no: string;
   inspection_date: string | Date;
   inspector_user_id: string;
-  purchase_order_id: string;
+  scene: InspectionScene;
+  source_id: string | null;
+  verdict: InspectionVerdict | null;
+  purchase_order_id: string | null;
   supplier_id: string | null;
   status: string;
   remark: string;
@@ -236,6 +300,8 @@ interface LineRow {
   order_id: string;
   item_id: string;
   purchase_qty: string | number;
+  work_order_operation_id: string | null;
+  source_line_id: string | null;
   inspection_type_code: string;
   received_qty: string | number;
   inspection_qty: string | number;
@@ -250,6 +316,7 @@ interface LineRow {
   note: string | null;
 }
 interface RefRow { id: string; code?: string | null; name: string | null; }
+interface DocRefRow { id: string; doc_no: string; status: string; }
 interface ItemRow {
   id: string; code: string; name: string; spec: string | null; unit_code: string;
 }
@@ -392,21 +459,102 @@ async function requireItems(knex: Knex, ids: readonly string[]): Promise<void> {
   }
 }
 
+/* 复刻波 3 加片二：IQC 的规则码保留，IPQC / FQC 用设计里的通用码。 */
+const notFoundCodeOf = (scene: InspectionScene): IqcRuleCode =>
+  scene === 'iqc' ? 'iqc-not-found' : 'inspection-not-found';
+const notPendingCodeOf = (scene: InspectionScene): IqcRuleCode =>
+  scene === 'iqc' ? 'iqc-not-pending' : 'inspection-not-pending';
+
+function requireScene(value: string | undefined): InspectionScene {
+  if (value === undefined || value === null || value === 'iqc') return 'iqc';
+  if (value === 'ipqc' || value === 'fqc') return value;
+  return fail('inspection-source-invalid', 'scene');
+}
+
+function validateVerdict(value: string | null | undefined): void {
+  if (value === undefined || value === null) return;
+  if (value !== 'pass' && value !== 'fail') return fail('inspection-verdict-invalid', String(value));
+}
+
+/** IPQC 的挂点：工单必须已上线或完工；工序行必须属于这张工单。 */
+async function requireIpqcSource(
+  knex: Knex,
+  sourceId: string | null | undefined,
+  lines: readonly InspectionLineInput[],
+): Promise<void> {
+  if (sourceId === undefined || sourceId === null || sourceId.trim() === '') {
+    return fail('inspection-source-invalid', 'sourceId');
+  }
+  const order = await knex<{ id: string; status: string }>('work_orders')
+    .select('id', 'status').where({ id: sourceId }).first();
+  if (order === undefined || !['online', 'completed'].includes(order.status)) {
+    return fail('inspection-source-invalid', sourceId);
+  }
+  for (const line of lines) {
+    if (line.workOrderOperationId === undefined || line.workOrderOperationId === null) continue;
+    const operation = await knex<{ id: string; work_order_id: string }>('work_order_operations')
+      .select('id').where({ id: line.workOrderOperationId, work_order_id: sourceId }).first();
+    if (operation === undefined) return fail('inspection-source-invalid', line.workOrderOperationId);
+  }
+}
+
+/** FQC 的挂点：入库单必须已过账的完工入库；明细行必须属于这张入库单。 */
+async function requireFqcSource(
+  knex: Knex,
+  sourceId: string | null | undefined,
+  lines: readonly InspectionLineInput[],
+): Promise<void> {
+  if (sourceId === undefined || sourceId === null || sourceId.trim() === '') {
+    return fail('inspection-source-invalid', 'sourceId');
+  }
+  const doc = await knex<{ id: string; reason: string; status: string }>('stock_docs')
+    .select('id', 'reason', 'status').where({ id: sourceId }).first();
+  if (doc === undefined || doc.reason !== 'production_receipt' || doc.status !== 'posted') {
+    return fail('inspection-source-invalid', sourceId);
+  }
+  for (const line of lines) {
+    if (line.sourceLineId === undefined || line.sourceLineId === null) continue;
+    const docLine = await knex<{ id: string; item_id: string; doc_id: string }>('stock_doc_lines')
+      .select('item_id').where({ id: line.sourceLineId, doc_id: sourceId }).first();
+    if (docLine === undefined || docLine.item_id !== line.itemId) {
+      return fail('inspection-source-invalid', line.sourceLineId);
+    }
+  }
+}
+
 function summaryOf(
   row: HeaderRow,
-  orders: Map<string, OrderRef>,
-  suppliers: Map<string, SupplierRef>,
-  people: Map<string, PersonRef>,
+  sources: {
+    orders: Map<string, OrderRef>;
+    suppliers: Map<string, SupplierRef>;
+    people: Map<string, PersonRef>;
+    workOrders: Map<string, SourceRef>;
+    stockDocs: Map<string, SourceRef>;
+  },
 ): InspectionSummary {
-  const fallback: OrderRef = { id: row.purchase_order_id, orderNo: row.purchase_order_id, orderDate: '' };
+  const purchaseOrder: OrderRef = row.scene === 'iqc' && row.purchase_order_id !== null
+    ? (sources.orders.get(row.purchase_order_id) ?? {
+        id: row.purchase_order_id, orderNo: row.purchase_order_id, orderDate: '',
+      })
+    : { id: '', orderNo: '', orderDate: '' };
+  const sourceId = row.source_id ?? null;
   return {
     id: row.id,
     docNo: row.doc_no,
     inspectionDate: dayString(row.inspection_date),
+    scene: row.scene,
+    sourceId,
+    verdict: row.verdict,
     status: row.status as InspectionStatus,
-    purchaseOrder: orders.get(row.purchase_order_id) ?? fallback,
-    supplier: row.supplier_id === null ? null : (suppliers.get(row.supplier_id) ?? null),
-    inspector: people.get(row.inspector_user_id) ?? null,
+    purchaseOrder,
+    workOrder: row.scene === 'ipqc' && sourceId !== null
+      ? (sources.workOrders.get(sourceId) ?? { id: sourceId, docNo: sourceId, status: '' })
+      : null,
+    stockDoc: row.scene === 'fqc' && sourceId !== null
+      ? (sources.stockDocs.get(sourceId) ?? { id: sourceId, docNo: sourceId, status: '' })
+      : null,
+    supplier: sources.suppliers.get(row.supplier_id ?? '') ?? null,
+    inspector: sources.people.get(row.inspector_user_id) ?? null,
     remark: row.remark,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
@@ -429,6 +577,8 @@ function lineView(row: LineRow, items: Map<string, ItemRef>): InspectionLineReco
     itemId: row.item_id,
     item: items.get(row.item_id) ?? fallback,
     purchaseQty: num(row.purchase_qty),
+    workOrderOperationId: row.work_order_operation_id ?? null,
+    sourceLineId: row.source_line_id ?? null,
     inspectionTypeCode: row.inspection_type_code as InspectionTypeCode,
     receivedQty: num(row.received_qty),
     inspectionQty: num(row.inspection_qty),
@@ -448,24 +598,39 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
   orders: Map<string, OrderRef>;
   suppliers: Map<string, SupplierRef>;
   people: Map<string, PersonRef>;
+  workOrders: Map<string, SourceRef>;
+  stockDocs: Map<string, SourceRef>;
 }> {
-  const orderIds = [...new Set(rows.map((row) => row.purchase_order_id))];
+  const orderIds = [...new Set(rows.flatMap((row) =>
+    row.scene === 'iqc' && row.purchase_order_id !== null ? [row.purchase_order_id] : []))];
   const supplierIds = [...new Set(rows.flatMap((row) =>
     row.supplier_id === null ? [] : [row.supplier_id]))];
   const userIds = [...new Set(rows.map((row) => row.inspector_user_id))];
-  const [orders, suppliers, people] = await Promise.all([
+  const workOrderIds = [...new Set(rows.flatMap((row) =>
+    row.scene === 'ipqc' && row.source_id !== null ? [row.source_id] : []))];
+  const stockDocIds = [...new Set(rows.flatMap((row) =>
+    row.scene === 'fqc' && row.source_id !== null ? [row.source_id] : []))];
+  const [orders, suppliers, people, workOrders, stockDocs] = await Promise.all([
     orderIds.length === 0 ? [] : knex<OrderRow>('purchase_orders')
       .select('id', 'order_no', 'order_date').whereIn('id', orderIds),
     supplierIds.length === 0 ? [] : knex<RefRow>('partners')
       .select('id', 'code', 'name').whereIn('id', supplierIds),
     userIds.length === 0 ? [] : knex<RefRow>('user')
       .select('id', 'name').whereIn('id', userIds),
+    workOrderIds.length === 0 ? [] : knex<DocRefRow>('work_orders')
+      .select('id', 'doc_no', 'status').whereIn('id', workOrderIds),
+    stockDocIds.length === 0 ? [] : knex<DocRefRow>('stock_docs')
+      .select('id', 'doc_no', 'status').whereIn('id', stockDocIds),
   ]);
   const orderRefs = new Map<string, OrderRef>(orders.map((row) => [
     row.id, {
       id: row.id, orderNo: row.order_no, orderDate: dayString(row.order_date),
     },
   ]));
+  const sourceOf = (rowsWithStatus: readonly DocRefRow[]) =>
+    new Map<string, SourceRef>(rowsWithStatus.map((row) => [
+      row.id, { id: row.id, docNo: row.doc_no, status: row.status },
+    ]));
   return {
     orders: orderRefs,
     suppliers: new Map(suppliers.map((row) => [
@@ -474,6 +639,8 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
     people: new Map(people.map((row) => [
       row.id, { userId: row.id, name: row.name ?? row.id },
     ])),
+    workOrders: sourceOf(workOrders),
+    stockDocs: sourceOf(stockDocs),
   };
 }
 
@@ -481,9 +648,11 @@ async function readDetail(
   knex: Knex,
   docFiles: DocFiles,
   id: string,
+  scenes?: readonly InspectionScene[],
 ): Promise<InspectionRecord | undefined> {
   const row = await knex<HeaderRow>('inspection_orders').where({ id }).first();
   if (row === undefined) return undefined;
+  if (scenes !== undefined && !scenes.includes(row.scene)) return undefined;
   const lineRows = await knex<LineRow>('inspection_lines')
     .where({ order_id: id }).orderBy('id', 'asc');
   const refs = await refsOf(knex, [row]);
@@ -491,8 +660,11 @@ async function readDetail(
     .select('id', 'code', 'name', 'spec', 'unit_code')
     .whereIn('id', lineRows.map((line) => line.item_id));
   const items = new Map(itemRows.map((item) => [item.id, itemView(item)]));
+  const summary = summaryOf(row, refs);
   return {
-    ...summaryOf(row, refs.orders, refs.suppliers, refs.people),
+    ...summary,
+    // 详情里非 IQC 行不给空的采购订单摘要，改由 workOrder / stockDoc 带出上游。
+    purchaseOrder: row.scene === 'iqc' ? summary.purchaseOrder : null,
     lines: lineRows.map((line) => lineView(line, items)),
     files: await docFiles.filesOf(knex, 'inspection', id),
   };
@@ -508,10 +680,20 @@ export class DatabaseInspectionReader implements InspectionReader {
     return await this.database.connection().client<Knex>();
   }
 
-  public async list(query: InspectionListQuery): Promise<Page<InspectionSummary>> {
+  public async list(
+    query: InspectionListQuery,
+    scenes?: readonly InspectionScene[],
+  ): Promise<Page<InspectionSummary>> {
     const knex = await this.knex();
+    const allowed = scenes === undefined ? undefined : [...new Set(scenes)];
+    if (allowed !== undefined && allowed.length === 0) {
+      return { items: [], total: 0 };
+    }
     const base = knex<HeaderRow>('inspection_orders').modify((builder) => {
       if (query.status !== undefined) void builder.where('status', query.status);
+      if (query.scene !== undefined) void builder.where('scene', query.scene);
+      if (allowed !== undefined) void builder.whereIn('scene', allowed);
+      if (query.workOrderId !== undefined) void builder.where('source_id', query.workOrderId);
       if (query.purchaseOrderId !== undefined) {
         void builder.where('purchase_order_id', query.purchaseOrderId);
       }
@@ -534,13 +716,16 @@ export class DatabaseInspectionReader implements InspectionReader {
       .offset((query.page - 1) * query.pageSize)) as HeaderRow[];
     const refs = await refsOf(knex, rows);
     return {
-      items: rows.map((row) => summaryOf(row, refs.orders, refs.suppliers, refs.people)),
+      items: rows.map((row) => summaryOf(row, refs)),
       total,
     };
   }
 
-  public async detail(id: string): Promise<InspectionRecord | undefined> {
-    return await readDetail(await this.knex(), this.docFiles, id);
+  public async detail(
+    id: string,
+    scenes?: readonly InspectionScene[],
+  ): Promise<InspectionRecord | undefined> {
+    return await readDetail(await this.knex(), this.docFiles, id, scenes);
   }
 
   public async receivable(query: ReceivableQuery): Promise<Page<ReceivableInspection>> {
@@ -616,6 +801,99 @@ export class DatabaseInspectionReader implements InspectionReader {
       items: all.slice(offset, offset + query.pageSize),
       total: all.length,
     };
+  }
+
+  /**
+   * R-070 加片二：仓管建完工入库单的窄读。只取 FQC 且已 passed / partial 的检验行，
+   * 余额按该检验行上未作废的完工入库单累计扣减；响应里没有备注、检验人、单价。
+   */
+  public async fqcReceivable(
+    query: FqcReceivableQuery,
+  ): Promise<Page<FqcReceivableInspection>> {
+    const knex = await this.knex();
+    const rows = await knex<LineRow>('inspection_lines as il')
+      .select('il.*', 'io.doc_no', 'io.inspection_date', 'io.status as order_status',
+        'io.source_id', 'sd.work_order_id', 'sd.doc_no as source_doc_no')
+      .join('inspection_orders as io', 'io.id', 'il.order_id')
+      .join('stock_docs as sd', 'sd.id', 'io.source_id')
+      .where('io.scene', 'fqc')
+      .whereIn('io.status', ['passed', 'partial'])
+      .modify((builder) => {
+        if (query.workOrderId !== undefined) {
+          void builder.where('sd.work_order_id', query.workOrderId);
+        }
+        if (query.q !== undefined && query.q !== '') {
+          void builder.whereILike('io.doc_no', `%${query.q}%`);
+        }
+      })
+      .orderBy('il.id', 'asc') as unknown as (LineRow & {
+        doc_no: string;
+        inspection_date: string | Date;
+        order_status: string;
+        source_id: string;
+        work_order_id: string | null;
+        source_doc_no: string;
+      })[];
+
+    const used = new Map<string, number>();
+    if (rows.length > 0) {
+      const usedRows = await knex.raw<{
+        rows?: readonly { order_id: string; item_id: string; qty: string | number }[];
+      }>(
+        `select sd.fqc_inspection_id as order_id, sdl.item_id, sum(sdl.qty) as qty
+           from stock_docs sd
+           join stock_doc_lines sdl on sdl.doc_id = sd.id
+          where sd.fqc_inspection_id is not null
+            and (sd.status <> 'void' or sd.posted_at is not null)
+          group by sd.fqc_inspection_id, sdl.item_id`,
+      );
+      for (const row of usedRows.rows ?? []) {
+        used.set(`${String(row.order_id)}:${String(row.item_id)}`, Number(row.qty));
+      }
+    }
+
+    const sourceIds = [...new Set(rows.map((row) => row.source_id))];
+    const sourceLines = sourceIds.length === 0 ? [] : await knex<{
+      doc_id: string; item_id: string; warehouse_id: string; batch_no: string;
+    }>('stock_doc_lines').select('doc_id', 'item_id', 'warehouse_id', 'batch_no')
+      .whereIn('doc_id', sourceIds);
+    const locations = new Map(sourceLines.map((row) =>
+      [`${row.doc_id}:${row.item_id}`, { warehouseId: row.warehouse_id, batchNo: row.batch_no }]));
+
+    const grouped = new Map<string, FqcReceivableInspection>();
+    for (const row of rows) {
+      const remain = num(row.releasable_qty) -
+        (used.get(`${row.order_id}:${row.item_id}`) ?? 0);
+      if (!(remain > 0)) continue;
+      let order = grouped.get(row.order_id);
+      if (order === undefined) {
+        order = {
+          id: row.order_id,
+          docNo: row.doc_no,
+          inspectionDate: dayString(row.inspection_date),
+          status: row.order_status as 'passed' | 'partial',
+          sourceId: row.source_id,
+          workOrderId: row.work_order_id ?? null,
+          lines: [],
+        };
+        grouped.set(row.order_id, order);
+      }
+      const location = locations.get(`${row.source_id}:${row.item_id}`);
+      (order.lines as {
+        inspectionLineId: string; itemId: string; warehouseId: string; batchNo: string;
+        releasableQty: number; remainQty: number;
+      }[]).push({
+        inspectionLineId: row.id,
+        itemId: row.item_id,
+        warehouseId: location?.warehouseId ?? '',
+        batchNo: location?.batchNo ?? '',
+        releasableQty: num(row.releasable_qty),
+        remainQty: remain,
+      });
+    }
+    const all = [...grouped.values()];
+    const offset = (query.page - 1) * query.pageSize;
+    return { items: all.slice(offset, offset + query.pageSize), total: all.length };
   }
 
   /**
@@ -720,16 +998,41 @@ export class DatabaseInspectionMutations implements InspectionMutations {
     );
     const row = result.rows?.[0];
     if (row === undefined) return fail('iqc-not-found', id);
-    if (row.status !== 'pending') return fail('iqc-not-pending', id);
+    if (row.status !== 'pending') return fail(notPendingCodeOf(row.scene), id);
     return row;
+  }
+
+  /** 三场景各查各的挂点；IQC 走原采购订单，返回供应商摘要供存量响应使用。 */
+  private async requireSource(
+    knex: Knex,
+    scene: InspectionScene,
+    sourceId: string | null | undefined,
+    purchaseOrderId: string | null | undefined,
+    lines: readonly InspectionLineInput[],
+  ): Promise<string | null> {
+    if (scene === 'iqc') {
+      if (purchaseOrderId === undefined || purchaseOrderId === null || purchaseOrderId === '') {
+        return fail('iqc-order-invalid', 'purchaseOrderId');
+      }
+      const order = await requireOrder(knex, purchaseOrderId, lines);
+      return order.supplier_id ?? null;
+    }
+    if (scene === 'ipqc') await requireIpqcSource(knex, sourceId, lines);
+    else await requireFqcSource(knex, sourceId, lines);
+    return null;
   }
 
   public async create(input: CreateInspectionInput, byUserId: string): Promise<InspectionRecord> {
     validateLines(input.lines);
     if ((input.remark ?? '').length > 1000) return fail('iqc-qty-invalid', 'remark');
+    const scene = requireScene(input.scene);
+    validateVerdict(input.verdict);
+    const verdict = (input.verdict ?? null) as InspectionVerdict | null;
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
-      const order = await requireOrder(knex, input.purchaseOrderId, input.lines);
+      const supplierId = await this.requireSource(
+        knex, scene, input.sourceId, input.purchaseOrderId, input.lines,
+      );
       await requireItems(knex, input.lines.map((line) => line.itemId));
       let inspectorUserId: string | null = null;
       if (input.inspectorUserId !== undefined && input.inspectorUserId !== null) {
@@ -746,8 +1049,11 @@ export class DatabaseInspectionMutations implements InspectionMutations {
         doc_no: docNo,
         inspection_date: input.inspectionDate ?? today(),
         inspector_user_id: inspectorUserId ?? byUserId,
-        purchase_order_id: input.purchaseOrderId,
-        supplier_id: order.supplier_id ?? null,
+        scene,
+        source_id: scene === 'iqc' ? null : (input.sourceId ?? null),
+        verdict,
+        purchase_order_id: scene === 'iqc' ? input.purchaseOrderId ?? null : null,
+        supplier_id: scene === 'iqc' ? supplierId : null,
         status: 'pending',
         remark: input.remark ?? '',
         created_by_id: byUserId,
@@ -756,9 +1062,11 @@ export class DatabaseInspectionMutations implements InspectionMutations {
         created_at: now,
         updated_at: now,
       });
-      await this.insertLines(knex, id, input.purchaseOrderId, input.lines);
+      await this.insertLines(
+        knex, id, scene, scene === 'iqc' ? input.purchaseOrderId ?? null : null, input.lines,
+      );
       await this.docFiles.bind(knex, 'inspection', id, input.fileIds, byUserId);
-      return await this.detailIn(tx, id);
+      return await this.detailIn(tx, id, scene);
     });
   }
 
@@ -771,12 +1079,19 @@ export class DatabaseInspectionMutations implements InspectionMutations {
       const knex = await this.knex(tx);
       const row = await this.requirePending(knex, id);
       if (input.inspectionDate === undefined && input.inspectorUserId === undefined &&
-          input.remark === undefined && input.fileIds === undefined && input.lines === undefined) {
+          input.verdict === undefined && input.remark === undefined &&
+          input.fileIds === undefined && input.lines === undefined) {
         return fail('iqc-qty-invalid', 'empty-update');
       }
+      validateVerdict(input.verdict);
+      const verdict = input.verdict === undefined
+        ? undefined
+        : ((input.verdict ?? null) as InspectionVerdict | null);
       if (input.lines !== undefined) {
         validateLines(input.lines);
-        await requireOrder(knex, row.purchase_order_id, input.lines);
+        await this.requireSource(
+          knex, row.scene, row.source_id, row.purchase_order_id, input.lines,
+        );
         await requireItems(knex, input.lines.map((line) => line.itemId));
       }
       if (input.inspectorUserId !== undefined && input.inspectorUserId !== null) {
@@ -785,28 +1100,31 @@ export class DatabaseInspectionMutations implements InspectionMutations {
       await knex('inspection_orders').where({ id }).update({
         ...(input.inspectionDate === undefined ? {} : { inspection_date: input.inspectionDate }),
         ...(input.inspectorUserId === undefined ? {} : { inspector_user_id: input.inspectorUserId }),
+        ...(verdict === undefined ? {} : { verdict }),
         ...(input.remark === undefined ? {} : { remark: input.remark }),
         updated_at: new Date(),
       });
       if (input.lines !== undefined) {
         await knex('inspection_lines').where({ order_id: id }).delete();
-        await this.insertLines(knex, id, row.purchase_order_id, input.lines, id);
+        await this.insertLines(knex, id, row.scene, row.purchase_order_id, input.lines, id);
       }
       await this.docFiles.bind(knex, 'inspection', id, input.fileIds, byUserId);
-      return await this.detailIn(tx, id);
+      return await this.detailIn(tx, id, row.scene);
     });
   }
 
   public async complete(id: string, _byUserId: string): Promise<InspectionRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
-      await this.requirePending(knex, id);
+      const header = await this.requirePending(knex, id);
       const lines = await knex<LineRow>('inspection_lines').where({ order_id: id });
       if (lines.length === 0) return fail('iqc-qty-invalid', 'lines');
       const qualifiedAll = lines.every((line) =>
         num(line.qualified_qty) === num(line.inspection_qty));
       const qualifiedNone = lines.every((line) => num(line.qualified_qty) === 0);
       const status: InspectionStatus = qualifiedAll ? 'passed' : qualifiedNone ? 'failed' : 'partial';
+      // 判定可由检验员先填；没填时按合格情况算出，不因缺字段挡住完成。
+      const verdict: InspectionVerdict = header.verdict ?? (qualifiedAll ? 'pass' : 'fail');
       for (const line of lines) {
         const derived = derivedQuantities({
           itemId: line.item_id,
@@ -824,47 +1142,54 @@ export class DatabaseInspectionMutations implements InspectionMutations {
         });
       }
       await knex('inspection_orders').where({ id }).update({
-        status, completed_at: new Date(), updated_at: new Date(),
+        status, verdict, completed_at: new Date(), updated_at: new Date(),
       });
-      return await this.detailIn(tx, id);
+      return await this.detailIn(tx, id, header.scene);
     });
   }
 
   public async void(id: string, _byUserId: string): Promise<InspectionRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
-      await this.requirePending(knex, id);
+      const row = await this.requirePending(knex, id);
       await knex('inspection_orders').where({ id }).update({
         status: 'void', voided_at: new Date(), updated_at: new Date(),
       });
-      return await this.detailIn(tx, id);
+      return await this.detailIn(tx, id, row.scene);
     });
   }
 
   private async insertLines(
     knex: Knex,
     orderId: string,
-    purchaseOrderId: string,
+    scene: InspectionScene,
+    purchaseOrderId: string | null,
     lines: readonly InspectionLineInput[],
     excludeOrderId?: string,
   ): Promise<void> {
     for (const line of lines) {
-      const poLine = await knex<{ qty: string | number }>('purchase_order_lines')
-        .select('qty').where('order_id', purchaseOrderId)
-        .where('item_id', line.itemId).first();
-      if (poLine === undefined) return fail('iqc-order-invalid', line.itemId);
-      const occupied = await occupiedReceived(
-        knex, purchaseOrderId, line.itemId, excludeOrderId,
-      );
-      if (line.receivedQty > num(poLine.qty) - occupied) {
-        return fail('iqc-received-exceed', line.itemId);
+      let purchaseQty = 0;
+      if (scene === 'iqc') {
+        const poLine = await knex<{ qty: string | number }>('purchase_order_lines')
+          .select('qty').where('order_id', purchaseOrderId ?? '')
+          .where('item_id', line.itemId).first();
+        if (poLine === undefined) return fail('iqc-order-invalid', line.itemId);
+        const occupied = await occupiedReceived(
+          knex, purchaseOrderId ?? '', line.itemId, excludeOrderId,
+        );
+        if (line.receivedQty > num(poLine.qty) - occupied) {
+          return fail('iqc-received-exceed', line.itemId);
+        }
+        purchaseQty = num(poLine.qty);
       }
       const derived = derivedQuantities(line);
       await knex('inspection_lines').insert({
         id: randomUUID(),
         order_id: orderId,
         item_id: line.itemId.trim(),
-        purchase_qty: num(poLine.qty),
+        purchase_qty: purchaseQty,
+        work_order_operation_id: scene === 'ipqc' ? (line.workOrderOperationId ?? null) : null,
+        source_line_id: scene === 'fqc' ? (line.sourceLineId ?? null) : null,
         inspection_type_code: line.inspectionTypeCode,
         received_qty: line.receivedQty,
         inspection_qty: line.inspectionQty,
@@ -881,9 +1206,13 @@ export class DatabaseInspectionMutations implements InspectionMutations {
     }
   }
 
-  private async detailIn(tx: DatabaseConnection, id: string): Promise<InspectionRecord> {
+  private async detailIn(
+    tx: DatabaseConnection,
+    id: string,
+    scene: InspectionScene = 'iqc',
+  ): Promise<InspectionRecord> {
     const row = await readDetail(await this.knex(tx), this.docFiles, id);
-    if (row === undefined) return fail('iqc-not-found', id);
+    if (row === undefined) return fail(notFoundCodeOf(scene), id);
     return row;
   }
 }
@@ -942,6 +1271,79 @@ export async function reserveInspection(
     }
     const remain = num(inspectionLine.releasable_qty) - (used.get(line.itemId) ?? 0);
     if (line.qty > remain) return fail('iqc-releasable-exceed', line.itemId);
+  }
+}
+
+/**
+ * R-070 加片二：完工入库挂 FQC 检验单时的校验与行锁。
+ *
+ * 只在这个键带上时才校验；不带 fqcInspectionId 的完工入库直接返回，老路径逐字节照旧。
+ * 改草稿重查时传 mode='patch'：用库里上游的最新占用重算，排除这张单自己原来的行，
+ * 超限时回 INSPECTION_RELEASABLE_EXCEED（新建时回 FQC_RELEASABLE_EXCEED）。
+ */
+export async function reserveFqcInspection(
+  knex: Knex,
+  input: {
+    readonly fqcInspectionId?: string;
+    readonly workOrderId?: string | null;
+    readonly reason?: string;
+    /** 改草稿时排除这张单自己原来的行，数量没变的保存不会被自己的占用挡住。 */
+    readonly excludeDocId?: string;
+    readonly mode?: 'create' | 'patch';
+    readonly lines: readonly {
+      readonly itemId: string;
+      readonly qty: number;
+      readonly fqcInspectionLineId?: string;
+    }[];
+  },
+): Promise<void> {
+  if (input.fqcInspectionId === undefined) return;
+  if (input.reason !== undefined && input.reason !== 'production_receipt') {
+    return fail('fqc-not-releasable', 'reason');
+  }
+  const result = await knex.raw<{ rows?: readonly HeaderRow[] }>(
+    `select * from inspection_orders where id = ? for update`, [input.fqcInspectionId],
+  );
+  const order = result.rows?.[0];
+  if (order === undefined || order.scene !== 'fqc' ||
+      (order.status !== 'passed' && order.status !== 'partial')) {
+    return fail('fqc-not-releasable', input.fqcInspectionId);
+  }
+  if (input.workOrderId !== undefined && input.workOrderId !== null) {
+    const source = await knex<{ id: string; work_order_id: string | null }>('stock_docs')
+      .select('work_order_id').where({ id: order.source_id ?? '' }).first();
+    if (source === undefined || source.work_order_id !== input.workOrderId) {
+      return fail('fqc-not-releasable', 'workOrder');
+    }
+  }
+  const locked = await knex.raw<{ rows?: readonly LineRow[] }>(
+    `select * from inspection_lines where order_id = ? for update`, [input.fqcInspectionId],
+  );
+  const lines = locked.rows ?? [];
+  const usedRows = await knex.raw<{
+    rows?: readonly { item_id: string; qty: string | number }[];
+  }>(
+    `select sdl.item_id, sum(sdl.qty) as qty
+       from stock_docs sd
+       join stock_doc_lines sdl on sdl.doc_id = sd.id
+      where sd.fqc_inspection_id = ?
+        and (sd.status <> 'void' or sd.posted_at is not null)
+        and sd.id <> ?
+      group by sdl.item_id`,
+    [input.fqcInspectionId, input.excludeDocId ?? ''],
+  );
+  const used = new Map((usedRows.rows ?? []).map((row) => [String(row.item_id), Number(row.qty)]));
+  const exceedCode: IqcRuleCode = input.mode === 'patch'
+    ? 'inspection-releasable-exceed' : 'fqc-releasable-exceed';
+  for (const line of input.lines) {
+    const inspectionLine = line.fqcInspectionLineId === undefined
+      ? lines.find((candidate) => candidate.item_id === line.itemId)
+      : lines.find((candidate) => candidate.id === line.fqcInspectionLineId);
+    if (inspectionLine === undefined || inspectionLine.item_id !== line.itemId) {
+      return fail('fqc-not-releasable', line.itemId);
+    }
+    const remain = num(inspectionLine.releasable_qty) - (used.get(line.itemId) ?? 0);
+    if (line.qty > remain) return fail(exceedCode, line.itemId);
   }
 }
 

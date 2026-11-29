@@ -1,5 +1,5 @@
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef, Row } from '@tanstack/react-table';
 import { useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
@@ -14,6 +14,7 @@ import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 
 import { DateFilter } from '../orders/fields.js';
+import { formatAmount } from '../orders/model.js';
 import { Dash, DocStatusBadge, ReconStatusBadge } from './fields.js';
 import type { ReconciliationKind } from './kinds.js';
 
@@ -37,6 +38,7 @@ export function ReconciliationListPage({ kind }: {
   readonly kind: ReconciliationKind;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const location = useLocation();
   const view = useCan({ resource: kind.resource, action: 'view' });
   const create = useCan({ resource: kind.resource, action: 'create' });
@@ -75,12 +77,17 @@ export function ReconciliationListPage({ kind }: {
         cell: ({ row }) => row.original.partner ?? <Dash />,
       },
       {
-        id: 'amount', header: t(kind.group === 'recon' ? 'reconciliation.periodAmount' : 'reconciliation.totalAmount'),
+        id: 'amount',
+        header: () => (
+          <span className='block text-right'>
+            {t(kind.group === 'recon' ? 'reconciliation.periodAmount' : 'reconciliation.totalAmount')}
+          </span>
+        ),
         cell: ({ row }) => {
           const value = row.original.reconDate ? row.original.periodAmount : row.original.totalAmount;
           return (
             <span className='tabular-nums text-right'>
-              {typeof value === 'number' ? value.toFixed(2) : <Dash />}
+              {typeof value === 'number' ? formatAmount(value, locale) : <Dash />}
             </span>
           );
         },
@@ -110,7 +117,7 @@ export function ReconciliationListPage({ kind }: {
         ),
       });
     return cols;
-  }, [t, kind, location.search, writable, update.can]);
+  }, [t, locale, kind, location.search, writable, update.can]);
 
   const to = (record: ListRow) => ({
     pathname: `${kind.base}/${encodeURIComponent(record.id)}`,
@@ -127,7 +134,7 @@ export function ReconciliationListPage({ kind }: {
         </span>
         <span>{record.partner ?? <Dash />}</span>
         <span className='tabular-nums text-right'>
-          {typeof value === 'number' ? value.toFixed(2) : <Dash />}
+          {typeof value === 'number' ? formatAmount(value, locale) : <Dash />}
         </span>
         <DocStatusBadge status={record.status} />
         {kind.group === 'recon' && record.reconStatus ? (

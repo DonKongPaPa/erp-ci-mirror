@@ -14,6 +14,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ROLE_DEFAULTS } from '../../client/pages/home/dashboard-config.js';
 import enUS from '../../client/locales/en-US.js';
 import { Dashboard } from '../../client/pages/home/dashboard.js';
 import HomePage from '../../client/pages/home/index.js';
@@ -157,6 +158,34 @@ describe('home workbench (R-086)', () => {
       WAIT,
     );
   });
+
+  it.each(['sales', 'planning'] as const)(
+    'shows one delivery reminders widget for %s even when the preference repeats its id',
+    async (role) => {
+      expect(
+        ROLE_DEFAULTS[role].filter((id) => id === 'deliveryReminders'),
+      ).toHaveLength(1);
+      await renderControlledDashboard(granted, (
+        <Dashboard
+          roleKey={role}
+          preference={{
+            widgets: [
+              { id: 'deliveryReminders', collapsed: false },
+              { id: 'deliveryReminders', collapsed: false },
+            ],
+          }}
+        />
+      ));
+      const widget = await screen.findByTestId('home-delivery-reminders', {}, WAIT);
+      expect(screen.getAllByTestId('home-delivery-reminders')).toHaveLength(1);
+      expect(widget.querySelectorAll('h2')).toHaveLength(0);
+      expect(
+        screen.getAllByRole('heading', {
+          name: enUS.dashboard.widgets.deliveryReminders,
+        }),
+      ).toHaveLength(1);
+    },
+  );
 
   it('adjusts the widget list and restores the role default', async () => {
     const onChange = vi.fn();

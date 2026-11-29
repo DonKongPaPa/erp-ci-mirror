@@ -51,6 +51,7 @@ const isDevToolServerSource = (file: string): boolean =>
     'server/routes/dev-requirements-board.ts',
     'server/routes/dev-confirmations.ts',
     'server/routes/dev-feedback.ts',
+    'server/routes/dev-tendencies.ts',
     'server/providers/dev-account-switcher.ts',
     'server/config/dev-tools.ts',
   ].includes(file);
@@ -63,20 +64,22 @@ const isDevToolClientSource = (file: string): boolean =>
 
 /** 服务端开发工具模块的引入路径（源码里写的是 `.js`）。 */
 const DEV_TOOL_SERVER_MODULE =
-  /\/dev-tools\/|\/dev-account-switcher\.js$|\/dev-requirements-board\.js$|\/dev-confirmations\.js$|\/dev-feedback\.js$|\/config\/dev-tools\.js$/u;
+  /\/dev-tools\/|\/dev-account-switcher\.js$|\/dev-requirements-board\.js$|\/dev-confirmations\.js$|\/dev-feedback\.js$|\/dev-tendencies\.js$|\/config\/dev-tools\.js$/u;
 
 /** 切换器的代码模块；它的词条表不在此列，语言包那一条另有测试。 */
 const SWITCHER_CODE_MODULE =
   /\/dev-account-switcher\/(?:plugin|section|index)\.js$/u;
 
 /** 看板的代码模块；词条表同样只由语言包在开发构建里并入。 */
-const BOARD_CODE_MODULE = /\/dev-requirements-board\/(?:index|model)\.js$/u;
+const BOARD_CODE_MODULE =
+  /\/dev-requirements-board\/(?:index|model|tendencies)\.js$/u;
 
 /** 待确认事项的代码模块；词条表同样只由语言包在开发构建里并入。 */
 const CONFIRMATIONS_CODE_MODULE = /\/dev-confirmations\/(?:index|model)\.js$/u;
 
 /** 测试反馈的代码模块；词条表同样只由语言包在开发构建里并入。 */
-const FEEDBACK_CODE_MODULE = /\/dev-feedback\/(?:index|model|panel|register)\.js$/u;
+const FEEDBACK_CODE_MODULE =
+  /\/dev-feedback\/(?:index|model|panel|register)\.js$/u;
 
 /**
  * `check-dist.sh` 对 `dist/server` 全文断言零命中的标记。源码里带着它们的注释会被原样编进产物
@@ -91,6 +94,8 @@ const SERVER_ARTIFACT_MARKERS = [
   'dev-confirmations',
   'dev/feedback',
   'dev-feedback',
+  'dev/tendencies',
+  'dev-tendencies',
   'demo.quality_manager',
   'demo.quality_inspector',
   'demo.dept_manager',
@@ -187,7 +192,9 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
   it('the board page is reached only by a dynamic import behind the development constant', () => {
     const loader = 'client/extensions/development-extensions.ts';
     const source = read(loader);
-    const gate = source.indexOf('if (!import.meta.env.DEV) return defineAppRoutes([]);');
+    const gate = source.indexOf(
+      'if (!import.meta.env.DEV) return defineAppRoutes([]);',
+    );
     const dynamicImport = source.search(
       /componentLoader:\s*\(\)\s*=>\s*import\(\s*['"]\.\/dev-requirements-board\/index\.js['"]/u,
     );
@@ -211,7 +218,9 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
   it('the confirmations page is reached only by a dynamic import behind the development constant', () => {
     const loader = 'client/extensions/development-extensions.ts';
     const source = read(loader);
-    const gate = source.indexOf('if (!import.meta.env.DEV) return defineAppRoutes([]);');
+    const gate = source.indexOf(
+      'if (!import.meta.env.DEV) return defineAppRoutes([]);',
+    );
     const dynamicImport = source.search(
       /componentLoader:\s*\(\)\s*=>\s*import\(\s*['"]\.\/dev-confirmations\/index\.js['"]/u,
     );
@@ -235,7 +244,9 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
   it('the feedback page and its floating panel are reached only by dynamic imports behind the development constant', () => {
     const loader = 'client/extensions/development-extensions.ts';
     const source = read(loader);
-    const gate = source.indexOf('if (!import.meta.env.DEV) return defineAppRoutes([]);');
+    const gate = source.indexOf(
+      'if (!import.meta.env.DEV) return defineAppRoutes([]);',
+    );
     const pageImport = source.search(
       /componentLoader:\s*\(\)\s*=>\s*import\(\s*['"]\.\/dev-feedback\/index\.js['"]/u,
     );

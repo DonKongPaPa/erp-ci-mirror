@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 
 import ConfirmationsPage from '../../client/extensions/dev-confirmations/index.js';
 import type { ConfirmationSnapshot } from '../../client/extensions/dev-confirmations/model.js';
@@ -106,6 +107,31 @@ const checked = (scope: HTMLElement): number =>
 
 function keyDown(target: Element, key: string, ctrl = false): void {
   fireEvent.keyDown(target, { key, ctrlKey: ctrl });
+}
+
+/** jsdom 没有 scrollIntoView；换成可断言的假函数，结束时按原样恢复。 */
+function stubScrollIntoView(): {
+  readonly calls: () => number;
+  readonly restore: () => void;
+} {
+  const original = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    'scrollIntoView',
+  );
+  const spy = vi.fn();
+  Object.defineProperty(Element.prototype, 'scrollIntoView', {
+    configurable: true,
+    writable: true,
+    value: spy,
+  });
+  return {
+    calls: () => spy.mock.calls.length,
+    restore: () => {
+      if (original)
+        Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    },
+  };
 }
 
 /** 填空题的「自己写」：先点磁贴，输入框才出现。 */
@@ -719,7 +745,7 @@ describe('待确认事项页：分组芯片、分段按钮与已答复行', () =
 });
 
 describe('待确认事项页：答过的一行', () => {
-  it('收成真正的一行：问题与答复各占一个可省略的格子，宽屏同一行，细节收进悬停全文', async () => {
+  it('收成真正的一行：问题与答复默认两行截断、点按展开，宽屏同一行', async () => {
     await renderConfirmations();
     await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
     fireEvent.click(screen.getByRole('button', { name: /^Answered/ }));
@@ -728,18 +754,52 @@ describe('待确认事项页：答过的一行', () => {
       {},
       { timeout: 15_000 },
     );
-    expect(within(row).getByTestId('row-question')).toHaveClass('truncate');
-    expect(within(row).getByTestId('row-question')).toHaveTextContent(
-      '夹具：审查由谁看？',
-    );
-    expect(within(row).getByTestId('row-answer')).toHaveClass('truncate');
-    expect(within(row).getByTestId('row-answer')).toHaveTextContent('管理员');
+    const question = within(row).getByTestId('row-question');
+    const answer = within(row).getByTestId('row-answer');
+    expect(question.tagName).toBe('BUTTON');
+    expect(answer.tagName).toBe('BUTTON');
+    expect(question.querySelector('.line-clamp-2')).toBeInTheDocument();
+    expect(answer.querySelector('.line-clamp-2')).toBeInTheDocument();
+    expect(question).toHaveAttribute('aria-expanded', 'false');
+    expect(answer).toHaveAttribute('aria-expanded', 'false');
+    expect(question).toHaveTextContent('夹具：审查由谁看？');
+    expect(answer).toHaveTextContent('管理员');
     expect(row).toHaveClass('sm:flex-row', 'sm:items-center');
     expect(
       within(row).getByRole('button', { name: 'Edit' }),
     ).toBeInTheDocument();
-    // 答复时刻与去处不在行里撑高度，收进悬停全文。
+    // 细节全文默认不渲染，不靠悬停；点一下才出。
     expect(within(row).queryByText(/Answered at/u)).not.toBeInTheDocument();
+  });
+
+  it('点已答行展开全文、再点收起；键盘 Enter 同样能切换，不依赖悬停', async () => {
+    const user = userEvent.setup();
+    await renderConfirmations();
+    await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    fireEvent.click(screen.getByRole('button', { name: /^Answered/ }));
+    const row = await screen.findByTestId(
+      'processed-QA-04',
+      {},
+      { timeout: 15_000 },
+    );
+    const answer = within(row).getByTestId('row-answer');
+    fireEvent.click(answer);
+    await waitFor(() =>
+      expect(answer).toHaveAttribute('aria-expanded', 'true'),
+    );
+    expect(answer).toHaveTextContent(/Answered at/u);
+    expect(answer).toHaveTextContent(/Went to/u);
+    expect(answer.querySelector('.line-clamp-2')).not.toBeInTheDocument();
+
+    // 键盘可达：焦点落在按钮上，Enter 收起。
+    answer.focus();
+    expect(document.activeElement).toBe(answer);
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(answer).toHaveAttribute('aria-expanded', 'false'),
+    );
+    expect(within(row).queryByText(/Answered at/u)).not.toBeInTheDocument();
+    expect(answer.querySelector('.line-clamp-2')).toBeInTheDocument();
   });
 });
 
@@ -926,13 +986,7 @@ async function renderClarifyScenario(
         };
         const id = answer[1] ?? '';
         answers.push({ id, body });
-        state = appendAnswer(
-          state,
-          id,
-          body.answer,
-          body.note ?? '',
-          NOW,
-        );
+        state = appendAnswer(state, id, body.answer, body.note ?? '', NOW);
         current = snapshotOf(state, questions);
         return json(current, 201);
       }
@@ -1072,15 +1126,20 @@ describe('待确认事项页：请求补充说明', () => {
   });
 
   it('页头加「等补充」计数、分段按钮加一项；芯片把等补充算进未关闭问题', async () => {
-    await renderClarifyScenario(AWAITING_SNAPSHOT, FIXTURE_QUESTIONS, AWAITING_STATE);
+    await renderClarifyScenario(
+      AWAITING_SNAPSHOT,
+      FIXTURE_QUESTIONS,
+      AWAITING_STATE,
+    );
     await screen.findByTestId('awaiting-QA-02', {}, { timeout: 15_000 });
     expect(screen.getByTestId('count-awaiting')).toHaveTextContent('1');
     expect(screen.getByTestId('count-pending')).toHaveTextContent('1');
     expect(screen.getByTestId('count-answered')).toHaveTextContent('1');
     expect(screen.getByTestId('count-processed')).toHaveTextContent('1');
     expect(screen.getByRole('button', { name: 'BETA 1' })).toBeInTheDocument();
+    // 锚定完整名称：新磁贴的可访问名也含「Awaiting clarification」，不能靠子串命中。
     const segmented = screen.getByRole('button', {
-      name: /awaiting clarification/i,
+      name: /^awaiting clarification$/i,
     });
     expect(segmented).toBeInTheDocument();
     fireEvent.click(segmented);
@@ -1088,5 +1147,156 @@ describe('待确认事项页：请求补充说明', () => {
       await screen.findByTestId('awaiting-QA-02', {}, { timeout: 15_000 }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId('pending-QA-01')).not.toBeInTheDocument();
+  });
+});
+
+describe('待确认事项页：统计磁贴可点', () => {
+  it('点「已答复待处理」磁贴切到已答复筛选：磁贴与分段按钮同显选中态，列表滚入视野', async () => {
+    const scroll = stubScrollIntoView();
+    try {
+      await renderConfirmations();
+      const tile = await screen.findByTestId(
+        'count-answered',
+        {},
+        { timeout: 15_000 },
+      );
+      // 旧代码的磁贴是 div，既不是按钮也没有筛选动作。
+      expect(tile.tagName).toBe('BUTTON');
+      expect(tile).toHaveAttribute('aria-pressed', 'false');
+      fireEvent.click(tile);
+      expect(
+        await screen.findByTestId('answered-QA-03', {}, { timeout: 15_000 }),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('pending-QA-01')).not.toBeInTheDocument();
+      expect(tile).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: /^Answered/ })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      expect(scroll.calls()).toBeGreaterThan(0);
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  it('键盘可到达并触发磁贴；「已处理」磁贴按主会话裁决切到「全部」筛选', async () => {
+    const user = userEvent.setup();
+    await renderConfirmations();
+    const tile = await screen.findByTestId(
+      'count-processed',
+      {},
+      { timeout: 15_000 },
+    );
+    tile.focus();
+    expect(document.activeElement).toBe(tile);
+    await user.keyboard('{Enter}');
+    expect(
+      await screen.findByTestId('processed-QA-04', {}, { timeout: 15_000 }),
+    ).toBeInTheDocument();
+    expect(tile).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /^All$/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('四块磁贴各带一个来自 action-icons 映射的图标，彼此不同', async () => {
+    await renderConfirmations();
+    await screen.findByTestId('count-pending', {}, { timeout: 15_000 });
+    const icons = [
+      'count-pending',
+      'count-awaiting',
+      'count-answered',
+      'count-processed',
+    ].map(
+      (id) =>
+        screen.getByTestId(id).querySelector('svg')?.getAttribute('class') ??
+        '',
+    );
+    expect(icons.every((icon) => icon.length > 0)).toBe(true);
+    expect(new Set(icons).size).toBe(4);
+  });
+});
+
+describe('待确认事项页：分组完成态的下一步', () => {
+  it('答完当前分组最后一道后，完成态点名分组并给出「去下一个分组 / 回到顶部」', async () => {
+    await renderConfirmations();
+    await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    fireEvent.click(screen.getByRole('button', { name: 'ALPHA 1' }));
+    const card = await screen.findByTestId(
+      'pending-QA-01',
+      {},
+      { timeout: 15_000 },
+    );
+    fireEvent.click(within(card).getByText('对象存储'));
+    fireEvent.click(within(card).getByRole('button', { name: /^submit$/i }));
+    const done = await screen.findByTestId('all-done', {}, { timeout: 15_000 });
+    // 旧代码只给一句「都答完了」，焦点丢回卡片；新代码点名分组并给下一步。
+    expect(done).toHaveTextContent('ALPHA group is done');
+    const next = within(done).getByRole('button', {
+      name: /next group with pending: BETA/i,
+    });
+    const top = within(done).getByRole('button', { name: /back to top/i });
+    expect(next).toHaveAttribute('type', 'button');
+    expect(top).toHaveAttribute('type', 'button');
+    await waitFor(() => expect(document.activeElement).toBe(done));
+    fireEvent.click(next);
+    expect(
+      await screen.findByTestId('pending-QA-02', {}, { timeout: 15_000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'BETA 1' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.queryByTestId('all-done')).not.toBeInTheDocument();
+  });
+
+  it('没有下一个还有未答的分组时只给「回到顶部」，点了回到全部分组', async () => {
+    const questions = FIXTURE_QUESTIONS.filter((item) => item.id !== 'QA-02');
+    await renderConfirmations(snapshotOf(FIXTURE_STATE, questions), questions);
+    await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    fireEvent.click(screen.getByRole('button', { name: 'ALPHA 1' }));
+    const card = await screen.findByTestId(
+      'pending-QA-01',
+      {},
+      { timeout: 15_000 },
+    );
+    fireEvent.click(within(card).getByText('对象存储'));
+    fireEvent.click(within(card).getByRole('button', { name: /^submit$/i }));
+    const done = await screen.findByTestId('all-done', {}, { timeout: 15_000 });
+    expect(done).toHaveTextContent('ALPHA group is done');
+    expect(
+      within(done).queryByRole('button', { name: /next group/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(done).getByRole('button', { name: /back to top/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'All 3' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    );
+  });
+});
+
+describe('待确认事项页：卡片动作按钮的图标', () => {
+  it('跳过、请补充说明、提交并看下一条各带一个不同的映射表图标', async () => {
+    await renderConfirmations();
+    const card = await screen.findByTestId(
+      'pending-QA-01',
+      {},
+      { timeout: 15_000 },
+    );
+    const icons = [
+      /^skip$/i,
+      /ask for clarification/i,
+      /submit and go to next/i,
+    ].map((name) => {
+      const button = within(card).getByRole('button', { name });
+      const svg = button.querySelector('svg');
+      expect(svg).toBeInTheDocument();
+      expect(svg).toHaveAttribute('aria-hidden', 'true');
+      return svg?.getAttribute('class') ?? '';
+    });
+    expect(new Set(icons).size).toBe(3);
   });
 });

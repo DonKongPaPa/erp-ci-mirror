@@ -19,6 +19,9 @@ import AuthzUpgradeR002, {
 } from '../../cli/authz/upgrade-r002.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
+
 /**
  * R-002 的升级步骤：确认记录表的范围「没配就是拒绝」，已初始化的环境由一条显式命令
  * 补上。

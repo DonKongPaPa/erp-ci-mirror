@@ -14,6 +14,7 @@ import AuthzUpgradeR019Page from '../../cli/authz/upgrade-r019-page.js';
 import AuthzUpgradeR019Bom from '../../cli/authz/upgrade-r019-bom.js';
 import AuthzUpgradeR019BomPages from '../../cli/authz/upgrade-r019-bom-pages.js';
 import AuthzUpgradeR019Price from '../../cli/authz/upgrade-r019-price.js';
+import AuthzUpgradeR019Shortage from '../../cli/authz/upgrade-r019-shortage.js';
 import AuthzUpgradeR020 from '../../cli/authz/upgrade-r020.js';
 import AuthzUpgradeR020Receive from '../../cli/authz/upgrade-r020-receive.js';
 import AuthzUpgradeR020Stocktake from '../../cli/authz/upgrade-r020-stocktake.js';
@@ -36,6 +37,11 @@ import AuthzUpgradeR066 from '../../cli/authz/upgrade-r066.js';
 import AuthzUpgradeR070Iqc from '../../cli/authz/upgrade-r070-iqc.js';
 import AuthzUpgradeR070IqcPages from '../../cli/authz/upgrade-r070-iqc-pages.js';
 import AuthzUpgradeR023Mes from '../../cli/authz/upgrade-r023-mes.js';
+import AuthzUpgradeR023WorkOrders from '../../cli/authz/upgrade-r023-work-orders.js';
+import AuthzUpgradeR092ProductUnits from '../../cli/authz/upgrade-r092-product-units.js';
+import AuthzUpgradeR020WorkOrderMaterials from '../../cli/authz/upgrade-r020-work-order-materials.js';
+import AuthzUpgradeR070IpqcFqc from '../../cli/authz/upgrade-r070-ipqc-fqc.js';
+import AuthzUpgradeR091Dashboard from '../../cli/authz/upgrade-r091-dashboard.js';
 import AuthzUpgradeR064 from '../../cli/authz/upgrade-r064.js';
 import AuthzUpgradeR072 from '../../cli/authz/upgrade-r072.js';
 import cliPlugins from '../../cli/plugins.js';
@@ -67,18 +73,23 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r019-bom-pages',
     'upgrade-r019-page',
     'upgrade-r019-price',
+    'upgrade-r019-shortage',
     'upgrade-r020',
     'upgrade-r020-page',
     'upgrade-r020-receive',
     'upgrade-r020-returns',
     'upgrade-r020-returns-pages',
     'upgrade-r020-stocktake',
+    // R-020 复刻波 3：给五个现成角色补领料、退料与可入库窄读动作。
+    'upgrade-r020-work-order-materials',
     'upgrade-r021',
     'upgrade-r021-page',
     'upgrade-r021-price',
     'upgrade-r021-purchase-request',
     'upgrade-r022-quotation',
     'upgrade-r023-mes',
+    // R-023 W3-3/4：给六个现成角色补工单与报工动作，可单独跑、可重跑。
+    'upgrade-r023-work-orders',
     'upgrade-r025',
     'upgrade-r026',
     'upgrade-r064',
@@ -86,12 +97,19 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r065-pages',
     'upgrade-r065-reconcile',
     'upgrade-r066',
+    'upgrade-r067-process-docs',
+    'upgrade-r070-ipqc-fqc',
     'upgrade-r070-iqc',
     'upgrade-r070-iqc-pages',
     'upgrade-r072',
     'upgrade-r076',
     'upgrade-r078-pages',
     'upgrade-r078-reports',
+    // 命令列表按名字排序输出；这三条是波 3 的片带进来的，期望清单也按名字排。
+    'upgrade-r091-dashboard',
+    // R-092：给计划、仓管、车间补单台码动作，可单独跑、可重跑。
+    'upgrade-r092-product-units',
+    'upgrade-r094-outsourcing',
   ]);
   expect(plugin!.commands.export).toBe(AuthzExport);
   expect(plugin!.commands.import).toBe(AuthzImport);
@@ -110,10 +128,16 @@ test('R-013: the authz commands are registered under their own topic', () => {
   // R-078 页面片：给五个岗位补报表中心页面授权，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r078-pages']).toBe(AuthzUpgradeR078Pages);
   expect(AuthzUpgradeR078Pages.description).toContain('reports');
+  // R-091 的升级步骤：给七个岗位补看板只读动作，可单独跑、可重跑。
+  expect(plugin!.commands['upgrade-r091-dashboard']).toBe(AuthzUpgradeR091Dashboard);
+  expect(AuthzUpgradeR091Dashboard.description).toContain('productionDashboards.view');
   expect(AuthzUpgradeR076.description).toContain('printPrice');
   // R-070 的升级步骤：给四个现成角色补检验动作，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r070-iqc']).toBe(AuthzUpgradeR070Iqc);
   expect(AuthzUpgradeR070Iqc.description).toContain('inspectionOrders');
+  // R-070 加片二：给车间补 view、给仓管补 FQC 窄读，既有 IQC 授权不动。
+  expect(plugin!.commands['upgrade-r070-ipqc-fqc']).toBe(AuthzUpgradeR070IpqcFqc);
+  expect(AuthzUpgradeR070IpqcFqc.description).toContain('fqcReceiveView');
   // R-070 页面片：只给质量员、质量主管与采购补检验单页面授权；仓管刻意不补。
   expect(plugin!.commands['upgrade-r070-iqc-pages']).toBe(AuthzUpgradeR070IqcPages);
   expect(AuthzUpgradeR070IqcPages.description).toContain('warehouse set is deliberately left out');
@@ -121,6 +145,18 @@ test('R-013: the authz commands are registered under their own topic', () => {
   expect(plugin!.commands['upgrade-r023-mes']).toBe(AuthzUpgradeR023Mes);
   expect(AuthzUpgradeR023Mes.description).toContain('production');
   expect(AuthzUpgradeR023Mes.description).toContain('mesSettings.view');
+  // R-023 W3-3/4：给六个现成角色补工单与报工动作，可单独跑、可重跑。
+  expect(plugin!.commands['upgrade-r023-work-orders']).toBe(AuthzUpgradeR023WorkOrders);
+  expect(AuthzUpgradeR023WorkOrders.description).toContain('workReports');
+  expect(AuthzUpgradeR023WorkOrders.description).toContain('upgrade-r023-mes');
+  // R-092：升级命令只补三个角色的单台码动作，声明里写清幂等与不建角色。
+  expect(AuthzUpgradeR092ProductUnits.description).toContain('productUnits');
+  expect(plugin!.commands['upgrade-r092-product-units']).toBe(AuthzUpgradeR092ProductUnits);
+  // R-020 复刻波 3：补领料、退料与可入库窄读，只加不改、可重跑。
+  expect(plugin!.commands['upgrade-r020-work-order-materials']).toBe(
+    AuthzUpgradeR020WorkOrderMaterials,
+  );
+  expect(AuthzUpgradeR020WorkOrderMaterials.description).toContain('receiptView');
   // R-020 的升级步骤：给已有环境的 warehouse 补库存授权，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r014']).toBe(AuthzUpgradeR014);
   expect(plugin!.commands['upgrade-r014-page']).toBe(AuthzUpgradeR014Page);
@@ -129,6 +165,9 @@ test('R-013: the authz commands are registered under their own topic', () => {
   // R-019 加片：给采购/销售各补一个价格只读动作，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r019-price']).toBe(AuthzUpgradeR019Price);
   expect(AuthzUpgradeR019Price.description).toContain('viewPurchasePrice');
+  // R-019 加片二：已有环境补缺料动作，可重跑。
+  expect(plugin!.commands['upgrade-r019-shortage']).toBe(AuthzUpgradeR019Shortage);
+  expect(AuthzUpgradeR019Shortage.description).toContain('convert');
   expect(AuthzUpgradeR019Price.description).toContain('viewSalesPrice');
   // R-019 波 2：建 craft、给 craft 与 planning 补两个 BOM 读动作，可重跑。
   expect(plugin!.commands['upgrade-r019-bom']).toBe(AuthzUpgradeR019Bom);

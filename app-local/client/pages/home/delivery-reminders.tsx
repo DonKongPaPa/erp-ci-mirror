@@ -61,14 +61,11 @@ export function DeliveryReminders(): ReactElement | null {
   return (
     <section
       data-testid='home-delivery-reminders'
-      aria-labelledby='home-delivery-reminders-title'
+      aria-label={t('dashboard.widgets.deliveryReminders')}
       className='flex flex-col gap-3 rounded-2xl border border-border bg-card p-5'
     >
       <div className='flex flex-wrap items-end justify-between gap-3'>
-        <h2 id='home-delivery-reminders-title' className='text-base font-medium'>
-          {t('homeDelivery.title')}
-        </h2>
-        <div className='flex flex-wrap items-center gap-2'>
+        <div className='flex w-full flex-wrap items-center gap-2'>
           <div className='flex items-center gap-1'>
             <Button
               size='sm'

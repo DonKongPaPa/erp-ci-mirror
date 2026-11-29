@@ -36,6 +36,7 @@ import {
   SheetTitle,
 } from '#components/ui/sheet';
 import { Skeleton } from '#components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '#components/ui/tabs';
 import { Switch } from '#components/ui/switch';
 import { Timeline, TimelineItem } from '#components/ui/timeline';
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
@@ -62,6 +63,7 @@ import {
   type BoardItem,
   type BoardSnapshot,
 } from './model.js';
+import TendenciesBoard from './tendencies.js';
 
 /** 高亮一次停留的时间：滚过去之后让人看到是哪一张。 */
 const FLASH_MS = 1600;
@@ -688,320 +690,342 @@ export default function RequirementsBoardPage(): ReactElement {
         }
       />
 
-      <div className='flex min-w-0 flex-col gap-6'>
-        <section
-          aria-label={t('devTools.requirementsBoard.byStatus')}
-          className='grid grid-cols-3 gap-2 sm:grid-cols-5 xl:grid-cols-9'
-        >
-          {STATUS_COLUMNS.map((status) => (
-            <Button
-              key={status}
-              type='button'
-              variant='outline'
-              data-testid={`tile-${status}`}
-              className='relative flex h-auto min-w-0 flex-col items-start gap-2 overflow-hidden rounded-lg p-3 text-left whitespace-normal'
-              onClick={() => setFlash({ kind: 'column', id: status })}
+      <Tabs defaultValue='board'>
+        <TabsList>
+          <TabsTrigger value='board' data-testid='tab-board'>
+            {t('devTools.requirementsBoard.tabBoard')}
+          </TabsTrigger>
+          <TabsTrigger value='tendencies' data-testid='tab-tendencies'>
+            {t('devTools.requirementsBoard.tabTendencies')}
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value='board'>
+          <div className='flex min-w-0 flex-col gap-6'>
+            <section
+              aria-label={t('devTools.requirementsBoard.byStatus')}
+              className='grid grid-cols-3 gap-2 sm:grid-cols-5 xl:grid-cols-9'
             >
-              <span className='flex w-full items-center gap-2'>
-                <Dot color={STATUS_COLOR[status]} />
-                <span className='min-w-0 text-sm whitespace-normal break-words'>
-                  {status}
-                </span>
-              </span>
-              <span className='font-heading text-2xl font-semibold tabular-nums'>
-                {counts.get(status) ?? 0}
-              </span>
-              <span
-                aria-hidden='true'
-                className={cn(
-                  'absolute inset-x-0 bottom-0 h-1',
-                  STATUS_COLOR[status],
-                )}
-              />
-            </Button>
-          ))}
-          {counters.map((counter) => (
-            <div
-              key={counter.key}
-              data-testid={`counter-${counter.key}`}
-              className='flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border bg-card p-3'
-            >
-              <span className='flex w-full min-w-0 items-center gap-3'>
-                <span
-                  aria-hidden='true'
-                  className={cn(
-                    'flex size-9 shrink-0 items-center justify-center rounded-lg',
-                    counter.tone,
-                  )}
+              {STATUS_COLUMNS.map((status) => (
+                <Button
+                  key={status}
+                  type='button'
+                  variant='outline'
+                  data-testid={`tile-${status}`}
+                  className='relative flex h-auto min-w-0 flex-col items-start gap-2 overflow-hidden rounded-lg p-3 text-left whitespace-normal'
+                  onClick={() => setFlash({ kind: 'column', id: status })}
                 >
-                  <counter.icon className='size-4' />
-                </span>
-                <span className='font-heading text-2xl leading-none font-semibold tabular-nums'>
-                  {counter.count}
-                </span>
-              </span>
-              {/* 与状态磁贴一致：标签允许换行、不省略（放大 150% 时窄列里只剩图标的那个问题）。 */}
-              <span
-                data-testid={`counter-label-${counter.key}`}
-                className='min-w-0 text-xs break-words text-muted-foreground whitespace-normal'
-              >
-                {counter.label}
-              </span>
-            </div>
-          ))}
-        </section>
-
-        <Card
-          data-testid='suggested-order'
-          role='region'
-          aria-label={t('devTools.requirementsBoard.suggestedOrder')}
-        >
-          <CardHeader>
-            <CardTitle>
-              {t('devTools.requirementsBoard.suggestedOrder')}
-            </CardTitle>
-            <CardDescription>
-              {t('devTools.requirementsBoard.suggestedOrderHint')}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className='flex min-w-0 flex-col gap-3'>
-            {tracks.map((track) => (
-              <Track
-                key={track.key}
-                track={track}
-                actions={actions}
-                expanded={expandedTracks.has(track.key)}
-                onToggle={() => toggleTrack(track.key)}
-              />
-            ))}
-          </CardContent>
-        </Card>
-
-        <section
-          aria-label={t('devTools.requirementsBoard.filters')}
-          className='flex flex-wrap items-center gap-2'
-        >
-          <ToggleGroup
-            variant='outline'
-            spacing={0}
-            aria-label={t('devTools.requirementsBoard.category')}
-            value={[category]}
-            onValueChange={(value) => setCategory(value[0] ?? 'all')}
-          >
-            {CATEGORIES.map((option) => (
-              <ToggleGroupItem key={option} value={option} className='px-3'>
-                {t(CATEGORY_KEY[option] ?? option)}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-          <label className='flex cursor-pointer items-center gap-2 text-sm'>
-            <Switch
-              checked={onlyUnfinished}
-              onCheckedChange={(checked) => setOnlyUnfinished(checked)}
-            />
-            {t('devTools.requirementsBoard.onlyUnfinished')}
-          </label>
-          <Input
-            aria-label={t('devTools.requirementsBoard.search')}
-            placeholder={t('devTools.requirementsBoard.search')}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className='w-full sm:ml-auto sm:w-64'
-          />
-        </section>
-
-        <section aria-label={t('devTools.requirementsBoard.board')}>
-          <div
-            ref={scrollRef}
-            data-testid='board-scroll'
-            className='w-full overflow-x-auto pb-2'
-          >
-            <div className='flex w-max gap-3'>
-              {STATUS_COLUMNS.map((status) => {
-                const items = visible.filter((item) => item.status === status);
-                const highlighted =
-                  flash?.kind === 'column' && flash.id === status;
-                return (
-                  <section
-                    key={status}
-                    data-testid={`column-${status}`}
-                    data-highlighted={highlighted ? '' : undefined}
+                  <span className='flex w-full items-center gap-2'>
+                    <Dot color={STATUS_COLOR[status]} />
+                    <span className='min-w-0 text-sm whitespace-normal break-words'>
+                      {status}
+                    </span>
+                  </span>
+                  <span className='font-heading text-2xl font-semibold tabular-nums'>
+                    {counts.get(status) ?? 0}
+                  </span>
+                  <span
+                    aria-hidden='true'
                     className={cn(
-                      'flex w-96 shrink-0 flex-col gap-2 rounded-xl bg-muted/40 p-2 ring-1 ring-border transition-shadow dark:bg-muted/20',
-                      highlighted && 'ring-2 ring-ring',
+                      'absolute inset-x-0 bottom-0 h-1',
+                      STATUS_COLOR[status],
                     )}
+                  />
+                </Button>
+              ))}
+              {counters.map((counter) => (
+                <div
+                  key={counter.key}
+                  data-testid={`counter-${counter.key}`}
+                  className='flex min-w-0 flex-col items-start gap-2 rounded-lg border border-border bg-card p-3'
+                >
+                  <span className='flex w-full min-w-0 items-center gap-3'>
+                    <span
+                      aria-hidden='true'
+                      className={cn(
+                        'flex size-9 shrink-0 items-center justify-center rounded-lg',
+                        counter.tone,
+                      )}
+                    >
+                      <counter.icon className='size-4' />
+                    </span>
+                    <span className='font-heading text-2xl leading-none font-semibold tabular-nums'>
+                      {counter.count}
+                    </span>
+                  </span>
+                  {/* 与状态磁贴一致：标签允许换行、不省略（放大 150% 时窄列里只剩图标的那个问题）。 */}
+                  <span
+                    data-testid={`counter-label-${counter.key}`}
+                    className='min-w-0 text-xs break-words text-muted-foreground whitespace-normal'
                   >
-                    <div className='flex items-center gap-2 px-1 py-1'>
-                      <Dot color={STATUS_COLOR[status]} />
-                      <h3 className='min-w-0 flex-1 truncate text-sm font-semibold'>
-                        {status}
-                      </h3>
-                      <Badge variant='secondary'>{items.length}</Badge>
+                    {counter.label}
+                  </span>
+                </div>
+              ))}
+            </section>
+
+            <Card
+              data-testid='suggested-order'
+              role='region'
+              aria-label={t('devTools.requirementsBoard.suggestedOrder')}
+            >
+              <CardHeader>
+                <CardTitle>
+                  {t('devTools.requirementsBoard.suggestedOrder')}
+                </CardTitle>
+                <CardDescription>
+                  {t('devTools.requirementsBoard.suggestedOrderHint')}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className='flex min-w-0 flex-col gap-3'>
+                {tracks.map((track) => (
+                  <Track
+                    key={track.key}
+                    track={track}
+                    actions={actions}
+                    expanded={expandedTracks.has(track.key)}
+                    onToggle={() => toggleTrack(track.key)}
+                  />
+                ))}
+              </CardContent>
+            </Card>
+
+            <section
+              aria-label={t('devTools.requirementsBoard.filters')}
+              className='flex flex-wrap items-center gap-2'
+            >
+              <ToggleGroup
+                variant='outline'
+                spacing={0}
+                aria-label={t('devTools.requirementsBoard.category')}
+                value={[category]}
+                onValueChange={(value) => setCategory(value[0] ?? 'all')}
+              >
+                {CATEGORIES.map((option) => (
+                  <ToggleGroupItem key={option} value={option} className='px-3'>
+                    {t(CATEGORY_KEY[option] ?? option)}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <label className='flex cursor-pointer items-center gap-2 text-sm'>
+                <Switch
+                  checked={onlyUnfinished}
+                  onCheckedChange={(checked) => setOnlyUnfinished(checked)}
+                />
+                {t('devTools.requirementsBoard.onlyUnfinished')}
+              </label>
+              <Input
+                aria-label={t('devTools.requirementsBoard.search')}
+                placeholder={t('devTools.requirementsBoard.search')}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className='w-full sm:ml-auto sm:w-64'
+              />
+            </section>
+
+            <section aria-label={t('devTools.requirementsBoard.board')}>
+              <div
+                ref={scrollRef}
+                data-testid='board-scroll'
+                className='w-full overflow-x-auto pb-2'
+              >
+                <div className='flex w-max gap-3'>
+                  {STATUS_COLUMNS.map((status) => {
+                    const items = visible.filter(
+                      (item) => item.status === status,
+                    );
+                    const highlighted =
+                      flash?.kind === 'column' && flash.id === status;
+                    return (
+                      <section
+                        key={status}
+                        data-testid={`column-${status}`}
+                        data-highlighted={highlighted ? '' : undefined}
+                        className={cn(
+                          'flex w-96 shrink-0 flex-col gap-2 rounded-xl bg-muted/40 p-2 ring-1 ring-border transition-shadow dark:bg-muted/20',
+                          highlighted && 'ring-2 ring-ring',
+                        )}
+                      >
+                        <div className='flex items-center gap-2 px-1 py-1'>
+                          <Dot color={STATUS_COLOR[status]} />
+                          <h3 className='min-w-0 flex-1 truncate text-sm font-semibold'>
+                            {status}
+                          </h3>
+                          <Badge variant='secondary'>{items.length}</Badge>
+                        </div>
+                        {items.length > 0 ? (
+                          items.map((item) => (
+                            <BoardCard
+                              key={item.id}
+                              item={item}
+                              actions={actions}
+                              highlighted={
+                                flash?.kind === 'card' && flash.id === item.id
+                              }
+                            />
+                          ))
+                        ) : (
+                          <Empty className='min-h-32 gap-0 border border-dashed py-6'>
+                            <EmptyHeader>
+                              <EmptyMedia variant='icon'>
+                                <InboxIcon />
+                              </EmptyMedia>
+                              <EmptyTitle>
+                                {t('devTools.requirementsBoard.emptyLane')}
+                              </EmptyTitle>
+                            </EmptyHeader>
+                          </Empty>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
+              </div>
+              {scrollable ? (
+                <p
+                  data-testid='board-scroll-hint'
+                  className='mt-2 text-xs text-muted-foreground'
+                >
+                  {t('devTools.requirementsBoard.scrollHint')}
+                </p>
+              ) : null}
+            </section>
+          </div>
+
+          <Sheet
+            open={selected !== null}
+            onOpenChange={(open) => {
+              if (!open) setSelected(null);
+            }}
+          >
+            <SheetContent className='w-full gap-0 data-[side=right]:sm:max-w-xl'>
+              <SheetHeader className='gap-2 pr-12'>
+                <SheetTitle className='flex flex-wrap items-baseline gap-x-2 gap-y-1 break-words'>
+                  {selected ? (
+                    <>
+                      <span className='font-mono text-sm font-bold'>
+                        {selected.id}
+                      </span>
+                      <span className='min-w-0 flex-1'>{selected.name}</span>
+                    </>
+                  ) : (
+                    ''
+                  )}
+                </SheetTitle>
+                <SheetDescription className='flex flex-wrap items-center gap-1.5'>
+                  {selected ? (
+                    <>
+                      <Badge variant='outline'>{selected.status}</Badge>
+                      <Badge variant='outline'>{selected.category}</Badge>
+                      <WeightBadge weight={selected.weight} />
+                      <span className='inline-flex items-center gap-1'>
+                        <Dot color={BLOCKING_COLOR[selected.blocking]} />
+                        <BlockingName blocking={selected.blocking} />
+                      </span>
+                    </>
+                  ) : null}
+                </SheetDescription>
+              </SheetHeader>
+              {selected ? (
+                <div
+                  data-testid='board-detail-body'
+                  className='flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 pb-6 text-sm'
+                >
+                  <DetailBlock title={t('devTools.requirementsBoard.stuckAt')}>
+                    <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
+                      <Dot color={BLOCKING_COLOR[selected.blocking]} />
+                      <BlockingName blocking={selected.blocking} />
+                      {selected.blocking === '在途' &&
+                      selected.blockingDetail ? (
+                        <span className='text-muted-foreground'>
+                          {t('devTools.requirementsBoard.lastFollowUpAt', {
+                            at: longTime(selected.blockingDetail),
+                          })}
+                        </span>
+                      ) : null}
+                      {selected.blocking === '等依赖'
+                        ? selected.hardDeps
+                            .filter((dep) =>
+                              selected.blockingDetail.split(', ').includes(dep),
+                            )
+                            .map((dep) => (
+                              <DepBadge key={dep} id={dep} actions={actions} />
+                            ))
+                        : null}
                     </div>
-                    {items.length > 0 ? (
-                      items.map((item) => (
-                        <BoardCard
-                          key={item.id}
-                          item={item}
-                          actions={actions}
-                          highlighted={
-                            flash?.kind === 'card' && flash.id === item.id
-                          }
-                        />
-                      ))
+                  </DetailBlock>
+                  <DetailBlock
+                    title={t('devTools.requirementsBoard.dependencies')}
+                  >
+                    {(['hardDeps', 'softDeps'] as const).map((kind) => (
+                      <div
+                        key={kind}
+                        className='flex min-w-0 flex-wrap items-center gap-1.5'
+                      >
+                        <span className='text-xs text-muted-foreground'>
+                          {t(
+                            kind === 'hardDeps'
+                              ? 'devTools.requirementsBoard.hardDeps'
+                              : 'devTools.requirementsBoard.softDeps',
+                          )}
+                        </span>
+                        {selected[kind].length > 0 ? (
+                          selected[kind].map((dep) => (
+                            <DepBadge key={dep} id={dep} actions={actions} />
+                          ))
+                        ) : (
+                          <span className='text-muted-foreground'>
+                            {t('devTools.requirementsBoard.none')}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </DetailBlock>
+                  <DetailBlock title={t('devTools.requirementsBoard.note')}>
+                    <p className='break-words'>
+                      {selected.note || t('devTools.requirementsBoard.none')}
+                    </p>
+                  </DetailBlock>
+                  <DetailBlock
+                    title={t('devTools.requirementsBoard.followUps')}
+                  >
+                    {selected.entries.length > 0 ? (
+                      <Timeline
+                        data-testid='board-timeline'
+                        size='sm'
+                        className='pt-0'
+                      >
+                        {[...selected.entries].reverse().map((entry, index) => (
+                          <TimelineItem
+                            key={`${entry.at}·${entry.text}`}
+                            date={longTime(entry.at)}
+                            description={entry.text}
+                            status={index === 0 ? 'in-progress' : 'completed'}
+                            iconColor={index === 0 ? 'primary' : 'muted'}
+                          />
+                        ))}
+                      </Timeline>
                     ) : (
-                      <Empty className='min-h-32 gap-0 border border-dashed py-6'>
+                      <Empty className='min-h-24 gap-0 border border-dashed py-4'>
                         <EmptyHeader>
                           <EmptyMedia variant='icon'>
                             <InboxIcon />
                           </EmptyMedia>
                           <EmptyTitle>
-                            {t('devTools.requirementsBoard.emptyLane')}
+                            {t('devTools.requirementsBoard.noEntries')}
                           </EmptyTitle>
                         </EmptyHeader>
                       </Empty>
                     )}
-                  </section>
-                );
-              })}
-            </div>
-          </div>
-          {scrollable ? (
-            <p
-              data-testid='board-scroll-hint'
-              className='mt-2 text-xs text-muted-foreground'
-            >
-              {t('devTools.requirementsBoard.scrollHint')}
-            </p>
-          ) : null}
-        </section>
-      </div>
-
-      <Sheet
-        open={selected !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelected(null);
-        }}
-      >
-        <SheetContent className='w-full gap-0 data-[side=right]:sm:max-w-xl'>
-          <SheetHeader className='gap-2 pr-12'>
-            <SheetTitle className='flex flex-wrap items-baseline gap-x-2 gap-y-1 break-words'>
-              {selected ? (
-                <>
-                  <span className='font-mono text-sm font-bold'>
-                    {selected.id}
-                  </span>
-                  <span className='min-w-0 flex-1'>{selected.name}</span>
-                </>
-              ) : (
-                ''
-              )}
-            </SheetTitle>
-            <SheetDescription className='flex flex-wrap items-center gap-1.5'>
-              {selected ? (
-                <>
-                  <Badge variant='outline'>{selected.status}</Badge>
-                  <Badge variant='outline'>{selected.category}</Badge>
-                  <WeightBadge weight={selected.weight} />
-                  <span className='inline-flex items-center gap-1'>
-                    <Dot color={BLOCKING_COLOR[selected.blocking]} />
-                    <BlockingName blocking={selected.blocking} />
-                  </span>
-                </>
-              ) : null}
-            </SheetDescription>
-          </SheetHeader>
-          {selected ? (
-            <div
-              data-testid='board-detail-body'
-              className='flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 pb-6 text-sm'
-            >
-              <DetailBlock title={t('devTools.requirementsBoard.stuckAt')}>
-                <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
-                  <Dot color={BLOCKING_COLOR[selected.blocking]} />
-                  <BlockingName blocking={selected.blocking} />
-                  {selected.blocking === '在途' && selected.blockingDetail ? (
-                    <span className='text-muted-foreground'>
-                      {t('devTools.requirementsBoard.lastFollowUpAt', {
-                        at: longTime(selected.blockingDetail),
-                      })}
-                    </span>
-                  ) : null}
-                  {selected.blocking === '等依赖'
-                    ? selected.hardDeps
-                        .filter((dep) =>
-                          selected.blockingDetail.split(', ').includes(dep),
-                        )
-                        .map((dep) => (
-                          <DepBadge key={dep} id={dep} actions={actions} />
-                        ))
-                    : null}
+                  </DetailBlock>
                 </div>
-              </DetailBlock>
-              <DetailBlock title={t('devTools.requirementsBoard.dependencies')}>
-                {(['hardDeps', 'softDeps'] as const).map((kind) => (
-                  <div
-                    key={kind}
-                    className='flex min-w-0 flex-wrap items-center gap-1.5'
-                  >
-                    <span className='text-xs text-muted-foreground'>
-                      {t(
-                        kind === 'hardDeps'
-                          ? 'devTools.requirementsBoard.hardDeps'
-                          : 'devTools.requirementsBoard.softDeps',
-                      )}
-                    </span>
-                    {selected[kind].length > 0 ? (
-                      selected[kind].map((dep) => (
-                        <DepBadge key={dep} id={dep} actions={actions} />
-                      ))
-                    ) : (
-                      <span className='text-muted-foreground'>
-                        {t('devTools.requirementsBoard.none')}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </DetailBlock>
-              <DetailBlock title={t('devTools.requirementsBoard.note')}>
-                <p className='break-words'>
-                  {selected.note || t('devTools.requirementsBoard.none')}
-                </p>
-              </DetailBlock>
-              <DetailBlock title={t('devTools.requirementsBoard.followUps')}>
-                {selected.entries.length > 0 ? (
-                  <Timeline
-                    data-testid='board-timeline'
-                    size='sm'
-                    className='pt-0'
-                  >
-                    {[...selected.entries].reverse().map((entry, index) => (
-                      <TimelineItem
-                        key={`${entry.at}·${entry.text}`}
-                        date={longTime(entry.at)}
-                        description={entry.text}
-                        status={index === 0 ? 'in-progress' : 'completed'}
-                        iconColor={index === 0 ? 'primary' : 'muted'}
-                      />
-                    ))}
-                  </Timeline>
-                ) : (
-                  <Empty className='min-h-24 gap-0 border border-dashed py-4'>
-                    <EmptyHeader>
-                      <EmptyMedia variant='icon'>
-                        <InboxIcon />
-                      </EmptyMedia>
-                      <EmptyTitle>
-                        {t('devTools.requirementsBoard.noEntries')}
-                      </EmptyTitle>
-                    </EmptyHeader>
-                  </Empty>
-                )}
-              </DetailBlock>
-            </div>
-          ) : null}
-        </SheetContent>
-      </Sheet>
+              ) : null}
+            </SheetContent>
+          </Sheet>
+        </TabsContent>
+        <TabsContent value='tendencies'>
+          <TendenciesBoard />
+        </TabsContent>
+      </Tabs>
     </PageContainer>
   );
 }

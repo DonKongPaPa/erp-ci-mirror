@@ -6,18 +6,9 @@
  */
 
 export type FeedbackStatus =
-  | 'new'
-  | 'accepted'
-  | 'fixed'
-  | 'wontfix'
-  | 'duplicate';
+  'new' | 'accepted' | 'fixed' | 'wontfix' | 'duplicate';
 export type FeedbackKind =
-  | 'display'
-  | 'flow'
-  | 'data'
-  | 'missing'
-  | 'copy'
-  | 'other';
+  'display' | 'flow' | 'data' | 'missing' | 'copy' | 'other';
 export type FeedbackErrorReason =
   | 'UNKNOWN_ID'
   | 'TEXT_TOO_SHORT'
@@ -106,6 +97,8 @@ export interface FeedbackSnapshot {
   readonly registry: readonly RegistryRow[];
   readonly seen: Readonly<Record<string, string>>;
   readonly counts: Readonly<Record<FeedbackStatus, number>>;
+  /** R-088：每个登记条目的功能分，由主会话脚本与看板共用同一套纯函数算出。 */
+  readonly scores: Readonly<Record<string, number>>;
 }
 
 export interface NewFeedback {
@@ -203,10 +196,13 @@ function asTarget(value: unknown): FeedbackTarget | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const item = value as Record<string, unknown>;
   if (item.kind === 'page') {
-    return nonEmptyString(item.route) ? { kind: 'page', route: item.route } : undefined;
+    return nonEmptyString(item.route)
+      ? { kind: 'page', route: item.route }
+      : undefined;
   }
   if (item.kind === 'element') {
-    if (!nonEmptyString(item.text) || !nonEmptyString(item.locator)) return undefined;
+    if (!nonEmptyString(item.text) || !nonEmptyString(item.locator))
+      return undefined;
     return {
       kind: 'element',
       text: item.text,
@@ -259,7 +255,8 @@ function asItem(value: unknown): FeedbackItem | undefined {
     ref: typeof item.ref === 'string' ? item.ref : '',
     note: typeof item.note === 'string' ? item.note : '',
     notes,
-    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : String(item.at),
+    updatedAt:
+      typeof item.updatedAt === 'string' ? item.updatedAt : String(item.at),
   };
 }
 
@@ -317,7 +314,10 @@ export function appendFeedback(
   input: NewFeedback,
   at: string,
 ): { readonly state: FeedbackState; readonly id: string } {
-  if (typeof input.text !== 'string' || input.text.trim().length < MIN_TEXT_LENGTH) {
+  if (
+    typeof input.text !== 'string' ||
+    input.text.trim().length < MIN_TEXT_LENGTH
+  ) {
     throw new InvalidFeedback('TEXT_TOO_SHORT');
   }
   const target = validateTarget(input.target);
@@ -406,6 +406,7 @@ export function buildSnapshot(
   registry: readonly RegistryRow[],
   state: FeedbackState,
   generatedAt: string = new Date().toISOString(),
+  scores: Readonly<Record<string, number>> = {},
 ): FeedbackSnapshot {
   const counts = Object.fromEntries(
     FEEDBACK_STATUSES.map((status) => [
@@ -415,15 +416,20 @@ export function buildSnapshot(
   ) as Record<FeedbackStatus, number>;
   return {
     generatedAt,
-    items: [...state.items].sort((left, right) => left.id.localeCompare(right.id)),
+    items: [...state.items].sort((left, right) =>
+      left.id.localeCompare(right.id),
+    ),
     registry,
     seen: state.seen,
     counts,
+    scores,
   };
 }
 
 /** 主会话脚本用：状态为「新」的，按编号排。 */
-export function pendingFeedbacks(state: FeedbackState): readonly FeedbackItem[] {
+export function pendingFeedbacks(
+  state: FeedbackState,
+): readonly FeedbackItem[] {
   return state.items
     .filter((item) => item.status === 'new')
     .sort((left, right) => left.id.localeCompare(right.id));

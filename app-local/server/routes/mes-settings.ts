@@ -53,6 +53,10 @@ const RULE_STATUS: Readonly<
   'empty-patch': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'in-use': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'invalid-value': { status: 'INVALID_ARGUMENT' },
+  'step-no-duplicate': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'step-no-gap': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'operation-not-active': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'step-operation-duplicate': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 设计只点名两个规则码；其余是端点自己的普通错误，不与之冲突。 */
@@ -62,6 +66,10 @@ const RULE_REASON: Readonly<Record<MesRuleCode, string>> = {
   'empty-patch': 'MES_EMPTY_PATCH',
   'in-use': 'MES_SETTING_IN_USE',
   'invalid-value': 'MES_INVALID_VALUE',
+  'step-no-duplicate': 'MES_STEP_NO_DUPLICATE',
+  'step-no-gap': 'MES_STEP_NO_GAP',
+  'operation-not-active': 'MES_OPERATION_NOT_ACTIVE',
+  'step-operation-duplicate': 'MES_STEP_OPERATION_DUPLICATE',
 };
 
 function mesApiError(
@@ -203,6 +211,17 @@ export const CreatePriceBody = z.object({
   operationId: z.string().min(1).max(64),
   unitPrice: z.number().nullable().optional(),
   note: z.string().max(500).nullable().optional(),
+});
+
+export const StepsQuery = z.object({ page, pageSize });
+
+/** 页面整单提交步骤行；stepNo 的重复与跳号由服务层判定后映射成 422。 */
+export const SaveStepsBody = z.object({
+  steps: z.array(z.object({
+    operationId: z.string().min(1).max(64),
+    stepNo: z.number().int().min(1),
+    note: z.string().max(500).nullable().optional(),
+  })),
 });
 
 const UPDATE_KEYS: Readonly<Record<MesSettingKind, readonly string[]>> = {
@@ -367,6 +386,65 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     registerCrud('operations', '/operations', 'MES operations', 'MesOperation');
     registerCrud('processRoutes', '/process-routes', 'MES process routes', 'MesProcessRoute');
     registerCrud('defectItems', '/defect-items', 'MES defect items', 'MesDefectItem');
+
+    // 工艺路线步骤：页面按 /process-routes/:routeId/steps 整单读写。
+    // 上面 /process-routes/* 的鉴权中间件已覆盖这两条；handler 第一行再按窄动作授权。
+    router.get(
+      '/process-routes/:routeId/steps',
+      describeRoute({
+        tags: ['MES process route steps'],
+        summary: 'List the steps of one process route',
+        description:
+          'Requires mesSettings.view. Only steps belonging to the given route are returned; an unknown route returns 404 MES_NOT_FOUND.',
+        operationId: 'listMesProcessRouteSteps',
+        responses: {
+          '200': paged,
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      apiValidator('query', StepsQuery),
+      async (context) => {
+        await authorizeMes(context, 'view');
+        const query = context.req.valid('query');
+        const result = await withMappedErrors(context, () =>
+          settings.listSteps(context.req.param('routeId'), query),
+        );
+        return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+      },
+    );
+
+    router.patch(
+      '/process-routes/:routeId/steps',
+      describeRoute({
+        tags: ['MES process route steps'],
+        summary: 'Replace the steps of one process route',
+        description:
+          'Requires mesSettings.maintain. Steps must belong to this route, stepNo must be unique and contiguous from 1, and every operation must be active.',
+        operationId: 'saveMesProcessRouteSteps',
+        responses: {
+          '200': paged,
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '422': unprocessable,
+          '500': apiErrorResponse(500),
+        },
+      }),
+      apiValidator('json', SaveStepsBody),
+      async (context) => {
+        await authorizeMes(context, 'maintain');
+        const body = context.req.valid('json');
+        const result = await withMappedErrors(context, () =>
+          settings.saveSteps(context.req.param('routeId'), body.steps),
+        );
+        return context.json({ ...result, page: 1, pageSize: result.total });
+      },
+    );
 
     router.get(
       '/report-rules',

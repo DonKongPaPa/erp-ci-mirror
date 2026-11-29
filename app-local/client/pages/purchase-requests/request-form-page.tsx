@@ -7,6 +7,7 @@ import {
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
+import { X as XIcon } from 'lucide-react';
 import {
   useId,
   useMemo,
@@ -349,6 +350,7 @@ function RequestForm({
           actions={
             <>
               <Button variant='outline' disabled={busy} onClick={leavePage}>
+                <XIcon data-icon='inline-start' aria-hidden='true' />
                 {t('actions.cancel')}
               </Button>
               <PendingButton type='submit' form={formId} busy={busy} action='save'>

@@ -3,6 +3,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { ListFeedback, ListFeedbackActions } from '#components/list-feedback';
 import { RefreshIndicator } from '#components/loading';
 import {
+  type Cell,
   type Column,
   type ColumnDef,
   type PaginationState,
@@ -23,6 +24,7 @@ import {
 import {
   type ReactElement,
   type ReactNode,
+  isValidElement,
   useEffect,
   useCallback,
   useMemo,
@@ -34,6 +36,7 @@ import {
 import { DataTableFilterSheet, DataTableInlineFilters } from './filters.js';
 import { DataTablePagination } from './pagination.js';
 import { DataTableSortMenu } from './sort-menu.js';
+import { Button } from '#components/ui/button';
 import {
   Table,
   TableBody,
@@ -122,12 +125,15 @@ export interface DataTableProps<TData, TValue = unknown> {
   ) => string;
   readonly onRowClick?: (row: Row<TData>) => void;
   /**
-   * Renders one row as a compact card. When given, screens narrower than the
-   * `md` breakpoint (768px) show the rows as a list of these cards instead of
-   * table rows, keeping the same states, selection and pagination. Sorting has
-   * no column headers there: pass `getColumnLabel` for the phone "Sort" menu. A
-   * card opens its record through its own link or button; `onRowClick` applies
-   * to table rows only.
+   * Renders one row as a card when the list's container is narrower than the
+   * `md` breakpoint (768px). When omitted, every visible column is rendered as
+   * a name/value pair with its own cell renderer, so all lists get cards
+   * without a per-page change. A host that needs a shorter card supplies this;
+   * the same states, selection and pagination apply in both shapes. Sorting
+   * has no column headers there: pass `getColumnLabel` for the card "Sort"
+   * menu (the default card derives labels from string headers). A card opens
+   * its record through its own link or button, or through `onRowClick` when
+   * given, just as a table row does.
    *
    * The second argument holds the row's actions: the cell of the
    * `actionsColumnId` column, the same "…" menu the desktop row shows
@@ -209,6 +215,8 @@ function limitSorting<TData, TValue>(
 
 /** Below the `md` breakpoint, the width `useIsMobile` and the sidebar also use. */
 const PHONE_QUERY = '(max-width: 767px)';
+/** Cards follow the list's own content box, so a wide window with an open sidebar still gets them. */
+const CARD_WIDTH = 768;
 
 function phoneMedia(): MediaQueryList | undefined {
   return typeof window !== 'undefined' &&
@@ -218,20 +226,175 @@ function phoneMedia(): MediaQueryList | undefined {
 }
 
 /** Whether the viewport is phone-sized, read on the first render so a phone never flashes the table. */
-function useIsPhone(enabled: boolean): boolean {
+function useIsPhone(): boolean {
   const subscribe = useCallback(
     (onChange: () => void) => {
-      const media = enabled ? phoneMedia() : undefined;
+      const media = phoneMedia();
       if (typeof media?.addEventListener !== 'function') return () => {};
       media.addEventListener('change', onChange);
       return () => media.removeEventListener('change', onChange);
     },
-    [enabled],
+    [],
   );
   return useSyncExternalStore(
     subscribe,
-    () => enabled && phoneMedia()?.matches === true,
+    () => phoneMedia()?.matches === true,
     () => false,
+  );
+}
+
+/**
+ * Measure the list's own container instead of relying on the window alone: an
+ * expanded sidebar or a split pane makes the list narrow on a wide screen.
+ * An unknown width (SSR, jsdom) keeps the table until the observer reports.
+ */
+function useNarrowContainer(): [
+  (element: HTMLDivElement | null) => void,
+  boolean,
+] {
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState<number>();
+  useEffect(() => {
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const measured = entries?.[0]?.contentRect.width;
+      if (typeof measured === 'number') setWidth(measured);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return [setElement, width !== undefined && width > 0 && width < CARD_WIDTH];
+}
+
+/**
+ * Read the visible text out of a header definition (a string, or the element a
+ * header renderer returns) without rendering its sort button into the card.
+ * This is the same translated text the desktop table shows.
+ */
+function textOfReactNode(node: ReactNode): string | undefined {
+  if (typeof node === 'string') return node;
+  if (typeof node === 'number') return String(node);
+  if (Array.isArray(node)) {
+    for (const child of node as readonly ReactNode[]) {
+      const text = textOfReactNode(child);
+      if (text) return text;
+    }
+    return undefined;
+  }
+  if (isValidElement(node)) {
+    const props = node.props as Record<string, unknown>;
+    for (const key of ['title', 'aria-label', 'label']) {
+      const value = props[key];
+      if (typeof value === 'string' && value) return value;
+    }
+    return textOfReactNode(props.children as ReactNode);
+  }
+  return undefined;
+}
+
+/** The first column's plain value, used as the card title when a Button opens the record. */
+function titleText<TData>(
+  cell: Cell<TData, unknown>,
+  row: Row<TData>,
+): string | undefined {
+  const value = cell.getValue();
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  // Many columns declare only an `id` and read `row.original` in their cell.
+  const fallback = (row.original as Record<string, unknown>)[cell.column.id];
+  return typeof fallback === 'string' || typeof fallback === 'number'
+    ? String(fallback)
+    : undefined;
+}
+
+/**
+ * The card a list gets when it supplies no `renderCard`: the first column is
+ * the title, and the rest are name/value pairs using each column's own cell
+ * renderer, so badges, money and links stay what the desktop table shows. When
+ * `onRowClick` is given the title becomes a real Button (keyboard reachable),
+ * so the card itself stays a plain container and never nests a button inside a
+ * button; otherwise the first column keeps its own link renderer. Row actions
+ * are placed by `DataTableCard`.
+ */
+function defaultDataTableCard<TData>(
+  row: Row<TData>,
+  _card: DataTableCardParts,
+  options: {
+    readonly label: (column: Column<TData, unknown>) => ReactNode;
+    readonly actionsColumnId: string | null;
+    readonly selectionColumnId: string;
+    readonly onRowClick?: (row: Row<TData>) => void;
+  },
+): ReactNode {
+  const open = options.onRowClick;
+  const cells = row
+    .getVisibleCells()
+    .filter(
+      (cell) =>
+        cell.column.id !== options.actionsColumnId &&
+        cell.column.id !== options.selectionColumnId,
+    );
+  const selection = row
+    .getVisibleCells()
+    .find((cell) => cell.column.id === options.selectionColumnId);
+  const label = options.label;
+  const [title, ...rest] = cells;
+  const text = title ? titleText(title, row) : undefined;
+  return (
+    <div
+      data-slot='data-table-card-body'
+      className='flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm'
+    >
+      <div className='flex min-w-0 items-start gap-2'>
+        {selection ? (
+          <div className='flex min-h-[var(--tap-target)] min-w-[var(--tap-target)] shrink-0 items-center [&_button]:min-h-[var(--tap-target)] [&_button]:min-w-[var(--tap-target)] [&_input]:min-h-[var(--tap-target)] [&_input]:min-w-[var(--tap-target)]'>
+            {flexRender(
+              selection.column.columnDef.cell,
+              selection.getContext(),
+            )}
+          </div>
+        ) : null}
+        <div className='flex min-w-0 flex-1 flex-col gap-2'>
+          {title ? (
+            <div className='flex min-w-0 flex-col gap-0.5'>
+              <span
+                data-slot='data-table-card-label'
+                className='text-xs text-muted-foreground'
+              >
+                {label(title.column)}
+              </span>
+              {open ? (
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  className='min-h-[var(--tap-target)] min-w-[var(--tap-target)] justify-start px-0 font-medium hover:underline'
+                  onClick={() => open(row)}
+                >
+                  {text ?? flexRender(title.column.columnDef.cell, title.getContext())}
+                </Button>
+              ) : (
+                <div className='min-w-0 break-words'>
+                  {flexRender(title.column.columnDef.cell, title.getContext())}
+                </div>
+              )}
+            </div>
+          ) : null}
+          {rest.map((cell) => (
+            <div key={cell.id} className='flex min-w-0 flex-col gap-0.5'>
+              <span
+                data-slot='data-table-card-label'
+                className='text-xs text-muted-foreground'
+              >
+                {label(cell.column)}
+              </span>
+              <div className='min-w-0 break-words'>
+                {flexRender(cell.column.columnDef.cell, cell.getContext())}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -284,8 +447,11 @@ export function DataTable<TData, TValue = unknown>({
   summaryRow,
 }: DataTableProps<TData, TValue>): ReactElement {
   const { t } = useTranslation();
-  const phone = useIsPhone(renderCard !== undefined || filters !== undefined);
-  const cards = phone && renderCard;
+  const [setRoot, narrowContainer] = useNarrowContainer();
+  // The viewport query keeps the first paint stable; the container catches what
+  // it cannot see (an open sidebar, a split pane). Either one opts into cards.
+  const phone = useIsPhone() || narrowContainer;
+  const cards = phone;
   const tableData = useMemo(() => [...data], [data]);
   // Compare by content: hosts usually pass a new array literal on every render.
   const sortableKey = sortableColumns?.join('\u0000');
@@ -336,8 +502,29 @@ export function DataTable<TData, TValue = unknown>({
   });
 
   const rows = table.getRowModel().rows;
-  const phoneSort =
-    cards && getColumnLabel !== undefined ? getColumnLabel : undefined;
+  // Read the same translated header text the table shows. Header renderers are
+  // called only to read their text; their buttons are never put into the card.
+  const headerLabels = new Map<string, string>();
+  for (const group of table.getHeaderGroups())
+    for (const header of group.headers) {
+      if (headerLabels.has(header.column.id)) continue;
+      const definition = header.column.columnDef.header;
+      const node: ReactNode =
+        typeof definition === 'function'
+          ? (definition(header.getContext()) as ReactNode)
+          : definition;
+      const text = textOfReactNode(node);
+      if (text) headerLabels.set(header.column.id, text);
+    }
+  const cardLabel = (column: Column<TData, unknown>): ReactNode =>
+    headerLabels.get(column.id) ??
+    textOfReactNode(getColumnLabel?.(column)) ??
+    column.id;
+  // A custom card decides its own contents, so it keeps owning its sort menu;
+  // the default card derives labels from the columns it renders.
+  const phoneSort = cards
+    ? getColumnLabel ?? (renderCard === undefined ? cardLabel : undefined)
+    : undefined;
   const selectionHeader = cards
     ? table
         .getHeaderGroups()
@@ -419,9 +606,18 @@ export function DataTable<TData, TValue = unknown>({
     return () => observer.disconnect();
   }, [showRows, showPagination, cards]);
   const reserving = state === 'loading' && reserved !== undefined;
+  const cardRenderer =
+    renderCard ??
+    ((row: Row<TData>, card: DataTableCardParts) =>
+      defaultDataTableCard(row, card, {
+        label: cardLabel,
+        actionsColumnId,
+        selectionColumnId,
+        onRowClick,
+      }));
 
   return (
-    <div className={cn('flex flex-col gap-4', className)}>
+    <div ref={setRoot} className={cn('flex flex-col gap-4', className)}>
       {toolbar ||
       hasStateActions ||
       search !== undefined ||
@@ -532,7 +728,7 @@ export function DataTable<TData, TValue = unknown>({
                 <DataTableCard
                   key={row.id}
                   row={row}
-                  render={cards}
+                  render={cardRenderer}
                   actionsColumnId={actionsColumnId}
                 />
               ))}
@@ -677,7 +873,7 @@ function DataTableCard<TData>({
   const actions = cell ? (
     <div
       data-slot='data-table-card-actions'
-      className='flex shrink-0 items-center gap-1 [&_button]:min-h-8 [&_button]:min-w-8 [&_a]:min-h-8'
+      className='flex shrink-0 items-center gap-1 [&_button]:min-h-[var(--tap-target)] [&_button]:min-w-[var(--tap-target)] [&_a]:min-h-[var(--tap-target)]'
     >
       {flexRender(cell.column.columnDef.cell, cell.getContext())}
     </div>

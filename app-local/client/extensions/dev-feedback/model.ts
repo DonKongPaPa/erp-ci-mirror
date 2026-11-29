@@ -56,6 +56,8 @@ export interface FeedbackSnapshot {
   readonly registry: readonly RegistryRow[];
   readonly seen: Readonly<Record<string, string>>;
   readonly counts: Readonly<Record<FeedbackStatus, number>>;
+  /** R-088：功能分，端点总会给；夹具里的旧快照可以没有，页面按无分显示。 */
+  readonly scores?: Readonly<Record<string, number>>;
 }
 
 export const STATUS_ORDER: readonly FeedbackStatus[] = [

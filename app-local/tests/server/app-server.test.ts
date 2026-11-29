@@ -101,6 +101,7 @@ import { apiRoutes as docPrintRoutes } from '../../server/routes/doc-print.js';
 import { apiRoutes as importRoutes } from '../../server/routes/import-tool.js';
 import { apiRoutes as purchaseRequestRoutes } from '../../server/routes/purchase-requests.js';
 import { apiRoutes as orderReviewRoutes } from '../../server/routes/order-reviews.js';
+import { apiRoutes as productionDashboardRoutes } from '../../server/routes/production-dashboard.js';
 import BomsProvider from '../../server/providers/boms.js';
 import BomExplodeProvider from '../../server/providers/bom-explode.js';
 import { apiRoutes as iqcRoutes } from '../../server/routes/iqc.js';
@@ -113,6 +114,7 @@ import PurchaseRequestsProvider from '../../server/providers/purchase-requests.j
 import OrderReviewsProvider from '../../server/providers/order-reviews.js';
 import OrderLedgerProvider from '../../server/providers/order-ledger.js';
 import IqcProvider from '../../server/providers/iqc.js';
+import ProductionDashboardProvider from '../../server/providers/production-dashboard.js';
 import serverPlugins from '../../server/plugins.ts';
 import {
   createStandaloneServer,
@@ -339,6 +341,7 @@ describe('app server', () => {
       purchaseRequestRoutes,
       orderReviewRoutes,
       iqcRoutes,
+      productionDashboardRoutes,
     ];
     for (const route of expectedRoutes) {
       expect(appRuntime.routes).toContain(route);
@@ -355,6 +358,7 @@ describe('app server', () => {
       OrderReviewsProvider,
       OrderLedgerProvider,
       IqcProvider,
+      ProductionDashboardProvider,
     ];
     for (const provider of expectedProviders) {
       expect(appRuntime.serviceProviders).toContain(provider);

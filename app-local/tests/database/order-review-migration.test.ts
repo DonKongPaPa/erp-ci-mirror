@@ -45,12 +45,12 @@ describe('R-064：订单评审的迁移', () => {
     sources,
     up: async ({ connection, expectCollection }) => {
       const review = await expectCollection('orderReviews').toExist();
-      expect(Object.keys(review.fields).sort()).toEqual(REVIEW_FIELDS);
-      expect(review.primaryKey).toEqual(['id']);
+      for (const field of REVIEW_FIELDS) await expectCollection('orderReviews').toHaveField(field);
+            expect(review.primaryKey).toEqual(['id']);
       expect(review.foreignKeys).toHaveLength(0);
       const line = await expectCollection('orderReviewLines').toExist();
-      expect(Object.keys(line.fields).sort()).toEqual(LINE_FIELDS);
-      expect(line.primaryKey).toEqual(['id']);
+      for (const field of LINE_FIELDS) await expectCollection('orderReviewLines').toHaveField(field);
+            expect(line.primaryKey).toEqual(['id']);
       expect(line.foreignKeys).toHaveLength(0);
 
       await expectCollection('orderReviews').toHaveIndex(['salesOrderId', 'status']);

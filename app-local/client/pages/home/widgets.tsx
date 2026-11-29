@@ -16,6 +16,7 @@ import {
 import { Link } from 'react-router';
 
 import { errorText } from '#components/erp/messages';
+import { Button } from '#components/ui/button';
 import { Card, CardContent } from '#components/ui/card';
 
 import {
@@ -61,16 +62,21 @@ function WidgetCard({ children }: { readonly children: ReactNode }): ReactElemen
   );
 }
 
-/** 快捷入口的按钮网格（R-093 第 1、2 节）：两列起，随宽度加到六列。 */
+/**
+ * 快捷入口的按钮网格（R-093 第 1、2 节）：手机档（小于 md）两列，
+ * md 到 xl 三列，xl 起四列，2xl 起六列 —— 列数跟着密度三档走，不用 sm 提前变三列。
+ */
 const TILE_GRID =
-  'grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6';
+  'grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6';
 
 type TileEntry = QuickAction | InventoryShortcut;
 
 /**
  * 「图标 + 名称」的整块可点磁贴：图标在上、名称在下 —— 六列时一块很窄，
- * 横排会把长名称挤成几行，竖排在 88×64 的块里放得下，也更像一排入口。
- * 焦点样式用全局给 `a[href]` 的一套（styles.css），悬停与按钮一致。
+ * 横排会把长名称挤成几行，竖排放得下，也更像一排入口。
+ * 最小尺寸用令牌给出：min-w-26 / min-h-18 在紧凑（--spacing 0.225rem）下约 94×65、
+ * 默认（0.25rem）下 104×72，两套预设都达到 88×64。焦点样式用全局给
+ * `a[href]` 的一套（styles.css），悬停与按钮一致。
  */
 function ActionTile({ entry }: { readonly entry: TileEntry }): ReactElement | null {
   const { t } = useTranslation();
@@ -80,7 +86,7 @@ function ActionTile({ entry }: { readonly entry: TileEntry }): ReactElement | nu
   return (
     <Link
       to={entry.path}
-      className='flex min-h-16 min-w-22 flex-col items-center justify-center gap-1 rounded-lg border border-border p-2 text-sm hover:bg-muted hover:text-foreground'
+      className='flex min-h-18 min-w-26 flex-col items-center justify-center gap-1 rounded-lg border border-border p-2 text-sm hover:bg-muted hover:text-foreground'
     >
       <Icon className='size-4 text-muted-foreground' aria-hidden />
       <span className='text-center leading-tight'>{t(entry.titleKey)}</span>
@@ -229,17 +235,28 @@ export function MyTasksWidget(): ReactElement {
 
 export function FavoriteReportsWidget(): ReactElement {
   const { t } = useTranslation();
+  // 「设为常用」归 R-078 的常用报表动作，这里不做；空态给一句说明加一个进报表中心的入口。
+  const view = useCan({
+    resource: { type: 'composite', id: 'reports' },
+    action: 'view',
+  });
   return (
     <WidgetCard>
-      {/* 空态有内容（R-093 第 1 节第 6 条）：图标加一句「为什么空、下一步做什么」。
-          待实现（R-078 报表中心落地后）：在说明下补一个带图标的「去报表中心」入口；
-          现在没有报表中心路由，不放假链接。 */}
+      {/* 空态有内容（R-093 第 1 节第 6 条）：图标、一句「为什么空、下一步做什么」，
+          加一个带图标的入口进报表中心（/reports，R-078）。
+          入口的判定与报表中心页面自己的一致（composite reports.view），不持就只看说明。 */}
       <div
         data-testid='favorite-reports-empty'
         className='flex flex-col items-center gap-2 p-2 text-center'
       >
         <ChartColumn className='size-4 text-muted-foreground' aria-hidden />
         <p className='text-sm text-muted-foreground'>{t('dashboard.reports.empty')}</p>
+        {!view.isPending && view.can ? (
+          <Button variant='outline' render={<Link to='/reports' />}>
+            <ChartColumn data-icon='inline-start' />
+            {t('dashboard.reports.open')}
+          </Button>
+        ) : null}
       </div>
     </WidgetCard>
   );

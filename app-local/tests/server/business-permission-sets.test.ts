@@ -67,6 +67,13 @@ import bomPageGrantsSeed, {
   bomPagePermissionSets,
   persistBomPageGrants,
 } from '../../database/main/seeds/202611280026_seed_bom_page_grants.js';
+import shortageGrantsSeed, {
+  materialShortagePermissionSets,
+  persistMaterialShortageGrants,
+  planningShortageGrant,
+  readerShortageGrant,
+  staffShortageGrant,
+} from '../../database/main/seeds/202611280033_seed_material_shortage_grants.js';
 import iqcGrantsSeed, {
   iqcPermissionSets,
   inspectorIqcGrant,
@@ -92,6 +99,28 @@ import reportRulesSeed, {
   persistReportRules,
   REPORT_RULE_DEFAULTS,
 } from '../../database/main/seeds/202611280032_seed_mes_report_rules.js';
+import workOrderGrantsSeed, {
+  persistWorkOrderGrants,
+  WORK_ORDER_ROLES,
+  workOrderGrantsFor,
+} from '../../database/main/seeds/202611280034_seed_work_order_grants.js';
+import { productUnitGrantsFor } from '../../database/main/seeds/202611280036_seed_product_unit_grants.js';
+import {
+  PRODUCTION_MATERIAL_ROLES,
+  productionMaterialGrantsFor,
+} from '../../database/main/seeds/202611280037_seed_work_order_material_grants.js';
+import ipqcFqcGrantsSeed, {
+  IPQC_FQC_ACTIONS,
+  ipqcFqcPermissionSets,
+  persistIpqcFqcGrants,
+  productionIpqcFqcGrant,
+  warehouseIpqcFqcGrant,
+} from '../../database/main/seeds/202611280038_seed_ipqc_fqc_grants.js';
+import dashboardGrantsSeed, {
+  dashboardGrantsFor,
+  DASHBOARD_ROLES,
+  persistDashboardGrants,
+} from '../../database/main/seeds/202611280040_seed_production_dashboard_grants.js';
 import purchaseRequestGrantsSeed, {
   planningPurchaseRequestGrant,
   purchasePurchaseRequestGrant,
@@ -143,6 +172,10 @@ import returnsPageSeed, {
   salesReturnsPageGrant,
 } from '../../database/main/seeds/202611280027_seed_returns_page_grants.js';
 import { reportEntryGrant, REPORT_ROLES } from '../../database/main/seeds/202611280023_seed_reports_grants.js';
+import {
+  outsourcingGrant,
+  OUTSOURCE_ROLES,
+} from '../../database/main/seeds/202611280035_seed_outsourcing_grants.js';
 import reportsPageGrantsSeed, {
   hasReportsPageGrant,
   persistReportsPageGrants,
@@ -573,6 +606,14 @@ const expectedPurchaseRequestAdditions = {
   staff: [staffPurchaseRequestGrant],
   purchase: [purchasePurchaseRequestGrant],
 } as const;
+/** R-019 波 3 加片二：新种子给四个现成角色各追加一条缺料授权（033 排在最后）。 */
+const expectedShortageAdditions = {
+  planning: [planningShortageGrant],
+  staff: [staffShortageGrant],
+  craft: [readerShortageGrant],
+  purchase: [readerShortageGrant],
+} as const;
+
 /** R-021 波 2：三个角色各补一条请购单页面授权，root 天然全通、不写进任何权限集。 */
 const expectedPurchaseRequestPageGrants = {
   planning: [purchaseRequestPageGrant],
@@ -615,12 +656,47 @@ const expectedMesAdditions = {
   finance: [mesPriceViewGrant],
 } as const;
 
+/** R-067：039 种子给五个角色补 processDocuments 动作，craft 另多一个 maintain。 */
+const processDocReadGrant = {
+  resource: { type: 'composite', id: 'processDocuments' },
+  actions: [{ action: 'view' }, { action: 'download' }],
+};
+const processDocCraftGrant = {
+  resource: { type: 'composite', id: 'processDocuments' },
+  actions: [{ action: 'view' }, { action: 'maintain' }, { action: 'download' }],
+};
+const expectedProcessDocAdditions = {
+  craft: [processDocCraftGrant],
+  planning: [processDocReadGrant],
+  quality_manager: [processDocReadGrant],
+  quality_inspector: [processDocReadGrant],
+  production: [processDocReadGrant],
+} as const;
+
+/** R-023 W3-3/4：034 种子给六个角色追加工单与报工授权，排在 032 之后。 */
+/** R-091：040 种子给七个现成岗位各补一个看板只读动作。 */
+const dashboardAdditions = (role: string) =>
+  (DASHBOARD_ROLES as readonly string[]).includes(role) ? dashboardGrantsFor(role) : [];
+
+const expectedWorkOrderAdditions: Readonly<Record<string, readonly unknown[]>> =
+  Object.fromEntries(WORK_ORDER_ROLES.map((role) => [role, workOrderGrantsFor(role)]));
+
+/** R-020 复刻波 3：037 种子给五个角色追加领料、退料与可入库窄读授权，排在 034 之后。 */
+const expectedProductionMaterialAdditions: Readonly<Record<string, readonly unknown[]>> =
+  Object.fromEntries(PRODUCTION_MATERIAL_ROLES.map((role) => [role, productionMaterialGrantsFor(role)]));
+
 const expectedIqcAdditions = {
   quality_inspector: [inspectorIqcGrant],
   quality_manager: [managerIqcGrant],
   purchase: [purchaseIqcGrant],
   warehouse: [warehouseIqcGrant],
 } as const;
+
+/** R-070 复刻波 3 加片二：038 种子给车间 view、给仓管 FQC 窄读，排在 037 之后。 */
+const expectedIpqcFqcAdditions: Readonly<Record<string, readonly unknown[]>> = {
+  production: [productionIpqcFqcGrant],
+  warehouse: [warehouseIpqcFqcGrant],
+};
 /** R-020 波 1：盘点与调拨授权只在补丁种子里声明，原种子一份都不带。 */
 const warehouseStocktakingGrants = warehouseStocktakingTransferGrants;
 const expectedStocktakingGrantsByRole = {
@@ -1370,6 +1446,17 @@ test('R-013: the seed creates the designed roles', async ({ app }) => {
       ...(key === 'finance' ? expectedReconciliationPageGrants : []),
       ...(expectedReportsPageGrantByRole[key] ?? []),
       ...(expectedMesAdditions[key as keyof typeof expectedMesAdditions] ?? []),
+      // R-019 加片二：033 新种子最后跑，给四个角色各补一条缺料授权。
+      ...(expectedShortageAdditions[key as keyof typeof expectedShortageAdditions] ?? []),
+      // R-094：委外授权新种子按本条授权追加到这五个现成角色。
+      ...(expectedWorkOrderAdditions[key] ?? []),
+      ...((OUTSOURCE_ROLES as readonly string[]).includes(key) ? [outsourcingGrant(key)] : []),
+      // R-092：036 种子只给 planning / warehouse / production 补单台码动作。
+      ...productUnitGrantsFor(key),
+      ...(expectedProductionMaterialAdditions[key] ?? []),
+      ...(expectedIpqcFqcAdditions[key] ?? []),
+      ...(expectedProcessDocAdditions[key as keyof typeof expectedProcessDocAdditions] ?? []),
+      ...dashboardAdditions(key),
     ]);
   }
 });
@@ -1394,6 +1481,13 @@ test('R-064: the new seed creates planning and adds the two sales grants on a fr
     ...expectedBomPageGrants.planning,
     ...expectedReportsPageGrantByRole.planning,
     ...expectedMesAdditions.planning,
+    ...expectedShortageAdditions.planning,
+    ...workOrderGrantsFor('planning'),
+    ...[outsourcingGrant('planning')],
+    ...productUnitGrantsFor('planning'),
+    ...productionMaterialGrantsFor('planning'),
+    ...expectedProcessDocAdditions.planning,
+    ...dashboardGrantsFor('planning'),
   ]);
 
   const sales = stored.find((entry) => entry.key === 'sales');
@@ -1439,6 +1533,13 @@ test('R-064 页面片 / R-021 波 2 / R-022 波 2: 015 先于 016 执行，sales
     ...expectedBomPageGrants.planning,
     ...expectedReportsPageGrantByRole.planning,
     ...expectedMesAdditions.planning,
+    ...expectedShortageAdditions.planning,
+    ...workOrderGrantsFor('planning'),
+    ...[outsourcingGrant('planning')],
+    ...productUnitGrantsFor('planning'),
+    ...productionMaterialGrantsFor('planning'),
+    ...expectedProcessDocAdditions.planning,
+    ...dashboardGrantsFor('planning'),
   ]);
 
   expect(stored.get('sales')?.grants, 'sales 同时拿到 015 的总台账页与 016 的报价单页').toEqual([
@@ -1484,6 +1585,16 @@ test('R-064 页面片 / R-021 波 2 / R-022 波 2: 015 先于 016 执行，sales
       ...(key === 'finance' ? expectedReconciliationPageGrants : []),
       ...(expectedReportsPageGrantByRole[key] ?? []),
       ...(expectedMesAdditions[key as keyof typeof expectedMesAdditions] ?? []),
+      // R-019 加片二：033 新种子最后跑，给四个角色各补一条缺料授权。
+      ...(expectedShortageAdditions[key as keyof typeof expectedShortageAdditions] ?? []),
+      ...(expectedWorkOrderAdditions[key] ?? []),
+      ...((OUTSOURCE_ROLES as readonly string[]).includes(key) ? [outsourcingGrant(key)] : []),
+      // R-092：036 种子只给 planning / warehouse / production 补单台码动作。
+      ...productUnitGrantsFor(key),
+      ...(expectedProductionMaterialAdditions[key] ?? []),
+      ...(expectedIpqcFqcAdditions[key] ?? []),
+      ...(expectedProcessDocAdditions[key as keyof typeof expectedProcessDocAdditions] ?? []),
+      ...dashboardAdditions(key),
     ]);
   }
 });
@@ -2858,4 +2969,316 @@ test('R-020 退货页面片: idempotent per page grant, no rewrite of existing g
   const absent = makeQuery(new Map());
   expect((await persistReturnsPageGrants(absent.query)).granted).toEqual([]);
   expect(absent.writes, '不建新角色').toHaveLength(0);
+});
+
+/** R-019 加片二：033 新种子只补本条授权，四个角色只对缺料资源多一条，重跑不写。 */
+test('R-019 加片二: the shortage seed declares four grants and is idempotent', async () => {
+  expect(shortageGrantsSeed.name).toBe('202611280033_seed_material_shortage_grants');
+  expect(typeof shortageGrantsSeed.run).toBe('function');
+  expect(materialShortagePermissionSets.map((set) => set.key)).toEqual([
+    'planning', 'staff', 'craft', 'purchase',
+  ]);
+  expect(planningShortageGrant.actions.map((action) => action.action)).toEqual([
+    'view', 'create', 'update', 'convert', 'void',
+  ]);
+  expect(staffShortageGrant.actions.every((action) =>
+    action.policy?.scopes?.materialShortageQueries === 'materialShortage.creatorOwn',
+  )).toBe(true);
+  expect(readerShortageGrant.actions.map((action) => action.action)).toEqual(['view']);
+
+  const stored = new Map(materialShortagePermissionSets.map((set) => [
+    set.key, JSON.stringify(set.grants),
+  ]));
+  const writes: string[] = [];
+  const query = {
+    selectFrom: () => ({
+      select: () => ({
+        where: (_column: string, _op: string, key: string) => ({
+          executeTakeFirst: async () => {
+            const value = stored.get(key);
+            return value === undefined ? undefined : { key, grants: value };
+          },
+        }),
+      }),
+    }),
+    updateTable: () => ({
+      set: (value: { grants: string; updatedAt: Date }) => ({
+        where: (_column: string, _op: string, key: string) => ({
+          execute: async () => {
+            writes.push(key);
+            stored.set(key, value.grants);
+          },
+        }),
+      }),
+    }),
+  } as unknown as QueryAdapter;
+
+  expect(await persistMaterialShortageGrants(query)).toEqual({
+    granted: [],
+    skipped: ['planning', 'staff', 'craft', 'purchase'],
+  });
+  expect(writes).toHaveLength(0);
+
+  // 删掉 craft 的那条读授权：只补 craft，别的角色一行不写，重跑不写。
+  stored.set('craft', '[]');
+  expect(await persistMaterialShortageGrants(query)).toEqual({
+    granted: ['craft'],
+    skipped: ['planning', 'staff', 'purchase'],
+  });
+  expect(writes).toEqual(['craft']);
+  expect(JSON.parse(stored.get('craft') ?? '[]')).toEqual([readerShortageGrant]);
+  expect(await persistMaterialShortageGrants(query)).toEqual({
+    granted: [],
+    skipped: ['planning', 'staff', 'craft', 'purchase'],
+  });
+  expect(writes).toHaveLength(1);
+});
+
+/** R-023 W3-3/4：034 只声明六个现成角色的工单与报工授权，动作逐角色收窄。 */
+test('R-023 W3-3/4: the new seed declares only the designed work-order grants', () => {
+  expect(workOrderGrantsSeed.name).toBe('202611280034_seed_work_order_grants');
+  expect(typeof workOrderGrantsSeed.run).toBe('function');
+  expect(WORK_ORDER_ROLES).toEqual([
+    'craft', 'planning', 'production', 'warehouse', 'quality_inspector', 'quality_manager',
+  ]);
+  const grants = (role: string) =>
+    workOrderGrantsFor(role).map((grant) => ({
+      id: grant.resource.id,
+      actions: grant.actions.map((entry) => entry.action).sort(),
+    }));
+  expect(grants('craft')).toEqual([{ id: 'workOrders', actions: ['view'] }]);
+  expect(grants('warehouse')).toEqual([{ id: 'workOrders', actions: ['view'] }]);
+  expect(grants('quality_manager')).toEqual([{ id: 'workReports', actions: ['view'] }]);
+  expect(grants('quality_inspector')).toEqual([
+    { id: 'workOrders', actions: ['view'] },
+    { id: 'workReports', actions: ['view'] },
+  ]);
+  expect(grants('planning')).toEqual([
+    { id: 'internalProductionOrders', actions: ['create', 'issue', 'update', 'view'] },
+    { id: 'workOrders', actions: ['create', 'view'] },
+    { id: 'workReports', actions: ['view'] },
+  ]);
+  expect(grants('production')).toEqual([
+    { id: 'internalProductionOrders', actions: ['create', 'issue', 'update', 'view'] },
+    { id: 'workOrders', actions: ['operate', 'view'] },
+    { id: 'workReports', actions: ['create', 'post', 'view'] },
+  ]);
+  for (const role of WORK_ORDER_ROLES) {
+    for (const grant of workOrderGrantsFor(role)) {
+      expect(grant.actions.map((entry) => entry.action), `${role} 不该拿到删除`).not.toContain('delete');
+    }
+  }
+});
+
+/** R-023 W3-3/4：幂等只看本条授权；缺的补、已有不动、重跑不写、不建角色。 */
+test('R-023 W3-3/4: the work-order seed fills its own grants and re-runs write nothing', async () => {
+  const makeQuery = (rows: ReadonlyMap<string, string>) => {
+    const stored = new Map(rows);
+    const writes: string[] = [];
+    const query = {
+      selectFrom: () => ({
+        select: () => ({
+          where: (_column: string, _op: string, key: string) => ({
+            executeTakeFirst: async () => {
+              const value = stored.get(key);
+              return value === undefined ? undefined : { key, grants: value };
+            },
+          }),
+        }),
+      }),
+      updateTable: () => ({
+        set: (value: { grants: string }) => ({
+          where: (_column: string, _op: string, key: string) => ({
+            execute: async () => {
+              writes.push(key);
+              stored.set(key, value.grants);
+            },
+          }),
+        }),
+      }),
+    } as unknown as QueryAdapter;
+    return { query, writes, stored };
+  };
+  const otherGrant: PermissionGrant = {
+    resource: { type: 'page', id: 'quotations' },
+    actions: [{ action: 'access' }],
+  };
+  const partial: PermissionGrant = {
+    resource: { type: 'composite', id: 'workOrders' },
+    actions: [{ action: 'view' }],
+  };
+  const state = makeQuery(new Map([
+    ['craft', JSON.stringify([otherGrant, partial])],
+    ['planning', JSON.stringify([otherGrant])],
+    ['production', JSON.stringify([otherGrant])],
+    ['warehouse', JSON.stringify([otherGrant])],
+    ['quality_inspector', JSON.stringify([otherGrant])],
+    ['quality_manager', JSON.stringify([otherGrant])],
+  ]));
+  // craft 只拿 workOrders.view，提交时已经在了：本条授权判在就跳过，不写它。
+  const expectedGranted = WORK_ORDER_ROLES.filter((role) => role !== 'craft');
+  expect(await persistWorkOrderGrants(state.query)).toEqual({
+    granted: expectedGranted, skipped: ['craft'], missing: [],
+  });
+  // 别的种子加的授权留在原位；craft 已有的 workOrders.view 不重复补。
+  const craft = JSON.parse(state.stored.get('craft') ?? '[]') as PermissionGrant[];
+  expect(craft.slice(0, 2)).toEqual([otherGrant, partial]);
+  expect(craft.filter((grant) => grant.resource.id === 'workOrders')).toHaveLength(1);
+  expect(await persistWorkOrderGrants(state.query)).toEqual({
+    granted: [], skipped: [...WORK_ORDER_ROLES], missing: [],
+  });
+  expect(state.writes, '重跑不写').toHaveLength(expectedGranted.length);
+  const absent = makeQuery(new Map());
+  expect((await persistWorkOrderGrants(absent.query)).missing).toEqual([...WORK_ORDER_ROLES]);
+  expect(absent.writes, '不建角色').toHaveLength(0);
+});
+
+/** R-070 复刻波 3 加片二：038 只声明两条追加授权，幂等只看本条授权在不在。 */
+test('R-070 ipqc-fqc: the new seed adds only production view and warehouse fqcReceiveView', () => {
+  expect(ipqcFqcGrantsSeed.name).toBe('202611280038_seed_ipqc_fqc_grants');
+  expect(typeof ipqcFqcGrantsSeed.run).toBe('function');
+  expect(IPQC_FQC_ACTIONS).toEqual({
+    production: ['view'],
+    warehouse: ['fqcReceiveView'],
+  });
+  expect(ipqcFqcPermissionSets.map((set) => set.key)).toEqual(['production', 'warehouse']);
+  expect(ipqcFqcPermissionSets.map((set) => set.grants)).toEqual([
+    [productionIpqcFqcGrant], [warehouseIpqcFqcGrant],
+  ]);
+});
+
+test('R-070 ipqc-fqc: the seed fills missing grants beside existing ones and re-runs write nothing', async () => {
+  const makeQuery = (rows: ReadonlyMap<string, string>) => {
+    const stored = new Map(rows);
+    const writes: { key: string; grants: string }[] = [];
+    const query = {
+      selectFrom: () => ({
+        select: () => ({
+          where: (_column: string, _op: string, key: string) => ({
+            executeTakeFirst: async () => {
+              const value = stored.get(key);
+              return value === undefined ? undefined : { key, grants: value };
+            },
+          }),
+        }),
+      }),
+      updateTable: () => ({
+        set: (value: { grants: string }) => ({
+          where: (_column: string, _op: string, key: string) => ({
+            execute: async () => {
+              writes.push({ key, grants: value.grants });
+              stored.set(key, value.grants);
+            },
+          }),
+        }),
+      }),
+    } as unknown as QueryAdapter;
+    return { query, writes, stored };
+  };
+  const iqcGrant: PermissionGrant = {
+    resource: { type: 'composite', id: 'inspectionOrders' },
+    actions: [{ action: 'receiveView' }],
+  };
+  const state = makeQuery(new Map([
+    ['production', JSON.stringify([iqcGrant])],
+    ['warehouse', JSON.stringify([iqcGrant])],
+  ]));
+  expect(await persistIpqcFqcGrants(state.query)).toEqual({
+    granted: ['production', 'warehouse'], skipped: [],
+  });
+  for (const role of ['production', 'warehouse']) {
+    const grants = JSON.parse(state.stored.get(role) ?? '[]') as PermissionGrant[];
+    const actions = grants
+      .filter((grant) => grant.resource.id === 'inspectionOrders')
+      .flatMap((grant) => grant.actions.map((action) => action.action));
+    if (role === 'production') expect(actions).toContain('view');
+    else {
+      expect(actions).toContain('receiveView');
+      expect(actions).toContain('fqcReceiveView');
+    }
+  }
+  expect(await persistIpqcFqcGrants(state.query)).toEqual({
+    granted: [], skipped: ['production', 'warehouse'],
+  });
+  expect(state.writes, '重跑不写').toHaveLength(2);
+  const absent = makeQuery(new Map());
+  expect(await persistIpqcFqcGrants(absent.query)).toEqual({
+    granted: [], skipped: ['production', 'warehouse'],
+  });
+  expect(absent.writes, '不建角色').toHaveLength(0);
+});
+
+/** R-091：040 只给七个现成岗位一个看板只读动作，排在 034 之后。 */
+test('R-091: the new seed declares only the dashboard view grant', () => {
+  expect(dashboardGrantsSeed.name).toBe('202611280040_seed_production_dashboard_grants');
+  expect(typeof dashboardGrantsSeed.run).toBe('function');
+  expect(DASHBOARD_ROLES).toEqual([
+    'planning', 'production', 'warehouse', 'quality_manager',
+    'quality_inspector', 'finance', 'craft',
+  ]);
+  for (const role of DASHBOARD_ROLES) {
+    expect(dashboardGrantsFor(role)).toEqual([{
+      resource: { type: 'composite', id: 'productionDashboards' },
+      actions: [{ action: 'view' }],
+    }]);
+  }
+});
+
+/** R-091：幂等只看本条授权；别的种子写的授权原样留着，重跑不写。 */
+test('R-091: the dashboard seed fills only its own grant and re-runs write nothing', async () => {
+  const makeQuery = (rows: ReadonlyMap<string, string>) => {
+    const stored = new Map(rows);
+    const writes: string[] = [];
+    const query = {
+      selectFrom: () => ({
+        select: () => ({
+          where: (_column: string, _op: string, key: string) => ({
+            executeTakeFirst: async () => {
+              const value = stored.get(key);
+              return value === undefined ? undefined : { key, grants: value };
+            },
+          }),
+        }),
+      }),
+      updateTable: () => ({
+        set: (value: { grants: string }) => ({
+          where: (_column: string, _op: string, key: string) => ({
+            execute: async () => {
+              writes.push(key);
+              stored.set(key, value.grants);
+            },
+          }),
+        }),
+      }),
+    } as unknown as QueryAdapter;
+    return { query, writes, stored };
+  };
+  const otherGrant: PermissionGrant = {
+    resource: { type: 'page', id: 'quotations' },
+    actions: [{ action: 'access' }],
+  };
+  const own = dashboardGrantsFor('planning')[0]!;
+  const state = makeQuery(new Map([
+    ['planning', JSON.stringify([otherGrant])],
+    ['production', JSON.stringify([otherGrant, own])],
+    ['warehouse', JSON.stringify([otherGrant])],
+    ['quality_manager', JSON.stringify([otherGrant])],
+    ['quality_inspector', JSON.stringify([otherGrant])],
+    ['finance', JSON.stringify([otherGrant])],
+    ['craft', JSON.stringify([otherGrant])],
+  ]));
+  expect(await persistDashboardGrants(state.query)).toEqual({
+    granted: DASHBOARD_ROLES.filter((role) => role !== 'production'),
+    skipped: ['production'], missing: [],
+  });
+  const planning = JSON.parse(state.stored.get('planning') ?? '[]') as PermissionGrant[];
+  expect(planning[0]).toEqual(otherGrant);
+  expect(planning[1]).toEqual(own);
+  expect(await persistDashboardGrants(state.query)).toEqual({
+    granted: [], skipped: [...DASHBOARD_ROLES], missing: [],
+  });
+  expect(state.writes, '重跑不写').toHaveLength(DASHBOARD_ROLES.length - 1);
+  const absent = makeQuery(new Map());
+  expect((await persistDashboardGrants(absent.query)).missing).toEqual([...DASHBOARD_ROLES]);
+  expect(absent.writes, '不建角色').toHaveLength(0);
 });

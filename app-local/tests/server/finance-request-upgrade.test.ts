@@ -1,10 +1,13 @@
 // @vitest-environment node
 import { authorizationToken } from '@nocobase/app-plugin-authorization';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 
 import { upgradeR066 } from '../../cli/authz/upgrade-r066.js';
 import { createAppTest } from '../helpers/test-app.js';
 import { createStandaloneServer } from '../../server/standalone.js';
+
+// 负载 22 以上 30 秒不够：2026-11-29 #371/#365 两次假红，升级命令类测试单独放宽。
+vi.setConfig({ testTimeout: 120_000 });
 
 /** R-066 验收 7：升级命令补齐缺失授权、重跑不写、别的角色不动。 */
 const test = createAppTest({

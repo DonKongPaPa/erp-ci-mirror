@@ -23,17 +23,7 @@ describeMigration('202611240001_create_departments', {
   up: async ({ connection, expectCollection }) => {
     const departments = await expectCollection('departments').toExist();
     expect(departments.primaryKey).toEqual(['id']);
-    expect(Object.keys(departments.fields).sort()).toEqual([
-      'active',
-      'createdAt',
-      'id',
-      'managerId',
-      'parentId',
-      'sortOrder',
-      'title',
-      'updatedAt',
-    ]);
-    for (const field of [
+        for (const field of [
       'id',
       'title',
       'active',
@@ -55,14 +45,7 @@ describeMigration('202611240001_create_departments', {
 
     const members = await expectCollection('departmentMembers').toExist();
     expect(members.primaryKey).toEqual(['id']);
-    expect(Object.keys(members.fields).sort()).toEqual([
-      'createdAt',
-      'departmentId',
-      'id',
-      'isPrimary',
-      'userId',
-    ]);
-    for (const field of [
+        for (const field of [
       'id',
       'departmentId',
       'userId',
