@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -31,6 +32,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import { DocFileRuleError } from '../providers/doc-files.js';
+import { toLineFieldViolations } from '../providers/line-violations.js';
 import {
   reasonOf,
   ReconciliationRuleError,
@@ -43,6 +45,7 @@ import {
   type ReconKind,
   type UpdateDocInput,
   type UpdateReconInput,
+  type ReconciliationLogCall,
 } from '../providers/reconciliation.js';
 import {
   CreateIncomeBody, CreatePayableReconBody, CreateReceivableReconBody,
@@ -53,6 +56,7 @@ import {
   UpdateReceivableReconBody, UpdateSaleInvoiceBody,
   PartnerOptionsQuery, PartnerOptionsSchema, SourceDocsQuery, SourceDocsSchema,
 } from './reconciliation-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 
 type FinanceContext = Context<AuthEnv & AuthorizationEnv>;
 type Decision = AuthorizationDecision<CompositeResourceConditions>;
@@ -110,6 +114,7 @@ function apiError(error: unknown, translate: Translator, locale: string): never 
         defaultValue: error.message,
       }),
     },
+    fieldViolations: toLineFieldViolations(error.violations, error.message, reasonOf(error.code)),
     ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
     cause: error,
   });
@@ -139,6 +144,23 @@ function actorOf(context: FinanceContext): string {
     });
   }
   return String(session.user.id);
+}
+
+function logCallOf(context: FinanceContext): ReconciliationLogCall {
+  const session = context.get('auth');
+  if (session === null) {
+    throw new ApiError({
+      status: 'UNAUTHENTICATED', reason: 'AUTHENTICATION_REQUIRED',
+      domain: 'reconciliation', message: 'An authenticated user is required.',
+    });
+  }
+  return {
+    actor: {
+      actorId: String(session.user.id),
+      actorName: String(session.user.name ?? session.user.id),
+    },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
 }
 
 const withErrors = async <T>(context: FinanceContext, work: () => Promise<T>): Promise<T> => {
@@ -411,7 +433,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       apiValidator('json', config.createBody),
       async (context) => {
         const row = await withErrors(context, () => mutations.createDoc(
-          config.kind, docInput(config.kind, context.req.valid('json') as DocBody), actorOf(context),
+          config.kind, docInput(config.kind, context.req.valid('json') as DocBody),
+          actorOf(context), undefined, logCallOf(context),
         ));
         return context.json(row, 201);
       },
@@ -433,33 +456,57 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       async (context) => {
         const row = await withErrors(context, () => mutations.updateDoc(
           config.kind, context.req.param('id'),
-          updateDocInput(config.kind, context.req.valid('json') as DocBody), actorOf(context),
+          updateDocInput(config.kind, context.req.valid('json') as DocBody),
+          actorOf(context), logCallOf(context),
         ));
         return context.json(row);
       },
     );
 
-    for (const [suffix, action] of [['confirm', 'confirm'], ['void', 'void']] as const) {
-      router.post(
-        `${config.base}/:id/${suffix}`,
-        describeRoute({
-          tags: [config.tag], summary: `${action} one ${config.tag.toLowerCase()}`,
-          operationId: `${action}${config.op}`,
-          responses: {
-            '200': objectResponse(DocSchema, 'The record after the state change'),
-            '401': apiErrorResponse(401), '403': apiErrorResponse(403),
-            '404': apiErrorResponse(404), '422': apiErrorResponse(400), '500': apiErrorResponse(500),
-          },
-        }),
-        async (context) => {
-          await authorize(context, config.resource, action);
-          const row = await withErrors(context, () => action === 'confirm'
-            ? mutations.confirmDoc(config.kind, context.req.param('id'))
-            : mutations.voidDoc(config.kind, context.req.param('id')));
-          return context.json(row);
+    router.post(
+      `${config.base}/:id/confirm`,
+      describeRoute({
+        tags: [config.tag], summary: `Confirm one ${config.tag.toLowerCase()}`,
+        operationId: `confirm${config.op}`,
+        responses: {
+          '200': objectResponse(DocSchema, 'The record after the state change'),
+          '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404), '422': apiErrorResponse(400), '500': apiErrorResponse(500),
         },
-      );
-    }
+      }),
+      authorizeFirst(config.resource, 'confirm'),
+      async (context) => {
+        await authorize(context, config.resource, 'confirm');
+        const row = await withErrors(context, () => mutations.confirmDoc(
+          config.kind, context.req.param('id'), undefined, logCallOf(context),
+        ));
+        return context.json(row);
+      },
+    );
+
+    router.post(
+      `${config.base}/:id/void`,
+      describeRoute({
+        tags: [config.tag], summary: `Void one ${config.tag.toLowerCase()}`,
+        operationId: `void${config.op}`,
+        responses: {
+          '200': objectResponse(DocSchema, 'The record after the state change'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404), '422': apiErrorResponse(400), '500': apiErrorResponse(500),
+        },
+      }),
+      authorizeFirst(config.resource, 'void'),
+      apiValidator('json', VoidReasonBody),
+      async (context) => {
+        await authorize(context, config.resource, 'void');
+        const row = await withErrors(context, () => mutations.voidDoc(
+          config.kind, context.req.param('id'), logCallOf(context),
+          context.req.valid('json').reason,
+        ));
+        return context.json(row);
+      },
+    );
   }
 
   const recons: readonly {
@@ -540,7 +587,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       apiValidator('json', config.createBody),
       async (context) => {
         const row = await withErrors(context, () => mutations.createRecon(
-          config.kind, reconInput(context.req.valid('json') as ReconBody), actorOf(context),
+          config.kind, reconInput(context.req.valid('json') as ReconBody),
+          actorOf(context), logCallOf(context),
         ));
         return context.json(row, 201);
       },
@@ -562,33 +610,57 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       async (context) => {
         const row = await withErrors(context, () => mutations.updateRecon(
           config.kind, context.req.param('id'),
-          updateReconInput(context.req.valid('json') as ReconBody), actorOf(context),
+          updateReconInput(context.req.valid('json') as ReconBody),
+          actorOf(context), logCallOf(context),
         ));
         return context.json(row);
       },
     );
 
-    for (const [suffix, action] of [['confirm', 'confirm'], ['void', 'void']] as const) {
-      router.post(
-        `${config.base}/:id/${suffix}`,
-        describeRoute({
-          tags: [config.tag], summary: `${action} one ${config.tag.toLowerCase()}`,
-          operationId: `${action}${config.op}`,
-          responses: {
-            '200': objectResponse(ReconSchema, 'The statement after the state change'),
-            '401': apiErrorResponse(401), '403': apiErrorResponse(403),
-            '404': apiErrorResponse(404), '422': apiErrorResponse(400), '500': apiErrorResponse(500),
-          },
-        }),
-        async (context) => {
-          await authorize(context, config.resource, action);
-          const row = await withErrors(context, () => action === 'confirm'
-            ? mutations.confirmRecon(config.kind, context.req.param('id'))
-            : mutations.voidRecon(config.kind, context.req.param('id')));
-          return context.json(row);
+    router.post(
+      `${config.base}/:id/confirm`,
+      describeRoute({
+        tags: [config.tag], summary: `Confirm one ${config.tag.toLowerCase()}`,
+        operationId: `confirm${config.op}`,
+        responses: {
+          '200': objectResponse(ReconSchema, 'The statement after the state change'),
+          '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404), '422': apiErrorResponse(400), '500': apiErrorResponse(500),
         },
-      );
-    }
+      }),
+      authorizeFirst(config.resource, 'confirm'),
+      async (context) => {
+        await authorize(context, config.resource, 'confirm');
+        const row = await withErrors(context, () => mutations.confirmRecon(
+          config.kind, context.req.param('id'), logCallOf(context),
+        ));
+        return context.json(row);
+      },
+    );
+
+    router.post(
+      `${config.base}/:id/void`,
+      describeRoute({
+        tags: [config.tag], summary: `Void one ${config.tag.toLowerCase()}`,
+        operationId: `void${config.op}`,
+        responses: {
+          '200': objectResponse(ReconSchema, 'The statement after the state change'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404), '422': apiErrorResponse(400), '500': apiErrorResponse(500),
+        },
+      }),
+      authorizeFirst(config.resource, 'void'),
+      apiValidator('json', VoidReasonBody),
+      async (context) => {
+        await authorize(context, config.resource, 'void');
+        const row = await withErrors(context, () => mutations.voidRecon(
+          config.kind, context.req.param('id'), logCallOf(context),
+          context.req.valid('json').reason,
+        ));
+        return context.json(row);
+      },
+    );
   }
 
   return new Hono().route('/', router);

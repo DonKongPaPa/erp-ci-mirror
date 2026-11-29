@@ -135,10 +135,11 @@ export class FinanceRequestsClient {
     });
   }
 
-  void(id: string): Promise<FinanceRequest> {
+  void(id: string, reason: string): Promise<FinanceRequest> {
     return this.api.request<FinanceRequest>({
       path: `finance-requests/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 

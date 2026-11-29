@@ -68,6 +68,13 @@ export interface OperationLogDocType {
    */
   readonly priceResource?: string;
   readonly priceActions: readonly string[];
+  /**
+   * 两种单据不能套单一 view 形状：审批是申请人 ∪ 各轮审批人，往来单位按记录的
+   * 客户 / 供应商类别选查看动作。判定统一在 operation-log-read-access.ts 里做。
+   */
+  readonly readMapping?: 'approval' | 'partners';
+  /** 一个 docType 横跨多张物理表时，逐张查存在性（如 fqc 的反馈/初筛/工单）。 */
+  readonly tables?: readonly string[];
 }
 
 export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocType>> = {
@@ -115,4 +122,393 @@ export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocTyp
     priceResource: 'items',
     priceActions: ['viewPurchasePrice', 'viewSalesPrice'],
   },
+
+  // 以下各行按各单据自己的详情端点填写：资源 / 动作来自端点的 authorize，
+  // 集合 / 表 / 404 规则码来自端点的 reader 与规则表；没有单独价格动作的一律裁金额。
+  inspectionOrders: {
+    docType: 'inspectionOrders',
+    resource: 'inspectionOrders',
+    action: 'view',
+    collection: 'inspectionOrders',
+    table: 'inspection_orders',
+    useRecordAccess: false,
+    notFoundReason: 'IQC_NOT_FOUND',
+    priceActions: [],
+  },
+  expenses: {
+    docType: 'expenses',
+    resource: 'expenses',
+    action: 'view',
+    collection: 'expenseRecords',
+    table: 'expense_records',
+    useRecordAccess: false,
+    notFoundReason: 'FINANCE_NOT_FOUND',
+    priceActions: [],
+  },
+  invoiceReceipts: {
+    docType: 'invoiceReceipts',
+    resource: 'invoiceReceipts',
+    action: 'view',
+    collection: 'invoiceReceiptRecords',
+    table: 'invoice_receipt_records',
+    useRecordAccess: false,
+    notFoundReason: 'FINANCE_NOT_FOUND',
+    priceActions: [],
+  },
+  incomeRecords: {
+    docType: 'incomeRecords',
+    resource: 'incomeRecords',
+    action: 'view',
+    collection: 'incomeRecords',
+    table: 'income_records',
+    useRecordAccess: false,
+    notFoundReason: 'FINANCE_NOT_FOUND',
+    priceActions: [],
+  },
+  saleInvoiceRecords: {
+    docType: 'saleInvoiceRecords',
+    resource: 'saleInvoiceRecords',
+    action: 'view',
+    collection: 'saleInvoiceRecords',
+    table: 'sale_invoice_records',
+    useRecordAccess: false,
+    notFoundReason: 'FINANCE_NOT_FOUND',
+    priceActions: [],
+  },
+  receivableRecons: {
+    docType: 'receivableRecons',
+    resource: 'receivableRecons',
+    action: 'view',
+    collection: 'receivableRecons',
+    table: 'receivable_recons',
+    useRecordAccess: false,
+    notFoundReason: 'RECON_NOT_FOUND',
+    priceActions: [],
+  },
+  payableRecons: {
+    docType: 'payableRecons',
+    resource: 'payableRecons',
+    action: 'view',
+    collection: 'payableRecons',
+    table: 'payable_recons',
+    useRecordAccess: false,
+    notFoundReason: 'RECON_NOT_FOUND',
+    priceActions: [],
+  },
+  financeRequests: {
+    docType: 'financeRequests',
+    resource: 'financeRequests',
+    action: 'view',
+    collection: 'financeRequestDocs',
+    table: 'finance_request_docs',
+    useRecordAccess: true,
+    notFoundReason: 'FINANCE_REQUEST_NOT_FOUND',
+    priceActions: [],
+  },
+  // 库存单据的详情端点按 stockView 授权，金额按单独的 stockPriceView 裁。
+  stockDocs: {
+    docType: 'stockDocs',
+    resource: 'inventory',
+    action: 'stockView',
+    collection: 'stockDocs',
+    table: 'stock_docs',
+    useRecordAccess: false,
+    notFoundReason: 'STOCK_DOC_NOT_FOUND',
+    priceResource: 'inventory',
+    priceActions: ['stockPriceView'],
+  },
+  stocktakings: {
+    docType: 'stocktakings',
+    resource: 'stocktakings',
+    action: 'view',
+    collection: 'stocktakingDocs',
+    table: 'stocktaking_docs',
+    useRecordAccess: false,
+    notFoundReason: 'STOCKTAKE_NOT_FOUND',
+    priceActions: [],
+  },
+  transfers: {
+    docType: 'transfers',
+    resource: 'transfers',
+    action: 'view',
+    collection: 'transferDocs',
+    table: 'transfer_docs',
+    useRecordAccess: false,
+    notFoundReason: 'TRANSFER_NOT_FOUND',
+    priceActions: [],
+  },
+  purchaseReturns: {
+    docType: 'purchaseReturns',
+    resource: 'purchaseReturns',
+    action: 'view',
+    collection: 'returnDocs',
+    table: 'return_docs',
+    useRecordAccess: false,
+    notFoundReason: 'RETURN_NOT_FOUND',
+    priceActions: [],
+  },
+  salesReturns: {
+    docType: 'salesReturns',
+    resource: 'salesReturns',
+    action: 'view',
+    collection: 'returnDocs',
+    table: 'return_docs',
+    useRecordAccess: false,
+    notFoundReason: 'RETURN_NOT_FOUND',
+    priceActions: [],
+  },
+  productionIssues: {
+    docType: 'productionIssues',
+    resource: 'productionIssues',
+    action: 'view',
+    collection: 'productionIssueDocs',
+    table: 'production_issue_docs',
+    useRecordAccess: false,
+    notFoundReason: 'ISSUE_NOT_FOUND',
+    priceActions: [],
+  },
+  materialReturns: {
+    docType: 'materialReturns',
+    resource: 'materialReturns',
+    action: 'view',
+    collection: 'materialReturnDocs',
+    table: 'material_return_docs',
+    useRecordAccess: false,
+    notFoundReason: 'ISSUE_NOT_FOUND',
+    priceActions: [],
+  },
+  // 订单类：报价单没有单独的价格动作（价格本就对客户公开）；评审与内部生产单也没有。
+  quotations: {
+    docType: 'quotations',
+    resource: 'quotations',
+    action: 'view',
+    collection: 'quotations',
+    table: 'quotations',
+    useRecordAccess: false,
+    notFoundReason: 'QUOTATION_NOT_FOUND',
+    priceActions: [],
+  },
+  orderReviews: {
+    docType: 'orderReviews',
+    resource: 'orderReviews',
+    action: 'view',
+    collection: 'orderReviews',
+    table: 'order_reviews',
+    useRecordAccess: false,
+    notFoundReason: 'REVIEW_NOT_FOUND',
+    priceActions: [],
+  },
+  internalProductionOrders: {
+    docType: 'internalProductionOrders',
+    resource: 'internalProductionOrders',
+    action: 'view',
+    collection: 'internalProductionOrders',
+    table: 'internal_production_orders',
+    useRecordAccess: false,
+    notFoundReason: 'WO_NOT_FOUND',
+    priceActions: [],
+  },
+
+  // 主数据批（第二批）：BOM 按 boms.view；物料分类沿用 items.view，
+  // 但按各自的详情端点查自己的表、回自己的 404 规则码；两类都没有单独的价格动作。
+  // 计量单位 units 详情按 code 查、表主键就是 code 没有 id 列，读取端点按 docId=id 直查的形状装不下，不登。
+  boms: {
+    docType: 'boms',
+    resource: 'boms',
+    action: 'view',
+    collection: 'boms',
+    table: 'boms',
+    useRecordAccess: false,
+    notFoundReason: 'BOM_NOT_FOUND',
+    priceActions: [],
+  },
+  itemCategories: {
+    docType: 'itemCategories',
+    resource: 'items',
+    action: 'view',
+    collection: 'itemCategories',
+    table: 'item_categories',
+    useRecordAccess: false,
+    notFoundReason: 'CATEGORY_NOT_FOUND',
+    priceActions: [],
+  },
+
+  // 生产单据批（第二批）：工单、报工按各自 view；委外单的加工费由 feeView 窄读裁；
+  // 缺料查询单头带「仅本人」范围，按决策里的范围绑仓储，规则码与详情端点一致。
+  workOrders: {
+    docType: 'workOrders',
+    resource: 'workOrders',
+    action: 'view',
+    collection: 'workOrders',
+    table: 'work_orders',
+    useRecordAccess: false,
+    notFoundReason: 'WO_NOT_FOUND',
+    priceActions: [],
+  },
+  workReports: {
+    docType: 'workReports',
+    resource: 'workReports',
+    action: 'view',
+    collection: 'workReports',
+    table: 'work_reports',
+    useRecordAccess: false,
+    notFoundReason: 'REPORT_NOT_FOUND',
+    priceActions: [],
+  },
+  outsourcingOrders: {
+    docType: 'outsourcingOrders',
+    resource: 'outsourcingOrders',
+    action: 'view',
+    collection: 'outsourcingOrders',
+    table: 'outsourcing_orders',
+    useRecordAccess: false,
+    notFoundReason: 'OUTSOURCE_NOT_FOUND',
+    priceResource: 'outsourcingOrders',
+    priceActions: ['feeView'],
+  },
+  materialShortages: {
+    docType: 'materialShortages',
+    resource: 'materialShortages',
+    action: 'view',
+    collection: 'materialShortageQueries',
+    table: 'material_shortage_queries',
+    useRecordAccess: true,
+    notFoundReason: 'SHORTAGE_NOT_FOUND',
+    priceActions: [],
+  },
+
+  // ---- 读取侧收口（R-079）：按各单据详情端点自己的读动作登记 ----
+  // 人事五类：岗位与职级没有独立 composite，归 employees.view。
+  employees: {
+    docType: 'employees', resource: 'employees', action: 'view',
+    collection: 'employees', table: 'employees', useRecordAccess: false,
+    notFoundReason: 'EMPLOYEE_NOT_FOUND', priceActions: [],
+  },
+  departments: {
+    docType: 'departments', resource: 'departments', action: 'view',
+    collection: 'departments', table: 'departments', useRecordAccess: false,
+    notFoundReason: 'DEPARTMENT_NOT_FOUND', priceActions: [],
+  },
+  shifts: {
+    docType: 'shifts', resource: 'shifts', action: 'view',
+    collection: 'shifts', table: 'shifts', useRecordAccess: false,
+    notFoundReason: 'SHIFT_NOT_FOUND', priceActions: [],
+  },
+  positions: {
+    docType: 'positions', resource: 'employees', action: 'view',
+    collection: 'positions', table: 'positions', useRecordAccess: false,
+    notFoundReason: 'EMPLOYEE_NOT_FOUND', priceActions: [],
+  },
+  jobGrades: {
+    docType: 'jobGrades', resource: 'employees', action: 'view',
+    collection: 'jobGrades', table: 'job_grades', useRecordAccess: false,
+    notFoundReason: 'EMPLOYEE_NOT_FOUND', priceActions: [],
+  },
+  // 质量工单横跨反馈/初筛/工单/路由规则四张表，逐张查存在性。
+  fqc: {
+    docType: 'fqc', resource: 'fqc', action: 'view',
+    collection: 'fqcMessages', table: 'fqc_messages', useRecordAccess: false,
+    tables: ['fqc_messages', 'fqc_screenings', 'fqc_tickets', 'fqc_routing_rules'],
+    notFoundReason: 'FEEDBACK_NOT_FOUND', priceActions: [],
+  },
+  bizDict: {
+    docType: 'bizDict', resource: 'bizDict', action: 'view',
+    collection: 'bizDictEntries', table: 'biz_dict_entries', useRecordAccess: false,
+    notFoundReason: 'BIZ_DICT_NOT_FOUND', priceActions: [],
+  },
+  processDocuments: {
+    docType: 'processDocuments', resource: 'processDocuments', action: 'view',
+    collection: 'processDocuments', table: 'process_documents', useRecordAccess: false,
+    notFoundReason: 'PROCESS_DOC_NOT_FOUND', priceActions: [],
+  },
+  productUnits: {
+    docType: 'productUnits', resource: 'productUnits', action: 'view',
+    collection: 'productUnits', table: 'product_units', useRecordAccess: false,
+    notFoundReason: 'PRODUCT_UNIT_NOT_FOUND', priceActions: [],
+  },
+  reports: {
+    docType: 'reports', resource: 'reports', action: 'view',
+    collection: 'reportDefinitions', table: 'report_definitions', useRecordAccess: false,
+    notFoundReason: 'REPORT_NOT_FOUND', priceActions: [],
+  },
+  // 设置详情按 mesSettings.view；docId 落在多张 MES 基础表的任意一张上。
+  mesSettings: {
+    docType: 'mesSettings', resource: 'mesSettings', action: 'view',
+    collection: 'workCenters', table: 'work_centers', useRecordAccess: false,
+    tables: ['work_centers', 'operations', 'process_routes', 'process_route_steps', 'defect_items', 'operation_prices'],
+    notFoundReason: 'MES_NOT_FOUND', priceActions: [],
+  },
+  // 下面七类写在既有 composite 的 view 之下，按其详情端点所用读动作登记，
+  // 否则守门断言「有写登记 ⇒ 有读登记或带理由豁免」过不去。
+  warehouses: {
+    docType: 'warehouses', resource: 'inventory', action: 'warehouseView',
+    collection: 'warehouses', table: 'warehouses', useRecordAccess: false,
+    notFoundReason: 'WAREHOUSE_NOT_FOUND', priceActions: [],
+  },
+  workCenters: {
+    docType: 'workCenters', resource: 'mesSettings', action: 'view',
+    collection: 'workCenters', table: 'work_centers', useRecordAccess: false,
+    notFoundReason: 'MES_NOT_FOUND', priceActions: [],
+  },
+  operations: {
+    docType: 'operations', resource: 'mesSettings', action: 'view',
+    collection: 'operations', table: 'operations', useRecordAccess: false,
+    notFoundReason: 'MES_NOT_FOUND', priceActions: [],
+  },
+  processRoutes: {
+    docType: 'processRoutes', resource: 'mesSettings', action: 'view',
+    collection: 'processRoutes', table: 'process_routes', useRecordAccess: false,
+    notFoundReason: 'MES_NOT_FOUND', priceActions: [],
+  },
+  processRouteSteps: {
+    docType: 'processRouteSteps', resource: 'mesSettings', action: 'view',
+    collection: 'processRouteSteps', table: 'process_route_steps', useRecordAccess: false,
+    notFoundReason: 'MES_NOT_FOUND', priceActions: [],
+  },
+  defectItems: {
+    docType: 'defectItems', resource: 'mesSettings', action: 'view',
+    collection: 'defectItems', table: 'defect_items', useRecordAccess: false,
+    notFoundReason: 'MES_NOT_FOUND', priceActions: [],
+  },
+  operationPrices: {
+    docType: 'operationPrices', resource: 'mesSettings', action: 'priceView',
+    collection: 'operationPrices', table: 'operation_prices', useRecordAccess: false,
+    notFoundReason: 'MES_NOT_FOUND', priceActions: [],
+  },
+  // 两处专门映射：这里只是登记，真正的「谁可以读」在 operation-log-read-access.ts。
+  approval: {
+    docType: 'approval', resource: 'approval', action: 'submit',
+    collection: 'approvals', table: 'approvals', useRecordAccess: false,
+    notFoundReason: 'OPLOG_NOT_FOUND', priceActions: [], readMapping: 'approval',
+  },
+  partners: {
+    docType: 'partners', resource: 'customers', action: 'view',
+    collection: 'partners', table: 'partners', useRecordAccess: false,
+    notFoundReason: 'OPLOG_NOT_FOUND', priceActions: [], readMapping: 'partners',
+  },
+};
+
+/**
+ * 有写登记但不开放单据详情入口的 docType，每一项带理由。
+ * 平台类型按 R-079.md 路由层兜底一节只走管理员全局查询；units 主键是 code；
+ * 打印与附件没有通用 view，读动作随被打印/归属的单据类型走。
+ */
+export const OPERATION_LOG_READ_EXEMPT_DOC_TYPES: Readonly<Record<string, string>> = {
+  agents: '平台智能体资源，没有单据详情读动作，按 R-079 兜底一节只走管理员全局查询。',
+  apiKeys: '平台密钥资源，没有业务单据详情读动作，只走管理员全局查询。',
+  'application-api-keys': '平台应用密钥资源，没有业务单据详情读动作，只走管理员全局查询。',
+  authorization: '平台授权资源，没有业务单据详情读动作，只走管理员全局查询。',
+  foundation: '平台基础资源，没有业务单据详情读动作，只走管理员全局查询。',
+  i18n: '平台多语言资源，没有业务单据详情读动作，只走管理员全局查询。',
+  imports: '平台导入资源，没有业务单据详情读动作，只走管理员全局查询。',
+  knowledge: '平台知识库资源，没有业务单据详情读动作，只走管理员全局查询。',
+  mail: '平台邮件资源，没有业务单据详情读动作，只走管理员全局查询。',
+  notificationInApp: '平台站内通知资源，没有业务单据详情读动作，只走管理员全局查询。',
+  notifications: '平台通知资源，没有业务单据详情读动作，只走管理员全局查询。',
+  scheduler: '平台调度资源，没有业务单据详情读动作，只走管理员全局查询。',
+  users: '平台账号资源，没有业务单据详情读动作，只走管理员全局查询。',
+  units: '主键是 code 没有 id 列，读取端点按 docId=id 直查的形状装不下（原设计已注明）。',
+  docPrint: '打印端点按被打印单据判 docPrint*Issue 的 print / printPrice，没有通用 docPrint.view。',
+  docFiles: '附件内容端点按 ownerType 判 purchaseOrders.view 等，没有通用 docFiles.view。',
+  qualityAsk: 'R-004「问数据」聚合出网问答的留痕，不对应任何单据，没有详情可读；管理员经全局查询可见。',
 };

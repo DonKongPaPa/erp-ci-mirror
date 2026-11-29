@@ -15,6 +15,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -37,6 +38,7 @@ import {
   type ReportBrief,
   type ReportRuleCode,
   type RunReportInput,
+  type ReportLogCall,
 } from '../providers/report-engine.js';
 import {
   ExportTraceListSchema, FavoriteListSchema, FavoriteSchema,
@@ -105,6 +107,23 @@ const actorOf = (context: Context): string => {
     });
   }
   return String(session.user.id);
+};
+
+const logCallOf = (context: Context): ReportLogCall => {
+  const session = context.get('auth');
+  if (session === null) {
+    throw new ApiError({
+      status: 'UNAUTHENTICATED', reason: 'AUTHENTICATION_REQUIRED',
+      domain: 'reports', message: 'An authenticated user is required.', httpStatus: 401,
+    });
+  }
+  return {
+    actor: {
+      actorId: String(session.user.id),
+      actorName: String(session.user.name ?? session.user.id),
+    },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
 };
 
 /** 先做入口动作，再读定义；定义存在后才按 baseActions 二次判定，最后才取数。 */
@@ -269,7 +288,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const definition = await load(context, engine, context.req.param('key'), 'run');
       const result = await withErrors(async () => await engine.run(
         definition, inputOf(context.req.valid('json')),
-        allowsFor(context),
+        allowsFor(context), logCallOf(context),
       ));
       return context.json(result);
     },
@@ -298,7 +317,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           userId: actor, reportKey: definition.key, at: shanghaiNow(),
           filtersHash: sha256Of({ filters: input.filters, dimensions: input.dimensions, measures: input.measures }),
           rowCount: rows.length,
-        });
+        }, logCallOf(context));
         return text;
       }));
       const filename = `${definition.key}.csv`;
@@ -323,7 +342,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     }),
     async (context) => {
       await require(context, 'reports', 'favorite');
-      await withErrors(async () => await engine.favorite(actorOf(context), context.req.param('key')));
+      await withErrors(async () => await engine.favorite(
+        actorOf(context), context.req.param('key'), logCallOf(context),
+      ));
       return context.json({ favorited: true });
     },
   );
@@ -339,7 +360,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     }),
     async (context) => {
       await require(context, 'reports', 'favorite');
-      await engine.unfavorite(actorOf(context), context.req.param('key'));
+      await engine.unfavorite(actorOf(context), context.req.param('key'), logCallOf(context));
       return context.json({ favorited: false });
     },
   );

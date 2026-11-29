@@ -9,14 +9,16 @@ import { FeedbackForm } from '#components/feedback-form';
 import { useOptionPage } from '#components/erp/options';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
+import { NumberField } from '#components/erp/number-field';
 import { PendingButton } from '#components/pending-button';
 import { RouteChildPage } from '#components/route-child-page';
 import { Button } from '#components/ui/button';
+import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
 import { today } from '../orders/model.js';
-import { CellField, NumberInput, PageField } from '../returns/fields.js';
+import { CellField, PageField } from '../returns/fields.js';
 import { SelectField } from './fields.js';
 import {
   ProductionMaterialsClient,
@@ -242,13 +244,11 @@ export default function IssueFormPage(): ReactElement {
             onChange={(value) => setValues((old) => ({ ...old, warehouseId: value }))}
           />
           <PageField id={`${formId}-issue-date`} label={t('productionMaterials.fields.issueDate')}>
-            {/* ui-component-exception: 项目尚无日期选择器与日历依赖，沿用库存页与盘点页的原生日期输入。 */}
-            <Input
+            <DateField
               id={`${formId}-issue-date`}
-              type='date'
-              aria-label={t('productionMaterials.fields.issueDate')}
+              ariaLabel={t('productionMaterials.fields.issueDate')}
               value={values.issueDate}
-              onChange={(event) => setValues((old) => ({ ...old, issueDate: event.target.value }))}
+              onChange={(value) => setValues((old) => ({ ...old, issueDate: value }))}
             />
           </PageField>
           <PageField
@@ -290,9 +290,11 @@ export default function IssueFormPage(): ReactElement {
                     }}
                   />
                   <CellField invalid={hint !== undefined} error={hint ?? errors[`qty-${line.key}`]}>
-                    <NumberInput
+                    <NumberField
                       id={`${formId}-qty-${line.key}`}
                       label={t('productionMaterials.fields.thisQty')}
+                      min={0}
+                      step={1}
                       value={line.qty}
                       onChange={(value) => setLine(line.key, { qty: value })}
                     />

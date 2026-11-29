@@ -19,6 +19,7 @@ import {
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
+import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { errorText } from '#components/erp/messages';
@@ -58,8 +59,9 @@ import {
   type Item,
 } from '../orders/reference.js';
 import { LinesTable } from '#components/erp/document';
+import { NumberField } from '#components/erp/number-field';
 import { PurchaseRequestsClient, type PurchaseRequest } from './client.js';
-import { CellField, Dash, NumberInput, PageField, SelectField } from './fields.js';
+import { CellField, Dash, PageField, SelectField } from './fields.js';
 import {
   emptyRequestForm,
   newLine,
@@ -312,7 +314,7 @@ function RequestForm({
       );
     } catch (next) {
       setError(errorText(next, t));
-      setErrors(requestFieldErrors(next));
+      setErrors(requestFieldErrors(next, values.lines, t));
       if (
         next instanceof ApiClientError &&
         next.reason === 'PURCHASE_REQUEST_NOT_EDITABLE'
@@ -375,13 +377,12 @@ function RequestForm({
           <DetailSection title={t('purchaseRequests.form.header')}>
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>
               <PageField id={`${formId}-requestDate`} label={t('purchaseRequests.fields.requestDate')} required error={errors.requestDate}>
-                <Input
+                <DateField
                   id={`${formId}-requestDate`}
-                  inputMode='numeric'
-                  autoComplete='off'
+                  invalid={Boolean(errors.requestDate)}
                   disabled={busy}
                   value={values.requestDate}
-                  onChange={(event) => set('requestDate', event.target.value)}
+                  onChange={(next) => set('requestDate', next)}
                 />
               </PageField>
               <SelectField
@@ -499,11 +500,15 @@ function RequestForm({
                     const label = t('purchaseRequests.fields.qtyLine', { n: row.index + 1 });
                     return (
                       <CellField invalid={Boolean(errors[`qty-${line.key}`])} error={errors[`qty-${line.key}`]}>
-                        <NumberInput
+                        <NumberField
                           id={`${formId}-qty-${line.key}`}
                           label={label}
                           value={line.qty}
                           onChange={(value) => setLine(line.key, { qty: value })}
+                          min={0}
+                          step={1}
+                          precision={4}
+                          unit={(items ?? []).find((item) => item.id === line.itemId)?.unitCode}
                           disabled={busy}
                         />
                       </CellField>
@@ -518,11 +523,14 @@ function RequestForm({
                     const label = t('purchaseRequests.fields.expectedPriceLine', { n: row.index + 1 });
                     return (
                       <CellField invalid={Boolean(errors[`expectedPrice-${line.key}`])} error={errors[`expectedPrice-${line.key}`]}>
-                        <NumberInput
+                        <NumberField
                           id={`${formId}-price-${line.key}`}
                           label={label}
                           value={line.expectedPrice}
                           onChange={(value) => setLine(line.key, { expectedPrice: value })}
+                          min={0}
+                          step={1}
+                          precision={2}
                           disabled={busy}
                         />
                       </CellField>

@@ -216,6 +216,12 @@ test('R-067 验收3：停用后默认列表不显示，历史与旧版下载仍�
   expect(disabled.status, `停用失败：${await disabled.clone().text()}`).toBe(200);
   expect(await jsonOf(disabled)).toMatchObject({ id: v2.id, status: 'disabled' });
 
+  // R-080：工艺文件停用不是作废，不要求原因；理由不再写固定串，而是留空。
+  const disableLogs = (await connection.query.selectFrom('operationLogs').selectAll().execute())
+    .filter((row) => row.docId === String(v2.id) && row.action === 'disable');
+  expect(disableLogs).toHaveLength(1);
+  expect(disableLogs[0]!.reason).toBeNull();
+
   const defaultList = await jsonOf(await admin.fetch(
     `/process-documents?itemId=${itemId}`, get(),
   ));

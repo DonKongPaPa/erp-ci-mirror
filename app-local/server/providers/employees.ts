@@ -28,6 +28,11 @@ import {
   type JobGradeRecord,
   type PositionRecord,
 } from './employee-service.js';
+import {
+  actorIdOf,
+  appendHrOperation,
+  type HrActorInput,
+} from '../helpers/hr-operation.js';
 
 /**
  * R-011 员工写服务。入职、补档、调岗、离职、复聘各在自己的事务里；字典只停用不删除。
@@ -48,6 +53,18 @@ const NUMBER_LOCK_KEY = 'hs-erp:employees:numbers';
  * 所有结构变更共用一把固定键的 `pg_advisory_xact_lock`，让校验与写入串行；事务结束自动释放。
  */
 const STRUCTURE_LOCK_KEY = 'hs-erp:employees:structure';
+
+/**
+ * R-079 人事批次字段口径：白名单只放岗位 / 职级 / 部门 / 入职日期这类非个人敏感字段；
+ * 工号、姓名、用户名、邮箱、口令、人员标识与离职备注只记「改过」，库里不存值。
+ */
+const HIRE_FIELDS = ['hiredOn', 'positionId', 'gradeId', 'primaryDepartmentId'] as const;
+const HIRE_SENSITIVE = [
+  'employeeNo', 'name', 'username', 'email', 'password', 'reportsToUserId', 'userId', 'note',
+] as const;
+const EDIT_FIELDS = ['positionId', 'gradeId'] as const;
+const EDIT_SENSITIVE = ['reportsToUserId'] as const;
+const DICT_FIELDS = ['title', 'sortOrder', 'rank', 'active'] as const;
 
 /** 业务的「今天」按 Asia/Shanghai 取：UTC 的日期在 UTC+8 的 00:00–08:00 会落在前一天。 */
 function businessToday(now: Date = new Date()): string {
@@ -184,7 +201,7 @@ export class DatabaseEmployeeMutations {
   ) {}
 
   /** 入职：号、账号、档案、入部门、hired 记录在同一个事务里。 */
-  public async hire(input: HireInput, actorId: string): Promise<EmployeeRecord> {
+  public async hire(input: HireInput, actor: HrActorInput): Promise<EmployeeRecord> {
     return await this.withNumberRetry(async (tx) => {
       await this.lockStructure(tx);
       await this.assertAssignment(input, tx);
@@ -221,16 +238,38 @@ export class DatabaseEmployeeMutations {
           reportsToUserId: input.reportsToUserId ?? null,
           hiredOn: input.hiredOn,
         },
-        actorId,
+        actorIdOf(actor),
         'hired',
       );
-      await this.joinPrimaryDepartment(tx, created.id, input.primaryDepartmentId, actorId);
+      await this.joinPrimaryDepartment(tx, created.id, input.primaryDepartmentId, actorIdOf(actor));
+      // 代建账号另记一行：操作人 / requestId 与入职行相同，账号名 / 邮箱 / 口令一律不进明细。
+      await appendHrOperation(tx, actor, {
+        docType: 'users', docId: created.id, action: 'create',
+        whitelist: [], sensitiveFields: [], reason: '员工入职联动创建',
+        changeSummary: null,
+      });
+      await appendHrOperation(tx, actor, {
+        docType: 'employees', docId: profile.userId, action: 'create',
+        whitelist: HIRE_FIELDS, sensitiveFields: HIRE_SENSITIVE,
+        changeSummary: { changed: [
+          { field: 'hiredOn', after: input.hiredOn },
+          { field: 'positionId', after: input.positionId ?? null },
+          { field: 'gradeId', after: input.gradeId ?? null },
+          { field: 'primaryDepartmentId', after: input.primaryDepartmentId ?? null },
+          { field: 'employeeNo', after: profile.employeeNo },
+          { field: 'name', after: input.name },
+          { field: 'username', after: input.username ?? null },
+          { field: 'email', after: input.email ?? null },
+          { field: 'password', after: input.password ?? null },
+          { field: 'reportsToUserId', after: input.reportsToUserId ?? null },
+        ] },
+      });
       return profile;
     });
   }
 
   /** 补档：账号必须已经存在；不新建账号，也不给服务账号建档。 */
-  public async link(input: LinkInput, actorId: string): Promise<EmployeeRecord> {
+  public async link(input: LinkInput, actor: HrActorInput): Promise<EmployeeRecord> {
     return await this.withNumberRetry(async (tx) => {
       await this.lockStructure(tx);
       await this.requirePerson(input.userId);
@@ -250,10 +289,23 @@ export class DatabaseEmployeeMutations {
           reportsToUserId: input.reportsToUserId ?? null,
           hiredOn: input.hiredOn,
         },
-        actorId,
+        actorIdOf(actor),
         'hired',
       );
-      await this.joinPrimaryDepartment(tx, input.userId, input.primaryDepartmentId, actorId);
+      await this.joinPrimaryDepartment(tx, input.userId, input.primaryDepartmentId, actorIdOf(actor));
+      await appendHrOperation(tx, actor, {
+        docType: 'employees', docId: profile.userId, action: 'link',
+        whitelist: HIRE_FIELDS, sensitiveFields: HIRE_SENSITIVE,
+        changeSummary: { changed: [
+          { field: 'hiredOn', after: input.hiredOn },
+          { field: 'positionId', after: input.positionId ?? null },
+          { field: 'gradeId', after: input.gradeId ?? null },
+          { field: 'primaryDepartmentId', after: input.primaryDepartmentId ?? null },
+          { field: 'employeeNo', after: profile.employeeNo },
+          { field: 'userId', after: input.userId },
+          { field: 'reportsToUserId', after: input.reportsToUserId ?? null },
+        ] },
+      });
       return profile;
     });
   }
@@ -262,7 +314,7 @@ export class DatabaseEmployeeMutations {
   public async update(
     userId: string,
     input: UpdateInput,
-    actorId: string,
+    actor: HrActorInput,
   ): Promise<EmployeeRecord> {
     return await this.database.transaction(async (tx) => {
       await this.lockStructure(tx);
@@ -301,9 +353,16 @@ export class DatabaseEmployeeMutations {
           toValue: after,
           occurredOn: businessToday(),
           note: null,
-          actorId,
+          actorId: actorIdOf(actor),
         });
       }
+      await appendHrOperation(tx, actor, {
+        docType: 'employees', docId: userId, action: 'update',
+        whitelist: EDIT_FIELDS, sensitiveFields: EDIT_SENSITIVE,
+        changeSummary: { changed: fields.map((key) => ({
+          field: key, before: current[key] ?? null, after: values[key] ?? null,
+        })) },
+      });
       return record;
     });
   }
@@ -318,9 +377,10 @@ export class DatabaseEmployeeMutations {
   public async leave(
     userId: string,
     input: LeaveInput,
-    actorId: string,
+    actor: HrActorInput,
   ): Promise<EmployeeRecord> {
     return await this.database.transaction(async (tx) => {
+      const actorId = actorIdOf(actor);
       await this.lockStructure(tx);
       const current = await this.requireActiveProfile(tx, userId);
       if (userId === actorId) {
@@ -356,6 +416,16 @@ export class DatabaseEmployeeMutations {
         note: input.note ?? null,
         actorId,
       });
+      await appendHrOperation(tx, actor, {
+        docType: 'employees', docId: userId, action: 'leave',
+        whitelist: ['leftOn', 'status'], sensitiveFields: ['note'],
+        reason: input.note ?? null,
+        changeSummary: { changed: [
+          { field: 'status', before: current.status, after: 'left' },
+          { field: 'leftOn', before: current.leftOn ?? null, after: input.leftOn },
+          { field: 'note', after: input.note ?? null },
+        ] },
+      });
       // 停用（连带实时断连）必须是最后一个写操作，后面只允许 return 与提交。
       try {
         await this.users.withConnection(tx).disable(userId, actorId);
@@ -371,9 +441,10 @@ export class DatabaseEmployeeMutations {
   public async rehire(
     userId: string,
     input: RehireInput,
-    actorId: string,
+    actor: HrActorInput,
   ): Promise<EmployeeRecord> {
     return await this.database.transaction(async (tx) => {
+      const actorId = actorIdOf(actor);
       await this.lockStructure(tx);
       const current = await this.profile(tx, userId);
       if (current === undefined) {
@@ -421,6 +492,12 @@ export class DatabaseEmployeeMutations {
         this.rethrowUserError(error);
         throw error;
       }
+      // 返聘启用了原账号：与返聘行同操作人、同 requestId，明细留空。
+      await appendHrOperation(tx, actor, {
+        docType: 'users', docId: userId, action: 'enable',
+        whitelist: [], sensitiveFields: [], reason: '员工返聘联动启用账号',
+        changeSummary: null,
+      });
       await this.joinPrimaryDepartment(tx, userId, input.primaryDepartmentId, actorId);
       const occurredOn = input.hiredOn;
       await this.appendChange(tx, {
@@ -449,36 +526,64 @@ export class DatabaseEmployeeMutations {
           });
         }
       }
+      await appendHrOperation(tx, actor, {
+        docType: 'employees', docId: userId, action: 'rehire',
+        whitelist: HIRE_FIELDS, sensitiveFields: HIRE_SENSITIVE,
+        changeSummary: { changed: [
+          { field: 'hiredOn', after: input.hiredOn },
+          { field: 'positionId', after: positionId ?? null },
+          { field: 'gradeId', after: gradeId ?? null },
+          { field: 'primaryDepartmentId', after: input.primaryDepartmentId ?? null },
+          { field: 'employeeNo', after: current.employeeNo },
+          { field: 'reportsToUserId', after: reportsToUserId ?? null },
+        ] },
+      });
       return record;
     });
   }
 
   /** 岗位、职级字典：建与改（含停用、启用）；没有删除接口。 */
-  public async createPosition(input: DictionaryInput): Promise<PositionRecord> {
-    const now = new Date();
-    const { record } = await this.database
-      .repository<PositionRecord>('positions')
-      .createOne({
-        values: {
-          id: input.id,
-          title: input.title,
-          active: true,
-          sortOrder: input.sortOrder ?? 0,
-          createdAt: now,
-          updatedAt: now,
-        },
-      })
-      .catch((error: unknown) => {
-        if (isUniqueConstraintViolation(error)) {
-          return fail('dictionary-exists');
-        }
-        throw error;
+  public async createPosition(input: DictionaryInput, operation?: HrActorInput): Promise<PositionRecord> {
+    return await this.database.transaction(async (tx) => {
+      const now = new Date();
+      const { record } = await tx
+        .repository<PositionRecord>('positions')
+        .createOne({
+          values: {
+            id: input.id,
+            title: input.title,
+            active: true,
+            sortOrder: input.sortOrder ?? 0,
+            createdAt: now,
+            updatedAt: now,
+          },
+        })
+        .catch((error: unknown) => {
+          if (isUniqueConstraintViolation(error)) {
+            return fail('dictionary-exists');
+          }
+          throw error;
+        });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'positions', docId: record.id, action: 'create',
+        whitelist: DICT_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'title', after: input.title },
+          { field: 'sortOrder', after: input.sortOrder ?? 0 },
+          { field: 'active', after: true },
+        ] },
       });
-    return record;
+      return record;
+    });
   }
 
-  public async updatePosition(id: string, input: DictionaryUpdateInput): Promise<PositionRecord> {
-    return await this.database.transaction(async (tx) => {
+  public async updatePosition(
+    id: string,
+    input: DictionaryUpdateInput,
+    transaction?: DatabaseConnection,
+    operation?: HrActorInput,
+  ): Promise<PositionRecord> {
+    return await this.inDictionaryTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
       const row = await tx.repository<PositionRecord>('positions').findOne({ filter: { id } });
       if (row === undefined) {
@@ -501,35 +606,60 @@ export class DatabaseEmployeeMutations {
           updatedAt: new Date(),
         },
       });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'positions', docId: id, action: 'update',
+        whitelist: DICT_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          ...(input.title === undefined ? [] : [{ field: 'title', before: row.title, after: input.title }]),
+          ...(input.sortOrder === undefined ? [] : [{ field: 'sortOrder', before: row.sortOrder, after: input.sortOrder }]),
+          ...(input.active === undefined ? [] : [{ field: 'active', before: row.active, after: input.active }]),
+        ] },
+      });
       return record;
     });
   }
 
-  public async createGrade(input: DictionaryInput): Promise<JobGradeRecord> {
-    const now = new Date();
-    const { record } = await this.database
-      .repository<JobGradeRecord>('jobGrades')
-      .createOne({
-        values: {
-          id: input.id,
-          title: input.title,
-          rank: input.rank ?? 0,
-          active: true,
-          createdAt: now,
-          updatedAt: now,
-        },
-      })
-      .catch((error: unknown) => {
-        if (isUniqueConstraintViolation(error)) {
-          return fail('dictionary-exists');
-        }
-        throw error;
+  public async createGrade(input: DictionaryInput, operation?: HrActorInput): Promise<JobGradeRecord> {
+    return await this.database.transaction(async (tx) => {
+      const now = new Date();
+      const { record } = await tx
+        .repository<JobGradeRecord>('jobGrades')
+        .createOne({
+          values: {
+            id: input.id,
+            title: input.title,
+            rank: input.rank ?? 0,
+            active: true,
+            createdAt: now,
+            updatedAt: now,
+          },
+        })
+        .catch((error: unknown) => {
+          if (isUniqueConstraintViolation(error)) {
+            return fail('dictionary-exists');
+          }
+          throw error;
+        });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'jobGrades', docId: record.id, action: 'create',
+        whitelist: DICT_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'title', after: input.title },
+          { field: 'rank', after: input.rank ?? 0 },
+          { field: 'active', after: true },
+        ] },
       });
-    return record;
+      return record;
+    });
   }
 
-  public async updateGrade(id: string, input: DictionaryUpdateInput): Promise<JobGradeRecord> {
-    return await this.database.transaction(async (tx) => {
+  public async updateGrade(
+    id: string,
+    input: DictionaryUpdateInput,
+    transaction?: DatabaseConnection,
+    operation?: HrActorInput,
+  ): Promise<JobGradeRecord> {
+    return await this.inDictionaryTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
       const row = await tx.repository<JobGradeRecord>('jobGrades').findOne({ filter: { id } });
       if (row === undefined) {
@@ -552,8 +682,27 @@ export class DatabaseEmployeeMutations {
           updatedAt: new Date(),
         },
       });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'jobGrades', docId: id, action: 'update',
+        whitelist: DICT_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          ...(input.title === undefined ? [] : [{ field: 'title', before: row.title, after: input.title }]),
+          ...(input.rank === undefined ? [] : [{ field: 'rank', before: row.rank, after: input.rank }]),
+          ...(input.active === undefined ? [] : [{ field: 'active', before: row.active, after: input.active }]),
+        ] },
+      });
       return record;
     });
+  }
+
+  /** 字典改动复用外部事务（测试里用它验证日志随事务回滚），否则自己开一条。 */
+  private async inDictionaryTransaction<T>(
+    transaction: DatabaseConnection | undefined,
+    work: (tx: DatabaseConnection) => Promise<T>,
+  ): Promise<T> {
+    return transaction === undefined
+      ? await this.database.transaction(work)
+      : await work(transaction);
   }
 
   /** 工号撞唯一约束时整批重试：账号行也在同一个事务里，不会留下半个人。 */

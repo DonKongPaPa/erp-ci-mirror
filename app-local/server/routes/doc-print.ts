@@ -27,6 +27,7 @@ import {
   docPrintToken,
   type DocPrintService,
 } from '../providers/doc-print.js';
+import { operationLogCallOf } from '../helpers/operation-log-call.js';
 import {
   PrintDataSchema,
   PrintDocParam,
@@ -188,7 +189,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizePrint(context, config.resource, 'print');
         try {
           return context.json(
-            await service.mark(docNo, config.reason, actorOf(context)),
+            await service.mark(
+              docNo, config.reason, actorOf(context), operationLogCallOf(context), config.resource),
             201,
           );
         } catch (error) {

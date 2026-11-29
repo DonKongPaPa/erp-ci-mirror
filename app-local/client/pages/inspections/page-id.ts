@@ -15,6 +15,7 @@ export const INSPECTIONS_RESOURCE = {
 /** 列表筛选只取端点支持的键，不发明参数。 */
 export const INSPECTIONS_LIST_KEYS = [
   'status',
+  'scene',
   'purchaseOrderId',
   'supplierId',
   'from',

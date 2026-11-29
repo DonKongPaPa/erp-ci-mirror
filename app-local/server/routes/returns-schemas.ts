@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { VoidReasonBody } from './schemas.js';
+
 const page = z.coerce.number().int().min(1).default(1);
 const pageSize = z.coerce.number().int().min(1).max(100).default(20);
 const isoDate = z.string().datetime({ offset: true });
@@ -49,7 +51,8 @@ export const UpdateReturnBody = z.object({
   lines: z.array(returnLine).max(200).optional(),
 });
 /** 页面片：作废原因必填，老客户端不带 body 时仍可照旧作废。 */
-export const VoidReturnBody = z.object({ reason: z.string().min(1).max(500).optional() });
+/** R-080：与其余六个作废端点共用同一个理由入参；必填由 recordOperation 守。 */
+export const VoidReturnBody = VoidReasonBody;
 
 const ref = z.object({ id: z.string(), name: z.string() });
 const person = z.object({ userId: z.string(), name: z.string() });

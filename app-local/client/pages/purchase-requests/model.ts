@@ -1,7 +1,8 @@
 import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
-import { serverMessage, type Translate } from '#components/erp/messages';
+import { lineFieldErrors, serverMessage, type Translate } from '#components/erp/messages';
+import { parseNumber } from '#lib/number-parse';
 
 import {
   parseDate,
@@ -111,7 +112,8 @@ export function validateRequestForm(
         errors[`qty-${line.key}`] = t('purchaseRequests.errors.qtyInvalid');
     }
     if (line.expectedPrice.trim()) {
-      const price = parseDecimal(line.expectedPrice);
+      // 服务端 LineInput.expectedPrice 是 nonnegative()，列是 decimal(18,2)。
+      const price = parseNumber(line.expectedPrice, { min: 0, decimals: 2 });
       if (price === undefined)
         errors[`expectedPrice-${line.key}`] = t(
           'purchaseRequests.errors.priceInvalid',
@@ -156,9 +158,23 @@ export function requestInputOf(values: RequestFormValues): {
 }
 
 /** 服务端的规则码落到哪一项下面；提示用服务端翻好的那句话。 */
-export function requestFieldErrors(error: unknown): FieldErrors {
+export function requestFieldErrors(
+  error: unknown,
+  lines?: readonly { readonly key: string }[],
+  t?: Translate,
+): FieldErrors {
   if (!(error instanceof ApiClientError)) return {};
   const message = serverMessage(error);
+  const positioned = lineFieldErrors(
+    error,
+    message,
+    ({ line, field }) => {
+      const key = lines?.[line - 1]?.key;
+      return key === undefined ? undefined : `${field}-${key}`;
+    },
+    t,
+  );
+  if (positioned !== undefined) return positioned;
   switch (error.reason) {
     case 'DEPARTMENT_NOT_FOUND':
     case 'DEPARTMENT_INACTIVE':

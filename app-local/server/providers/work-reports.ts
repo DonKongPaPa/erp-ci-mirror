@@ -11,6 +11,9 @@ import {
   ServiceProvider,
   type ServiceToken,
 } from '@nocobase/service-provider';
+
+import { type OperationLogCall } from '../helpers/operation-log-call.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import type { Knex } from 'knex';
 
 import { codeServiceToken, CODE_PREFIXES, type CodeService } from './codes.js';
@@ -25,6 +28,12 @@ import { productUnitsToken, type ProductUnitsMutations } from './product-units.j
  * 过账在工单工序行锁内重查累计：两个人同时过账必然串行，第二个拿不到超额的量。
  * 良品率读时算、不落库；员工只回 { userId, name }。
  */
+
+/** R-079 接入批次⑥b：报工白名单只放数量/日期/状态/班次，经办人只记「改过」。 */
+const OPLOG_FIELDS = ['goodQty', 'badQty', 'reportedAt', 'status', 'shiftId'] as const;
+const OPLOG_SENSITIVE = ['employeeUserId'] as const;
+const textOrNull = (value: unknown): string | null =>
+  typeof value === 'string' ? value : null;
 
 export type WorkReportRuleCode =
   | 'not-found'
@@ -99,13 +108,15 @@ const iso = (value: unknown): string | null => {
 };
 const decimal = (value: unknown): number => Number(value ?? 0);
 const round4 = (value: number): number => Math.round(value * 10000) / 10000;
+const asText = (value: unknown): string =>
+  typeof value === 'string' && value.trim() !== '' ? value : '';
 
 export interface WorkReportsReader {
   list(query: WorkReportQuery): Promise<{ items: readonly Row[]; total: number }>;
   detail(id: string): Promise<Row>;
-  create(input: WorkReportInput, actor: ReportActor, postNow: boolean): Promise<Row>;
-  update(id: string, patch: WorkReportPatch, actor: ReportActor): Promise<Row>;
-  post(id: string): Promise<Row>;
+  create(input: WorkReportInput, actor: ReportActor, postNow: boolean, log?: OperationLogCall): Promise<Row>;
+  update(id: string, patch: WorkReportPatch, actor: ReportActor, log?: OperationLogCall): Promise<Row>;
+  post(id: string, log?: OperationLogCall): Promise<Row>;
 }
 
 export class DatabaseWorkReportsService implements WorkReportsReader {
@@ -290,18 +301,62 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
     return { items, total: matched.length };
   }
 
+  /**
+   * 详情的四个窄摘要（R-023 回包契约）：工单单号、工序行序号与工序名、班次标题、
+   * 不良品编码与名。不带金额、销售订单与客户、人员收件地址；标识键仍由 view() 原样保留。
+   */
+  private async summaries(row: Row): Promise<Row> {
+    const workOrder = await this.database.repository<Row>('workOrders').findOne({
+      filter: { id: asText(row.workOrderId) } as never,
+    });
+    const line = await this.database.repository<Row>('workOrderOperations').findOne({
+      filter: { id: asText(row.workOrderOperationId) } as never,
+    });
+    const operation = line === undefined
+      ? undefined
+      : await this.database.repository<Row>('operations').findOne({
+          filter: { id: asText(line.operationId) } as never,
+        });
+    const shiftId = asText(row.shiftId);
+    const shift = shiftId === ''
+      ? undefined
+      : await this.database.repository<Row>('shifts').findOne({
+          filter: { id: shiftId } as never,
+        });
+    const defectItemId = asText(row.defectItemId);
+    const defect = defectItemId === ''
+      ? undefined
+      : await this.database.repository<Row>('defectItems').findOne({
+          filter: { id: defectItemId } as never,
+        });
+    return {
+      workOrder: workOrder === undefined ? null
+        : { id: workOrder.id, docNo: workOrder.docNo },
+      operation: line === undefined ? null : {
+        id: line.id,
+        stepNo: Number(line.stepNo),
+        name: operation?.name ?? '',
+      },
+      shift: shift === undefined ? null : { id: shift.id, title: shift.title },
+      defectItems: defect === undefined ? [] : [{
+        defectItem: { id: defect.id, code: defect.code, name: defect.name },
+      }],
+    };
+  }
+
   public async detail(id: string): Promise<Row> {
     const row = await this.database.repository<Row>('workReports').findOne({
       filter: { id } as never,
     });
     if (row === undefined) fail('not-found', id);
-    return await this.view(row);
+    return { ...await this.view(row), ...await this.summaries(row) };
   }
 
   public async create(
     input: WorkReportInput,
     actor: ReportActor,
     postNow: boolean,
+    log?: OperationLogCall,
   ): Promise<Row> {
     const employeeUserId = this.reporter(input.employeeUserId, actor);
     await this.assertShiftActive(input.shiftId);
@@ -343,12 +398,31 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
         } as never,
       });
       if (postNow) await this.postIn(tx, String(record.id), operation);
+      if (log !== undefined) {
+        await recordOperation(await tx.client<Knex>(), log.actor, {
+          docType: 'workReports', docId: String(record.id), docNo,
+          action: 'create',
+          changeSummary: { changed: [
+            { field: 'goodQty', after: input.goodQty },
+            { field: 'badQty', after: input.badQty },
+            { field: 'reportedAt', after: iso(input.reportedAt) ?? now },
+            { field: 'status', after: postNow ? 'posted' : 'draft' },
+            { field: 'shiftId', after: input.shiftId },
+            { field: 'employeeUserId', changed: true },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
       return String(record.id);
     });
     return await this.detail(id);
   }
 
-  public async update(id: string, patch: WorkReportPatch, actor: ReportActor): Promise<Row> {
+  public async update(
+    id: string, patch: WorkReportPatch, actor: ReportActor, log?: OperationLogCall,
+  ): Promise<Row> {
     const current = await this.database.repository<Row>('workReports').findOne({
       filter: { id } as never,
     });
@@ -397,11 +471,36 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
           updatedAt: new Date().toISOString(),
         } as never,
       });
+      if (log !== undefined) {
+        await recordOperation(await tx.client<Knex>(), log.actor, {
+          docType: 'workReports', docId: id,
+          docNo: textOrNull(current.docNo),
+          action: 'update',
+          changeSummary: { changed: [
+            ...(patch.goodQty === undefined ? [] : [{
+              field: 'goodQty', before: decimal(current.goodQty), after: patch.goodQty,
+            }]),
+            ...(patch.badQty === undefined ? [] : [{
+              field: 'badQty', before: decimal(current.badQty), after: patch.badQty,
+            }]),
+            ...(patch.reportedAt === undefined ? [] : [{
+              field: 'reportedAt', before: iso(current.reportedAt), after: patch.reportedAt,
+            }]),
+            ...(patch.shiftId === undefined ? [] : [{
+              field: 'shiftId', before: String(current.shiftId), after: patch.shiftId,
+            }]),
+            ...(employeeUserId === undefined ? [] : [{ field: 'employeeUserId', changed: true as const }]),
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
     });
     return await this.detail(id);
   }
 
-  public async post(id: string): Promise<Row> {
+  public async post(id: string, log?: OperationLogCall): Promise<Row> {
     const current = await this.database.repository<Row>('workReports').findOne({
       filter: { id } as never,
     });
@@ -413,7 +512,20 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
       await this.assertReportable(tx, String(operation.workOrderId));
       await this.postIn(tx, id, operation);
       // R-092：过账与码回写同一事务；码被作废或占用时整单回滚。
-      await this.productUnits.markReported(tx, id);
+      await this.productUnits.markReported(tx, id, log);
+      if (log !== undefined) {
+        await recordOperation(await tx.client<Knex>(), log.actor, {
+          docType: 'workReports', docId: id,
+          docNo: textOrNull(current.docNo),
+          action: 'post',
+          changeSummary: { changed: [
+            { field: 'status', before: 'draft', after: 'posted' },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
     });
     return await this.detail(id);
   }

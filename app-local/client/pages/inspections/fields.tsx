@@ -8,7 +8,6 @@ import {
   FieldError,
   FieldLabel,
 } from '#components/ui/field';
-import { Input } from '#components/ui/input';
 import {
   Select,
   SelectContent,
@@ -17,7 +16,11 @@ import {
   SelectValue,
 } from '#components/ui/select';
 
-import type { InspectionStatus } from './client.js';
+import type {
+  InspectionScene,
+  InspectionStatus,
+  InspectionVerdict,
+} from './client.js';
 import type { Choice } from '../orders/reference.js';
 
 /** 空值占位：不把服务端没算出来的列当 0。 */
@@ -46,6 +49,38 @@ export function InspectionStatusBadge({
     <StatusBadge size='sm' tone={TONES[status] ?? 'neutral'}>
       {t(`inspections.status.${status}`)}
     </StatusBadge>
+  );
+}
+
+/** 场景徽标：一张检验表分 IQC / IPQC / FQC，颜色只作辅助，文字写明场景。 */
+export function InspectionSceneBadge({
+  scene,
+}: {
+  readonly scene: InspectionScene;
+}): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <StatusBadge size='sm' tone='info'>
+      {t(`inspections.scene.${scene}`)}
+    </StatusBadge>
+  );
+}
+
+/** 判定只有通过与不通过；未判定画占位，不当成通过。 */
+export function InspectionVerdictText({
+  verdict,
+}: {
+  readonly verdict: InspectionVerdict | null | undefined;
+}): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <span className={verdict === 'fail' ? 'text-destructive' : undefined}>
+      {verdict === undefined || verdict === null ? (
+        <Dash />
+      ) : (
+        t(`inspections.verdict.${verdict}`)
+      )}
+    </span>
   );
 }
 
@@ -144,32 +179,5 @@ export function CellField({
       {children}
       {error ? <FieldError>{error}</FieldError> : null}
     </Field>
-  );
-}
-
-/** 明细里的数字输入，统一关掉浏览器自带的上下箭头。 */
-export function NumberInput({
-  id,
-  label,
-  value,
-  onChange,
-  disabled,
-}: {
-  readonly id: string;
-  readonly label: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly disabled?: boolean;
-}): ReactElement {
-  return (
-    <Input
-      id={id}
-      inputMode='decimal'
-      autoComplete='off'
-      aria-label={label}
-      disabled={disabled}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    />
   );
 }

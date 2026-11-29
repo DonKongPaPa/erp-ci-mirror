@@ -177,10 +177,11 @@ export class PurchaseRequestsClient {
     });
   }
 
-  void(id: string): Promise<PurchaseRequest> {
+  void(id: string, reason: string): Promise<PurchaseRequest> {
     return this.api.request<PurchaseRequest>({
       path: `purchase-requests/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 

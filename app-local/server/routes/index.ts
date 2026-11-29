@@ -4,6 +4,7 @@ import type { AppRouteContribution } from '@nocobase/app-server/router';
 import { apiRoutes as approvalRoutes } from './approvals.js';
 import { apiRoutes as applicationApiKeyRoutes } from './application-api-keys.js';
 import { apiRoutes as bizDictRoutes } from './biz-dict.js';
+import { apiRoutes as codeAvailabilityRoutes } from './code-availability.js';
 import { apiRoutes as docFileRoutes } from './doc-files.js';
 import { apiRoutes as docPrintRoutes } from './doc-print.js';
 import { apiRoutes as financeRoutes } from './finance.js';
@@ -45,6 +46,8 @@ const routes: readonly AppRouteContribution<Application>[] = [
   // R-017 M3：静态段（mine / tasks / :id/candidates）要在 /approvals/:id 之前。
   approvalRoutes,
   bizDictRoutes,
+  // 编码查重是只读端点，路径是静态段，不与任何 `/:id` 冲突。
+  codeAvailabilityRoutes,
   docFileRoutes,
   // R-065：先于订单路由注册，避免 /purchase-orders/payable 被 /:id 抢先匹配。
   financeRoutes,

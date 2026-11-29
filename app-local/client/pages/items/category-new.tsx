@@ -40,6 +40,7 @@ export default function CategoryNewPage(): ReactElement {
             initialValues={EMPTY_CATEGORY_FORM}
             validate={(values) => validateCategory(values, t, true)}
             fieldErrors={categoryFieldErrors}
+            blockSubmitOn={['code']}
             save={(values) =>
               client.createCategory(categoryCreateInput(values, randomId()))
             }

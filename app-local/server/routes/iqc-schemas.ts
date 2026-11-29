@@ -79,3 +79,11 @@ export const UpdateInspectionBody = z.object({
   fileIds: FileIdsSchema,
   lines: z.array(lineInput).optional(),
 });
+
+/** GET /inspections/:id 回包追加的两段摘要；字段逐项列明，不带数量、金额、经办人、客户。 */
+export const InspectionOperationRefSchema = z.object({
+  id: z.string().max(64), stepNo: z.number().int(), name: z.string(),
+});
+export const InspectionReferenceSchema = z.object({
+  stockDocId: z.string().max(64), docNo: z.string(), status: z.string(),
+});

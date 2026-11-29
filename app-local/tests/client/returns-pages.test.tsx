@@ -292,6 +292,49 @@ describe('R-020 退货页面：新建提交与错误提示', () => {
     });
   });
 
+  it('退货数量框有步长、负号被拦、超小数位出红字且提交值仍是数字', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST purchase-returns': (call) => {
+        stored.created = call.json;
+        return rawReturn({ id: 'r9', docNo: 'TH-20261127-0009' });
+      },
+      'GET purchase-returns/r9': () => rawReturn({ id: 'r9', docNo: 'TH-20261127-0009' }),
+    };
+    await renderAt('/purchase-returns/new', purchase);
+    await user.click(await screen.findByRole('button', { name: L.actions.pickSource }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: L.source.pick.replace('{{docNo}}', SOURCE.docNo) }, WAIT),
+    );
+
+    const qtyName = L.fields.returnQtyLine.replace('{{n}}', '1');
+    const qty = () => screen.findByRole('textbox', { name: qtyName }, WAIT);
+    await qty();
+    expect(await qty()).toHaveAttribute('inputmode', 'decimal');
+    // 来源行不带物料单位，按设计不显示单位后缀，只给步长与校验。
+    const qtyGroup = (await qty()).parentElement as HTMLElement;
+    await waitFor(() =>
+      expect(within(qtyGroup).queryByText('KG')).not.toBeInTheDocument(),
+    );
+
+    fireEvent.keyDown(await qty(), { key: 'ArrowUp' });
+    expect(await qty()).toHaveValue('1');
+    fireEvent.change(await qty(), { target: { value: '-3' } });
+    expect(await qty()).toHaveValue('3');
+
+    fireEvent.change(await qty(), { target: { value: '1.23456' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.save }, WAIT));
+    expect(await screen.findByText(L.errors.qtyInvalid, {}, WAIT)).toBeVisible();
+    expect(stored.created).toBeUndefined();
+
+    fireEvent.change(await qty(), { target: { value: '2.5' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.save }));
+    await waitFor(() => expect(stored.created).toBeDefined(), WAIT);
+    expect(stored.created.lines[0].returnQty).toBe(2.5);
+  });
+
   it('从订单发起时带出订单行的已收数量与订单头仓库', async () => {
     const user = userEvent.setup();
     const stored: Raw = {};
@@ -373,9 +416,11 @@ describe('R-020 退货页面：过账、作废与生成单据', () => {
     };
     await renderAt('/purchase-returns/r1', purchase);
     await user.click(await screen.findByTestId('returns-detail-void', {}, WAIT));
-    const confirm = await screen.findByTestId('returns-confirm-void', {}, WAIT);
+    const confirm = await screen.findByTestId('void-reason-confirm', {}, WAIT);
     expect(confirm).toBeDisabled();
-    const reason = await screen.findByRole('textbox', { name: L.fields.voidReason }, WAIT);
+    const reason = await screen.findByRole(
+      'textbox', { name: enUS.voidReason.reasonLabel }, WAIT,
+    );
     fireEvent.change(reason, { target: { value: 'Damaged on receipt' } });
     expect(confirm).toBeEnabled();
     await user.click(confirm);

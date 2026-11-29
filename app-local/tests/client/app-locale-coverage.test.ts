@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 
 import enUS from '../../client/locales/en-US.ts';
 import zhCN from '../../client/locales/zh-CN.ts';
+import { WORK_ORDER_RULE_REASONS } from '../../client/pages/work-orders/model.ts';
+import serverEnUS from '../../server/locales/en-US.ts';
+import serverZhCN from '../../server/locales/zh-CN.ts';
 
 const clientDirectory = path.resolve(import.meta.dirname, '../../client');
 
@@ -129,5 +132,85 @@ describe('application translations', () => {
   it('translates the key families the application completes at runtime', () => {
     expect(missingFamilies(english)).toEqual([]);
     expect(missingFamilies(chinese)).toEqual([]);
+  });
+});
+
+/** 服务端按 ProductionRuleCode 取词条，客户端按 reason 取词条；两边是同一组工单规则。 */
+const WORK_ORDER_SERVER_KEYS: Readonly<Record<string, string>> = {
+  WO_NOT_FOUND: 'not-found',
+  WO_STATE_INVALID: 'state-invalid',
+  WO_BOM_NOT_EFFECTIVE: 'bom-not-effective',
+  WO_NOT_EDITABLE: 'not-editable',
+  WO_OPERATION_NOT_IN_ROUTE: 'operation-not-in-route',
+  WO_INVALID_INPUT: 'invalid-input',
+};
+
+describe('工单规则码两语文案', () => {
+  const at = (source: unknown, key: string): unknown =>
+    key.split('.').reduce<unknown>(
+      (parent, part) =>
+        parent && typeof parent === 'object'
+          ? (parent as Record<string, unknown>)[part]
+          : undefined,
+      source,
+    );
+
+  const human = (message: unknown, code: string, locale: string): string => {
+    expect(typeof message, `${locale} 缺 ${code} 的文案`).toBe('string');
+    const text = (message as string).trim();
+    expect(text, `${locale} 的 ${code} 文案不能为空`).not.toBe('');
+    expect(text, `${locale} 的 ${code} 不能把规则码端给用户`).not.toContain(code);
+    expect(text, `${locale} 的 ${code} 不能回落英文原话`).not.toContain(
+      'Production rule violated',
+    );
+    return text;
+  };
+
+  it('清单与服务端 rule reason 表逐码对齐', () => {
+    expect([...WORK_ORDER_RULE_REASONS].sort()).toEqual(
+      Object.keys(WORK_ORDER_SERVER_KEYS).sort(),
+    );
+  });
+
+  it.each([
+    ['zh-CN', zhCN, /[\u4e00-\u9fa5]/u],
+    ['en-US', enUS, null],
+  ] as const)('%s 客户端逐码有可读的工单规则文案', (locale, copy, cjk) => {
+    for (const code of WORK_ORDER_RULE_REASONS) {
+      const text = human(at(copy, `workOrders.rules.${code}`), code, locale);
+      if (cjk) expect(text, `${locale}/${code} 必须是中文`).toMatch(cjk);
+    }
+  });
+
+  it.each([
+    ['zh-CN', serverZhCN, /[\u4e00-\u9fa5]/u],
+    ['en-US', serverEnUS, null],
+  ] as const)('%s 服务端逐码有可读的工单规则文案', (locale, copy, cjk) => {
+    for (const code of WORK_ORDER_RULE_REASONS) {
+      const serverKey = WORK_ORDER_SERVER_KEYS[code];
+      expect(serverKey, `${code} 必须在服务端 reason 表里`).toBeDefined();
+      const text = human(
+        at(copy, `workOrders.errors.${serverKey}`),
+        code,
+        locale,
+      );
+      if (cjk) expect(text, `${locale}/${code} 必须是中文`).toMatch(cjk);
+    }
+  });
+});
+
+describe('表单错误出口守门', () => {
+  const pagesDirectory = path.resolve(import.meta.dirname, '../../client/pages');
+  /** `new Error(t('…'))`、`new Error(ruleMessage(…))` 这类包裹让 FormDialog 只看到普通 Error。 */
+  const wrappedTranslation =
+    /\bnew\s+Error\(\s*(?:t|ruleMessage|\w*(?:ErrorText|Message|message))\s*\(/u;
+
+  it('client/pages 里不把翻好的消息包成普通 Error', () => {
+    const offenders = sourceFiles(pagesDirectory).flatMap((file) =>
+      wrappedTranslation.test(fs.readFileSync(file, 'utf8'))
+        ? [path.relative(pagesDirectory, file)]
+        : [],
+    );
+    expect(offenders).toEqual([]);
   });
 });

@@ -13,7 +13,7 @@ import { PlusIcon } from 'lucide-react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   FilterRow,
   FilterToggle,
@@ -37,13 +37,18 @@ import { Skeleton } from '#components/ui/skeleton';
 import { DateFilter } from '../orders/fields.js';
 import type { Choice } from '../orders/reference.js';
 import { InspectionsClient, type InspectionSummary } from './client.js';
-import { Dash, InspectionStatusBadge } from './fields.js';
+import {
+  Dash,
+  InspectionSceneBadge,
+  InspectionStatusBadge,
+} from './fields.js';
 import {
   INSPECTIONS_LIST_KEYS,
   INSPECTIONS_RESOURCE,
 } from './page-id.js';
 
 const STATUSES = ['pending', 'passed', 'partial', 'failed', 'void'] as const;
+const SCENES = ['iqc', 'ipqc', 'fqc'] as const;
 
 /** 列表页的主操作：常规高度、左侧图标、可见焦点；地址栏的筛选条件照旧带到新建页。 */
 function NewInspectionLink({
@@ -82,7 +87,7 @@ export default function InspectionsPage(): ReactElement {
   const voiding = useCan({ resource: INSPECTIONS_RESOURCE, action: 'void' });
   const list = useEntityList<InspectionSummary>({
     path: 'inspections',
-    filterKeys: ['status', 'purchaseOrderId', 'supplierId', 'from', 'to'],
+    filterKeys: ['status', 'scene', 'purchaseOrderId', 'supplierId', 'from', 'to'],
     enabled: view.can,
     pending: view.isPending,
   });
@@ -106,6 +111,7 @@ export default function InspectionsPage(): ReactElement {
   const writable = update.can || complete.can || voiding.can;
   const applied = [
     list.filters.status,
+    list.filters.scene,
     list.filters.purchaseOrderId,
     list.filters.supplierId,
     list.filters.from,
@@ -117,11 +123,12 @@ export default function InspectionsPage(): ReactElement {
   const [voidRow, setVoidRow] = useState<InspectionSummary>();
   const [actionError, setActionError] = useState<string>();
 
-  const act = async (kind: 'complete' | 'void', row: InspectionSummary): Promise<void> => {
+  const act = async (kind: 'complete' | 'void', row: InspectionSummary, reason?: string): Promise<void> => {
     setBusyId(row.id);
     setActionError(undefined);
     try {
-      await client[kind](row.id);
+      if (kind === 'void') await client.void(row.id, reason ?? '');
+      else await client.complete(row.id);
       toaster.show({
         type: 'success',
         title: t(`inspections.toasts.${kind === 'void' ? 'voided' : 'completed'}`, {
@@ -197,6 +204,13 @@ export default function InspectionsPage(): ReactElement {
         ),
       },
       {
+        id: 'scene',
+        header: t('inspections.fields.scene'),
+        cell: ({ row }) => (
+          <InspectionSceneBadge scene={row.original.scene ?? 'iqc'} />
+        ),
+      },
+      {
         id: 'inspectionDate',
         header: t('inspections.fields.inspectionDate'),
         cell: ({ row }) => (
@@ -206,7 +220,7 @@ export default function InspectionsPage(): ReactElement {
       {
         id: 'purchaseOrder',
         header: t('inspections.fields.purchaseOrder'),
-        cell: ({ row }) => row.original.purchaseOrder.orderNo || <Dash />,
+        cell: ({ row }) => row.original.purchaseOrder?.orderNo || <Dash />,
       },
       {
         id: 'supplier',
@@ -320,12 +334,13 @@ export default function InspectionsPage(): ReactElement {
                     {card.actions}
                   </div>
                   <p className='text-muted-foreground'>
-                    {row.original.purchaseOrder.orderNo || <Dash />}
+                    {row.original.purchaseOrder?.orderNo || <Dash />}
                     {row.original.supplier
                       ? ` · ${row.original.supplier.name}`
                       : ''}
                   </p>
                   <div className='flex flex-wrap items-center gap-2'>
+                    <InspectionSceneBadge scene={row.original.scene ?? 'iqc'} />
                     <InspectionStatusBadge status={row.original.status} />
                     <span className='text-muted-foreground tabular-nums'>
                       {row.original.inspectionDate}
@@ -364,6 +379,15 @@ export default function InspectionsPage(): ReactElement {
                 onChange={(value) => list.setFilter('status', value)}
               />
               <SelectFilter
+                label={t('inspections.filters.scene')}
+                value={list.filters.scene ?? ''}
+                options={SCENES.map((scene) => ({
+                  value: scene,
+                  label: t(`inspections.scene.${scene}`),
+                }))}
+                onChange={(value) => list.setFilter('scene', value)}
+              />
+              <SelectFilter
                 label={t('inspections.filters.purchaseOrder')}
                 value={list.filters.purchaseOrderId ?? ''}
                 options={orderChoices}
@@ -395,16 +419,14 @@ export default function InspectionsPage(): ReactElement {
           {actionError}
         </p>
       ) : null}
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidRow !== undefined}
-        title={t('inspections.voidTitle', { name: voidRow?.docNo ?? '' })}
-        description={t('inspections.voidDescription')}
-        confirmLabel={t('inspections.actions.void')}
+        summary={voidRow?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busyId !== undefined}
         onCancel={() => setVoidRow(undefined)}
-        onConfirm={() => {
-          if (voidRow) void act('void', voidRow);
+        onConfirm={(reason) => {
+          if (voidRow) void act('void', voidRow, reason);
         }}
       />
       <Outlet />

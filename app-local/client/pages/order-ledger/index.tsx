@@ -19,7 +19,7 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
-import { Input } from '#components/ui/input';
+import { dictChoices, useDictEntries } from '#components/erp/options';
 import { RecordLink } from '#components/record-link';
 
 import { Dash } from '../orders/fields.js';
@@ -48,6 +48,9 @@ export default function OrderLedgerPage(): ReactElement {
     pending: access.isPending,
   });
   const [expanded, setExpanded] = useState(false);
+  // 项目编码来自业务字典；只做筛选，取不到字典时下拉里就只有「全部」。
+  const projects = useDictEntries('project', true);
+  const projectOptions = dictChoices(projects.items);
 
   const columns = useMemo<ColumnDef<LedgerRow>[]>(() => {
     const link = (row: LedgerRow) => ({
@@ -68,6 +71,11 @@ export default function OrderLedgerPage(): ReactElement {
         </span>
       );
     };
+    // 收款段的钱在 total、qty 恒为 null；通用渲染器只画「qty / total」，这里单独画金额。
+    const payment = (value: LedgerSegment): ReactNode =>
+      isEmptySegment(value) ? <Dash /> : (
+        <span className='tabular-nums'>{value.total}</span>
+      );
     return [
       {
         id: 'orderNo',
@@ -118,7 +126,8 @@ export default function OrderLedgerPage(): ReactElement {
         (key) => ({
           id: key,
           header: t(`orderLedger.${key}`),
-          cell: ({ row }: { row: { original: LedgerRow } }) => segment(row.original[key]),
+          cell: ({ row }: { row: { original: LedgerRow } }) =>
+            key === 'payment' ? payment(row.original.payment) : segment(row.original[key]),
         }),
       ),
       {
@@ -235,8 +244,10 @@ export default function OrderLedgerPage(): ReactElement {
                 }))}
                 onChange={(value) => list.setFilter('status', value)}
               />
-              <ProjectFilter
+              <SelectFilter
+                label={t('orderLedger.filter.projectCode')}
                 value={list.filters.projectCode ?? ''}
+                options={projectOptions}
                 onChange={(value) => list.setFilter('projectCode', value)}
               />
             </FilterRow>
@@ -244,32 +255,5 @@ export default function OrderLedgerPage(): ReactElement {
         }
       />
     </ListPage>
-  );
-}
-
-function ProjectFilter({
-  value,
-  onChange,
-}: {
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-}): ReactElement {
-  const { t } = useTranslation();
-  const [draft, setDraft] = useState(value);
-  return (
-    <div className='flex w-48 flex-col gap-1.5'>
-      <span className='text-sm font-medium'>
-        {t('orderLedger.filter.projectCode')}
-      </span>
-      <Input
-        aria-label={t('orderLedger.filter.projectCode')}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => onChange(draft.trim())}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') onChange(draft.trim());
-        }}
-      />
-    </div>
   );
 }

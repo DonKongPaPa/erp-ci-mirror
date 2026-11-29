@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -345,6 +345,63 @@ describe('R-020 入库单', () => {
     expect(calls('POST', 'stock-docs')).toEqual([]);
   });
 
+  it('数量框带单位与步长、负号与超小数位被拦，金额框显示千分位', async () => {
+    answer = lookups;
+    await renderAt('/inbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    await userEvent.click(
+      await screen.findByRole('combobox', { name: 'Item, line 1' }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'M001 Sample Sheet Metal' }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('combobox', { name: 'Warehouse, line 1' }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Sample Warehouse' }, WAIT),
+    );
+
+    const qty = () => screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT);
+    await qty();
+    expect(await qty()).toHaveAttribute('inputmode', 'decimal');
+    expect(
+      await within((await qty()).parentElement as HTMLElement).findByText('KG'),
+    ).toBeVisible();
+
+    fireEvent.keyDown(await qty(), { key: 'ArrowUp' });
+    expect(await qty()).toHaveValue('1');
+    fireEvent.change(await qty(), { target: { value: '-3' } });
+    expect(await qty()).toHaveValue('3');
+
+    fireEvent.change(await qty(), { target: { value: '1.23456' } });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Save draft' }, WAIT),
+    );
+    expect(
+      await screen.findByText(
+        'Enter a quantity greater than 0, with at most four decimals.',
+        {},
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(calls('POST', 'stock-docs')).toEqual([]);
+
+    const discount = await screen.findByRole('textbox', { name: 'Discount amount' });
+    fireEvent.change(discount, { target: { value: '1234567.5' } });
+    fireEvent.blur(discount);
+    expect(discount).toHaveValue('1,234,567.50');
+
+    fireEvent.change(await qty(), { target: { value: '12.5' } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Save draft' }));
+    await waitFor(
+      () => expect(calls('POST', 'stock-docs').length).toBeGreaterThan(0),
+      WAIT,
+    );
+    expect(calls('POST', 'stock-docs')[0]?.json.lines[0].qty).toBe(12.5);
+    expect(calls('POST', 'stock-docs')[0]?.json.discountAmount).toBe(1234567.5);
+  });
+
   it('shows the server sentence on 422 and keeps what was typed', async () => {
     answer = (call) =>
       call.method === 'POST' && call.path === 'stock-docs'
@@ -475,19 +532,24 @@ describe('R-020 入库单', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Void' }, WAIT),
     );
-    const confirm = await screen.findByRole(
-      'alertdialog',
+    const dialog = await screen.findByRole(
+      'dialog',
       { name: 'Void RK-20261127-0001?' },
       WAIT,
     );
-    await userEvent.click(
-      await within(confirm).findByRole('button', { name: 'Void' }, WAIT),
+    const reason = await within(dialog).findByRole(
+      'textbox', { name: enUS.voidReason.reasonLabel }, WAIT,
     );
+    fireEvent.change(reason, { target: { value: enUS.voidReason.quick.typo } });
+    await userEvent.click(within(dialog).getByTestId('void-reason-confirm'));
 
     await waitFor(
       () => expect(calls('POST', 'stock-docs/d1/void')).toHaveLength(1),
       WAIT,
     );
+    expect(calls('POST', 'stock-docs/d1/void')[0]?.json).toEqual({
+      reason: enUS.voidReason.quick.typo,
+    });
     expect(await screen.findByText('Void', {}, WAIT)).toBeVisible();
     expect(
       await screen.findByText(
@@ -559,6 +621,80 @@ describe('R-020 入库单', () => {
   });
 });
 
+  it('单价保留四位小数：输入 0.1235 后提交体与详情回显都是 0.1235', async () => {
+    let created: Record<string, unknown> | undefined;
+    const priced: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        permission('inventory', [
+          'stockView', 'stockWrite', 'stockPost', 'stockVoid',
+          'warehouseView', 'stockPriceView',
+        ]),
+        permission('items', ['view']),
+        permission('bizDict', ['view']),
+        permission('bizOptions', ['view']),
+      ],
+    };
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'stock-docs') {
+        created = call.json as Record<string, unknown>;
+        return doc({ id: 'd9', lines: [line({ taxIncludedPrice: 0.1235 })] });
+      }
+      if (call.method === 'GET' && call.path === 'stock-docs/d9')
+        return doc({ id: 'd9', lines: [line({ taxIncludedPrice: 0.1235 })] });
+      return lookups(call);
+    };
+    await renderAt('/inbound-orders/new', priced);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Item, line 1' }, WAIT));
+    await userEvent.click(await screen.findByRole('option', { name: 'M001 Sample Sheet Metal' }, WAIT));
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Warehouse, line 1' }, WAIT));
+    await userEvent.click(await screen.findByRole('option', { name: 'Sample Warehouse' }, WAIT));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT), {
+      target: { value: '10' },
+    });
+
+    const price = await screen.findByRole('textbox', { name: 'Tax-included price, line 1' }, WAIT);
+    fireEvent.change(price, { target: { value: '0.1235' } });
+    fireEvent.blur(price);
+    expect(price).toHaveValue('0.1235');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    const savedLines = created!.lines as Record<string, unknown>[];
+    expect(savedLines[0].taxIncludedPrice).toBe(0.1235);
+    expect(await screen.findByText('0.1235', {}, WAIT)).toBeVisible();
+  });
+
+  it('金额字段仍按改前的两位小数处理：输入 0.123 得到 0.12', async () => {
+    let created: Record<string, unknown> | undefined;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'stock-docs') {
+        created = call.json as Record<string, unknown>;
+        return doc({ id: 'd9' });
+      }
+      if (call.method === 'GET' && call.path === 'stock-docs/d9') return doc({ id: 'd9' });
+      return lookups(call);
+    };
+    await renderAt('/inbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    const discount = await screen.findByRole('textbox', { name: 'Discount amount' }, WAIT);
+    fireEvent.change(discount, { target: { value: '0.123' } });
+    fireEvent.blur(discount);
+    expect(discount).toHaveValue('0.12');
+
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Item, line 1' }, WAIT));
+    await userEvent.click(await screen.findByRole('option', { name: 'M001 Sample Sheet Metal' }, WAIT));
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Warehouse, line 1' }, WAIT));
+    await userEvent.click(await screen.findByRole('option', { name: 'Sample Warehouse' }, WAIT));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT), {
+      target: { value: '10' },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created!.discountAmount).toBe(0.12);
+  });
+
   it('sends the wave-0 header and line fields in the create body', async () => {
     let created: unknown;
     const waveKeeper: AuthorizationSnapshot = {
@@ -586,6 +722,8 @@ describe('R-020 入库单', () => {
         return pageOf([{ userId: 'u1', name: 'Sam Keeper', departmentId: 'd1', departmentName: 'Sample Dept' }]);
       if (call.method === 'GET' && call.path === 'department-options')
         return pageOf([{ id: 'd1', name: 'Sample Dept' }]);
+      if (call.method === 'GET' && call.path === 'partners/options')
+        return pageOf([{ id: 's1', code: 'SU1', name: 'Sample Vendor' }]);
       if (call.method === 'POST' && call.path === 'stock-docs') {
         created = call.json;
         return doc({ id: 'd9' });
@@ -596,8 +734,9 @@ describe('R-020 入库单', () => {
     await renderAt('/inbound-orders/new', waveKeeper);
     await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
 
-    await user.type(await screen.findByRole('textbox', { name: 'Inbound date' }, WAIT), '2026-11-28');
-    await user.type(await screen.findByRole('textbox', { name: 'Supplier' }, WAIT), 's1');
+    fireEvent.change(await screen.findByLabelText('Inbound date', {}, WAIT), { target: { value: '2026-11-28' } });
+    await user.click(await screen.findByRole('combobox', { name: 'Supplier' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'SU1 Sample Vendor' }, WAIT));
     await user.type(await screen.findByRole('textbox', { name: 'Contact' }, WAIT), 'Sam');
     await user.type(await screen.findByRole('textbox', { name: 'Phone' }, WAIT), '000-1234');
     await user.type(await screen.findByRole('textbox', { name: 'Discount amount' }, WAIT), '3');
@@ -608,8 +747,13 @@ describe('R-020 入库单', () => {
     await user.type(await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT), '10');
     await user.type(await screen.findByRole('textbox', { name: 'Tax-included price, line 1' }, WAIT), '11.3');
     await user.type(await screen.findByRole('textbox', { name: 'Tax rate, line 1' }, WAIT), '13');
-    await user.type(await screen.findByRole('textbox', { name: 'Production date, line 1' }, WAIT), '2026-11-01');
-    await user.type(await screen.findByRole('textbox', { name: 'Expiry date, line 1' }, WAIT), '2026-12-01');
+    const productionDate = await screen.findByLabelText('Production date, line 1', {}, WAIT);
+    const expiryDate = await screen.findByLabelText('Expiry date, line 1', {}, WAIT);
+    expect(productionDate).toHaveAttribute('type', 'text');
+    expect(expiryDate).toHaveAttribute('type', 'text');
+    expect(screen.getByRole('textbox', { name: 'Production date, line 1' })).toBeVisible();
+    fireEvent.change(productionDate, { target: { value: '2026-11-01' } });
+    fireEvent.change(expiryDate, { target: { value: '2026-12-01' } });
     await user.type(await screen.findByRole('textbox', { name: 'Line note, line 1' }, WAIT), 'Sample line');
     await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
 
@@ -667,6 +811,8 @@ describe('R-020 入库单', () => {
       ],
     };
     answer = (call) => {
+      if (call.method === 'GET' && call.path === 'partners/options')
+        return pageOf([{ id: 's1', code: 'SU1', name: 'Sample Vendor' }]);
       if (call.method === 'GET' && call.path === 'purchase-orders/receivable')
         return pageOf([{
           id: 'po1', orderNo: 'CG-20261127-0001', orderDate: '2026-11-27',
@@ -692,7 +838,7 @@ describe('R-020 入库单', () => {
 
     expect(await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT)).toHaveValue('8');
     expect(await screen.findByText('From purchase order', {}, WAIT)).toBeVisible();
-    expect(await screen.findByRole('textbox', { name: 'Supplier' }, WAIT)).toHaveValue('s1');
+    expect(await screen.findByRole('combobox', { name: 'Supplier' }, WAIT)).toHaveTextContent('SU1 Sample Vendor');
   });
 
 describe('R-020 出库单', () => {
@@ -794,23 +940,28 @@ describe('R-020 出库单', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Void' }, WAIT),
     );
-    const confirm = await screen.findByRole(
-      'alertdialog',
+    const dialog = await screen.findByRole(
+      'dialog',
       { name: 'Void CK-20261127-0001?' },
       WAIT,
     );
-    await userEvent.click(
-      await within(confirm).findByRole('button', { name: 'Void' }, WAIT),
+    const reason = await within(dialog).findByRole(
+      'textbox', { name: enUS.voidReason.reasonLabel }, WAIT,
     );
+    fireEvent.change(reason, { target: { value: enUS.voidReason.quick.duplicate } });
+    await userEvent.click(within(dialog).getByTestId('void-reason-confirm'));
 
     // 单据已不是草稿：这一页重新读一遍，按过账后的样子显示，确认框关掉。
     expect(
       await screen.findByText('Posted. Stock has decreased.', {}, WAIT),
     ).toBeVisible();
     await waitFor(
-      () => expect(screen.queryByRole('alertdialog')).toBeNull(),
+      () => expect(screen.queryByTestId('void-reason-confirm')).toBeNull(),
       WAIT,
     );
+    expect(calls('POST', 'stock-docs/d1/void')[0]?.json).toEqual({
+      reason: enUS.voidReason.quick.duplicate,
+    });
     expect(calls('GET', 'stock-docs/d1')).toHaveLength(2);
   });
 
@@ -970,5 +1121,41 @@ describe('R-076 详情打印痕迹', () => {
     expect(screen.getByText('Last printed by')).toBeVisible();
     expect(screen.getByText('Sam Keeper')).toBeVisible();
     await waitFor(() => expect(calls('GET', 'stock-docs/d1').length).toBeGreaterThan(1), WAIT);
+  });
+});
+
+describe('库存单据的往来单位搜索下拉', () => {
+  it('选中往来单位后带出默认联系人、电话与交货地址，且带出的值仍能改', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'partners/options')
+        return pageOf([{ id: 's1', code: 'SU001', name: 'Sample Supplier' }]);
+      if (call.method === 'GET' && call.path === 'partners/s1')
+        return {
+          id: 's1', code: 'SU001', name: 'Sample Supplier',
+          contactName: 'Default Contact',
+          phone: '1234567',
+          address: 'Default Address',
+        };
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+
+    const partner = await screen.findByRole('combobox', { name: 'Supplier' }, WAIT);
+    await user.click(partner);
+    await user.click(await screen.findByRole('option', { name: 'SU001 Sample Supplier' }, WAIT));
+
+    // 真的等到带出结果再断言，而不是只等下拉关掉。
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'Contact' })).toHaveValue('Default Contact');
+      expect(screen.getByRole('textbox', { name: 'Phone' })).toHaveValue('1234567');
+      expect(screen.getByRole('textbox', { name: 'Delivery address' })).toHaveValue('Default Address');
+    }, WAIT);
+
+    const contact = screen.getByRole('textbox', { name: 'Contact' });
+    await user.clear(contact);
+    await user.type(contact, 'Changed Contact');
+    expect(contact).toHaveValue('Changed Contact');
   });
 });

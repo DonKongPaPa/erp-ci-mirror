@@ -25,6 +25,7 @@ import { LinesTable } from '#components/erp/document';
 import { errorText } from '#components/erp/messages';
 import { personChoices, usePersonOptions, type PersonOption } from '#components/erp/options';
 import { FeedbackForm } from '#components/feedback-form';
+import { NumberField } from '#components/erp/number-field';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { PendingButton } from '#components/pending-button';
@@ -39,7 +40,7 @@ import { useAncestorSearch } from '../../routing/route-context.js';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
 import { useReferencePage, type WarehouseOption } from '../orders/reference.js';
 import { ReturnsClient, type ReturnDoc } from './client.js';
-import { CellField, Dash, NumberInput, PageField, SelectField } from './fields.js';
+import { CellField, Dash, PageField, SelectField } from './fields.js';
 import {
   createInputOf,
   emptyReturnForm,
@@ -343,11 +344,14 @@ function ReturnForm({
         const line = row.original;
         return (
           <CellField invalid={Boolean(errors[`return-${line.key}`])} error={errors[`return-${line.key}`]}>
-            <NumberInput
+            <NumberField
               id={`${formId}-return-${line.key}`}
               label={t('returns.fields.returnQtyLine', { n: row.index + 1 })}
               value={line.returnQty}
               onChange={(value) => setLine(line.key, { returnQty: value })}
+              min={0}
+              step={1}
+              unit={line.unitCode || undefined}
               disabled={busy}
             />
           </CellField>

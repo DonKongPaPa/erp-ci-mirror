@@ -369,10 +369,10 @@ test('作废放不放回占用：草稿放回、已过账冲库存、检验作�
   const draft = await keeper.session.fetch('/stock-docs', write(receipt(5)));
   expect(draft.status).toBe(201);
   const draftId = String((await jsonOf(draft)).id);
-  expect((await keeper.session.fetch(`/stock-docs/${draftId}/void`, write())).status).toBe(200);
+  expect((await keeper.session.fetch(`/stock-docs/${draftId}/void`, write({ reason: 'R080 录错了重复单' }))).status).toBe(200);
   const afterVoid = await keeper.session.fetch('/stock-docs', write(receipt(7)));
   expect(afterVoid.status, '草稿作废后 5 个占用放回，7 应当建得出').toBe(201);
-  await keeper.session.fetch(`/stock-docs/${String((await jsonOf(afterVoid)).id)}/void`, write());
+  await keeper.session.fetch(`/stock-docs/${String((await jsonOf(afterVoid)).id)}/void`, write({ reason: 'R080 录错了重复单' }));
 
   const before = await balanceOf(connection, itemId, warehouseId);
   const posted = await keeper.session.fetch('/stock-docs', write(receipt(3)));
@@ -380,7 +380,7 @@ test('作废放不放回占用：草稿放回、已过账冲库存、检验作�
   const postedId = String((await jsonOf(posted)).id);
   expect((await keeper.session.fetch(`/stock-docs/${postedId}/post`, write())).status).toBe(200);
   expect(await balanceOf(connection, itemId, warehouseId)).toBe(before + 3);
-  const voided = await keeper.session.fetch(`/stock-docs/${postedId}/void`, write());
+  const voided = await keeper.session.fetch(`/stock-docs/${postedId}/void`, write({ reason: 'R080 已过账冲回作废' }));
   expect(voided.status, '已过账的 FQC 入库单作废').toBe(200);
   expect(await balanceOf(connection, itemId, warehouseId), '库存必须冲回').toBe(before);
   const storedDoc = await connection.repository<Row>('stockDocs').findOne({ filter: { id: postedId } });

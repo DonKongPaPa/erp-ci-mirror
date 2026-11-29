@@ -32,6 +32,7 @@ import AuthzUpgradeR072 from './upgrade-r072.js';
 import AuthzUpgradeR025 from './upgrade-r025.js';
 import AuthzUpgradeR076 from './upgrade-r076.js';
 import AuthzUpgradeR079OperationLog from './upgrade-r079-operation-log.js';
+import AuthzUpgradeR017Assign from './upgrade-r017-assign.js';
 import AuthzUpgradeR070Iqc from './upgrade-r070-iqc.js';
 import AuthzUpgradeR078Reports from './upgrade-r078-reports.js';
 import AuthzUpgradeR078Pages from './upgrade-r078-pages.js';
@@ -44,6 +45,8 @@ import AuthzUpgradeR092ProductUnits from './upgrade-r092-product-units.js';
 import AuthzUpgradeR020WorkOrderMaterials from './upgrade-r020-work-order-materials.js';
 import AuthzUpgradeR070IpqcFqc from './upgrade-r070-ipqc-fqc.js';
 import AuthzUpgradeR091Dashboard from './upgrade-r091-dashboard.js';
+import AuthzUpgradeR077PlanningGap from './upgrade-r077-planning-gap.js';
+import AuthzUpgradeR077ItemView from './upgrade-r077-item-view.js';
 
 /**
  * `authz export` / `authz import`（R-013 验收第 8 条）。
@@ -118,6 +121,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r076': AuthzUpgradeR076,
     // R-079：给已有环境的 root 补 operationLogs.query，可单独跑、可重跑。
     'upgrade-r079-operation-log': AuthzUpgradeR079OperationLog,
+    // R-017 指派片：给已有环境的 root 补 approval.assign，可单独跑、可重跑。
+    'upgrade-r017-assign': AuthzUpgradeR017Assign,
     // R-070：给四个现成角色补检验单动作，可单独跑、可重跑。
     'upgrade-r070-iqc': AuthzUpgradeR070Iqc,
     // R-078：给五个岗位补报表入口动作并补齐第一批定义，可单独跑、可重跑。
@@ -142,6 +147,10 @@ const authzCli = defineCliPlugin({
     'upgrade-r070-ipqc-fqc': AuthzUpgradeR070IpqcFqc,
     // R-091：给七个岗位补看板只读动作，可单独跑、可重跑。
     'upgrade-r091-dashboard': AuthzUpgradeR091Dashboard,
+    // R-077 P-3：给 planning 补采购订单台账窄读与盘点只读，可单独跑、可重跑。
+    'upgrade-r077-planning-gap': AuthzUpgradeR077PlanningGap,
+    // 给仓管与车间补 items.view（只读一项），可单独跑、可重跑。
+    'upgrade-r077-item-view': AuthzUpgradeR077ItemView,
   },
 });
 

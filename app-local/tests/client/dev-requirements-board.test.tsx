@@ -10,6 +10,11 @@ import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
 import RequirementsBoardPage from '../../client/extensions/dev-requirements-board/index.js';
 import { buildRequirementsBoard } from '../../server/dev-tools/requirements-board.js';
 
+// 这份测试每条都要渲染整块看板，等待各给 15 秒；一条用例里两次等待相加就顶满 vitest 默认的 30 秒上限，
+// 机器忙时（CI 的单测线、本机十几路并行）会随机挑一条超时（镜像全量 46218399907 红过一条，本机快速闸门红过另一条）。
+// 断言不动，整份文件的用例上限提到 90 秒。
+vi.setConfig({ testTimeout: 90_000 });
+
 /**
  * 验收第 5 条（渲染部分）：用夹具渲染，七个状态列、权重标签、建议次序的顺序各一条。
  * 数字与需求池一致那一条是界面检查，不在本测试里（副本不连开发环境）。

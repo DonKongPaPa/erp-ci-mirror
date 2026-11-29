@@ -16,6 +16,8 @@ import type {
 export interface LineDraft {
   readonly key: string;
   readonly itemId: string;
+  /** 物料单位，给数量框做单位后缀；选物料时写入，拿不到就是空串。 */
+  readonly unitCode: string;
   readonly qty: string;
   readonly transferQty: string;
   readonly note: string;
@@ -38,6 +40,7 @@ export function newTransferLine(): LineDraft {
   return {
     key: `line-${Date.now()}-${lineSeed}`,
     itemId: '',
+    unitCode: '',
     qty: '',
     transferQty: '',
     note: '',
@@ -68,6 +71,7 @@ export function transferFormOf(record: Transfer): TransferFormValues {
     lines: (record.lines ?? []).map((line, index) => ({
       key: `line-${index}-${line.id}`,
       itemId: line.itemId,
+      unitCode: line.item.unitCode ?? '',
       qty: String(line.qty),
       transferQty: line.transferQty === null ? '' : String(line.transferQty),
       note: line.note ?? '',

@@ -6,8 +6,9 @@ import {
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
-import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import { Outlet, useParams } from 'react-router';
+import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { Link, Outlet, useParams } from 'react-router';
+import { ScanLine } from 'lucide-react';
 
 import { ActionGlyph } from '#components/action-glyph';
 import { ConfirmDialog } from '#components/erp/confirm';
@@ -35,7 +36,12 @@ import {
   type WorkOrder,
   type WorkOrderOperation,
 } from './model.js';
+import { WorkOrderIpqcBlock } from './ipqc-block.js';
 import { WORK_ORDERS_PATH } from './page-id.js';
+import {
+  PRODUCT_UNITS_PATH,
+  PRODUCT_UNITS_RESOURCE,
+} from '../product-units/page-id.js';
 
 interface OperationOption {
   readonly id: string;
@@ -68,10 +74,31 @@ export default function WorkOrderDetailPage(): ReactElement {
     resource: { type: 'composite', id: 'workOrders' },
     action: 'operate',
   });
+  // R-092：生成单台码是写动作，两个入口都只给持 generate 的人；数量读列表的 total。
+  const generate = useCan({
+    resource: PRODUCT_UNITS_RESOURCE,
+    action: 'generate',
+  });
+  const [unitCount, setUnitCount] = useState<number>();
   const record = useListData<WorkOrder>(`work-orders/${encodeURIComponent(id)}`, {
     active: view.can && !view.isPending,
   });
   const workOrder = record.data;
+
+  useEffect(() => {
+    if (!generate.can || generate.isPending || id === '') return;
+    const controller = new AbortController();
+    void api
+      .request<{ total: number }>({
+        path: `product-units?workOrderId=${encodeURIComponent(id)}&page=1&pageSize=1`,
+        signal: controller.signal,
+      })
+      .then((page) => {
+        if (!controller.signal.aborted) setUnitCount(page.total);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [api, generate.can, generate.isPending, id]);
   // 服务端工序摘要不带工作中心；按工序的默认工作中心补一列名字，取不到就是「—」。
   const operationOptions = useOptionPage<OperationOption>('operations', view.can);
   const workCenters = useOptionPage<WorkCenterOption>('work-centers', view.can);
@@ -254,6 +281,7 @@ export default function WorkOrderDetailPage(): ReactElement {
             key={action}
             variant={action === 'close' ? 'outline' : 'default'}
             busy={busy}
+            action={action === 'complete' ? 'post' : undefined}
             onClick={() => setConfirm({ kind: 'workOrder', action })}
           >
             {t(`workOrders.actions.${action}`)}
@@ -328,6 +356,41 @@ export default function WorkOrderDetailPage(): ReactElement {
                 </div>
               ) : null}
             </DocumentSection>
+            <WorkOrderIpqcBlock workOrderId={id} workOrder={workOrder} />
+            {generate.can ? (
+              <DocumentSection title={t('productUnits.title')}>
+                <div className='flex flex-wrap items-center gap-3'>
+                  <Button
+                    nativeButton={false}
+                    render={
+                      <Link
+                        to={`${PRODUCT_UNITS_PATH}?workOrderId=${encodeURIComponent(id)}&generate=1`}
+                      />
+                    }
+                  >
+                    <ActionGlyph action='create' />
+                    {t('productUnits.actions.generate')}
+                  </Button>
+                  <Button
+                    variant='outline'
+                    nativeButton={false}
+                    render={
+                      <Link
+                        to={`${PRODUCT_UNITS_PATH}?workOrderId=${encodeURIComponent(id)}`}
+                      />
+                    }
+                  >
+                    <ScanLine data-icon='inline-start' aria-hidden='true' />
+                    {t('workOrders.actions.viewProductUnits')}
+                  </Button>
+                  <span className='text-sm text-muted-foreground'>
+                    {t('workOrders.fields.productUnitCount', {
+                      count: unitCount ?? 0,
+                    })}
+                  </span>
+                </div>
+              </DocumentSection>
+            ) : null}
           </>
         ) : null}
       </DocumentPage>

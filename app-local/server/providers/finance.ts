@@ -8,7 +8,14 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
+import {
+  recordOperation,
+  type ChangeEntry,
+  type OperationActor,
+} from '../helpers/record-operation.js';
+
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
+import type { LineViolation } from './line-violations.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { roundAmount } from './doc-amounts.js';
@@ -40,14 +47,15 @@ export class FinanceRuleError extends Error {
   public constructor(
     readonly code: FinanceRuleCode,
     readonly detail?: string,
+    readonly violations?: readonly LineViolation[],
   ) {
     super(detail === undefined ? `Finance rule violated: ${code}` : `Finance rule violated: ${code} (${detail})`);
     this.name = 'FinanceRuleError';
   }
 }
 
-function fail(code: FinanceRuleCode, detail?: string): never {
-  throw new FinanceRuleError(code, detail);
+function fail(code: FinanceRuleCode, detail?: string, violations?: readonly LineViolation[]): never {
+  throw new FinanceRuleError(code, detail, violations);
 }
 
 export interface FinanceLine {
@@ -190,11 +198,63 @@ export interface FinanceReader {
 export interface FinanceMutations {
   create(
     kind: FinanceKind, input: CreateFinanceInput, byUserId: string,
-    transaction?: DatabaseConnection,
+    transaction?: DatabaseConnection, log?: FinanceLogCall,
   ): Promise<FinanceRecord>;
-  update(kind: FinanceKind, id: string, input: UpdateFinanceInput, byUserId: string): Promise<FinanceRecord>;
-  confirm(kind: FinanceKind, id: string, byUserId: string, transaction?: DatabaseConnection): Promise<FinanceRecord>;
-  void(kind: FinanceKind, id: string, byUserId: string): Promise<FinanceRecord>;
+  update(
+    kind: FinanceKind, id: string, input: UpdateFinanceInput, byUserId: string,
+    log?: FinanceLogCall,
+  ): Promise<FinanceRecord>;
+  confirm(
+    kind: FinanceKind, id: string, byUserId: string,
+    transaction?: DatabaseConnection, log?: FinanceLogCall,
+  ): Promise<FinanceRecord>;
+  void(
+    kind: FinanceKind, id: string, byUserId: string, log?: FinanceLogCall, reason?: string,
+  ): Promise<FinanceRecord>;
+}
+
+/** 本批端点从会话取到的操作人与请求标识；别的调用方不传，就不记操作记录。 */
+export interface FinanceLogCall {
+  readonly actor: OperationActor;
+  readonly requestId: string;
+}
+
+const OPLOG_DOC_TYPE: Readonly<Record<FinanceKind, string>> = {
+  expense: 'expenses',
+  invoiceReceipt: 'invoiceReceipts',
+};
+const OPLOG_WHITELIST = [
+  'expenseDate', 'invoiceDate', 'amount', 'totalAmount', 'typeCode',
+  'fundAccountCode', 'projectCode', 'remark', 'status', 'bindMode',
+] as const;
+const OPLOG_SENSITIVE = [
+  'payeeName', 'payeeAccountNo', 'payeeBankName', 'payeeBankCode',
+  'issuerName', 'invoiceNo', 'handlerUserId',
+] as const;
+const dayOf = (value: string | Date | null | undefined): string =>
+  value === null || value === undefined ? '' : String(value).slice(0, 10);
+
+/** 白名单字段存改前改后值；其余字段（含敏感字段）只记「改过」，宁可少报值。 */
+function changesOf(
+  values: Readonly<Record<string, unknown>>,
+  before: Readonly<Record<string, unknown>> | null,
+  whitelist: readonly string[],
+  sensitive: readonly string[],
+): ChangeEntry[] {
+  const changed: ChangeEntry[] = [];
+  for (const [field, value] of Object.entries(values)) {
+    if (value === undefined) continue;
+    if (sensitive.includes(field) || !whitelist.includes(field)) {
+      changed.push({ field, changed: true });
+    } else {
+      changed.push({
+        field,
+        ...(before !== null && before[field] !== undefined ? { before: before[field] } : {}),
+        after: value,
+      });
+    }
+  }
+  return changed;
 }
 
 const CONFIG: Readonly<Record<FinanceKind, {
@@ -626,29 +686,52 @@ export class DatabaseFinanceMutations implements FinanceMutations {
     }
     const bindMode = input.bindMode ?? 'purchase_order';
     const lines: readonly FinanceLineInput[] = input.lines ?? [];
+    const violations: LineViolation[] = [];
+    let firstCode: FinanceRuleCode | undefined;
+    let firstDetail: string | undefined;
+    const mark = (row: number, field: string, code: FinanceRuleCode, why?: string): void => {
+      firstCode ??= code;
+      firstDetail ??= why;
+      violations.push({ line: row, field });
+    };
+    const throwIfMarked = (): void => {
+      if (violations.length > 0) fail(firstCode ?? 'line-invalid', firstDetail, violations);
+    };
     // R-065 复刻波 2：绑应付对账单 —— 行只引用 payableReconId，供应商由对账单带出。
     if (bindMode === 'payable_recon') {
       if (lines.length === 0) return fail('line-invalid', 'empty');
       const seen = new Set<string>();
       const suppliers = new Set<string>();
-      for (const line of lines) {
+      for (const [index, line] of lines.entries()) {
+        const row = index + 1;
         if (
           typeof line.amount !== 'number' || !Number.isFinite(line.amount) ||
           line.amount <= 0 || roundAmount(line.amount, 2) !== line.amount ||
           (line.note ?? '').length > 500 ||
           (line.purchaseOrderId !== undefined && line.purchaseOrderId !== '')
         ) {
-          return fail('line-invalid', 'amount');
+          mark(row, 'amount', 'line-invalid', 'amount');
+          continue;
         }
         const reconId = line.payableReconId;
-        if (reconId === null || reconId === undefined || reconId === '') return fail('line-invalid', 'recon');
-        if (seen.has(reconId)) return fail('line-invalid', 'duplicated');
+        if (reconId === null || reconId === undefined || reconId === '') {
+          mark(row, 'payableReconId', 'line-invalid', 'recon');
+          continue;
+        }
+        if (seen.has(reconId)) {
+          mark(row, 'payableReconId', 'line-invalid', 'duplicated');
+          continue;
+        }
         seen.add(reconId);
         const recon = await knex<{ id: string; status: string; supplier_id: string }>('payable_recons')
           .select('id', 'status', 'supplier_id').where({ id: reconId }).first();
-        if (recon === undefined || recon.status !== 'confirmed') return fail('recon-not-open', reconId);
+        if (recon === undefined || recon.status !== 'confirmed') {
+          mark(row, 'payableReconId', 'recon-not-open', reconId);
+          continue;
+        }
         suppliers.add(recon.supplier_id);
       }
+      throwIfMarked();
       if (suppliers.size > 1) return fail('supplier-mixed');
       return {
         lines,
@@ -660,23 +743,30 @@ export class DatabaseFinanceMutations implements FinanceMutations {
       if (lines.length === 0) return fail('line-invalid', 'empty');
       const seen = new Set<string>();
       const suppliers = new Set<string>();
-      for (const line of lines) {
-        if (seen.has(line.purchaseOrderId)) return fail('line-invalid', 'duplicated');
+      for (const [index, line] of lines.entries()) {
+        const row = index + 1;
+        if (seen.has(line.purchaseOrderId)) {
+          mark(row, 'purchaseOrderId', 'line-invalid', 'duplicated');
+          continue;
+        }
         seen.add(line.purchaseOrderId);
         if (
           typeof line.amount !== 'number' || !Number.isFinite(line.amount) ||
           line.amount <= 0 || roundAmount(line.amount, 2) !== line.amount ||
           (line.note ?? '').length > 500
         ) {
-          return fail('line-invalid', line.purchaseOrderId);
+          mark(row, 'amount', 'line-invalid', 'amount');
+          continue;
         }
         const order = await knex<OrderRow>('purchase_orders')
           .select('id', 'status', 'supplier_id').where({ id: line.purchaseOrderId }).first();
         if (order === undefined || order.status === 'draft' || order.status === 'cancelled') {
-          return fail('order-not-payable', line.purchaseOrderId);
+          mark(row, 'purchaseOrderId', 'order-not-payable', line.purchaseOrderId);
+          continue;
         }
         suppliers.add(order.supplier_id ?? '');
       }
+      throwIfMarked();
       if (suppliers.size > 1) return fail('supplier-mixed');
       return {
         lines,
@@ -768,6 +858,7 @@ export class DatabaseFinanceMutations implements FinanceMutations {
     input: CreateFinanceInput,
     byUserId: string,
     transaction?: DatabaseConnection,
+    log?: FinanceLogCall,
   ): Promise<FinanceRecord> {
     const config = CONFIG[kind];
     return await this.inTransaction(transaction, async (tx) => {
@@ -809,6 +900,25 @@ export class DatabaseFinanceMutations implements FinanceMutations {
         updated_at: now,
       });
       await this.insertLines(knex, kind, id, lines);
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_DOC_TYPE[kind], docId: id, docNo,
+          action: 'create',
+          changeSummary: { changed: changesOf({
+            totalAmount: total,
+            [config.date === 'expense_date' ? 'expenseDate' : 'invoiceDate']: input.date,
+            remark: input.remark, typeCode: input.typeCode,
+            fundAccountCode: input.fundAccountCode, projectCode: input.projectCode,
+            payeeName: input.payeeName, payeeAccountNo: input.payeeAccountNo,
+            payeeBankName: input.payeeBankName, payeeBankCode: input.payeeBankCode,
+            issuerName: input.issuerName, invoiceNo: input.invoiceNo,
+            handlerUserId: input.handlerUserId,
+          }, null, OPLOG_WHITELIST, OPLOG_SENSITIVE) },
+          requestId: log.requestId,
+          whitelist: OPLOG_WHITELIST,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
       await this.docFiles.bind(knex, config.ownerType, id, input.fileIds, byUserId);
       if (input.confirm === true) await this.confirmIn(knex, kind, id, byUserId);
       return await this.detailIn(knex, kind, id);
@@ -820,6 +930,7 @@ export class DatabaseFinanceMutations implements FinanceMutations {
     id: string,
     input: UpdateFinanceInput,
     byUserId: string,
+    log?: FinanceLogCall,
   ): Promise<FinanceRecord> {
     const config = CONFIG[kind];
     return await this.inTransaction(undefined, async (tx) => {
@@ -875,6 +986,34 @@ export class DatabaseFinanceMutations implements FinanceMutations {
         await this.insertLines(knex, kind, id, lines);
       }
       await knex(config.headerTable).where({ id }).update(patch);
+      if (log !== undefined) {
+        const raw = header as unknown as Record<string, unknown>;
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_DOC_TYPE[kind], docId: id, docNo: String(header.doc_no),
+          action: 'update',
+          changeSummary: { changed: changesOf({
+            totalAmount: total,
+            ...(input.date === undefined ? {} : {
+              [config.date === 'expense_date' ? 'expenseDate' : 'invoiceDate']: input.date,
+            }),
+            remark: input.remark, typeCode: input.typeCode,
+            fundAccountCode: input.fundAccountCode, projectCode: input.projectCode,
+            payeeName: input.payeeName, payeeAccountNo: input.payeeAccountNo,
+            payeeBankName: input.payeeBankName, payeeBankCode: input.payeeBankCode,
+            issuerName: input.issuerName, invoiceNo: input.invoiceNo,
+            handlerUserId: input.handlerUserId,
+          }, {
+            totalAmount: num(raw.total_amount),
+            [config.date === 'expense_date' ? 'expenseDate' : 'invoiceDate']: dayOf(raw[config.date] as string | Date | null),
+            remark: raw.remark,
+            typeCode: kind === 'expense' ? raw.expense_type_code : raw.invoice_type_code,
+            fundAccountCode: raw.fund_account_code, projectCode: raw.project_code,
+          }, OPLOG_WHITELIST, OPLOG_SENSITIVE) },
+          requestId: log.requestId,
+          whitelist: OPLOG_WHITELIST,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
       await this.docFiles.bind(knex, config.ownerType, id, input.fileIds, byUserId);
       return await this.detailIn(knex, kind, id);
     });
@@ -907,16 +1046,29 @@ export class DatabaseFinanceMutations implements FinanceMutations {
   }
 
   public async confirm(
-    kind: FinanceKind, id: string, byUserId: string, transaction?: DatabaseConnection,
+    kind: FinanceKind, id: string, byUserId: string,
+    transaction?: DatabaseConnection, log?: FinanceLogCall,
   ): Promise<FinanceRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
       await this.confirmIn(knex, kind, id, byUserId);
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_DOC_TYPE[kind], docId: id, docNo: null,
+          action: 'confirm',
+          changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'confirmed' }] },
+          requestId: log.requestId,
+          whitelist: OPLOG_WHITELIST,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
       return await this.detailIn(knex, kind, id);
     });
   }
 
-  public async void(kind: FinanceKind, id: string, _byUserId: string): Promise<FinanceRecord> {
+  public async void(
+    kind: FinanceKind, id: string, _byUserId: string, log?: FinanceLogCall, reason?: string,
+  ): Promise<FinanceRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireRecord(knex, kind, id);
@@ -926,6 +1078,16 @@ export class DatabaseFinanceMutations implements FinanceMutations {
       await knex(CONFIG[kind].headerTable).where({ id }).update({
         status: 'void', voided_at: at, updated_at: at,
       });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_DOC_TYPE[kind], docId: id, docNo: null,
+          action: 'void', reason,
+          changeSummary: { changed: [{ field: 'status', before: String(header.status), after: 'void' }] },
+          requestId: log.requestId,
+          whitelist: OPLOG_WHITELIST,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
       await this.writeBack(
       knex, kind,
       lines.map((line) => line.purchaseOrderId),

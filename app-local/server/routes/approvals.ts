@@ -16,6 +16,7 @@ import { databaseManagerToken, type RepositoryPolicy } from '@nocobase/db';
 import {
   ApiError,
   apiErrorResponse,
+  getRequestId,
   dataResponse,
   apiValidator,
   defineApiRoutes,
@@ -29,6 +30,7 @@ import { z } from 'zod';
 import {
   AddSignBody,
   ApprovalIdParam,
+  AssignBody,
   CandidatesQuery,
   CreateApprovalBody,
   DelegateBody,
@@ -39,6 +41,7 @@ import {
   TasksQuery,
   UpdateApprovalBody,
 } from './approval-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 import {
   approvalsServiceToken,
   type ApprovalRow,
@@ -74,7 +77,7 @@ const errorResponses = {
  */
 async function authorizeApproval(
   context: ApprovalContext,
-  action: 'submit' | 'review',
+  action: 'submit' | 'review' | 'assign',
 ): Promise<Decision> {
   const decision = await context.get('authz').authorize({
     resource: { type: 'composite', id: 'approval' },
@@ -86,13 +89,20 @@ async function authorizeApproval(
   return decision;
 }
 
+/** 先授权后校验内容：json 校验器排在它后面，未授权者拿到 403 而不是 400。 */
+const authorizeFirst = (action: 'submit' | 'review' | 'assign') =>
+  async (context: ApprovalContext, next: () => Promise<void>): Promise<void> => {
+    await authorizeApproval(context, action);
+    await next();
+  };
+
 /**
  * 详情端点要给申请人与审批人两类调用者：两个业务动作各问一次，各拿各的范围。
  * 没有对应范围就当作没有这项业务授权，统一落到 404，不用 403 暴露编号是否存在。
  */
 async function optionalApprovalDecision(
   context: ApprovalContext,
-  action: 'submit' | 'review',
+  action: 'submit' | 'review' | 'assign',
   collection: string,
 ): Promise<Decision | undefined> {
   const decision = await context.get('authz').authorize({
@@ -110,7 +120,8 @@ function policyOf(decision: Decision, collection: string): RepositoryPolicy {
   return policy;
 }
 
-function actorOf(context: ApprovalContext): { readonly id: string } {
+/** R-079：姓名快照由会话带来，服务层记操作记录时只取 id / name 两个键。 */
+function actorOf(context: ApprovalContext): { readonly id: string; readonly name: string; readonly requestId: string } {
   const session = context.get('auth');
   const user = session?.user;
   if (user?.id === undefined || String(user.id).length === 0) {
@@ -130,7 +141,11 @@ function actorOf(context: ApprovalContext): { readonly id: string } {
       message: 'Service accounts cannot use approval endpoints.',
     });
   }
-  return { id: String(user.id) };
+  return {
+    id: String(user.id),
+    name: String(user.name ?? user.id),
+    requestId: context.req.header('Idempotency-Key')?.trim() || getRequestId(context),
+  };
 }
 
 function requireOrigin(context: ApprovalContext): void {
@@ -378,6 +393,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       // 两个动作都在读内容之前授权；没有范围的人连审批单编号都读不到。
       const submitDecision = await optionalApprovalDecision(context, 'submit', 'approvals');
       const reviewDecision = await optionalApprovalDecision(context, 'review', 'approvalRecords');
+      const assignDecision = await optionalApprovalDecision(context, 'assign', 'approvals');
       const actor = actorOf(context);
       const { id } = context.req.valid('param');
       let foundApproval: ApprovalRow | undefined;
@@ -386,6 +402,15 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           .connection()
           .repository<ApprovalRow>('approvals')
           .withPolicy(policyOf(submitDecision, 'approvals'))
+          .findOne({ filter: { id } });
+        foundApproval = fullApproval(approval);
+      }
+      // 只持有 assign 的管理员也要能打开详情，才能看到并点击「指派」。
+      if (!foundApproval && assignDecision) {
+        const approval = await database
+          .connection()
+          .repository<ApprovalRow>('approvals')
+          .withPolicy(policyOf(assignDecision, 'approvals'))
           .findOne({ filter: { id } });
         foundApproval = fullApproval(approval);
       }
@@ -527,6 +552,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         responses: { '200': dataResponse(z.unknown()), ...errorResponses },
       }),
       apiValidator('param', ApprovalIdParam),
+      apiValidator('json', VoidReasonBody),
       async (context) => {
         const decision = await authorizeApproval(context, 'submit');
         requireOrigin(context);
@@ -539,13 +565,44 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           .findOne({ filter: { id } });
         const found = fullApproval(approval);
         if (!found) throw notFoundError('APPROVAL');
+        const reason = context.req.valid('json').reason;
         const changed = action === 'withdraw'
-          ? await service.withdraw(found, actor)
-          : await service.abort(found, actor);
+          ? await service.withdraw(found, actor, reason)
+          : await service.abort(found, actor, reason);
         return context.json({ data: viewOf(changed) });
       },
     );
   }
+
+  // R-017 指派片：管理员动作，先授权再读内容；原因由 schema 校验，缺了 400。
+  router.post(
+    '/approvals/:id/assign',
+    describeRoute({
+      tags: ['Approvals'],
+      summary: 'Assign the current round to another approver',
+      operationId: 'assignApproval',
+      responses: { '200': dataResponse(z.unknown()), ...errorResponses },
+    }),
+    apiValidator('param', ApprovalIdParam),
+    authorizeFirst('assign'),
+    apiValidator('json', AssignBody),
+    async (context) => {
+      const decision = await authorizeApproval(context, 'assign');
+      requireOrigin(context);
+      const actor = actorOf(context);
+      const { id } = context.req.valid('param');
+      const body = context.req.valid('json');
+      const approval = await database
+        .connection()
+        .repository<ApprovalRow>('approvals')
+        .withPolicy(policyOf(decision, 'approvals'))
+        .findOne({ filter: { id } });
+      const found = fullApproval(approval);
+      if (!found) throw notFoundError('APPROVAL');
+      const changed = await service.assign(found, body.toUserId, body.reason, actor);
+      return context.json({ data: viewOf(changed) });
+    },
+  );
 
   const decisions = [
     { path: 'approve', schema: DecideBody, action: 'approve' },

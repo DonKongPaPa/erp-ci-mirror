@@ -11,6 +11,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactElement,
@@ -23,6 +24,8 @@ import {
   useResolvedPath,
 } from 'react-router';
 
+import { AmountField } from '#components/erp/amount-field';
+import { DateField } from '#components/erp/date-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
@@ -277,6 +280,50 @@ function QuotationForm({
   const [focus, setFocus] = useState<{ readonly key: string; readonly at: number }>();
   const leave = usePageLeave(touched && !saved, busy);
 
+  // 与订单同一条规则：选客户后带出档案里本来就存在报价单上的三列，用户改过的不动。
+  const api = useApiClient();
+  const autofilledRef = useRef({
+    contactName: false,
+    contactPhone: false,
+    deliveryAddress: false,
+  });
+  const [autofillPartnerId, setAutofillPartnerId] = useState('');
+  useEffect(() => {
+    if (!autofillPartnerId) return;
+    const controller = new AbortController();
+    void api
+      .request<{
+        contactName: string | null;
+        phone: string | null;
+        address: string | null;
+      }>({
+        path: `partners/${encodeURIComponent(autofillPartnerId)}`,
+        signal: controller.signal,
+      })
+      .then((detail) => {
+        if (controller.signal.aborted) return;
+        setTouched(true);
+        setValues((old) => {
+          const defaults = {
+            contactName: detail.contactName ?? '',
+            contactPhone: detail.phone ?? '',
+            deliveryAddress: detail.address ?? '',
+          };
+          const next = { ...old };
+          for (const key of ['contactName', 'contactPhone', 'deliveryAddress'] as const) {
+            if (!defaults[key]) continue;
+            if (autofilledRef.current[key] || !old[key].trim()) {
+              next[key] = defaults[key];
+              autofilledRef.current[key] = true;
+            }
+          }
+          return next;
+        });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [api, autofillPartnerId]);
+
   const set = <K extends keyof QuotationFormValues>(
     key: K,
     value: QuotationFormValues[K],
@@ -411,7 +458,10 @@ function QuotationForm({
                 label={t('quotations.fields.customer')}
                 error={errors.customerId}
                 value={values.customerId}
-                onChange={(customerId) => set('customerId', customerId)}
+                onChange={(customerId) => {
+                  set('customerId', customerId);
+                  setAutofillPartnerId(customerId);
+                }}
                 options={customerChoices}
                 placeholder={t('quotations.form.choose')}
                 disabled={busy}
@@ -421,32 +471,26 @@ function QuotationForm({
                 label={t('quotations.fields.quoteDate')}
                 required
                 error={quoteDateError}
-                hint={t('quotations.form.dateHint')}
               >
-                <Input
+                <DateField
                   id={`${formId}-quoteDate`}
-                  inputMode='numeric'
-                  autoComplete='off'
-                  aria-invalid={quoteDateError ? true : undefined}
+                  invalid={Boolean(quoteDateError)}
                   disabled={busy}
                   value={values.quoteDate}
-                  onChange={(event) => set('quoteDate', event.target.value)}
+                  onChange={(next) => set('quoteDate', next)}
                 />
               </PageField>
               <PageField
                 id={`${formId}-validUntil`}
                 label={t('quotations.fields.validUntil')}
                 error={validUntilError}
-                hint={t('quotations.form.dateHint')}
               >
-                <Input
+                <DateField
                   id={`${formId}-validUntil`}
-                  inputMode='numeric'
-                  autoComplete='off'
-                  aria-invalid={validUntilError ? true : undefined}
+                  invalid={Boolean(validUntilError)}
                   disabled={busy}
                   value={values.validUntil}
-                  onChange={(event) => set('validUntil', event.target.value)}
+                  onChange={(next) => set('validUntil', next)}
                 />
               </PageField>
               <SelectField
@@ -506,7 +550,10 @@ function QuotationForm({
                   maxLength={128}
                   disabled={busy}
                   value={values.contactName}
-                  onChange={(event) => set('contactName', event.target.value)}
+                  onChange={(event) => {
+                    autofilledRef.current.contactName = false;
+                    set('contactName', event.target.value);
+                  }}
                 />
               </PageField>
               <PageField id={`${formId}-contactPhone`} label={t('quotations.fields.contactPhone')}>
@@ -516,7 +563,10 @@ function QuotationForm({
                   maxLength={64}
                   disabled={busy}
                   value={values.contactPhone}
-                  onChange={(event) => set('contactPhone', event.target.value)}
+                  onChange={(event) => {
+                    autofilledRef.current.contactPhone = false;
+                    set('contactPhone', event.target.value);
+                  }}
                 />
               </PageField>
               <PageField
@@ -530,7 +580,10 @@ function QuotationForm({
                   maxLength={512}
                   disabled={busy}
                   value={values.deliveryAddress}
-                  onChange={(event) => set('deliveryAddress', event.target.value)}
+                  onChange={(event) => {
+                    autofilledRef.current.deliveryAddress = false;
+                    set('deliveryAddress', event.target.value);
+                  }}
                 />
               </PageField>
               <PageField
@@ -538,14 +591,14 @@ function QuotationForm({
                 label={t('quotations.fields.discountAmount')}
                 error={discountError}
               >
-                <Input
+                <AmountField
                   id={`${formId}-discountAmount`}
-                  inputMode='decimal'
-                  autoComplete='off'
-                  aria-invalid={discountError ? true : undefined}
-                  disabled={busy}
+                  label={t('quotations.fields.discountAmount')}
                   value={values.discountAmount}
-                  onChange={(event) => set('discountAmount', event.target.value)}
+                  onChange={(value) => set('discountAmount', value)}
+                  min={0}
+                  precision={4}
+                  disabled={busy}
                 />
               </PageField>
             </FieldGroup>

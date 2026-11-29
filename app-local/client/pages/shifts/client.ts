@@ -58,6 +58,15 @@ export class ShiftsClient {
     });
   }
 
+  /** D-050：建新的并停用旧的，服务端一个事务里完成；回来的仍是建出来的那一条。 */
+  copyAndDeactivate(id: string, input: ShiftInput): Promise<Shift> {
+    return this.api.request<Shift>({
+      path: `shifts/${encodeURIComponent(id)}/copy`,
+      method: 'POST',
+      json: input,
+    });
+  }
+
   /** 只有名称与排序能改；带了编码或时间服务端会拒（`SHIFT_FIELD_IMMUTABLE`）。 */
   update(
     id: string,

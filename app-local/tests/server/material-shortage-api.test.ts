@@ -367,7 +367,7 @@ test('R-019 加片二 验收5: 勾两行转一张请购单，数量等于缺料�
     products: [{ productId: f.productId, sets: 2 }],
   });
   expectStatus(await f.planner.fetch(
-    `/material-shortages/${String(second.id)}/void`, write(),
+    `/material-shortages/${String(second.id)}/void`, write({ reason: 'R080 录错了重复单' }),
   ), 200);
   const voidConvert = await f.planner.fetch(
     `/material-shortages/${String(second.id)}/convert`,
@@ -430,7 +430,7 @@ test('R-019 加片二 验收7: void 后库存现存量不变、请购单不被�
   expect(converted.status).toBe('converted');
 
   const voided = await expectStatus(await f.planner.fetch(
-    `/material-shortages/${String(created.id)}/void`, write(),
+    `/material-shortages/${String(created.id)}/void`, write({ reason: 'R080 录错了重复单' }),
   ), 200);
   expect(voided.status).toBe('void');
   const still = await bodyOf(await f.planner.fetch(`/material-shortages/${String(created.id)}`, get()));

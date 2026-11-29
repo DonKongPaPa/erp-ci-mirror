@@ -32,6 +32,11 @@ import {
   type DepartmentMembership,
   type DepartmentRuleCode,
 } from './departments.js';
+import {
+  actorIdOf,
+  appendHrOperation,
+  type HrActorInput,
+} from '../helpers/hr-operation.js';
 
 /**
  * R-012 部门管理的写入服务。
@@ -106,6 +111,13 @@ export interface TransferMembersInput {
 /** 结构变更共用的咨询锁键。同一个库里的所有部门结构变更都排在这一把锁上。 */
 const STRUCTURE_LOCK_KEY = 'hs-erp:departments:structure';
 
+/**
+ * R-079 人事批次字段口径：部门名称 / 编码 / 类型 / 上级 / 排序 / 状态 / 继任者是组织事实，
+ * 按白名单存改前改后值；负责人和成员标识是人员信息，只记「改过」，库里不存值。
+ */
+const DEPT_FIELDS = ['title', 'code', 'kind', 'parentId', 'sortOrder', 'active', 'successorId'] as const;
+const MEMBER_SENSITIVE = ['userId', 'userIds'] as const;
+
 /** 一次写入涉及的三张表在一个事务里的快照。 */
 interface Snapshot {
   readonly departments: readonly DepartmentRecord[];
@@ -130,6 +142,7 @@ export class DatabaseDepartmentMutations {
   public async createDepartment(
     input: CreateDepartmentInput,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
   ): Promise<DepartmentRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       // 建部门也是结构变更：取锁之后再读快照、重新校验重名与编码，两个并发建
@@ -177,6 +190,17 @@ export class DatabaseDepartmentMutations {
             updatedAt: now,
           },
         });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'departments', docId: record.id, action: 'create',
+        whitelist: DEPT_FIELDS, sensitiveFields: ['managerId'],
+        changeSummary: { changed: [
+          { field: 'title', after: title },
+          { field: 'code', after: code },
+          { field: 'parentId', after: parentId },
+          { field: 'sortOrder', after: input.sortOrder ?? 0 },
+          { field: 'active', after: true },
+        ] },
+      });
       return record;
     });
   }
@@ -189,6 +213,7 @@ export class DatabaseDepartmentMutations {
     departmentId: string,
     input: UpdateDepartmentInput,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
   ): Promise<DepartmentRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
@@ -255,6 +280,17 @@ export class DatabaseDepartmentMutations {
             updatedAt: new Date(),
           },
         });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'departments', docId: departmentId, action: 'update',
+        whitelist: DEPT_FIELDS, sensitiveFields: ['managerId'],
+        changeSummary: { changed: [
+          ...(title === current.title ? [] : [{ field: 'title', before: current.title, after: title }]),
+          ...(code === current.code ? [] : [{ field: 'code', before: current.code, after: code }]),
+          ...(parentId === current.parentId ? [] : [{ field: 'parentId', before: current.parentId ?? null, after: parentId ?? null }]),
+          ...(input.sortOrder === undefined ? [] : [{ field: 'sortOrder', before: current.sortOrder, after: input.sortOrder }]),
+          ...(input.managerId === undefined ? [] : [{ field: 'managerId', before: current.managerId ?? null, after: input.managerId ?? null }]),
+        ] },
+      });
       return record;
     });
   }
@@ -267,6 +303,7 @@ export class DatabaseDepartmentMutations {
     departmentId: string,
     input: DeactivateDepartmentInput,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
   ): Promise<DepartmentRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
@@ -296,6 +333,15 @@ export class DatabaseDepartmentMutations {
             updatedAt: now,
           },
         });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'departments', docId: departmentId, action: 'deactivate',
+        whitelist: DEPT_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'active', before: current.active, after: false },
+          { field: 'successorId', before: current.successorId ?? null, after: successorId ?? null },
+          { field: 'succeededAt', before: current.succeededAt ?? null, after: successorId === null ? null : now.toISOString() },
+        ] },
+      });
       return record;
     });
   }
@@ -304,6 +350,7 @@ export class DatabaseDepartmentMutations {
   public async activateDepartment(
     departmentId: string,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
   ): Promise<DepartmentRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
@@ -336,6 +383,13 @@ export class DatabaseDepartmentMutations {
           filter: { id: departmentId },
           values: { active: true, updatedAt: new Date() },
         });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'departments', docId: departmentId, action: 'activate',
+        whitelist: DEPT_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'active', before: current.active, after: true },
+        ] },
+      });
       return record;
     });
   }
@@ -347,7 +401,7 @@ export class DatabaseDepartmentMutations {
   public async addMembers(
     departmentId: string,
     userIds: readonly string[],
-    actorId: string,
+    actor: HrActorInput,
     transaction?: DatabaseConnection,
   ): Promise<{ readonly added: readonly string[]; readonly skipped: readonly string[] }> {
     return await this.inTransaction(transaction, async (tx) => {
@@ -388,7 +442,7 @@ export class DatabaseDepartmentMutations {
                   createdAt: now,
                 },
               });
-            await this.appendHistory(row, batchId, actorId, [
+            await this.appendHistory(row, batchId, actorIdOf(actor), [
               {
                 userId,
                 fromDepartmentId: null,
@@ -407,6 +461,17 @@ export class DatabaseDepartmentMutations {
         }
         added.push(userId);
       }
+      // 全是「已经是成员」时业务表没有任何写入，不记一行「改过」的假记录。
+      if (added.length > 0) {
+        await appendHrOperation(tx, actor, {
+          docType: 'departments', docId: departmentId, action: 'addMembers',
+          whitelist: ['departmentId'], sensitiveFields: MEMBER_SENSITIVE,
+          changeSummary: { changed: [
+            ...added.map((id) => ({ field: 'userIds', after: id })),
+            { field: 'addedCount', after: added.length },
+          ] },
+        });
+      }
       return { added, skipped };
     });
   }
@@ -418,7 +483,7 @@ export class DatabaseDepartmentMutations {
   public async removeMember(
     departmentId: string,
     userId: string,
-    actorId: string,
+    actor: HrActorInput,
     transaction?: DatabaseConnection,
   ): Promise<DepartmentMembershipRecord> {
     return await this.inTransaction(transaction, async (tx) => {
@@ -447,7 +512,7 @@ export class DatabaseDepartmentMutations {
       await tx
         .repository<DepartmentMembershipRecord>('departmentMembers')
         .deleteOne({ filter: { id: membership.id } });
-      await this.appendHistory(tx, randomUUID(), actorId, [
+      await this.appendHistory(tx, randomUUID(), actorIdOf(actor), [
         {
           userId,
           fromDepartmentId: departmentId,
@@ -455,6 +520,13 @@ export class DatabaseDepartmentMutations {
           isPrimary: false,
         },
       ]);
+      await appendHrOperation(tx, actor, {
+        docType: 'departments', docId: departmentId, action: 'removeMember',
+        whitelist: [], sensitiveFields: MEMBER_SENSITIVE,
+        changeSummary: { changed: [
+          { field: 'userId', before: userId },
+        ] },
+      });
       return membership;
     });
   }
@@ -518,7 +590,7 @@ export class DatabaseDepartmentMutations {
   public async setPrimaryDepartment(
     departmentId: string,
     userId: string,
-    actorId: string,
+    actor: HrActorInput,
     transaction?: DatabaseConnection,
   ): Promise<DepartmentMembershipRecord> {
     return await this.inTransaction(transaction, async (tx) => {
@@ -552,7 +624,7 @@ export class DatabaseDepartmentMutations {
           filter: { id: membership.id },
           values: { isPrimary: true },
         });
-      await this.appendHistory(tx, randomUUID(), actorId, [
+      await this.appendHistory(tx, randomUUID(), actorIdOf(actor), [
         {
           userId,
           fromDepartmentId: currentPrimary?.departmentId ?? null,
@@ -560,6 +632,15 @@ export class DatabaseDepartmentMutations {
           isPrimary: true,
         },
       ]);
+      await appendHrOperation(tx, actor, {
+        docType: 'departments', docId: departmentId, action: 'setPrimary',
+        whitelist: ['departmentId'], sensitiveFields: MEMBER_SENSITIVE,
+        changeSummary: { changed: [
+          { field: 'userId', after: userId },
+          { field: 'departmentId', after: departmentId },
+          { field: 'fromDepartmentId', before: currentPrimary?.departmentId ?? null },
+        ] },
+      });
       return record;
     });
   }
@@ -573,7 +654,7 @@ export class DatabaseDepartmentMutations {
   public async mergeDepartments(
     sourceId: string,
     targetId: string,
-    actorId: string,
+    actor: HrActorInput,
     transaction?: DatabaseConnection,
   ): Promise<{
     readonly moved: number;
@@ -641,7 +722,7 @@ export class DatabaseDepartmentMutations {
           isPrimary: membership.isPrimary,
         });
       }
-      await this.appendHistory(tx, batchId, actorId, history);
+      await this.appendHistory(tx, batchId, actorIdOf(actor), history);
 
       const now = new Date();
       const { record } = await tx
@@ -656,6 +737,17 @@ export class DatabaseDepartmentMutations {
             updatedAt: now,
           },
         });
+      await appendHrOperation(tx, actor, {
+        docType: 'departments', docId: sourceId, action: 'merge',
+        whitelist: [...DEPT_FIELDS, 'targetId', 'moved', 'removed'], sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'active', before: true, after: false },
+          { field: 'targetId', after: targetId },
+          { field: 'successorId', after: targetId },
+          { field: 'moved', after: moved },
+          { field: 'removed', after: removed },
+        ] },
+      });
       return { moved, removed, department: record };
     });
   }
@@ -666,7 +758,7 @@ export class DatabaseDepartmentMutations {
    */
   public async transferMembers(
     input: TransferMembersInput,
-    actorId: string,
+    actor: HrActorInput,
     transaction?: DatabaseConnection,
   ): Promise<{ readonly moved: number; readonly removed: number }> {
     return await this.inTransaction(transaction, async (tx) => {
@@ -749,7 +841,20 @@ export class DatabaseDepartmentMutations {
           isPrimary: source.isPrimary,
         });
       }
-      await this.appendHistory(tx, batchId, actorId, history);
+      await this.appendHistory(tx, batchId, actorIdOf(actor), history);
+      await appendHrOperation(tx, actor, {
+        docType: 'departments', docId: input.fromDepartmentId,
+        action: 'transferMembers',
+        whitelist: ['fromDepartmentId', 'toDepartmentId', 'moved', 'removed'],
+        sensitiveFields: MEMBER_SENSITIVE,
+        changeSummary: { changed: [
+          { field: 'fromDepartmentId', before: input.fromDepartmentId },
+          { field: 'toDepartmentId', after: input.toDepartmentId },
+          { field: 'userIds', after: input.userIds.join(',') },
+          { field: 'moved', after: moved },
+          { field: 'removed', after: removed },
+        ] },
+      });
       return { moved, removed };
     });
   }

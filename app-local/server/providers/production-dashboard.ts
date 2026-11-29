@@ -68,8 +68,18 @@ export interface DashboardPage<T> {
   readonly page: number;
   readonly pageSize: number;
 }
+/** 工单进度板磁贴：按全部筛选结果汇总，只含数量，不含金额、客户与人员。 */
+export interface BoardTotals {
+  readonly planQty: number;
+  readonly goodQty: number;
+  readonly badQty: number;
+  readonly orders: number;
+}
+export interface BoardPage extends DashboardPage<BoardRow> {
+  readonly totals: BoardTotals;
+}
 export interface ProductionDashboardReader {
-  board(query: BoardQuery): Promise<DashboardPage<BoardRow>>;
+  board(query: BoardQuery): Promise<BoardPage>;
   stats(query: StatQuery): Promise<DashboardPage<StatRow>>;
 }
 
@@ -77,7 +87,8 @@ interface BoardRaw {
   work_order_id: string; doc_no: string; product_id: string;
   product_code: string | null; product_name: string | null;
   product_spec: string | null; unit_code: string | null;
-  sales_order_id: string | null; status: string; plan_qty: string | number;
+  sales_order_id: string | null; sales_order_no: string | null;
+  status: string; plan_qty: string | number;
   good: string | number; bad: string | number; work_center_name: string | null;
 }
 interface StatRaw {
@@ -116,7 +127,7 @@ export class DatabaseProductionDashboard implements ProductionDashboardReader {
     return await this.database.connection().client<Knex>();
   }
 
-  async board(query: BoardQuery): Promise<DashboardPage<BoardRow>> {
+  async board(query: BoardQuery): Promise<BoardPage> {
     const knex = await this.knex();
     const conditions: string[] = [];
     const bindings: Binding[] = [];
@@ -146,6 +157,7 @@ export class DatabaseProductionDashboard implements ProductionDashboardReader {
     const where = conditions.length === 0 ? '' : `where ${conditions.join(' and ')}`;
     const source = `from work_orders wo
       left join items i on i.id = wo.product_id
+      left join sales_orders so on so.id = wo.sales_order_id
       left join (
         select work_order_id,
                coalesce(sum(good_qty), 0) as good,
@@ -156,10 +168,21 @@ export class DatabaseProductionDashboard implements ProductionDashboardReader {
     const count = rowsOf<{ count: string | number }>(
       await knex.raw(`select count(*)::int as count ${source}`, bindings),
     )[0];
+    // 磁贴用全部筛选结果，不受分页影响；只汇总数量，不碰金额/客户/人员列。
+    const totalsRow = rowsOf<{
+      plan_qty: string | number; good: string | number; bad: string | number;
+    }>(await knex.raw(
+      `select coalesce(sum(wo.plan_qty), 0) as plan_qty,
+              coalesce(sum(coalesce(t.good, 0)), 0) as good,
+              coalesce(sum(coalesce(t.bad, 0)), 0) as bad
+       ${source}`,
+      bindings,
+    ))[0];
     const rows = rowsOf<BoardRaw>(await knex.raw(
       `select wo.id as work_order_id, wo.doc_no as doc_no, wo.product_id as product_id,
               i.code as product_code, i.name as product_name, i.spec as product_spec,
               i.unit_code as unit_code, wo.sales_order_id as sales_order_id,
+              so.order_no as sales_order_no,
               wo.status as status, wo.plan_qty as plan_qty,
               coalesce(t.good, 0) as good, coalesce(t.bad, 0) as bad,
               (select wc.name from work_order_operations op
@@ -182,13 +205,20 @@ export class DatabaseProductionDashboard implements ProductionDashboardReader {
             name: text(row.product_name), spec: row.product_spec ?? null,
             unitCode: text(row.unit_code),
           },
-          salesOrderNo: row.sales_order_id ?? null,
+          // 回销售订单单号；查不到（没有关联或订单已不存在）回 null，不回 ID。
+          salesOrderNo: row.sales_order_no ?? null,
           status: row.status, planQty, goodQty, badQty,
           progressPct: planQty === 0 ? 0 : (goodQty + badQty) / planQty,
           workCenterName: row.work_center_name ?? null,
         };
       }),
       total: num(count?.count), page: query.page, pageSize: query.pageSize,
+      totals: {
+        planQty: num(totalsRow?.plan_qty),
+        goodQty: num(totalsRow?.good),
+        badQty: num(totalsRow?.bad),
+        orders: num(count?.count),
+      },
     };
   }
 

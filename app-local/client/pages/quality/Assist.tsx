@@ -9,6 +9,7 @@ import { StatusBadge } from '#components/status-badge';
 
 import { QualityClient, type TicketAssist } from './client.js';
 import { formatTime } from './format.js';
+import { ticketErrorText } from './ticket-errors.js';
 import { severityTone } from './tones.js';
 
 /**
@@ -42,13 +43,13 @@ export function AssistSection({
         if (active) setAssist(next);
       },
       (next: unknown) => {
-        if (active) setError(next instanceof Error ? next.message : String(next));
+        if (active) setError(ticketErrorText(next, t));
       },
     );
     return () => {
       active = false;
     };
-  }, [client, ticketId]);
+  }, [client, ticketId, t]);
 
   return (
     <section data-testid='assist-section' className='flex flex-col gap-2'>

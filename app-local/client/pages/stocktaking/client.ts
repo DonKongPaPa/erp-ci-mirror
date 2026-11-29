@@ -171,10 +171,11 @@ export class StocktakingClient {
     });
   }
 
-  void(id: string): Promise<Stocktaking> {
+  void(id: string, reason: string): Promise<Stocktaking> {
     return this.api.request<Stocktaking>({
       path: `stocktakings/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 

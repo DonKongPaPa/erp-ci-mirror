@@ -13,6 +13,8 @@ import {
 } from '@nocobase/service-provider';
 import type { Knex } from 'knex';
 
+import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+
 import { bomExploderToken, type BomExploder } from './bom-explode.js';
 import { BomRuleError } from './boms.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
@@ -21,6 +23,54 @@ import {
   StockRuleError,
   type StockMutations,
 } from './inventory.js';
+
+/** R-079 接入：路由传来的会话操作人；requestId 缺失时由服务层生成一个。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+  readonly generatedReason?: string;
+}
+
+const OP_WHITELIST: readonly string[] = [
+  'itemId', 'qty', 'batchNo', 'warehouseId', 'remark', 'status',
+];
+const OP_SENSITIVE: readonly string[] = [
+  'handlerUserId', 'takerUserId', 'takerDepartmentId', 'handlerName', 'takerName',
+  'contactName', 'contactPhone', 'contactEmail', 'email', 'phone', 'mobile',
+  'address', 'password', 'token', 'apiKey', 'idNumber', 'departmentId', 'jobNo',
+];
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    ...(op.generatedReason === undefined ? {} : { reason: op.generatedReason }),
+    whitelist: OP_WHITELIST,
+    sensitiveFields: OP_SENSITIVE,
+  });
+}
+
+interface OpLine {
+  readonly itemId: string;
+  readonly qty: string | number;
+  readonly warehouseId?: string | null;
+  readonly batchNo?: string | null;
+}
+function lineChanges(lines: readonly OpLine[]): { field: string; after: unknown }[] {
+  return lines.flatMap((line) => [
+    { field: 'itemId', after: line.itemId },
+    { field: 'qty', after: line.qty },
+    ...(line.warehouseId === undefined || line.warehouseId === null
+      ? [] : [{ field: 'warehouseId', after: line.warehouseId }]),
+    ...(line.batchNo === undefined || line.batchNo === null
+      ? [] : [{ field: 'batchNo', after: line.batchNo }]),
+  ]);
+}
 
 /**
  * R-020 复刻波 3 加片三：按工单领料、退料与完工入库的服务。
@@ -170,13 +220,23 @@ export interface ProductionMaterialsReader {
 }
 
 export interface ProductionMaterialsMutations {
-  createIssue(input: CreateIssueInput, actorId: string): Promise<Row>;
-  updateIssue(id: string, patch: UpdateIssueInput): Promise<Row>;
-  postIssue(id: string, actorId: string, transaction?: DatabaseConnection): Promise<Row>;
-  voidIssue(id: string, actorId: string): Promise<Row>;
-  createReturn(input: CreateReturnInput, actorId: string): Promise<Row>;
-  postReturn(id: string, actorId: string, transaction?: DatabaseConnection): Promise<Row>;
-  voidReturn(id: string, actorId: string): Promise<Row>;
+  createIssue(input: CreateIssueInput, actorId: string, op?: OperationContext): Promise<Row>;
+  updateIssue(id: string, patch: UpdateIssueInput, op?: OperationContext): Promise<Row>;
+  postIssue(
+    id: string,
+    actorId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<Row>;
+  voidIssue(id: string, actorId: string, op?: OperationContext, reason?: string): Promise<Row>;
+  createReturn(input: CreateReturnInput, actorId: string, op?: OperationContext): Promise<Row>;
+  postReturn(
+    id: string,
+    actorId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<Row>;
+  voidReturn(id: string, actorId: string, op?: OperationContext, reason?: string): Promise<Row>;
 }
 
 export class DatabaseProductionMaterialsService
@@ -454,7 +514,11 @@ export class DatabaseProductionMaterialsService
     return await this.returnView(knex, row);
   }
 
-  public async createIssue(input: CreateIssueInput, actorId: string): Promise<Row> {
+  public async createIssue(
+    input: CreateIssueInput,
+    actorId: string,
+    op?: OperationContext,
+  ): Promise<Row> {
     const lines = this.normalizeIssueLines(input.lines);
     const knex = await this.knex();
     const workOrder = await this.requireIssueWorkOrder(knex, input.workOrderId);
@@ -504,12 +568,26 @@ export class DatabaseProductionMaterialsService
           note: line.note ?? null,
         });
       }
+      await logOperation(writer, op, {
+        docType: 'productionIssues', docId: issueId, docNo, action: 'create',
+        changeSummary: {
+          changed: [
+            ...lineChanges(lines),
+            ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+            { field: 'status', after: 'draft' },
+          ],
+        },
+      });
       return issueId;
     });
     return await this.detailIssue(id);
   }
 
-  public async updateIssue(id: string, patch: UpdateIssueInput): Promise<Row> {
+  public async updateIssue(
+    id: string,
+    patch: UpdateIssueInput,
+    op?: OperationContext,
+  ): Promise<Row> {
     const allowed = new Set(['workOrderId', 'issueDate', 'warehouseId', 'remark', 'lines']);
     for (const key of Object.keys(patch)) {
       if (!allowed.has(key)) fail('qty-invalid', key);
@@ -560,6 +638,16 @@ export class DatabaseProductionMaterialsService
         ...(patch.remark === undefined ? {} : { remark: patch.remark }),
         updated_at: new Date().toISOString(),
       });
+      await logOperation(knex, op, {
+        docType: 'productionIssues', docId: id, docNo: String(header.doc_no), action: 'update',
+        changeSummary: {
+          changed: [
+            ...(patch.remark === undefined ? []
+              : [{ field: 'remark', before: String(header.remark), after: patch.remark }]),
+            ...lineChanges(lines ?? []),
+          ],
+        },
+      });
     });
     return await this.detailIssue(id);
   }
@@ -599,6 +687,7 @@ export class DatabaseProductionMaterialsService
     id: string,
     actorId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<Row> {
     await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
@@ -623,19 +712,32 @@ export class DatabaseProductionMaterialsService
             batchNo: line.batch_no ?? '',
             qty: num(line.qty),
           })),
-        }, actorId, tx);
-        await this.stockMutations.post(String(doc.id), actorId, tx);
+        }, actorId, tx, op === undefined ? undefined : {
+          ...op, generatedReason: `领料过账生成（领料单 ${id}）`,
+        });
+        await this.stockMutations.post(String(doc.id), actorId, tx, op === undefined ? undefined : {
+          ...op, generatedReason: `领料过账生成（领料单 ${id}）`,
+        });
       } catch (error) {
         this.stockError(error);
       }
       await knex('production_issue_docs').where({ id }).update({
         status: 'posted', updated_at: new Date().toISOString(),
       });
+      await logOperation(knex, op, {
+        docType: 'productionIssues', docId: id, docNo: String(header.doc_no), action: 'post',
+        changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
+      });
     });
     return await this.detailIssue(id);
   }
 
-  public async voidIssue(id: string, _actorId: string): Promise<Row> {
+  public async voidIssue(
+    id: string,
+    _actorId: string,
+    op?: OperationContext,
+    reason?: string,
+  ): Promise<Row> {
     await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.lockHeader(knex, 'production_issue_docs', id);
@@ -657,8 +759,12 @@ export class DatabaseProductionMaterialsService
               batchNo: line.batch_no ?? '',
               qty: num(line.qty),
             })),
-          }, _actorId, tx);
-          await this.stockMutations.post(String(doc.id), _actorId, tx);
+          }, _actorId, tx, op === undefined ? undefined : {
+            ...op, generatedReason: `领料作废冲回生成（领料单 ${id}）`,
+          });
+          await this.stockMutations.post(String(doc.id), _actorId, tx, op === undefined ? undefined : {
+            ...op, generatedReason: `领料作废冲回生成（领料单 ${id}）`,
+          });
         } catch (error) {
           this.stockError(error);
         }
@@ -667,11 +773,20 @@ export class DatabaseProductionMaterialsService
       await knex('production_issue_docs').where({ id }).update({
         status: 'void', updated_at: new Date().toISOString(),
       });
+      await logOperation(knex, op, {
+        docType: 'productionIssues', docId: id, docNo: String(header.doc_no), action: 'void',
+        reason,
+        changeSummary: { changed: [{ field: 'status', before: String(header.status), after: 'void' }] },
+      });
     });
     return await this.detailIssue(id);
   }
 
-  public async createReturn(input: CreateReturnInput, actorId: string): Promise<Row> {
+  public async createReturn(
+    input: CreateReturnInput,
+    actorId: string,
+    op?: OperationContext,
+  ): Promise<Row> {
     const lines = this.normalizeReturnLines(input.lines);
     const knex = await this.knex();
     await this.requireWarehouse(knex, input.warehouseId);
@@ -739,6 +854,16 @@ export class DatabaseProductionMaterialsService
           note: line.note,
         });
       }
+      await logOperation(writer, op, {
+        docType: 'materialReturns', docId: id, docNo, action: 'create',
+        changeSummary: {
+          changed: [
+            ...lineChanges(resolved),
+            ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+            { field: 'status', after: 'draft' },
+          ],
+        },
+      });
       return id;
     }).then(async (id) => await this.detailReturn(id));
   }
@@ -747,6 +872,7 @@ export class DatabaseProductionMaterialsService
     id: string,
     actorId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<Row> {
     await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
@@ -769,25 +895,43 @@ export class DatabaseProductionMaterialsService
             qty: num(line.qty),
             issueLineId: line.issue_line_id,
           })),
-        }, actorId, tx);
-        await this.stockMutations.post(String(doc.id), actorId, tx);
+        }, actorId, tx, op === undefined ? undefined : {
+          ...op, generatedReason: `退料过账生成（退料单 ${id}）`,
+        });
+        await this.stockMutations.post(String(doc.id), actorId, tx, op === undefined ? undefined : {
+          ...op, generatedReason: `退料过账生成（退料单 ${id}）`,
+        });
       } catch (error) {
         this.stockError(error);
       }
       await knex('material_return_docs').where({ id }).update({
         status: 'posted', updated_at: new Date().toISOString(),
       });
+      await logOperation(knex, op, {
+        docType: 'materialReturns', docId: id, docNo: String(header.doc_no), action: 'post',
+        changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
+      });
     });
     return await this.detailReturn(id);
   }
 
-  public async voidReturn(id: string, _actorId: string): Promise<Row> {
+  public async voidReturn(
+    id: string,
+    _actorId: string,
+    op?: OperationContext,
+    reason?: string,
+  ): Promise<Row> {
     await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.lockHeader(knex, 'material_return_docs', id);
       if (header.status !== 'draft') fail('not-draft', header.status);
       await knex('material_return_docs').where({ id }).update({
         status: 'void', updated_at: new Date().toISOString(),
+      });
+      await logOperation(knex, op, {
+        docType: 'materialReturns', docId: id, docNo: String(header.doc_no), action: 'void',
+        reason,
+        changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'void' }] },
       });
     });
     return await this.detailReturn(id);

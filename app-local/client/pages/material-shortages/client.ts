@@ -138,10 +138,11 @@ export class MaterialShortagesClient {
     });
   }
 
-  void(id: string): Promise<ShortageView> {
+  void(id: string, reason: string): Promise<ShortageView> {
     return this.api.request<ShortageView>({
       path: `material-shortages/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 }

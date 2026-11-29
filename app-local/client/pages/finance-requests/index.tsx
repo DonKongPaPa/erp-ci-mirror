@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { DataTable } from '#components/data-table';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   FilterRow,
   FilterToggle,
@@ -88,6 +88,7 @@ export default function FinanceRequestsPage(): ReactElement {
   const act = async (
     kind: 'submit' | 'void' | 'convert',
     row: RequestSummary,
+    reason?: string,
   ): Promise<void> => {
     setBusyId(row.id);
     setActionError(undefined);
@@ -101,7 +102,8 @@ export default function FinanceRequestsPage(): ReactElement {
         await navigate(`/expenses/${result.expenseRecordId}`);
         return;
       }
-      await client[kind](row.id);
+      if (kind === 'void') await client.void(row.id, reason ?? '');
+      else await client[kind](row.id);
       toaster.show({
         type: 'success',
         title: t(
@@ -364,18 +366,16 @@ export default function FinanceRequestsPage(): ReactElement {
           {actionError}
         </p>
       ) : null}
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidRow !== undefined}
-        title={t('financeRequestDocs.voidTitle', { name: voidRow?.docNo ?? '' })}
-        description={t('financeRequestDocs.voidDescription')}
-        confirmLabel={t('financeRequestDocs.actions.void')}
+        summary={voidRow?.docNo ?? ''}
         error={
           actionError ? <span role='alert'>{actionError}</span> : undefined
         }
         busy={busyId !== undefined}
         onCancel={() => setVoidRow(undefined)}
-        onConfirm={() => {
-          if (voidRow) void act('void', voidRow);
+        onConfirm={(reason) => {
+          if (voidRow) void actRef.current('void', voidRow, reason);
         }}
       />
       <Outlet />

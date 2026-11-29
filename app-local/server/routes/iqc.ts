@@ -16,6 +16,7 @@ import {
   ApiError,
   apiErrorResponse,
   apiValidator,
+  getRequestId,
   defineApiRoutes,
   describeRoute,
   resolver,
@@ -34,10 +35,13 @@ import {
   InspectionListQuery,
   CreateInspectionBody,
   FqcReceivableQuery,
+  InspectionOperationRefSchema,
+  InspectionReferenceSchema,
   OrderOptionsQuery,
   ReceivableQuery,
   UpdateInspectionBody,
 } from './iqc-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 import { DocFileRuleError } from '../providers/doc-files.js';
 import {
   IqcRuleError,
@@ -135,6 +139,11 @@ const InspectionSchema = summary.extend({
   files: z.array(z.object({
     id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
   })),
+});
+// 详情专属回包：列表与其它写端点沿用原形状，只有这里多两段摘要。
+const InspectionDetailSchema = InspectionSchema.extend({
+  workOrderOperation: InspectionOperationRefSchema.nullable(),
+  referencedBy: z.array(InspectionReferenceSchema),
 });
 const InspectionListSchema = z.object({
   items: z.array(summary), total: z.number(), page: z.number(), pageSize: z.number(),
@@ -235,7 +244,10 @@ async function authorizeIqc(
   return decision;
 }
 
-function actorOf(context: IqcContext): string {
+/** R-079 ⑥a：姓名快照与请求标识只从会话/请求头取，和参数一起交给服务层。 */
+function actorOf(context: IqcContext): {
+  readonly id: string; readonly name: string; readonly requestId: string;
+} {
   const session = context.get('auth');
   if (session === null) {
     throw new ApiError({
@@ -243,7 +255,11 @@ function actorOf(context: IqcContext): string {
       domain: 'inspectionOrders', message: 'An authenticated user is required.',
     });
   }
-  return session.user.id;
+  return {
+    id: String(session.user.id),
+    name: String(session.user.name ?? session.user.id),
+    requestId: context.req.header('Idempotency-Key')?.trim() || getRequestId(context),
+  };
 }
 
 const withMappedErrors = async <T>(
@@ -410,7 +426,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       summary: 'Read one inspection with its lines',
       operationId: 'readInspection',
       responses: {
-        '200': objectResponse(InspectionSchema, 'The inspection with lines'),
+        '200': objectResponse(InspectionDetailSchema, 'The inspection with lines'),
         '401': apiErrorResponse(401), '403': apiErrorResponse(403),
         '404': apiErrorResponse(404), '500': apiErrorResponse(500),
       },
@@ -507,10 +523,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    apiValidator('json', VoidReasonBody),
     async (context) => {
       await authorizeIqc(context, 'void');
       const row = await withMappedErrors(context, async () =>
-        mutations.void(context.req.param('id'), actorOf(context)),
+        mutations.void(context.req.param('id'), actorOf(context), context.req.valid('json').reason),
       );
       return context.json(row);
     },

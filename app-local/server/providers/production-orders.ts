@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Knex } from 'knex';
 
 import type { Application } from '@nocobase/app-server/application';
 import {
@@ -12,6 +13,12 @@ import {
   type ServiceToken,
 } from '@nocobase/service-provider';
 
+import { type OperationLogCall } from '../helpers/operation-log-call.js';
+import {
+  recordOperation,
+  type ChangeEntry,
+  type OperationActor,
+} from '../helpers/record-operation.js';
 import { bomExploderToken, type BomExploder } from './bom-explode.js';
 import { BomRuleError } from './boms.js';
 import { codeServiceToken, CODE_PREFIXES, type CodeService } from './codes.js';
@@ -24,6 +31,11 @@ import { employeeServiceToken, type EmployeeService } from './employee-service.j
  * 工单工序只能由 processRouteSteps 带出；四态不能回退，重启是工序级、数量累计不清零。
  * 人员只回 { userId, name }，工单详情的 BOM / 销售订单 / 产品都只回摘要，没有金额。
  */
+
+/** R-079 接入批次⑥b：工单白名单只放数量/日期/状态/备注，其余只记「改过」。 */
+const OPLOG_FIELDS = ['planQty', 'demandDate', 'status', 'priority', 'remark'] as const;
+const textOrNull = (value: unknown): string | null =>
+  typeof value === 'string' ? value : null;
 
 export type ProductionRuleCode =
   | 'not-found'
@@ -101,17 +113,33 @@ export interface WorkOrderQuery {
 }
 export type WorkOrderAction = 'online' | 'complete' | 'close';
 
+/** R-079 接入批次①：字段口径与登记表逐行一致；部门与人员标识只记「改过」。 */
+const INTERNAL_WHITELIST = ['demandDate', 'remark', 'plannedQty', 'note', 'status'] as const;
+const SENSITIVE_FIELDS = ['productionDepartmentId', 'productionUserId'] as const;
+const ISSUE_WHITELIST = ['status', 'workOrderCount'] as const;
+
+/** 操作人姓名按 actorId 在同一事务里查快照，不扩路由层的授权。 */
+async function operationActor(knex: Knex, userId: string): Promise<OperationActor> {
+  const row = await knex<{ name: string | null }>('user')
+    .select('name').where('id', userId).first();
+  return { actorId: userId, actorName: row?.name ?? userId };
+}
+
+/** Row 的字段是 unknown；摘要里只接受真正的字符串，不做隐式对象串化。 */
+const stringOrNull = (value: unknown): string | null =>
+  typeof value === 'string' ? value : null;
+
 export interface ProductionOrdersReader {
   listInternal(query: InternalQuery): Promise<{ items: readonly Row[]; total: number }>;
   detailInternal(id: string): Promise<Row>;
-  createInternal(input: CreateInternalInput, actorId: string): Promise<Row>;
-  updateInternal(id: string, patch: UpdateInternalInput): Promise<Row>;
-  issueInternal(id: string, actorId: string): Promise<{ workOrderIds: string[] }>;
+  createInternal(input: CreateInternalInput, actorId: string, requestId: string): Promise<Row>;
+  updateInternal(id: string, patch: UpdateInternalInput, actorId: string, requestId: string): Promise<Row>;
+  issueInternal(id: string, actorId: string, requestId: string): Promise<{ workOrderIds: string[] }>;
   listWorkOrders(query: WorkOrderQuery): Promise<{ items: readonly Row[]; total: number }>;
   detailWorkOrder(id: string): Promise<Row>;
-  createWorkOrder(input: CreateWorkOrderInput, actorId: string): Promise<Row>;
-  operateWorkOrder(id: string, action: WorkOrderAction): Promise<Row>;
-  reopenOperation(id: string, operationId: string): Promise<Row>;
+  createWorkOrder(input: CreateWorkOrderInput, actorId: string, log?: OperationLogCall): Promise<Row>;
+  operateWorkOrder(id: string, action: WorkOrderAction, log?: OperationLogCall): Promise<Row>;
+  reopenOperation(id: string, operationId: string, log?: OperationLogCall): Promise<Row>;
   /** 报工服务只用它取工序摘要，不做跨模块写。 */
   operationOf(id: string): Promise<Row | undefined>;
 }
@@ -339,7 +367,7 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
     };
   }
 
-  public async createInternal(input: CreateInternalInput, actorId: string): Promise<Row> {
+  public async createInternal(input: CreateInternalInput, actorId: string, requestId: string): Promise<Row> {
     const lines = this.normalizeLines(input.lines);
     await this.assertActiveDepartment(input.productionDepartmentId);
     await this.assertActiveEmployee(input.productionUserId);
@@ -375,11 +403,33 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
           } as never,
         });
       }
+      const knex = await tx.client<Knex>();
+      const changed: ChangeEntry[] = [
+        { field: 'status', after: 'draft' },
+        ...(input.demandDate === undefined || input.demandDate === null
+          ? []
+          : [{ field: 'demandDate', after: input.demandDate }]),
+        ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+        { field: 'plannedQty', after: lines.reduce((sum, line) => sum + line.plannedQty, 0) },
+        // 部门与人员标识即使传进摘要也只记「改过」。
+        { field: 'productionDepartmentId', after: input.productionDepartmentId },
+        { field: 'productionUserId', after: input.productionUserId },
+      ];
+      await recordOperation(knex, await operationActor(knex, actorId), {
+        docType: 'internalProductionOrders',
+        docId: String(record.id),
+        docNo: stringOrNull(record.docNo),
+        action: 'create',
+        changeSummary: { changed },
+        requestId,
+        whitelist: INTERNAL_WHITELIST,
+        sensitiveFields: SENSITIVE_FIELDS,
+      });
       return await this.internalView(record);
     });
   }
 
-  public async updateInternal(id: string, patch: UpdateInternalInput): Promise<Row> {
+  public async updateInternal(id: string, patch: UpdateInternalInput, actorId: string, requestId: string): Promise<Row> {
     const current = await this.database.repository<Row>('internalProductionOrders').findOne({
       filter: { id } as never,
     });
@@ -434,11 +484,35 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
           });
         }
       }
+      const knex = await tx.client<Knex>();
+      const changed: ChangeEntry[] = [
+        ...(patch.demandDate === undefined
+          ? []
+          : [{ field: 'demandDate', before: iso(current.demandDate), after: patch.demandDate }]),
+        ...(patch.remark === undefined ? [] : [{ field: 'remark', before: stringOrNull(current.remark) ?? '', after: patch.remark }]),
+        ...(lines === undefined ? [] : [{ field: 'plannedQty', after: lines.reduce((sum, line) => sum + line.plannedQty, 0) }]),
+        ...(patch.productionDepartmentId === undefined
+          ? []
+          : [{ field: 'productionDepartmentId', before: stringOrNull(current.productionDepartmentId) ?? '', after: patch.productionDepartmentId }]),
+        ...(patch.productionUserId === undefined
+          ? []
+          : [{ field: 'productionUserId', before: stringOrNull(current.productionUserId) ?? '', after: patch.productionUserId }]),
+      ];
+      await recordOperation(knex, await operationActor(knex, actorId), {
+        docType: 'internalProductionOrders',
+        docId: id,
+        docNo: stringOrNull(current.docNo),
+        action: 'update',
+        changeSummary: { changed },
+        requestId,
+        whitelist: INTERNAL_WHITELIST,
+        sensitiveFields: SENSITIVE_FIELDS,
+      });
       return await this.internalView(record);
     });
   }
 
-  public async issueInternal(id: string, actorId: string): Promise<{ workOrderIds: string[] }> {
+  public async issueInternal(id: string, actorId: string, requestId: string): Promise<{ workOrderIds: string[] }> {
     const order = await this.database.repository<Row>('internalProductionOrders').findOne({
       filter: { id } as never,
     });
@@ -485,6 +559,22 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
       await tx.repository<Row>('internalProductionOrders').updateOne({
         filter: { id } as never,
         values: { status: 'issued', updatedAt: now } as never,
+      });
+      const knex = await tx.client<Knex>();
+      await recordOperation(knex, await operationActor(knex, actorId), {
+        docType: 'internalProductionOrders',
+        docId: id,
+        docNo: stringOrNull(order.docNo),
+        action: 'issue',
+        changeSummary: {
+          changed: [
+            { field: 'status', before: stringOrNull(order.status) ?? '', after: 'issued' },
+            { field: 'workOrderCount', after: workOrderIds.length },
+          ],
+        },
+        requestId,
+        whitelist: ISSUE_WHITELIST,
+        sensitiveFields: [],
       });
       return { workOrderIds };
     });
@@ -572,7 +662,9 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
     }
   }
 
-  public async createWorkOrder(input: CreateWorkOrderInput, actorId: string): Promise<Row> {
+  public async createWorkOrder(
+    input: CreateWorkOrderInput, actorId: string, log?: OperationLogCall,
+  ): Promise<Row> {
     if (!asText(input.productId)) fail('invalid-input', 'productId');
     if (!(Number.isFinite(input.planQty) && input.planQty > 0)) fail('invalid-input', 'planQty');
     await this.assertSalesOrder(input.salesOrderId);
@@ -604,18 +696,37 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
       await this.operationsFromRoute(
         tx, String(record.id), input.productId, input.processRouteId, input.operations,
       );
+      if (log !== undefined) {
+        await recordOperation(await tx.client<Knex>(), log.actor, {
+          docType: 'workOrders', docId: String(record.id), docNo,
+          action: 'create',
+          changeSummary: { changed: [
+            { field: 'planQty', after: input.planQty },
+            ...(input.demandDate === undefined ? [] : [{ field: 'demandDate', after: iso(input.demandDate) }]),
+            { field: 'status', after: 'issued' },
+            ...(input.priority === undefined ? [] : [{ field: 'priority', after: input.priority }]),
+            ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: [],
+        });
+      }
       return String(record.id);
     });
     return await this.detailWorkOrder(id);
   }
 
-  public async operateWorkOrder(id: string, action: WorkOrderAction): Promise<Row> {
+  public async operateWorkOrder(
+    id: string, action: WorkOrderAction, log?: OperationLogCall,
+  ): Promise<Row> {
     await this.database.transaction(async (tx) => {
       const row = await tx.repository<Row>('workOrders').findOne({
         filter: { id } as never,
       });
       if (row === undefined) fail('not-found', id);
       const status = String(row.status);
+      const before = status;
       const target = action === 'online' ? 'online' : action === 'complete' ? 'completed' : 'closed';
       if (
         (action === 'online' && status !== 'issued') ||
@@ -645,11 +756,26 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
           values: { status: 'online' } as never,
         });
       }
+      if (log !== undefined) {
+        await recordOperation(await tx.client<Knex>(), log.actor, {
+          docType: 'workOrders', docId: id,
+          docNo: textOrNull(row.docNo),
+          action,
+          changeSummary: { changed: [
+            { field: 'status', before, after: target },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: [],
+        });
+      }
     });
     return await this.detailWorkOrder(id);
   }
 
-  public async reopenOperation(id: string, operationId: string): Promise<Row> {
+  public async reopenOperation(
+    id: string, operationId: string, log?: OperationLogCall,
+  ): Promise<Row> {
     await this.database.transaction(async (tx) => {
       const order = await tx.repository<Row>('workOrders').findOne({
         filter: { id } as never,
@@ -668,6 +794,19 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
           reopenCount: Number(operation.reopenCount) + 1,
         } as never,
       });
+      if (log !== undefined) {
+        await recordOperation(await tx.client<Knex>(), log.actor, {
+          docType: 'workOrders', docId: id,
+          docNo: textOrNull(order.docNo),
+          action: 'reopen',
+          changeSummary: { changed: [
+            { field: 'status', before: String(operation.status), after: 'online' },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: [],
+        });
+      }
     });
     return await this.detailWorkOrder(id);
   }

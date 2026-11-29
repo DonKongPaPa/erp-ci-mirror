@@ -9,6 +9,7 @@ import { Link, Outlet, useLocation, useParams, useResolvedPath } from 'react-rou
 
 import { ActionGlyph } from '#components/action-glyph';
 import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields, DocumentPage, DocumentSection, DocumentStatusBar, LinesTable,
 } from '#components/erp/document';
@@ -54,14 +55,14 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  const act = async (action: 'confirm' | 'void'): Promise<void> => {
+  const act = async (action: 'confirm' | 'void', reason?: string): Promise<void> => {
     if (!doc) return;
     setBusy(true);
     setActionError(undefined);
     try {
       const saved = action === 'confirm'
         ? await client.confirm(kind.api, doc.id)
-        : await client.void(kind.api, doc.id);
+        : await client.void(kind.api, doc.id, reason ?? '');
       record.replaceData(saved as ReconRecord);
       toaster.show({
         type: 'success',
@@ -167,14 +168,22 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
         />
       </DocumentSection>
       <ConfirmDialog
-        open={confirming !== undefined}
-        title={t(confirming === 'confirm' ? 'reconciliation.confirmReconTitle' : 'reconciliation.voidTitle', { docNo: doc.docNo })}
-        description={t(confirming === 'confirm' ? 'reconciliation.confirmDescription' : 'reconciliation.voidDescription')}
-        confirmLabel={t(confirming === 'confirm' ? 'reconciliation.confirmRecon' : 'reconciliation.void')}
+        open={confirming === 'confirm'}
+        title={t('reconciliation.confirmReconTitle', { docNo: doc.docNo })}
+        description={t('reconciliation.confirmDescription')}
+        confirmLabel={t('reconciliation.confirmRecon')}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setConfirming(undefined)}
-        onConfirm={() => { if (confirming) void act(confirming); }}
+        onConfirm={() => void act('confirm')}
+      />
+      <VoidReasonDialog
+        open={confirming === 'void'}
+        summary={doc.docNo}
+        error={actionError ? <span role='alert'>{actionError}</span> : undefined}
+        busy={busy}
+        onCancel={() => setConfirming(undefined)}
+        onConfirm={(reason) => void act('void', reason)}
       />
       <Outlet />
     </DocumentPage>

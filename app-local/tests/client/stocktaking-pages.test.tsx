@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -231,6 +231,46 @@ describe('R-020 盘点单页面', () => {
         expect.objectContaining({ type: 'success' }),
       ]),
     );
+  });
+
+  it('实盘数量框带物料单位与步长，负号被拦、超小数位出红字且提交值仍是数字', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST stocktakings': (call) => {
+        stored.created = call.json;
+        return rawStocktaking({ id: 'r9', docNo: 'PD-20261127-0002' });
+      },
+      'GET stocktakings/r9': () => rawStocktaking({ id: 'r9', docNo: 'PD-20261127-0002' }),
+    };
+    await renderAt('/stocktakings/new', warehouse);
+    await choose(user, L.fields.warehouse, WAREHOUSE.name);
+    await user.click(await screen.findByRole('button', { name: L.actions.addLine }, WAIT));
+    await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM.code} ${ITEM.name}`);
+
+    const qtyName = L.fields.actualQtyLine.replace('{{n}}', '1');
+    const qty = () => screen.findByRole('textbox', { name: qtyName }, WAIT);
+    await qty();
+    expect(await qty()).toHaveAttribute('inputmode', 'decimal');
+    expect(
+      await within((await qty()).parentElement as HTMLElement).findByText(ITEM.unitCode),
+    ).toBeVisible();
+
+    fireEvent.keyDown(await qty(), { key: 'ArrowUp' });
+    expect(await qty()).toHaveValue('1');
+    fireEvent.change(await qty(), { target: { value: '-3' } });
+    expect(await qty()).toHaveValue('3');
+
+    fireEvent.change(await qty(), { target: { value: '1.23456' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.stage }, WAIT));
+    expect(await screen.findByText(L.errors.actualInvalid, {}, WAIT)).toBeVisible();
+    expect(stored.created).toBeUndefined();
+
+    fireEvent.change(await qty(), { target: { value: '2.5' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.stage }));
+    await waitFor(() => expect(stored.created).toBeDefined(), WAIT);
+    expect(stored.created.lines[0].actualQty).toBe(2.5);
   });
 
   // 缺陷 4：慢请求下守卫不能把「暂存成功」后的导航挡住。

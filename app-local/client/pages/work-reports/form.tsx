@@ -3,9 +3,18 @@ import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { Link } from 'react-router';
 
 import { PendingButton } from '#components/pending-button';
+import { ScanField } from '#components/erp/scan-field';
+import { Button } from '#components/ui/button';
 import { Checkbox } from '#components/ui/checkbox';
+import {
+  Empty,
+  EmptyContent,
+  EmptyHeader,
+  EmptyTitle,
+} from '#components/ui/empty';
 import { Input } from '#components/ui/input';
 import {
   Select,
@@ -15,6 +24,9 @@ import {
   SelectValue,
 } from '#components/ui/select';
 
+import { WORK_ORDERS_PATH } from '../work-orders/page-id.js';
+import { ProductUnitsClient } from '../product-units/client.js';
+import { PRODUCT_UNITS_RESOURCE } from '../product-units/page-id.js';
 import {
   WorkReportsClient,
   type DefectRow,
@@ -46,9 +58,20 @@ export function WorkReportForm({
   const toaster = useToaster();
   const { session } = useAuthentication();
   const root = useCan('unrestricted');
+  const orderList = useCan({
+    resource: { type: 'composite', id: 'workOrders' },
+    action: 'view',
+  });
   const client = useMemo(() => new WorkReportsClient(api), [api]);
+  const units = useMemo(() => new ProductUnitsClient(api), [api]);
+  // R-092：窄读动作决定扫码块显隐；没有 lookup 的请求体与旧路径逐字节一致。
+  const unitLookup = useCan({
+    resource: PRODUCT_UNITS_RESOURCE,
+    action: 'lookup',
+  });
 
   const [orders, setOrders] = useState<readonly WorkOrderRow[]>([]);
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [orderId, setOrderId] = useState(initial?.workOrderId ?? '');
   const [detail, setDetail] = useState<WorkOrderDetail>();
   const [operationId, setOperationId] = useState(
@@ -69,6 +92,8 @@ export function WorkReportForm({
   );
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [productUnitCode, setProductUnitCode] = useState('');
+  const [unitFound, setUnitFound] = useState(false);
 
   const sessionUserId = String(session?.user?.id ?? '');
   // 会话只带账号标识与显示名；不为了显示一个人名去给别的角色加 employees.view。
@@ -104,6 +129,7 @@ export function WorkReportForm({
         ]);
         if (!alive) return;
         setOrders(orderPage.items);
+        setOrdersLoaded(true);
         setShifts(shiftPage.items.filter((shift) => shift.active));
         setDefects(defectPage.items.filter((defect) => defect.active));
       } catch (next) {
@@ -155,9 +181,55 @@ export function WorkReportForm({
     setOrderId(id);
     setDetail(undefined);
     setOperationId('');
+    // 换工单就丢掉上一次定位到的码，避免把别的工单的码提交上去。
+    setProductUnitCode('');
+    setUnitFound(false);
     if (!id) return;
     try {
       setDetail(await client.workOrder(id));
+    } catch (next) {
+      setError(workReportErrorText(next, t));
+    }
+  };
+
+  /** 两条解码路径都打同一个 lookup；工序列表直接取该码所属工单返回的工序。 */
+  const applyUnit = async (code: string): Promise<void> => {
+    try {
+      const found = await units.lookup(code);
+      setProductUnitCode(found.unitCode);
+      setUnitFound(true);
+      setError(undefined);
+      setOperationId('');
+      setOrderId(found.workOrderId);
+      setDetail({
+        id: found.workOrderId,
+        docNo: found.workOrderNo ?? found.workOrderId,
+        planQty: 0,
+        status: '',
+        operations: found.operations.map((operation) => ({
+          id: operation.workOrderOperationId,
+          operationId: operation.workOrderOperationId,
+          operation: { code: '', name: operation.operationName ?? '' },
+          stepNo: operation.stepNo,
+          planQty: 0,
+          goodQty: 0,
+          badQty: 0,
+          status: operation.status,
+        })),
+      });
+      setOrders((old) =>
+        old.some((order) => order.id === found.workOrderId)
+          ? old
+          : [
+              ...old,
+              {
+                id: found.workOrderId,
+                docNo: found.workOrderNo ?? found.workOrderId,
+                planQty: 0,
+                status: '',
+              },
+            ],
+      );
     } catch (next) {
       setError(workReportErrorText(next, t));
     }
@@ -185,6 +257,9 @@ export function WorkReportForm({
           defectItemId: bad > 0 ? defectItemId || null : null,
           simultaneousComplete,
           status,
+          ...(unitLookup.can && productUnitCode !== ''
+            ? { productUnitCode }
+            : {}),
         });
       } else {
         await client.update(String(initial?.id ?? ''), {
@@ -214,6 +289,46 @@ export function WorkReportForm({
 
   return (
     <div className='flex max-w-3xl flex-col gap-6'>
+      {mode === 'create' && ordersLoaded && orders.length === 0 ? (
+        <Empty className='border border-dashed'>
+          <EmptyHeader>
+            <EmptyTitle>{t('workReports.noOnlineOrders')}</EmptyTitle>
+          </EmptyHeader>
+          {orderList.can ? (
+            <EmptyContent>
+              <Button
+                size='sm'
+                nativeButton={false}
+                render={<Link to={WORK_ORDERS_PATH} />}
+              >
+                {t('workReports.actions.goToWorkOrders')}
+              </Button>
+            </EmptyContent>
+          ) : null}
+        </Empty>
+      ) : null}
+      {mode === 'create' && unitLookup.can ? (
+        <div className='flex flex-col gap-2 rounded-lg border border-border p-4'>
+          <h2 className='text-sm font-medium'>
+            {t('workReports.productUnits.title')}
+          </h2>
+          <p className='text-sm text-muted-foreground'>
+            {t('workReports.productUnits.hint')}
+          </p>
+          <ScanField
+            label={t('workReports.productUnits.scanLabel')}
+            placeholder={t('workReports.productUnits.placeholder')}
+            actionLabel={t('workReports.productUnits.action')}
+            disabled={busy}
+            onCode={(code) => void applyUnit(code)}
+          />
+          {unitFound ? (
+            <p role='status' className='text-sm text-muted-foreground'>
+              {t('workReports.productUnits.found')}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <div className='grid gap-4 sm:grid-cols-2'>
         <label className='flex flex-col gap-1.5'>
           <span className='text-sm font-medium'>

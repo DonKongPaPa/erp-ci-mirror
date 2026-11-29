@@ -20,8 +20,11 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
+import { PersonSelect } from '#components/erp/person-select';
+import { archiveSelectLabels } from '#components/erp/select-labels';
 import { RecordLink } from '#components/record-link';
 import { StatusBadge } from '#components/status-badge';
+import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
 
 import {
@@ -221,36 +224,30 @@ export default function WorkReportsPage(): ReactElement {
                 <span className='text-sm font-medium'>
                   {t('workReports.filters.employee')}
                 </span>
-                <Input
-                  aria-label={t('workReports.filters.employee')}
+                <PersonSelect
                   value={list.filters.employeeUserId ?? ''}
-                  onChange={(event) =>
-                    list.setFilter('employeeUserId', event.target.value)
-                  }
+                  onChange={(value) => list.setFilter('employeeUserId', value)}
+                  labels={archiveSelectLabels(t, t('workReports.filters.employee'))}
                 />
               </label>
               <label className='flex w-48 flex-col gap-1.5'>
                 <span className='text-sm font-medium'>
                   {t('workReports.filters.from')}
                 </span>
-                {/* ui-component-exception: 项目尚无日期选择器与日历依赖，沿用库存页的两个原生日期输入。 */}
-                <Input
-                  type='date'
-                  aria-label={t('workReports.filters.from')}
+                <DateField
+                  ariaLabel={t('workReports.filters.from')}
                   value={list.filters.from ?? ''}
-                  onChange={(event) => list.setFilter('from', event.target.value)}
+                  onChange={(value) => list.setFilter('from', value)}
                 />
               </label>
               <label className='flex w-48 flex-col gap-1.5'>
                 <span className='text-sm font-medium'>
                   {t('workReports.filters.to')}
                 </span>
-                {/* ui-component-exception: 项目尚无日期选择器与日历依赖，沿用库存页的两个原生日期输入。 */}
-                <Input
-                  type='date'
-                  aria-label={t('workReports.filters.to')}
+                <DateField
+                  ariaLabel={t('workReports.filters.to')}
                   value={list.filters.to ?? ''}
-                  onChange={(event) => list.setFilter('to', event.target.value)}
+                  onChange={(value) => list.setFilter('to', value)}
                 />
               </label>
             </FilterRow>

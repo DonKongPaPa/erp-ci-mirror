@@ -15,6 +15,7 @@ import {
 import {
   ApiError,
   apiErrorResponse,
+  getRequestId,
   apiValidator,
   defineApiRoutes,
   describeRoute,
@@ -32,6 +33,7 @@ import { z } from 'zod';
 import type { RepositoryPolicy } from '@nocobase/db';
 
 import { DocFileRuleError } from '../providers/doc-files.js';
+import { toLineFieldViolations } from '../providers/line-violations.js';
 import {
   PurchaseRequestRuleError,
   purchaseRequestsServiceToken,
@@ -47,6 +49,7 @@ import {
   SetLinesBody,
   UpdateRequestHeaderBody,
 } from './purchase-request-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 
 /**
  * R-021 波 1 加片：请购单八条端点。每条 handler 第一行 authorize，先授权后读内容；
@@ -167,6 +170,7 @@ function requestApiError(
       ),
     },
     metadata: error.detail === undefined ? undefined : { reason: error.detail },
+    fieldViolations: toLineFieldViolations(error.violations, error.message, RULE_REASON[error.code]),
     ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
     cause: error,
   });
@@ -200,11 +204,19 @@ async function authorizeRequest(
   return decision;
 }
 
+/** 先授权后校验内容：校验器排在它后面，未授权者拿到 403 而不是 400。 */
+const authorizeFirst = (action: RequestAction) =>
+  async (context: RequestContext, next: () => Promise<void>): Promise<void> => {
+    await authorizeRequest(context, action);
+    await next();
+  };
+
 function policyOf(decision: RequestDecision): RepositoryPolicy | undefined {
   return decision.conditions?.database?.['purchaseRequests'];
 }
 
-function actorOf(context: RequestContext): string {
+/** R-079：操作人只从会话取，带姓名快照给服务层记操作记录。 */
+function actorOf(context: RequestContext): { readonly id: string; readonly name: string; readonly requestId: string } {
   const session = context.get('auth');
   if (session === null) {
     throw new ApiError({
@@ -222,7 +234,11 @@ function actorOf(context: RequestContext): string {
       message: 'Service accounts cannot use purchase request endpoints.',
     });
   }
-  return String(session.user.id);
+  return {
+    id: String(session.user.id),
+    name: String(session.user.name ?? session.user.id),
+    requestId: context.req.header('Idempotency-Key')?.trim() || getRequestId(context),
+  };
 }
 
 function requireOrigin(context: RequestContext): void {
@@ -266,7 +282,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const result = await withMappedErrors(context, () =>
           service.list({
             ...query,
-            requesterUserId: query.mine === true ? actor : query.requesterUserId,
+            requesterUserId: query.mine === true ? actor.id : query.requesterUserId,
           }, policyOf(decision)),
         );
         return context.json(result);
@@ -319,7 +335,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         requireOrigin(context);
         const actor = actorOf(context);
         const created = await withMappedErrors(context, () =>
-          service.create(context.req.valid('json'), { id: actor }),
+          service.create(context.req.valid('json'), actor),
         );
         return context.json(created, 201);
       },
@@ -344,7 +360,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const actor = actorOf(context);
         const { id } = context.req.valid('param');
         const updated = await withMappedErrors(context, () =>
-          service.update(id, context.req.valid('json'), { id: actor }, policyOf(decision)),
+          service.update(id, context.req.valid('json'), actor, policyOf(decision)),
         );
         return context.json(updated);
       },
@@ -366,9 +382,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         const decision = await authorizeRequest(context, 'update');
         requireOrigin(context);
+        const actor = actorOf(context);
         const { id } = context.req.valid('param');
         const updated = await withMappedErrors(context, () =>
-          service.setLines(id, context.req.valid('json'), policyOf(decision)),
+          service.setLines(id, context.req.valid('json'), actor, policyOf(decision)),
         );
         return context.json(updated);
       },
@@ -392,7 +409,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const actor = actorOf(context);
         const { id } = context.req.valid('param');
         const submitted = await withMappedErrors(context, () =>
-          service.submit(id, { id: actor }, policyOf(decision)),
+          service.submit(id, actor, policyOf(decision)),
         );
         return context.json(submitted);
       },
@@ -410,12 +427,15 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       apiValidator('param', RequestIdParam),
+      authorizeFirst('void'),
+      apiValidator('json', VoidReasonBody),
       async (context) => {
         const decision = await authorizeRequest(context, 'void');
         requireOrigin(context);
+        const actor = actorOf(context);
         const { id } = context.req.valid('param');
         const voided = await withMappedErrors(context, () =>
-          service.void(id, policyOf(decision)),
+          service.void(id, actor, policyOf(decision), context.req.valid('json').reason),
         );
         return context.json(voided);
       },
@@ -439,7 +459,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const actor = actorOf(context);
         const { id } = context.req.valid('param');
         const converted = await withMappedErrors(context, () =>
-          service.convert(id, { id: actor }, policyOf(decision)),
+          service.convert(id, actor, policyOf(decision)),
         );
         return context.json(converted);
       },

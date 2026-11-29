@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -245,9 +245,8 @@ describe('R-066 请款单与报销单页面', () => {
         ),
       WAIT,
     );
-    const from = await screen.findByRole('textbox', { name: L.filters.from }, WAIT);
-    await user.type(from, '2026-11-01');
-    await user.tab();
+    const from = await screen.findByLabelText(L.filters.from, {}, WAIT);
+    fireEvent.change(from, { target: { value: '2026-11-01' } });
     await waitFor(
       () =>
         expect(
@@ -321,6 +320,53 @@ describe('R-066 请款单与报销单页面', () => {
       projectCode: PROJECT.code,
       fileIds: [],
     });
+  });
+
+  it('uses the shared amount field in the request form', async () => {
+    await renderAt('/finance-requests/new', writer);
+    const amount = await screen.findByRole('textbox', { name: L.fields.amount }, WAIT);
+    expect(amount).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(amount, { target: { value: '-5' } });
+    expect(amount).toHaveValue('5.00');
+    fireEvent.change(amount, { target: { value: '1234.5' } });
+    fireEvent.blur(amount);
+    expect(amount).toHaveValue('1,234.50');
+
+  });
+
+  it('uses the application DatePicker for the request date, blocks an empty date and submits YYYY-MM-DD', async () => {
+    const user = userEvent.setup();
+    const created: unknown[] = [];
+    handlers = {
+      ...handlers,
+      'POST finance-requests': (call) => {
+        created.push(call.json);
+        return rawRequest({ id: 'r9', docNo: 'QK-20261128-0009', ...(call.json as Raw) });
+      },
+      'GET finance-requests/r9': () =>
+        rawRequest({ id: 'r9', docNo: 'QK-20261128-0009' }),
+    };
+
+    await renderAt('/finance-requests/new', writer);
+    await choose(user, L.fields.docType, L.docTypes.payment_request);
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.amount }, WAIT),
+      '50',
+    );
+    const dateInput = await screen.findByLabelText(/Request date/u, {}, WAIT);
+    expect(dateInput).toHaveAttribute('type', 'text');
+    expect((dateInput as HTMLInputElement).value).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+
+    // 清空必填日期：提示出现，且不发 POST。
+    fireEvent.change(dateInput, { target: { value: '' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT));
+    expect(await screen.findByText(L.errors.dateRequired, {}, WAIT)).toBeVisible();
+    expect(created).toHaveLength(0);
+
+    fireEvent.change(dateInput, { target: { value: '2026-12-16' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT));
+    await waitFor(() => expect(created).toHaveLength(1), WAIT);
+    expect(created[0]).toMatchObject({ requestDate: '2026-12-16' });
   });
 
   it('新建报销单：经办人不选时不带该键，交给服务端默认登录人', async () => {

@@ -19,6 +19,7 @@ import {
   defineApiRoutes,
   describeRoute,
   resolver,
+  getRequestId,
   type ApiErrorStatus,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
@@ -38,6 +39,7 @@ import {
   type WorkOrderAction,
   type WorkOrderQuery,
 } from '../providers/production-orders.js';
+import { operationLogCallOf } from '../helpers/operation-log-call.js';
 
 type ContextOf = Context<AuthEnv & AuthorizationEnv>;
 type Decision = AuthorizationDecision<CompositeResourceConditions>;
@@ -121,6 +123,11 @@ function actorOf(context: ContextOf): string {
     });
   }
   return String(session.user.id);
+}
+
+/** R-079：同一次请求的所有操作记录共用一个 requestId；幂等键优先，缺失取框架标识。 */
+function requestIdOf(context: ContextOf): string {
+  return context.req.header('Idempotency-Key') ?? getRequestId(context);
 }
 
 const page = z.coerce.number().int().min(1).default(1);
@@ -263,7 +270,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'internalProductionOrders', 'create');
       const row = await withMappedErrors(context, () =>
-        orders.createInternal(context.req.valid('json') as never, actorOf(context)));
+        orders.createInternal(context.req.valid('json') as never, actorOf(context), requestIdOf(context)));
       return context.json(row, 201);
     },
   );
@@ -285,7 +292,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'internalProductionOrders', 'update');
       const row = await withMappedErrors(context, () =>
-        orders.updateInternal(context.req.param('id'), context.req.valid('json') as never));
+        orders.updateInternal(context.req.param('id'), context.req.valid('json') as never, actorOf(context), requestIdOf(context)));
       return context.json(row);
     },
   );
@@ -305,7 +312,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'internalProductionOrders', 'issue');
       const result = await withMappedErrors(context, () =>
-        orders.issueInternal(context.req.param('id'), actorOf(context)));
+        orders.issueInternal(context.req.param('id'), actorOf(context), requestIdOf(context)));
       return context.json(result);
     },
   );
@@ -377,7 +384,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         );
       }
       const row = await withMappedErrors(context, () =>
-        orders.createWorkOrder(body as never, actorOf(context)));
+        orders.createWorkOrder(body as never, actorOf(context), operationLogCallOf(context)));
       return context.json(row, 201);
     },
   );
@@ -385,7 +392,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   const operate = (action: WorkOrderAction) => async (context: ContextOf) => {
     await authorize(context, 'workOrders', 'operate');
     const row = await withMappedErrors(context, () =>
-      orders.operateWorkOrder(String(context.req.param('id')), action));
+      orders.operateWorkOrder(
+        String(context.req.param('id')), action, operationLogCallOf(context)));
     return context.json(row);
   };
 
@@ -446,7 +454,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'workOrders', 'operate');
       const row = await withMappedErrors(context, () =>
-        orders.reopenOperation(context.req.param('id'), context.req.param('operationId')));
+        orders.reopenOperation(
+          context.req.param('id'), context.req.param('operationId'), operationLogCallOf(context)));
       return context.json(row);
     },
   );

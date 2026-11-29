@@ -19,6 +19,7 @@ import {
   defineApiRoutes,
   describeRoute,
   resolver,
+  getRequestId,
   type ApiErrorStatus,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
@@ -30,6 +31,7 @@ import {
 import { Hono, type Context } from 'hono';
 
 import { DocFileRuleError } from '../providers/doc-files.js';
+import { toLineFieldViolations } from '../providers/line-violations.js';
 import { StockRuleError } from '../providers/inventory.js';
 import {
   OrderRuleError,
@@ -56,6 +58,7 @@ import {
   UpdateSalesOrderBody,
 } from './orders-schemas.js';
 import { StockDocSchemaOut } from './inventory-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 
 /** 订单生成的库存单据只会碰到这四类引用校验；其余库存规则码不该在这里出现。 */
 type StockReferenceCode =
@@ -148,9 +151,11 @@ function orderApiError(
   }
   let code: AnyRuleCode;
   let detail: string | undefined;
+  let violations: readonly import('../providers/line-violations.js').LineViolation[] | undefined;
   if (error instanceof OrderRuleError) {
     code = error.code;
     detail = error.detail;
+    violations = error.violations;
   } else if (error instanceof StockRuleError) {
     const stockCode = error.code as AnyRuleCode;
     // 只有四类引用校验可能出现在这里；别的库存规则码说明调用链写错了，不要悄悄改头换面。
@@ -174,6 +179,7 @@ function orderApiError(
       }),
     },
     metadata: detail === undefined ? undefined : { reason: detail },
+    fieldViolations: toLineFieldViolations(violations, error.message, RULE_REASON[code]),
     ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
     cause: error,
   });
@@ -215,6 +221,11 @@ function actorOf(context: OrderContext): string {
     });
   }
   return session.user.id;
+}
+
+/** R-079：同一次请求的所有操作记录共用一个 requestId；幂等键优先，缺失取框架标识。 */
+function requestIdOf(context: OrderContext): string {
+  return context.req.header('Idempotency-Key') ?? getRequestId(context);
 }
 
 const withMappedErrors = async <T>(
@@ -442,7 +453,7 @@ export function createOrderApiRoutes(
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,
             lines: body.lines,
-          }, actorOf(context)),
+          }, actorOf(context), undefined, requestIdOf(context)),
         );
         return context.json(row, 201);
       },
@@ -487,7 +498,7 @@ export function createOrderApiRoutes(
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,
             lines: body.lines,
-          }, actorOf(context)),
+          }, actorOf(context), requestIdOf(context)),
         );
         return context.json(row);
       },
@@ -511,7 +522,7 @@ export function createOrderApiRoutes(
       async (context) => {
         await authorizeOrder(context, resourceId, 'submit');
         const row = await withMappedErrors(context, async () =>
-          mutations.submit(kind, context.req.param('id')),
+          mutations.submit(kind, context.req.param('id'), actorOf(context), requestIdOf(context)),
         );
         return context.json(row);
       },
@@ -522,10 +533,11 @@ export function createOrderApiRoutes(
       describeRoute({
         tags: [tag],
         summary: `Cancel a ${kind} order`,
-        description: 'Drafts and submitted orders with no linked stock document; otherwise ORDER_NOT_CANCELLABLE.',
+        description: 'Drafts and submitted orders with no linked stock document; otherwise ORDER_NOT_CANCELLABLE. A reason is required when cancelling a submitted order.',
         operationId: `cancel${purchase ? 'Purchase' : 'Sales'}Order`,
         responses: {
           '200': objectResponse(detailSchema, 'The cancelled order'),
+          '400': apiErrorResponse(400),
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '404': apiErrorResponse(404),
@@ -533,10 +545,14 @@ export function createOrderApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeOrder(context, resourceId, 'cancel');
         const row = await withMappedErrors(context, async () =>
-          mutations.cancel(kind, context.req.param('id')),
+          mutations.cancel(
+            kind, context.req.param('id'), actorOf(context), requestIdOf(context),
+            context.req.valid('json').reason,
+          ),
         );
         return context.json(row);
       },
@@ -571,7 +587,7 @@ export function createOrderApiRoutes(
         }
         const body = context.req.valid('json');
         const row = await withMappedErrors(context, async () =>
-          mutations.issue(kind, context.req.param('id'), body, actorOf(context)),
+          mutations.issue(kind, context.req.param('id'), body, actorOf(context), requestIdOf(context)),
         );
         return context.json(row, 201);
       },

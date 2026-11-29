@@ -145,7 +145,7 @@ printf '%s\n' "$PLATFORM_OUT"
 #          dev-feedback、dev-tendencies、路径含 /dev-tools/、名为 dev-tools.<扩展名>；
 #   服务端 dist/server 全文不许出现：switch-account、dev-account-switcher、dev/requirements-board、
 #          requirements-board、dev/confirmations、dev-confirmations、dev/feedback、dev-feedback、
-#          dev/tendencies、dev-tendencies、九个演示账户的用户名；
+#          dev/tendencies、dev-tendencies、十一个演示账户的用户名；
 #   客户端 dist/client 全文不许出现：dev-account-switcher、需求池看板、待确认事项、测试反馈、功能登记表、
 #          倾向画像、这条不对、建议次序与切换器、看板、待确认事项与测试反馈的词条文案。
 DEV_TOOLS_PATH_FIND=(
@@ -177,6 +177,8 @@ DEV_TOOLS_SERVER_MARKERS=(
   demo.sales
   demo.finance
   demo.planning
+  demo.craft
+  demo.production
 )
 DEV_TOOLS_CLIENT_MARKERS=(
   dev-account-switcher

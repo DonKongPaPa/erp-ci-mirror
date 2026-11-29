@@ -20,6 +20,8 @@ import { buildRouteNavigation, routeKey } from '../../client/routing/route-navig
 import enUS from '../../client/locales/en-US.js';
 import zhCN from '../../client/locales/zh-CN.js';
 import { BUSINESS_GROUPS } from '../../client/lib/business-navigation.js';
+import { ACTION_ICONS } from '../../client/lib/action-icons.js';
+import { expectActionIcon } from './action-icon-assert.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
 /**
@@ -236,7 +238,7 @@ describe('R-020 工单领料 / 退料页面：路由与入口', () => {
       'mesWorkCenters', 'mesOperations', 'mesProcessRoutes', 'mesDefectItems',
       'mesReportRules', 'mesOperationPrices', 'workOrders', 'workReports',
       'productionBoard', 'productionStats', 'outsourcingOrders',
-      'productionIssueDocs', 'materialReturnDocs',
+      'productionIssueDocs', 'materialReturnDocs', 'productUnits',
     ]);
     const denied = new Set<string>(
       resolved.filter((route: any) => route.componentLoader).map((route: any) => routeKey(route)),
@@ -322,6 +324,7 @@ describe('R-020 工单领料 / 退料页面：权限与状态', () => {
     expect(await screen.findByText('LL-20261129-0001', {}, WAIT)).toBeVisible();
     const voidButton = await screen.findByTestId('issue-detail-void', {}, WAIT);
     expect(voidButton).toBeVisible();
+    expectActionIcon(voidButton, ACTION_ICONS.void, '领料单详情作废');
     first.unmount();
 
     handlers = { ...handlers, 'GET production-issues/issue1': () => issue({ status: 'posted' }) };

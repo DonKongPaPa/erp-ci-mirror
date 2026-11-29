@@ -12,6 +12,8 @@ import {
 } from '@nocobase/service-provider';
 import type { Knex } from 'knex';
 
+import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 
@@ -265,9 +267,9 @@ export interface BomsReader extends BomStore {
 }
 
 export interface BomsMutations {
-  create(input: CreateBomInput, actorId: string): Promise<BomView>;
-  update(id: string, input: UpdateBomInput): Promise<BomView>;
-  void(id: string): Promise<BomView>;
+  create(input: CreateBomInput, actorId: string, op?: OperationContext): Promise<BomView>;
+  update(id: string, input: UpdateBomInput, op?: OperationContext): Promise<BomView>;
+  void(id: string, op?: OperationContext, reason?: string): Promise<BomView>;
 }
 
 export function brief(header: BomHeader): BomBrief {
@@ -316,6 +318,32 @@ function matches(header: BomHeader, query: BomQuery): boolean {
       header.docNo.toLowerCase().includes(q) ||
       header.version.toLowerCase().includes(q))
   );
+}
+
+
+/** R-079 接入：路由传来的会话操作人，与业务写入同事务追加一行。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+}
+
+const BOM_WHITELIST: readonly string[] = [
+  'docNo', 'version', 'productId', 'isDefault', 'effectiveFrom',
+  'effectiveTo', 'dailyOutput', 'status', 'remark',
+];
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    whitelist: BOM_WHITELIST,
+    sensitiveFields: [],
+  });
 }
 
 export class DatabaseBomsReader implements BomsReader {
@@ -430,9 +458,14 @@ export class DatabaseBomsMutations implements BomsMutations {
     private readonly reader: BomsReader,
   ) {}
 
+  private async knex(tx?: DatabaseConnection): Promise<Knex> {
+    return await (tx ?? this.database.connection()).client<Knex>();
+  }
+
   public async create(
     input: CreateBomInput,
     actorId: string,
+    op?: OperationContext,
   ): Promise<BomView> {
     const id = await this.inTransaction(async (tx) => {
       await this.lock(tx);
@@ -476,6 +509,19 @@ export class DatabaseBomsMutations implements BomsMutations {
           throw error;
         });
       await this.replaceLines(tx, row.record.id, lines);
+      await logOperation(await this.knex(tx), op, {
+        docType: 'boms', docId: row.record.id, action: 'create', changeSummary: { changed: [
+          { field: 'docNo', after: docNo },
+          { field: 'version', after: version },
+          { field: 'productId', after: input.productId },
+          { field: 'isDefault', after: isDefault },
+          { field: 'effectiveFrom', after: from },
+          { field: 'effectiveTo', after: to },
+          { field: 'dailyOutput', after: dailyOutput },
+          { field: 'status', after: 'active' },
+          { field: 'remark', after: remark },
+        ] },
+      });
       if (input.fileIds !== undefined) {
         await this.docFiles.bind(
           await tx.client<Knex>(), 'bom', row.record.id, input.fileIds, actorId,
@@ -489,6 +535,7 @@ export class DatabaseBomsMutations implements BomsMutations {
   public async update(
     id: string,
     input: UpdateBomInput,
+    op?: OperationContext,
   ): Promise<BomView> {
     await this.inTransaction(async (tx) => {
       await this.lock(tx);
@@ -551,11 +598,20 @@ export class DatabaseBomsMutations implements BomsMutations {
           await tx.client<Knex>(), 'bom', id, input.fileIds, actorId,
         );
       }
+      await logOperation(await this.knex(tx), op, {
+        docType: 'boms', docId: id, action: 'update', changeSummary: { changed: [
+          { field: 'version', before: current.version, after: version },
+          { field: 'status', before: current.status, after: status },
+          { field: 'remark', before: current.remark, after: remark },
+          { field: 'isDefault', before: current.isDefault, after: isDefault },
+          ...(input.lines === undefined ? [] : [{ field: 'lines', after: 'replaced' }]),
+        ] },
+      });
     });
     return (await this.reader.detail(id)) ?? fail('bom-not-found');
   }
 
-  public async void(id: string): Promise<BomView> {
+  public async void(id: string, op?: OperationContext, reason?: string): Promise<BomView> {
     await this.inTransaction(async (tx) => {
       await this.lock(tx);
       const current = await this.reader.header(id);
@@ -563,6 +619,12 @@ export class DatabaseBomsMutations implements BomsMutations {
       await tx.repository<BomHeader>('boms').updateOne({
         filter: { id },
         values: { status: 'inactive', updatedAt: new Date() },
+      });
+      await logOperation(await this.knex(tx), op, {
+        docType: 'boms', docId: id, action: 'void', reason,
+        changeSummary: { changed: [
+          { field: 'status', before: current.status, after: 'inactive' },
+        ] },
       });
     });
     return (await this.reader.detail(id)) ?? fail('bom-not-found');

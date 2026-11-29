@@ -220,6 +220,22 @@ const ledgerProjectRead = defineDatabasePermission((permission) =>
     .read(['dictType', 'code', 'name']),
 );
 
+/**
+ * R-077 P-3：采购订单的窄台账读，列口径与 salesOrders.ledgerView 一致 ——
+ * 不回价格、金额、供应商或客户联系人与电话。planning 拿它而不拿订单 view。
+ */
+const purchaseLedgerHeaderRead = defineDatabasePermission((permission) =>
+  permission.collection('purchaseOrders').title(purchaseHeaderTitle).read([
+    'id', 'orderNo', 'orderDate', 'status', 'latestDeliveryDate',
+    'supplierId', 'projectCode', 'handlerUserId',
+  ]),
+);
+const purchaseLedgerLineRead = defineDatabasePermission((permission) =>
+  permission.collection('purchaseOrderLines').title(purchaseLineTitle).read([
+    'id', 'qty', 'receivedQty',
+  ]),
+);
+
 export const ORDER_COLLECTIONS: readonly DatabaseCollectionDefinition[] = [
   {
     name: 'purchaseOrders',
@@ -280,6 +296,15 @@ const defineOrderResource = (kind: 'purchase' | 'sales') => {
         action
           .title(title('authorization.purchaseOrders.actions.financeView'))
           .grant('purchaseOrders', financeViewOrdersPermission),
+      );
+      // R-077 P-3：窄台账读，与销售那一版逐列对齐；既有 view / viewPrice 一字不改。
+      result = result.action('ledgerView', (action) =>
+        action
+          .title(title('authorization.purchaseOrders.actions.ledgerView'))
+          .grant('purchaseOrders', purchaseLedgerHeaderRead)
+          .grant('purchaseOrderLines', purchaseLedgerLineRead)
+          .grant('partners', ledgerPartnerRead)
+          .grant('bizDictEntries', ledgerProjectRead),
       );
     }
     // R-064：总台账只读窄列；既有 view / viewPrice 一字不改。

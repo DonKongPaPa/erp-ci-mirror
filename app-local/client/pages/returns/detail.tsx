@@ -21,14 +21,7 @@ import type { DetailField } from '#components/erp/detail';
 import { errorText } from '#components/erp/messages';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '#components/ui/dialog';
-import { Textarea } from '#components/ui/textarea';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { formatNumber } from '../orders/model.js';
@@ -72,7 +65,6 @@ export function ReturnDetailPage({ def }: { readonly def: ReturnKindDef }): Reac
   const [docs, setDocs] = useState<readonly GeneratedDocSummary[]>([]);
   const [busy, setBusy] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
-  const [reason, setReason] = useState('');
   const [actionError, setActionError] = useState<string>();
 
   const owner = useResolvedPath('..').pathname;
@@ -113,15 +105,13 @@ export function ReturnDetailPage({ def }: { readonly def: ReturnKindDef }): Reac
     }
   };
 
-  const runVoid = async (): Promise<void> => {
-    if (!reason.trim()) return;
+  const runVoid = async (why: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.voidDoc(id, reason.trim());
+      await client.voidDoc(id, why);
       toaster.show({ type: 'success', title: t('returns.toasts.voided', { docNo: doc?.docNo ?? '' }) });
       setVoidOpen(false);
-      setReason('');
       record.reload();
     } catch (cause) {
       setActionError(errorHint(cause, t));
@@ -208,10 +198,7 @@ export function ReturnDetailPage({ def }: { readonly def: ReturnKindDef }): Reac
                   variant='outline'
                   disabled={busy}
                   data-testid='returns-detail-void'
-                  onClick={() => {
-                    setReason('');
-                    setVoidOpen(true);
-                  }}
+                  onClick={() => setVoidOpen(true)}
                 >
                   <ActionGlyph action='void' />
                   {t('returns.actions.void')}
@@ -257,36 +244,13 @@ export function ReturnDetailPage({ def }: { readonly def: ReturnKindDef }): Reac
         ) : null}
       </DocumentPage>
       {actionError ? <p role='alert' className='text-sm text-destructive'>{actionError}</p> : null}
-      <Dialog
+      <VoidReasonDialog
         open={voidOpen}
-        onOpenChange={(open) => {
-          if (!open) setVoidOpen(false);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('returns.voidTitle', { docNo: doc?.docNo ?? '' })}</DialogTitle>
-            <DialogDescription>{t('returns.voidDescription')}</DialogDescription>
-          </DialogHeader>
-          <Textarea
-            aria-label={t('returns.fields.voidReason')}
-            placeholder={t('returns.fields.voidReason')}
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-          <div className='flex justify-end gap-2'>
-            <Button variant='outline' onClick={() => setVoidOpen(false)}>{t('actions.cancel')}</Button>
-            <Button
-              variant='destructive'
-              disabled={busy || reason.trim() === ''}
-              data-testid='returns-confirm-void'
-              onClick={() => void runVoid()}
-            >
-              {t('returns.actions.confirmVoid')}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        summary={doc?.docNo ?? ''}
+        busy={busy}
+        onCancel={() => setVoidOpen(false)}
+        onConfirm={(reason) => void runVoid(reason)}
+      />
       <Outlet />
     </>
   );

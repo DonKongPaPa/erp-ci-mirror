@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -39,6 +40,7 @@ import {
   type MesRuleCode,
   type MesSettingKind,
 } from '../providers/mes-settings.js';
+import { operationLogCallOf } from '../helpers/operation-log-call.js';
 
 type MesAction = 'view' | 'maintain' | 'priceView';
 type MesContext = Context<AuthEnv & AuthorizationEnv>;
@@ -53,6 +55,7 @@ const RULE_STATUS: Readonly<
   'empty-patch': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'in-use': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'invalid-value': { status: 'INVALID_ARGUMENT' },
+  'price-invalid': { status: 'INVALID_ARGUMENT', httpStatus: 422 },
   'step-no-duplicate': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'step-no-gap': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'operation-not-active': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -66,6 +69,7 @@ const RULE_REASON: Readonly<Record<MesRuleCode, string>> = {
   'empty-patch': 'MES_EMPTY_PATCH',
   'in-use': 'MES_SETTING_IN_USE',
   'invalid-value': 'MES_INVALID_VALUE',
+  'price-invalid': 'MES_PRICE_INVALID',
   'step-no-duplicate': 'MES_STEP_NO_DUPLICATE',
   'step-no-gap': 'MES_STEP_NO_GAP',
   'operation-not-active': 'MES_OPERATION_NOT_ACTIVE',
@@ -261,6 +265,20 @@ const paged = objectResponse(
  * 每条 handler 第一行先授权再读请求内容；没有 DELETE 路由，停用在 active；
  * 无 priceView 的会话 GET /operation-prices 仍回 200，但整键去掉 unitPrice（不是 null）。
  */
+
+/** R-079：操作人来自会话；requestId 优先幂等键，缺失取框架请求标识，同一次请求共用。 */
+function operationOf(context: MesContext): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const session = context.get('auth');
+  const actorId = String(session?.user?.id ?? '');
+  return {
+    actor: { actorId, actorName: String(session?.user?.name ?? actorId) },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
   (app) => {
     const router = new Hono<AuthEnv & AuthorizationEnv>();
@@ -330,7 +348,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           await authorizeMes(context, 'maintain');
           const body = context.req.valid('json') as MesRow;
           const row = await withMappedErrors(context, () =>
-            settings.create(kind, body, actorOf(context)),
+            settings.create(kind, body, actorOf(context), operationOf(context)),
           );
           return context.json(row, 201);
         },
@@ -375,7 +393,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             }
           }
           const row = await withMappedErrors(context, () =>
-            settings.update(kind, context.req.param('id'), patch),
+            settings.update(kind, context.req.param('id'), patch, operationOf(context)),
           );
           return context.json(row);
         },
@@ -440,7 +458,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeMes(context, 'maintain');
         const body = context.req.valid('json');
         const result = await withMappedErrors(context, () =>
-          settings.saveSteps(context.req.param('routeId'), body.steps),
+          settings.saveSteps(context.req.param('routeId'), body.steps, operationOf(context)),
         );
         return context.json({ ...result, page: 1, pageSize: result.total });
       },
@@ -494,6 +512,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             context.req.param('code'),
             body.value,
             actorOf(context),
+            operationLogCallOf(context),
           ),
         );
         return context.json(row);
@@ -556,7 +575,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeMes(context, 'maintain');
         const body = context.req.valid('json') as MesPriceInput;
         const row = await withMappedErrors(context, () =>
-          settings.upsertPrice(body, actorOf(context)),
+          settings.upsertPrice(body, actorOf(context), operationOf(context)),
         );
         return context.json(row, 201);
       },

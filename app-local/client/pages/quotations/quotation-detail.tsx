@@ -10,7 +10,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { Link, useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -93,7 +93,7 @@ export default function QuotationDetailPage(): ReactElement {
   const [filesBusy, setFilesBusy] = useState(false);
   const [fileError, setFileError] = useState<string>();
 
-  const act = async (kind: 'confirm' | 'void' | 'convert'): Promise<void> => {
+  const act = async (kind: 'confirm' | 'void' | 'convert', reason?: string): Promise<void> => {
     if (!quotation) return;
     setBusy(true);
     setActionError(undefined);
@@ -107,7 +107,8 @@ export default function QuotationDetailPage(): ReactElement {
         await navigate(`/sales-orders/${encodeURIComponent(result.salesOrderId)}`);
         return;
       }
-      await client[kind](quotation.id);
+      if (kind === 'void') await client.void(quotation.id, reason);
+      else await client[kind](quotation.id);
       toaster.show({
         type: 'success',
         title: t(
@@ -350,15 +351,13 @@ export default function QuotationDetailPage(): ReactElement {
           </>
         ) : null}
       </DocumentPage>
-      <ConfirmDialog
+      <VoidReasonDialog
         open={confirming}
-        title={t('quotations.voidTitle', { name: quotation?.docNo ?? '' })}
-        description={t('quotations.voidDescription')}
-        confirmLabel={t('quotations.actions.void')}
+        summary={quotation?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setConfirming(false)}
-        onConfirm={() => void act('void')}
+        onConfirm={(reason) => void act('void', reason)}
       />
     </>
   );

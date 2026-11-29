@@ -5,7 +5,7 @@ import type { CellContext, ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, Outlet, useParams } from 'react-router';
 
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -50,11 +50,11 @@ export default function BomDetailPage(): ReactElement {
   const owner = '/boms';
   const search = useAncestorSearch(owner, BOMS_LIST_KEYS);
 
-  const runVoid = async (): Promise<void> => {
+  const runVoid = async (reason: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.void(id);
+      await client.void(id, reason);
       toaster.show({
         type: 'success',
         title: t('boms.toasts.voided', { name: bom?.docNo ?? '' }),
@@ -256,17 +256,13 @@ export default function BomDetailPage(): ReactElement {
       }
     >
       {content}
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidOpen}
-        title={t('boms.voidTitle', { name: bom?.docNo ?? '' })}
-        description={t('boms.voidDescription')}
-        confirmLabel={t('boms.actions.void')}
+        summary={bom?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setVoidOpen(false)}
-        onConfirm={() => {
-          void runVoid();
-        }}
+        onConfirm={(reason) => void runVoid(reason)}
       />
       {explodeOpen && bom ? (
         <ExplodeDialog

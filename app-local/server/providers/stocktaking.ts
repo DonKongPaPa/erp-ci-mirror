@@ -12,6 +12,8 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
+import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+
 import { codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import {
@@ -19,6 +21,49 @@ import {
   stockMutationsToken,
   type StockMutations,
 } from './inventory.js';
+
+/** R-079 接入：路由传来的会话操作人；requestId 缺失时由服务层生成一个。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+  readonly generatedReason?: string;
+}
+
+const OP_WHITELIST: readonly string[] = [
+  'itemId', 'qty', 'batchNo', 'warehouseId', 'remark', 'status',
+];
+const OP_SENSITIVE: readonly string[] = [
+  'handlerUserId', 'supervisorUserId', 'handlerName', 'supervisorName',
+  'contactName', 'contactPhone', 'contactEmail', 'email', 'phone', 'mobile',
+  'address', 'password', 'token', 'apiKey', 'idNumber', 'departmentId', 'jobNo',
+];
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    ...(op.generatedReason === undefined ? {} : { reason: op.generatedReason }),
+    whitelist: OP_WHITELIST,
+    sensitiveFields: OP_SENSITIVE,
+  });
+}
+
+interface OpLine {
+  readonly itemId: string;
+  readonly actualQty?: number | string | null;
+}
+function lineChanges(lines: readonly OpLine[]): { field: string; after: unknown }[] {
+  return lines.flatMap((line) => [
+    { field: 'itemId', after: line.itemId },
+    ...(line.actualQty === undefined || line.actualQty === null
+      ? [] : [{ field: 'qty', after: line.actualQty }]),
+  ]);
+}
 
 /**
  * R-020 波 1：盘点单读写服务。
@@ -160,15 +205,25 @@ export interface StocktakingReader {
 }
 
 export interface StocktakingMutations {
-  create(input: CreateStocktakingInput, byUserId: string): Promise<StocktakingRecord>;
-  update(id: string, input: UpdateStocktakingInput, byUserId: string): Promise<StocktakingRecord>;
+  create(
+    input: CreateStocktakingInput,
+    byUserId: string,
+    op?: OperationContext,
+  ): Promise<StocktakingRecord>;
+  update(
+    id: string,
+    input: UpdateStocktakingInput,
+    byUserId: string,
+    op?: OperationContext,
+  ): Promise<StocktakingRecord>;
   finish(
     id: string,
     supervisorUserId: string,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<FinishResult>;
-  void(id: string, byUserId: string): Promise<StocktakingRecord>;
+  void(id: string, byUserId: string, op?: OperationContext, reason?: string): Promise<StocktakingRecord>;
 }
 
 interface HeaderRow {
@@ -434,7 +489,11 @@ export class DatabaseStocktakingMutations implements StocktakingMutations {
     return await this.database.transaction(work);
   }
 
-  public async create(input: CreateStocktakingInput, byUserId: string): Promise<StocktakingRecord> {
+  public async create(
+    input: CreateStocktakingInput,
+    byUserId: string,
+    op?: OperationContext,
+  ): Promise<StocktakingRecord> {
     validateLines(input.lines ?? []);
     if (input.remark !== undefined && input.remark.length > 1000) return fail('line-invalid', 'remark');
     return await this.inTransaction(undefined, async (tx) => {
@@ -466,6 +525,16 @@ export class DatabaseStocktakingMutations implements StocktakingMutations {
       });
       await this.insertLines(knex, id, input.warehouseId, input.lines ?? []);
       await this.docFiles.bind(knex, 'stocktaking', id, input.fileIds, byUserId);
+      await logOperation(knex, op, {
+        docType: 'stocktakings', docId: id, docNo, action: 'create',
+        changeSummary: {
+          changed: [
+            ...lineChanges(input.lines ?? []),
+            ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+            { field: 'status', after: 'staging' },
+          ],
+        },
+      });
       return await this.detailIn(tx, id);
     });
   }
@@ -474,6 +543,7 @@ export class DatabaseStocktakingMutations implements StocktakingMutations {
     id: string,
     input: UpdateStocktakingInput,
     byUserId: string,
+    op?: OperationContext,
   ): Promise<StocktakingRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
@@ -499,6 +569,16 @@ export class DatabaseStocktakingMutations implements StocktakingMutations {
         await this.insertLines(knex, id, row.warehouse_id, input.lines);
       }
       await this.docFiles.bind(knex, 'stocktaking', id, input.fileIds, byUserId);
+      await logOperation(knex, op, {
+        docType: 'stocktakings', docId: id, docNo: String(row.doc_no), action: 'update',
+        changeSummary: {
+          changed: [
+            ...(input.remark === undefined ? []
+              : [{ field: 'remark', before: String(row.remark), after: input.remark }]),
+            ...lineChanges(input.lines ?? []),
+          ],
+        },
+      });
       return await this.detailIn(tx, id);
     });
   }
@@ -508,6 +588,7 @@ export class DatabaseStocktakingMutations implements StocktakingMutations {
     supervisorUserId: string,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<FinishResult> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
@@ -548,12 +629,16 @@ export class DatabaseStocktakingMutations implements StocktakingMutations {
         docDate, warehouseId: header.warehouse_id, stocktakingId: id,
         handlerUserId: header.handler_user_id,
       };
-      const profitDocId = await this.generateDoc('in', 'other_in', profit, link, byUserId, tx);
-      const lossDocId = await this.generateDoc('out', 'other_out', loss, link, byUserId, tx);
+      const profitDocId = await this.generateDoc('in', 'other_in', profit, link, byUserId, tx, op);
+      const lossDocId = await this.generateDoc('out', 'other_out', loss, link, byUserId, tx, op);
       await knex('stocktaking_docs').where({ id }).update({
         supervisor_user_id: supervisorUserId,
         status: 'finished',
         updated_at: new Date(),
+      });
+      await logOperation(knex, op, {
+        docType: 'stocktakings', docId: id, docNo: String(header.doc_no), action: 'finish',
+        changeSummary: { changed: [{ field: 'status', before: 'staging', after: 'finished' }] },
       });
       return {
         stocktaking: await this.detailIn(tx, id),
@@ -563,13 +648,23 @@ export class DatabaseStocktakingMutations implements StocktakingMutations {
     });
   }
 
-  public async void(id: string, _byUserId: string): Promise<StocktakingRecord> {
+  public async void(
+    id: string,
+    _byUserId: string,
+    op?: OperationContext,
+    reason?: string,
+  ): Promise<StocktakingRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
-      await this.requireStaging(knex, id);
+      const header = await this.requireStaging(knex, id);
       await knex('stocktaking_docs').where({ id }).update({
         status: 'void',
         updated_at: new Date(),
+      });
+      await logOperation(knex, op, {
+        docType: 'stocktakings', docId: id, docNo: String(header.doc_no), action: 'void',
+        reason,
+        changeSummary: { changed: [{ field: 'status', before: 'staging', after: 'void' }] },
       });
       return await this.detailIn(tx, id);
     });
@@ -587,6 +682,7 @@ export class DatabaseStocktakingMutations implements StocktakingMutations {
     },
     byUserId: string,
     tx: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<string | null> {
     if (lines.length === 0) return null;
     let docId: string;
@@ -603,9 +699,13 @@ export class DatabaseStocktakingMutations implements StocktakingMutations {
           batchNo: '',
           qty: Math.abs(line.delta),
         })),
-      }, byUserId, tx);
+      }, byUserId, tx, op === undefined ? undefined : {
+        ...op, generatedReason: `盘点完成生成（盘点单 ${link.stocktakingId}）`,
+      });
       docId = String(doc.id);
-      await this.stockMutations.post(docId, byUserId, tx);
+      await this.stockMutations.post(docId, byUserId, tx, op === undefined ? undefined : {
+        ...op, generatedReason: `盘点完成生成（盘点单 ${link.stocktakingId}）`,
+      });
     } catch (error) {
       return stockError(error);
     }

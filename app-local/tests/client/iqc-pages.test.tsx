@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -212,13 +212,8 @@ describe('R-070 来料检验页面', () => {
         expect(calls('GET', 'inspections').at(-1)?.query?.supplierId).toBe('s1'),
       WAIT,
     );
-    const from = await screen.findByRole(
-      'textbox',
-      { name: L.filters.from },
-      WAIT,
-    );
-    await user.type(from, '2026-11-01');
-    await user.tab();
+    const from = await screen.findByLabelText(L.filters.from, {}, WAIT);
+    fireEvent.change(from, { target: { value: '2026-11-01' } });
     await waitFor(
       () =>
         expect(
@@ -250,13 +245,17 @@ describe('R-070 来料检验页面', () => {
     };
     await renderAt('/inspections/new', inspector);
 
-    const dateField = await screen.findByRole(
-      'textbox',
-      { name: L.fields.inspectionDate },
+    const dateField = await screen.findByLabelText(
+      new RegExp(L.fields.inspectionDate, 'u'),
+      {},
       WAIT,
     );
-    await user.clear(dateField);
-    await user.type(dateField, '2026-11-28');
+    // 日期走应用级 DatePicker：可打字的文本框，点按钮开日历。
+    expect(dateField).toHaveAttribute('type', 'text');
+    expect(
+      screen.getByRole('textbox', { name: L.fields.inspectionDate }),
+    ).toBeVisible();
+    fireEvent.change(dateField, { target: { value: '2026-11-28' } });
     await user.click(
       await screen.findByRole('button', { name: L.actions.pickOrder }, WAIT),
     );
@@ -313,6 +312,64 @@ describe('R-070 来料检验页面', () => {
       () => expect(screen.getByTestId('location')).toHaveTextContent('/inspections/ins9'),
       WAIT,
     );
+  });
+
+  it('数量框带物料单位与步长，负号被拦、超小数位出红字且提交值仍是数字', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST inspections': (call) => {
+        stored.created = call.json;
+        return rawInspection({ id: 'ins9', docNo: 'JY-20261128-0002', lines: [] });
+      },
+      'GET inspections/ins9': () => rawInspection({ id: 'ins9', docNo: 'JY-20261128-0002', lines: [] }),
+    };
+    await renderAt('/inspections/new', inspector);
+    await user.click(await screen.findByRole('button', { name: L.actions.pickOrder }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: L.pickOrder.replace('{{orderNo}}', ORDER.orderNo) }, WAIT),
+    );
+
+    const qtyName = L.fields.receivedQtyLine.replace('{{n}}', '1');
+    const qty = () => screen.findByRole('textbox', { name: qtyName }, WAIT);
+    await qty();
+    expect(await qty()).toHaveAttribute('inputmode', 'decimal');
+    expect(
+      await within((await qty()).parentElement as HTMLElement).findByText(ITEM.unitCode),
+    ).toBeVisible();
+
+    fireEvent.keyDown(await qty(), { key: 'ArrowUp' });
+    expect(await qty()).toHaveValue('9');
+    fireEvent.change(await qty(), { target: { value: '-5' } });
+    expect(await qty()).toHaveValue('5');
+
+    fireEvent.change(await qty(), { target: { value: '1.23456' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.save }, WAIT));
+    expect(stored.created).toBeUndefined();
+    expect(await screen.findByText(L.errors.qtyPositive, {}, WAIT)).toBeVisible();
+
+    fireEvent.change(await qty(), { target: { value: '8.5' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.save }));
+    await waitFor(() => expect(stored.created).toBeDefined(), WAIT);
+    expect(stored.created.lines[0].receivedQty).toBe(8.5);
+  });
+
+  it('检验日期为空：提交被拦下并给出必填提示', async () => {
+    await renderAt('/inspections/new', inspector);
+    const dateField = await screen.findByLabelText(
+      new RegExp(L.fields.inspectionDate, 'u'),
+      {},
+      WAIT,
+    );
+    expect(dateField).toHaveAttribute('type', 'text');
+    fireEvent.change(dateField, { target: { value: '' } });
+    await userEvent.click(
+      await screen.findByRole('button', { name: L.actions.save }, WAIT),
+    );
+
+    expect(await screen.findByText(L.errors.dateRequired, {}, WAIT)).toBeVisible();
+    expect(calls('POST', 'inspections')).toHaveLength(0);
   });
 
   it('详情回显服务端算出的算列与可入库数量', async () => {

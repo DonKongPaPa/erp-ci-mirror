@@ -8,6 +8,10 @@ import type { ApiRouteDeclaration } from '@nocobase/app-server/router';
  * pending（登录类除外），动作与单据类型按路径派生为占位值，接入时改成业务语义；
  * whitelist / sensitiveFields 在接入片按登记表逐端点填写，底座一律空数组。
  * pending 条数钉在 PINNED_PENDING_COUNT，只减不增；减少要有提交说明。
+ *
+ * 接入批次不直接改 RAW_ENDPOINTS：一批一张 `<批名>_WIRED` 表（键是「方法 + 路径模式」，见 keyOf），
+ * 在 WIRED_BATCHES 末尾添成单独一行（一张表一行，各批互不覆盖）；构造时用表里的行覆盖派生的占位值。
+ * 同一个端点出现在两张表里 → 守门测试红。
  */
 export type WriteMethod = 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
@@ -19,6 +23,10 @@ export interface WriteEndpointRegistration {
   readonly whitelist: readonly string[];
   readonly sensitiveFields: readonly string[];
   readonly status: 'pending' | 'wired';
+  /** 接入方式：显式接入走 recordOperation；兜底走路由层中间件。未标的是别的批次待接。 */
+  readonly via?: 'fallback' | 'explicit';
+  /** 兜底行的 docId 取哪个路径参数；没写或请求没带就是 null，绝不读请求体。 */
+  readonly docIdParam?: string;
 }
 
 export interface RegistryExemption {
@@ -193,6 +201,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/application-api-keys/accounts/:userId/keys/:keyId/rotate'],
   ['POST', '/api/approvals'],
   ['POST', '/api/approvals/:id/abort'],
+  ['POST', '/api/approvals/:id/assign'],
   ['POST', '/api/approvals/:id/withdraw'],
   ['POST', '/api/approvals/tasks/:id/add-sign'],
   ['POST', '/api/approvals/tasks/:id/approve'],
@@ -335,6 +344,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/purchase-returns'],
   ['POST', '/api/purchase-returns/:id/post'],
   ['POST', '/api/purchase-returns/:id/void'],
+  ['POST', '/api/quality/ask'],
   ['POST', '/api/quality/feedback-files'],
   ['POST', '/api/quality/feedbacks'],
   ['POST', '/api/quality/feedbacks/:feedbackId/discard'],
@@ -366,6 +376,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/scheduler/schedules/:scheduleId/disable'],
   ['POST', '/api/scheduler/schedules/:scheduleId/enable'],
   ['POST', '/api/shifts'],
+  ['POST', '/api/shifts/:id/copy'],
   ['POST', '/api/shifts/:id/activate'],
   ['POST', '/api/shifts/:id/deactivate'],
   ['POST', '/api/stock-docs'],
@@ -422,19 +433,610 @@ function deriveAction(method: WriteMethod, path: string): string {
   return method === 'POST' ? 'create' : 'update';
 }
 
+/** 已接入的一行：动作码按业务语义，白名单与敏感字段逐端点填。 */
+type WiredRow = Pick<
+  WriteEndpointRegistration,
+  'docType' | 'action' | 'whitelist' | 'sensitiveFields' | 'via' | 'docIdParam'
+>;
+const wiredRow = (
+  docType: string, action: string,
+  whitelist: readonly string[], sensitiveFields: readonly string[],
+  via?: 'fallback' | 'explicit', docIdParam?: string,
+): WiredRow => ({
+  docType, action, whitelist, sensitiveFields,
+  ...(via === undefined ? {} : { via }),
+  ...(docIdParam === undefined ? {} : { docIdParam }),
+});
+
+const FINANCE_DOC_WHITELIST = [
+  'expenseDate', 'invoiceDate', 'incomeDate', 'amount', 'totalAmount', 'typeCode',
+  'fundAccountCode', 'projectCode', 'remark', 'status', 'bindMode',
+] as const;
+const EXPENSE_SENSITIVE_FIELDS = [
+  'payeeName', 'payeeAccountNo', 'payeeBankName', 'payeeBankCode',
+  'issuerName', 'invoiceNo', 'handlerUserId',
+] as const;
+const DOC_SENSITIVE_FIELDS = ['payerName', 'invoiceToName', 'invoiceNo', 'handlerUserId'] as const;
+const RECON_WHITE_FIELDS = ['reconDate', 'expectedPayDate', 'periodAmount', 'remark', 'status', 'projectCode'] as const;
+const RECON_SENSITIVE_FIELDS = ['contactName', 'phone', 'handlerUserId'] as const;
+const REPORT_WHITE_FIELDS = ['reportKey', 'favorite', 'rowCount'] as const;
+
+/** 接入批次④（财务类）：28 行。其他批次各建各的表，不要往这张里加。 */
+const FINANCE_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['DELETE /api/reports/:key/favorite', wiredRow('reports', 'unfavorite', REPORT_WHITE_FIELDS, [])],
+  ['PATCH /api/expenses/:id', wiredRow('expenses', 'update', FINANCE_DOC_WHITELIST, EXPENSE_SENSITIVE_FIELDS)],
+  ['PATCH /api/income-records/:id', wiredRow('incomeRecords', 'update', FINANCE_DOC_WHITELIST, DOC_SENSITIVE_FIELDS)],
+  ['PATCH /api/invoice-receipts/:id', wiredRow('invoiceReceipts', 'update', FINANCE_DOC_WHITELIST, EXPENSE_SENSITIVE_FIELDS)],
+  ['PATCH /api/payable-recons/:id', wiredRow('payableRecons', 'update', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
+  ['PATCH /api/receivable-recons/:id', wiredRow('receivableRecons', 'update', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
+  ['PATCH /api/sale-invoice-records/:id', wiredRow('saleInvoiceRecords', 'update', FINANCE_DOC_WHITELIST, DOC_SENSITIVE_FIELDS)],
+  ['POST /api/expenses', wiredRow('expenses', 'create', FINANCE_DOC_WHITELIST, EXPENSE_SENSITIVE_FIELDS)],
+  ['POST /api/expenses/:id/confirm', wiredRow('expenses', 'confirm', FINANCE_DOC_WHITELIST, EXPENSE_SENSITIVE_FIELDS)],
+  ['POST /api/expenses/:id/void', wiredRow('expenses', 'void', FINANCE_DOC_WHITELIST, EXPENSE_SENSITIVE_FIELDS)],
+  ['POST /api/income-records', wiredRow('incomeRecords', 'create', FINANCE_DOC_WHITELIST, DOC_SENSITIVE_FIELDS)],
+  ['POST /api/income-records/:id/confirm', wiredRow('incomeRecords', 'confirm', FINANCE_DOC_WHITELIST, DOC_SENSITIVE_FIELDS)],
+  ['POST /api/income-records/:id/void', wiredRow('incomeRecords', 'void', FINANCE_DOC_WHITELIST, DOC_SENSITIVE_FIELDS)],
+  ['POST /api/invoice-receipts', wiredRow('invoiceReceipts', 'create', FINANCE_DOC_WHITELIST, EXPENSE_SENSITIVE_FIELDS)],
+  ['POST /api/invoice-receipts/:id/confirm', wiredRow('invoiceReceipts', 'confirm', FINANCE_DOC_WHITELIST, EXPENSE_SENSITIVE_FIELDS)],
+  ['POST /api/invoice-receipts/:id/void', wiredRow('invoiceReceipts', 'void', FINANCE_DOC_WHITELIST, EXPENSE_SENSITIVE_FIELDS)],
+  ['POST /api/payable-recons', wiredRow('payableRecons', 'create', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
+  ['POST /api/payable-recons/:id/confirm', wiredRow('payableRecons', 'confirm', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
+  ['POST /api/payable-recons/:id/void', wiredRow('payableRecons', 'void', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
+  ['POST /api/receivable-recons', wiredRow('receivableRecons', 'create', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
+  ['POST /api/receivable-recons/:id/confirm', wiredRow('receivableRecons', 'confirm', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
+  ['POST /api/receivable-recons/:id/void', wiredRow('receivableRecons', 'void', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
+  ['POST /api/reports/:key/export', wiredRow('reports', 'export', REPORT_WHITE_FIELDS, [])],
+  ['POST /api/reports/:key/favorite', wiredRow('reports', 'favorite', REPORT_WHITE_FIELDS, [])],
+  ['POST /api/reports/:key/run', wiredRow('reports', 'run', REPORT_WHITE_FIELDS, [])],
+  ['POST /api/sale-invoice-records', wiredRow('saleInvoiceRecords', 'create', FINANCE_DOC_WHITELIST, DOC_SENSITIVE_FIELDS)],
+  ['POST /api/sale-invoice-records/:id/confirm', wiredRow('saleInvoiceRecords', 'confirm', FINANCE_DOC_WHITELIST, DOC_SENSITIVE_FIELDS)],
+  ['POST /api/sale-invoice-records/:id/void', wiredRow('saleInvoiceRecords', 'void', FINANCE_DOC_WHITELIST, DOC_SENSITIVE_FIELDS)],
+]);
+
+
+const ORDERS_DOC_WHITELIST = [
+  'quoteDate', 'validUntil', 'warehouseId', 'customerId', 'projectCode',
+  'settlementCode', 'customerOrderNo', 'discountAmount',
+] as const;
+const ORDERS_LINE_WHITELIST = [...ORDERS_DOC_WHITELIST, 'lineCount'] as const;
+const ORDER_HEADER_WHITELIST = [
+  'orderDate', 'remark', 'warehouseId', 'projectCode',
+  'settlementCode', 'customerOrderNo', 'discountAmount',
+] as const;
+const ORDER_CREATE_WHITELIST = [...ORDER_HEADER_WHITELIST, 'lineCount'] as const;
+const ORDER_SENSITIVE_FIELDS = [
+  'contactPhone', 'deliveryAddress', 'contactName', 'handlerUserId',
+] as const;
+const STATUS_WHITELIST = ['status'] as const;
+const SUBMIT_WHITELIST = ['status', 'submittedAt'] as const;
+const INTERNAL_WHITELIST = ['demandDate', 'remark', 'plannedQty', 'note', 'status'] as const;
+const INTERNAL_SENSITIVE_FIELDS = ['productionDepartmentId', 'productionUserId'] as const;
+const REVIEW_WHITELIST = ['status', 'confirmedDeliveryDate', 'note'] as const;
+
+/**
+ * 接入批次①（订单类）：报价单、采购/销售订单、订单评审、内部生产单，共 23 行。
+ * 订单取消端点按单据状态分两个动作码：草稿放弃记 abandonDraft（不要原因），
+ * 已提交订单取消记 cancel（必填原因，由 recordOperation 守）；登记行记终态动作 cancel。
+ * 报价单 / 订单评审的 void 现已接 reason 入参，不再是固定串。
+ */
+const ORDERS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/quotations/:id', wiredRow('quotations', 'update', ORDERS_DOC_WHITELIST, ORDER_SENSITIVE_FIELDS)],
+  ['POST /api/quotations', wiredRow('quotations', 'create', ORDERS_LINE_WHITELIST, ORDER_SENSITIVE_FIELDS)],
+  ['POST /api/quotations/:id/confirm', wiredRow('quotations', 'confirm', STATUS_WHITELIST, [])],
+  ['POST /api/quotations/:id/create-sales-order', wiredRow('quotations', 'convert', ['status', 'convertedOrderId'], [])],
+  ['POST /api/quotations/:id/void', wiredRow('quotations', 'void', STATUS_WHITELIST, [])],
+  ['PATCH /api/purchase-orders/:id', wiredRow('purchaseOrders', 'update', [...ORDER_HEADER_WHITELIST, 'supplierId'], ORDER_SENSITIVE_FIELDS)],
+  ['POST /api/purchase-orders', wiredRow('purchaseOrders', 'create', [...ORDER_CREATE_WHITELIST, 'supplierId'], ORDER_SENSITIVE_FIELDS)],
+  // 草稿放弃走 abandonDraft（不要求原因）；这里登记的是已提交订单取消的终态动作。
+  ['POST /api/purchase-orders/:id/cancel', wiredRow('purchaseOrders', 'cancel', STATUS_WHITELIST, [])],
+  ['POST /api/purchase-orders/:id/create-receipt', wiredRow('purchaseOrders', 'create', ['stockDocId'], [])],
+  ['POST /api/purchase-orders/:id/submit', wiredRow('purchaseOrders', 'submit', SUBMIT_WHITELIST, [])],
+  ['PATCH /api/sales-orders/:id', wiredRow('salesOrders', 'update', [...ORDER_HEADER_WHITELIST, 'customerId'], ORDER_SENSITIVE_FIELDS)],
+  ['POST /api/sales-orders', wiredRow('salesOrders', 'create', [...ORDER_CREATE_WHITELIST, 'customerId'], ORDER_SENSITIVE_FIELDS)],
+  // 草稿放弃走 abandonDraft（不要求原因）；这里登记的是已提交订单取消的终态动作。
+  ['POST /api/sales-orders/:id/cancel', wiredRow('salesOrders', 'cancel', STATUS_WHITELIST, [])],
+  ['POST /api/sales-orders/:id/create-issue', wiredRow('salesOrders', 'create', ['stockDocId'], [])],
+  ['POST /api/sales-orders/:id/submit', wiredRow('salesOrders', 'submit', SUBMIT_WHITELIST, [])],
+  ['PATCH /api/order-reviews/:id', wiredRow('orderReviews', 'update', REVIEW_WHITELIST, ['reviewerUserId'])],
+  ['POST /api/order-reviews', wiredRow('orderReviews', 'create', REVIEW_WHITELIST, ['reviewerUserId'])],
+  ['POST /api/order-reviews/:id/confirm', wiredRow('orderReviews', 'confirm', ['status', 'confirmedDeliveryDate'], [])],
+  ['POST /api/order-reviews/:id/submit', wiredRow('orderReviews', 'submit', STATUS_WHITELIST, [])],
+  ['POST /api/order-reviews/:id/void', wiredRow('orderReviews', 'void', STATUS_WHITELIST, [])],
+  ['PATCH /api/internal-production-orders/:id', wiredRow('internalProductionOrders', 'update', INTERNAL_WHITELIST, INTERNAL_SENSITIVE_FIELDS)],
+  ['POST /api/internal-production-orders', wiredRow('internalProductionOrders', 'create', INTERNAL_WHITELIST, INTERNAL_SENSITIVE_FIELDS)],
+  ['POST /api/internal-production-orders/:id/issue', wiredRow('internalProductionOrders', 'issue', ['status', 'workOrderCount'], [])],
+]);
+
+
+const STOCK_WHITELIST = [
+  'itemId', 'qty', 'batchNo', 'warehouseId', 'remark', 'status',
+] as const;
+const STOCK_SENSITIVE_FIELDS = [
+  'handlerUserId', 'takerUserId', 'takerDepartmentId', 'supervisorUserId',
+  'handlerName', 'takerName', 'supervisorName', 'partnerName',
+  'contactName', 'contactPhone', 'contactEmail', 'email', 'phone', 'mobile',
+  'address', 'password', 'token', 'apiKey', 'idNumber', 'departmentId', 'jobNo',
+] as const;
+
+/** 接入批次③（库存类）：27 行。其他批次各建各的表，不要往这张里加。 */
+const STOCK_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/production-issues/:id', wiredRow('productionIssues', 'update', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['PATCH /api/purchase-returns/:id', wiredRow('purchaseReturns', 'update', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['PATCH /api/sales-returns/:id', wiredRow('salesReturns', 'update', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['PATCH /api/stock-docs/:id', wiredRow('stockDocs', 'update', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['PATCH /api/stocktakings/:id', wiredRow('stocktakings', 'update', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['PATCH /api/transfers/:id', wiredRow('transfers', 'update', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/material-returns', wiredRow('materialReturns', 'create', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/material-returns/:id/post', wiredRow('materialReturns', 'post', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/material-returns/:id/void', wiredRow('materialReturns', 'void', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/production-issues', wiredRow('productionIssues', 'create', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/production-issues/:id/post', wiredRow('productionIssues', 'post', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/production-issues/:id/void', wiredRow('productionIssues', 'void', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/purchase-returns', wiredRow('purchaseReturns', 'create', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/purchase-returns/:id/post', wiredRow('purchaseReturns', 'post', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/purchase-returns/:id/void', wiredRow('purchaseReturns', 'void', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/sales-returns', wiredRow('salesReturns', 'create', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/sales-returns/:id/post', wiredRow('salesReturns', 'post', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/sales-returns/:id/void', wiredRow('salesReturns', 'void', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/stock-docs', wiredRow('stockDocs', 'create', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/stock-docs/:id/post', wiredRow('stockDocs', 'post', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/stock-docs/:id/void', wiredRow('stockDocs', 'void', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/stocktakings', wiredRow('stocktakings', 'create', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/stocktakings/:id/finish', wiredRow('stocktakings', 'finish', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/stocktakings/:id/void', wiredRow('stocktakings', 'void', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/transfers', wiredRow('transfers', 'create', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/transfers/:id/post', wiredRow('transfers', 'post', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+  ['POST /api/transfers/:id/void', wiredRow('transfers', 'void', STOCK_WHITELIST, STOCK_SENSITIVE_FIELDS)],
+]);
+
+
+const PARTNER_WHITELIST = ['name', 'status', 'note'] as const;
+const PARTNER_SENSITIVE = [
+  'contactName', 'phone', 'email', 'address', 'taxId',
+  'payeeAccountNo', 'payeeBankName', 'payeeBankCode',
+  'salespersonUserId', 'buyerUserId',
+] as const;
+const CONTACT_WHITELIST = ['title', 'isPrimary'] as const;
+const CONTACT_SENSITIVE = ['name', 'phone', 'email'] as const;
+const ADDRESS_WHITELIST = ['isDefault', 'status'] as const;
+const ADDRESS_SENSITIVE = ['address'] as const;
+const ITEM_WHITELIST = [
+  'code', 'name', 'spec', 'itemType', 'categoryCode', 'unitCode', 'status',
+  'legacyCode', 'note', 'englishName', 'stockMin', 'stockMax', 'barcode',
+  'brand', 'manufacturerModel', 'auxUnitCode', 'unitRatio', 'purchaseLeadDays',
+] as const;
+const ITEM_SENSITIVE = ['basePurchasePrice', 'baseSalesPrice'] as const;
+const CATEGORY_WHITELIST = ['id', 'code', 'name', 'parentId', 'sort', 'status'] as const;
+const UNIT_WHITELIST = ['code', 'name', 'decimals', 'status'] as const;
+const WAREHOUSE_WHITELIST = ['code', 'name', 'status', 'note'] as const;
+const DICT_WHITELIST = ['dictType', 'code', 'name', 'sort', 'status', 'isDefault'] as const;
+const BOM_WHITELIST = [
+  'docNo', 'version', 'productId', 'isDefault', 'effectiveFrom',
+  'effectiveTo', 'dailyOutput', 'status', 'remark',
+] as const;
+const DEFECT_WHITELIST = ['code', 'name', 'active'] as const;
+
+/** 接入批次⑤（主数据）：22 行。其他批次各建各的表，不要往这张里加。 */
+const MASTER_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/biz-dict/entries/:id', wiredRow('bizDict', 'update', DICT_WHITELIST, [])],
+  ['PATCH /api/boms/:id', wiredRow('boms', 'update', BOM_WHITELIST, [])],
+  ['PATCH /api/defect-items/:id', wiredRow('defectItems', 'update', DEFECT_WHITELIST, [])],
+  ['PATCH /api/item-categories/:id', wiredRow('itemCategories', 'update', CATEGORY_WHITELIST, [])],
+  ['PATCH /api/items/:id', wiredRow('items', 'update', ITEM_WHITELIST, ITEM_SENSITIVE)],
+  ['PATCH /api/partners/:id', wiredRow('partners', 'update', PARTNER_WHITELIST, PARTNER_SENSITIVE)],
+  ['PATCH /api/partners/:id/addresses/:addressId', wiredRow('partners', 'update_address', ADDRESS_WHITELIST, ADDRESS_SENSITIVE)],
+  ['PATCH /api/partners/:id/contacts/:contactId', wiredRow('partners', 'update_contact', CONTACT_WHITELIST, CONTACT_SENSITIVE)],
+  ['PATCH /api/units/:code', wiredRow('units', 'update', UNIT_WHITELIST, [])],
+  ['PATCH /api/warehouses/:id', wiredRow('warehouses', 'update', WAREHOUSE_WHITELIST, [])],
+  ['POST /api/biz-dict/entries', wiredRow('bizDict', 'create', DICT_WHITELIST, [])],
+  ['POST /api/biz-dict/entries/reorder', wiredRow('bizDict', 'reorder', DICT_WHITELIST, [])],
+  ['POST /api/boms', wiredRow('boms', 'create', BOM_WHITELIST, [])],
+  ['POST /api/boms/:id/void', wiredRow('boms', 'void', BOM_WHITELIST, [])],
+  ['POST /api/defect-items', wiredRow('defectItems', 'create', DEFECT_WHITELIST, [])],
+  ['POST /api/item-categories', wiredRow('itemCategories', 'create', CATEGORY_WHITELIST, [])],
+  ['POST /api/items', wiredRow('items', 'create', ITEM_WHITELIST, ITEM_SENSITIVE)],
+  ['POST /api/partners', wiredRow('partners', 'create', PARTNER_WHITELIST, PARTNER_SENSITIVE)],
+  ['POST /api/partners/:id/addresses', wiredRow('partners', 'add_address', ADDRESS_WHITELIST, ADDRESS_SENSITIVE)],
+  ['POST /api/partners/:id/contacts', wiredRow('partners', 'add_contact', CONTACT_WHITELIST, CONTACT_SENSITIVE)],
+  ['POST /api/units', wiredRow('units', 'create', UNIT_WHITELIST, [])],
+  ['POST /api/warehouses', wiredRow('warehouses', 'create', WAREHOUSE_WHITELIST, [])],
+]);
+
+/** 接入批次⑥b（生产单据）：21 行。其他批次各建各的表，不要往这张里加。 */
+const PRODUCTION_DOCS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/work-orders', wiredRow('workOrders', 'create', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
+  ['POST /api/work-orders/:id/online', wiredRow('workOrders', 'online', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
+  ['POST /api/work-orders/:id/complete', wiredRow('workOrders', 'complete', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
+  ['POST /api/work-orders/:id/close', wiredRow('workOrders', 'close', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
+  ['POST /api/work-orders/:id/operations/:operationId/reopen', wiredRow('workOrders', 'reopen', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
+  ['POST /api/work-orders/:id/product-units', wiredRow('workOrders', 'generate', ['qty', 'status', 'unitCode', 'workOrderId'], [])],
+  ['POST /api/work-reports', wiredRow('workReports', 'create', ['goodQty', 'badQty', 'reportedAt', 'status', 'shiftId'], ['employeeUserId'])],
+  ['PATCH /api/work-reports/:id', wiredRow('workReports', 'update', ['goodQty', 'badQty', 'reportedAt', 'status', 'shiftId'], ['employeeUserId'])],
+  ['POST /api/work-reports/:id/post', wiredRow('workReports', 'post', ['goodQty', 'badQty', 'reportedAt', 'status', 'shiftId'], ['employeeUserId'])],
+  ['POST /api/outsourcing-orders', wiredRow('outsourcingOrders', 'create', ['recordDate', 'status', 'remark', 'sourceWarehouseId', 'targetWarehouseId'], ['processingFee', 'partnerId'])],
+  ['PATCH /api/outsourcing-orders/:id', wiredRow('outsourcingOrders', 'update', ['recordDate', 'status', 'remark', 'sourceWarehouseId', 'targetWarehouseId'], ['processingFee', 'partnerId'])],
+  ['POST /api/outsourcing-orders/:id/complete', wiredRow('outsourcingOrders', 'complete', ['recordDate', 'status', 'remark', 'sourceWarehouseId', 'targetWarehouseId'], ['processingFee', 'partnerId'])],
+  ['POST /api/outsourcing-orders/:id/void', wiredRow('outsourcingOrders', 'void', ['recordDate', 'status', 'remark', 'sourceWarehouseId', 'targetWarehouseId'], ['processingFee', 'partnerId'])],
+  ['POST /api/material-shortages', wiredRow('materialShortages', 'create', ['queryDate', 'status', 'sets'], [])],
+  ['PATCH /api/material-shortages/:id', wiredRow('materialShortages', 'update', ['queryDate', 'status', 'sets'], [])],
+  ['POST /api/material-shortages/:id/convert', wiredRow('materialShortages', 'convert', ['queryDate', 'status', 'sets'], [])],
+  ['POST /api/material-shortages/:id/void', wiredRow('materialShortages', 'void', ['queryDate', 'status', 'sets'], [])],
+  ['POST /api/product-units/:id/void', wiredRow('productUnits', 'void', ['status'], [])],
+  ['PATCH /api/report-rules/:code', wiredRow('mesSettings', 'update', ['value'], [])],
+  ['POST /api/doc-print/:docType/:docNo/print-mark', wiredRow('docPrint', 'printMark', ['printCount', 'lastPrintedAt'], ['lastPrintedBy'])],
+  ['POST /api/doc-files', wiredRow('docFiles', 'upload', ['size', 'contentType'], ['name'])],
+]);
+
+/** 所有接入批次的表，按并入的先后排；新批次添在最后。 */
+
+/** 接入批次⑦b/⑧（路由层兜底）：181 行，动作码和对象标识路径参数逐行写死。 */
+const FALLBACK_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['DELETE /api/agents/chatAttachments/:attachmentId', wiredRow('agents', 'delete', [], [], 'fallback', 'attachmentId')],
+  ['DELETE /api/agents/conversations/:conversationId', wiredRow('agents', 'delete', [], [], 'fallback', 'conversationId')],
+  ['DELETE /api/agents/conversations/:conversationId/links/:linkId', wiredRow('agents', 'delete', [], [], 'fallback', 'linkId')],
+  ['DELETE /api/agents/conversations/:conversationId/shares/:userId', wiredRow('agents', 'delete', [], [], 'fallback', 'userId')],
+  ['DELETE /api/agents/runners/:runnerId', wiredRow('agents', 'delete', [], [], 'fallback', 'runnerId')],
+  ['DELETE /api/agents/services/:serviceName', wiredRow('agents', 'delete', [], [], 'fallback', 'serviceName')],
+  ['DELETE /api/agents/skills/:skillId', wiredRow('agents', 'delete', [], [], 'fallback', 'skillId')],
+  ['DELETE /api/agents/variables/:scopeKind/:scopeId/:variableName', wiredRow('agents', 'delete', [], [], 'fallback', 'variableName')],
+  ['DELETE /api/apiKeys/:keyId', wiredRow('apiKeys', 'deleteApiKey', [], [], 'fallback', 'keyId')],
+  ['DELETE /api/application-api-keys/accounts/:userId/keys/:keyId', wiredRow('application-api-keys', 'deleteApiKey', [], [], 'fallback', 'keyId')],
+  ['DELETE /api/authorization/defaultAccess/:key', wiredRow('authorization', 'deleteDefaultAccess', [], [], 'fallback', 'key')],
+  ['DELETE /api/authorization/permissionSets/:key', wiredRow('authorization', 'deletePermissionSet', [], [], 'fallback', 'key')],
+  ['DELETE /api/authorization/permissionSets/:key/assignments/:assignmentId', wiredRow('authorization', 'deletePermissionSetAssignment', [], [], 'fallback', 'assignmentId')],
+  ['DELETE /api/authorization/restrictionRules/:key', wiredRow('authorization', 'deleteRestrictionRule', [], [], 'fallback', 'key')],
+  ['DELETE /api/authorization/sharingRules/:key', wiredRow('authorization', 'deleteSharingRule', [], [], 'fallback', 'key')],
+  ['DELETE /api/mail/accounts/:accountId', wiredRow('mail', 'delete', [], [], 'fallback', 'accountId')],
+  ['DELETE /api/mail/accounts/:accountId/messages/:messageId', wiredRow('mail', 'delete', [], [], 'fallback', 'messageId')],
+  ['DELETE /api/mail/accounts/:accountId/signatures/:signatureId', wiredRow('mail', 'delete', [], [], 'fallback', 'signatureId')],
+  ['DELETE /api/mail/labels/:labelId', wiredRow('mail', 'delete', [], [], 'fallback', 'labelId')],
+  ['DELETE /api/mail/templates/:templateId', wiredRow('mail', 'delete', [], [], 'fallback', 'templateId')],
+  ['DELETE /api/notificationInApp/messages/:messageId', wiredRow('notificationInApp', 'delete', [], [], 'fallback', 'messageId')],
+  ['DELETE /api/users/:userId', wiredRow('users', 'delete', [], [], 'fallback', 'userId')],
+  ['DELETE /api/users/invitations/:invitationId', wiredRow('users', 'delete', [], [], 'fallback', 'invitationId')],
+  ['DELETE /api/users/me/preferences/:key', wiredRow('users', 'delete', [], [], 'fallback', 'key')],
+  ['PATCH /api/agents/:agentId', wiredRow('agents', 'update', [], [], 'fallback', 'agentId')],
+  ['PATCH /api/agents/chatPreferences', wiredRow('agents', 'update', [], [], 'fallback')],
+  ['PATCH /api/agents/chatSettings', wiredRow('agents', 'update', [], [], 'fallback')],
+  ['PATCH /api/agents/conversations/:conversationId', wiredRow('agents', 'update', [], [], 'fallback', 'conversationId')],
+  ['PATCH /api/agents/conversations/:conversationId/config', wiredRow('agents', 'update', [], [], 'fallback', 'conversationId')],
+  ['PATCH /api/agents/runners/:runnerId', wiredRow('agents', 'update', [], [], 'fallback', 'runnerId')],
+  ['PATCH /api/agents/runs/current/conversation', wiredRow('agents', 'update', [], [], 'fallback')],
+  ['PATCH /api/agents/services/:serviceName', wiredRow('agents', 'update', [], [], 'fallback', 'serviceName')],
+  ['PATCH /api/agents/skills/:skillId', wiredRow('agents', 'update', [], [], 'fallback', 'skillId')],
+  ['PATCH /api/authorization/defaultAccess/:key', wiredRow('authorization', 'updateDefaultAccess', [], [], 'fallback', 'key')],
+  ['PATCH /api/authorization/permissionSets/:key', wiredRow('authorization', 'updatePermissionSet', [], [], 'fallback', 'key')],
+  ['PATCH /api/authorization/restrictionRules/:key', wiredRow('authorization', 'updateRestrictionRule', [], [], 'fallback', 'key')],
+  ['PATCH /api/authorization/sharingRules/:key', wiredRow('authorization', 'updateSharingRule', [], [], 'fallback', 'key')],
+  ['PATCH /api/knowledge/docs/:docId', wiredRow('knowledge', 'update', [], [], 'fallback', 'docId')],
+  ['PATCH /api/mail/accounts/:accountId', wiredRow('mail', 'update', [], [], 'fallback', 'accountId')],
+  ['PATCH /api/mail/accounts/:accountId/identities/:identityId', wiredRow('mail', 'update', [], [], 'fallback', 'identityId')],
+  ['PATCH /api/mail/accounts/:accountId/messages/:messageId', wiredRow('mail', 'update', [], [], 'fallback', 'messageId')],
+  ['PATCH /api/mail/accounts/:accountId/signatures/:signatureId', wiredRow('mail', 'update', [], [], 'fallback', 'signatureId')],
+  ['PATCH /api/mail/labels/:labelId', wiredRow('mail', 'update', [], [], 'fallback', 'labelId')],
+  ['PATCH /api/mail/templates/:templateId', wiredRow('mail', 'update', [], [], 'fallback', 'templateId')],
+  ['PATCH /api/users/:userId', wiredRow('users', 'update', [], [], 'fallback', 'userId')],
+  ['PATCH /api/users/me/preferences', wiredRow('users', 'update', [], [], 'fallback')],
+  ['POST /api/agents/chatAttachments', wiredRow('agents', 'create', [], [], 'fallback')],
+  ['POST /api/agents/checkConnection', wiredRow('agents', 'checkConnection', [], [], 'fallback')],
+  ['POST /api/agents/checkModel', wiredRow('agents', 'checkModel', [], [], 'fallback')],
+  ['POST /api/agents/conversations', wiredRow('agents', 'create', [], [], 'fallback')],
+  ['POST /api/agents/conversations/:conversationId/approval', wiredRow('agents', 'create', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/finalize', wiredRow('agents', 'finalize', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/links', wiredRow('agents', 'create', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/markRead', wiredRow('agents', 'markRead', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/markSeen', wiredRow('agents', 'markSeen', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/messages', wiredRow('agents', 'create', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/messages/:messageId/withdraw', wiredRow('agents', 'withdraw', [], [], 'fallback', 'messageId')],
+  ['POST /api/agents/conversations/:conversationId/queue', wiredRow('agents', 'create', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/resend', wiredRow('agents', 'resend', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/stop', wiredRow('agents', 'stop', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/switchAgent', wiredRow('agents', 'switchAgent', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/conversations/:conversationId/switchRunner', wiredRow('agents', 'switchRunner', [], [], 'fallback', 'conversationId')],
+  ['POST /api/agents/discoverModels', wiredRow('agents', 'discoverModels', [], [], 'fallback')],
+  ['POST /api/agents/dist/downloadTokens', wiredRow('agents', 'downloadTokens', [], [], 'fallback')],
+  ['POST /api/agents/runRequests/:requestId/confirm', wiredRow('agents', 'confirm', [], [], 'fallback', 'requestId')],
+  ['POST /api/agents/runRequests/:requestId/reject', wiredRow('agents', 'reject', [], [], 'fallback', 'requestId')],
+  ['POST /api/agents/runRequests/:requestId/runAsMe', wiredRow('agents', 'runAsMe', [], [], 'fallback', 'requestId')],
+  ['POST /api/agents/runRequests/:requestId/withdraw', wiredRow('agents', 'withdraw', [], [], 'fallback', 'requestId')],
+  ['POST /api/agents/runnerAgents', wiredRow('agents', 'create', [], [], 'fallback')],
+  ['POST /api/agents/runners/:runnerId/quota/clear', wiredRow('agents', 'clear', [], [], 'fallback', 'runnerId')],
+  ['POST /api/agents/runners/:runnerId/revoke', wiredRow('agents', 'revoke', [], [], 'fallback', 'runnerId')],
+  ['POST /api/agents/runners/claim', wiredRow('agents', 'claim', [], [], 'fallback')],
+  ['POST /api/agents/runners/diagnostics/:requestId', wiredRow('agents', 'create', [], [], 'fallback', 'requestId')],
+  ['POST /api/agents/runners/heartbeat', wiredRow('agents', 'heartbeat', [], [], 'fallback')],
+  ['POST /api/agents/runners/jobs/:jobId/cancelAck', wiredRow('agents', 'cancelAck', [], [], 'fallback', 'jobId')],
+  ['POST /api/agents/runners/jobs/:jobId/complete', wiredRow('agents', 'complete', [], [], 'fallback', 'jobId')],
+  ['POST /api/agents/runners/jobs/:jobId/events', wiredRow('agents', 'create', [], [], 'fallback', 'jobId')],
+  ['POST /api/agents/runners/jobs/:jobId/fail', wiredRow('agents', 'fail', [], [], 'fallback', 'jobId')],
+  ['POST /api/agents/runners/jobs/:jobId/lease', wiredRow('agents', 'lease', [], [], 'fallback', 'jobId')],
+  ['POST /api/agents/runners/jobs/:jobId/start', wiredRow('agents', 'start', [], [], 'fallback', 'jobId')],
+  ['POST /api/agents/runners/register', wiredRow('agents', 'register', [], [], 'fallback')],
+  ['POST /api/agents/runners/registrationTokens', wiredRow('agents', 'create', [], [], 'fallback')],
+  ['POST /api/agents/runners/runs/:runId/cancelAck', wiredRow('agents', 'cancelAck', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runners/runs/:runId/complete', wiredRow('agents', 'complete', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runners/runs/:runId/events', wiredRow('agents', 'create', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runners/runs/:runId/fail', wiredRow('agents', 'fail', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runners/runs/:runId/gitCredentials', wiredRow('agents', 'create', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runners/runs/:runId/lease', wiredRow('agents', 'lease', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runners/runs/:runId/npmCredentials', wiredRow('agents', 'create', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runners/runs/:runId/start', wiredRow('agents', 'start', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runners/workspaces', wiredRow('agents', 'create', [], [], 'fallback')],
+  ['POST /api/agents/runs/:runId/cancel', wiredRow('agents', 'cancel', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runs/:runId/retry', wiredRow('agents', 'retry', [], [], 'fallback', 'runId')],
+  ['POST /api/agents/runs/current/conversation/askOwner', wiredRow('agents', 'askOwner', [], [], 'fallback')],
+  ['POST /api/agents/services', wiredRow('agents', 'create', [], [], 'fallback')],
+  ['POST /api/agents/skills', wiredRow('agents', 'create', [], [], 'fallback')],
+  ['POST /api/agents/skills/:skillId/versions/:version/restore', wiredRow('agents', 'restore', [], [], 'fallback', 'skillId')],
+  ['POST /api/agents/skills/import', wiredRow('agents', 'import', [], [], 'fallback')],
+  ['POST /api/agents/skills/uploads', wiredRow('agents', 'create', [], [], 'fallback')],
+  ['POST /api/agents/variables/:scopeKind/:scopeId/reveal', wiredRow('agents', 'reveal', [], [], 'fallback', 'scopeId')],
+  ['POST /api/agents/workspaces/:subjectKind/:subjectId/reset', wiredRow('agents', 'reset', [], [], 'fallback', 'subjectId')],
+  ['POST /api/apiKeys', wiredRow('apiKeys', 'createApiKey', [], [], 'fallback')],
+  ['POST /api/apiKeys/:keyId/rotate', wiredRow('apiKeys', 'rotateApiKey', [], [], 'fallback', 'keyId')],
+  ['POST /api/application-api-keys/accounts', wiredRow('application-api-keys', 'createApiKeyAccount', [], [], 'fallback')],
+  ['POST /api/application-api-keys/accounts/:userId/keys', wiredRow('application-api-keys', 'createApiKey', [], [], 'fallback', 'userId')],
+  ['POST /api/application-api-keys/accounts/:userId/keys/:keyId/rotate', wiredRow('application-api-keys', 'rotateApiKey', [], [], 'fallback', 'keyId')],
+  ['POST /api/authorization/defaultAccess', wiredRow('authorization', 'createDefaultAccess', [], [], 'fallback')],
+  ['POST /api/authorization/defaultAccess/subjects/:type/resolve', wiredRow('authorization', 'resolveDefaultAccessSubjects', [], [], 'fallback', 'type')],
+  ['POST /api/authorization/inspector/batchDecide', wiredRow('authorization', 'batchDecideAuthorization', [], [], 'fallback')],
+  ['POST /api/authorization/inspector/decide', wiredRow('authorization', 'decideAuthorization', [], [], 'fallback')],
+  ['POST /api/authorization/inspector/subjects/:type/resolve', wiredRow('authorization', 'resolveAuthorizationSubjects', [], [], 'fallback', 'type')],
+  ['POST /api/authorization/permissionSets', wiredRow('authorization', 'createPermissionSet', [], [], 'fallback')],
+  ['POST /api/authorization/permissionSets/:key/assignments', wiredRow('authorization', 'assignPermissionSet', [], [], 'fallback', 'key')],
+  ['POST /api/authorization/permissionSets/subjects/:type/resolve', wiredRow('authorization', 'resolvePermissionSetSubjects', [], [], 'fallback', 'type')],
+  ['POST /api/authorization/restrictionRules', wiredRow('authorization', 'createRestrictionRule', [], [], 'fallback')],
+  ['POST /api/authorization/restrictionRules/subjects/:type/resolve', wiredRow('authorization', 'resolveRestrictionRuleSubjects', [], [], 'fallback', 'type')],
+  ['POST /api/authorization/sharingRules', wiredRow('authorization', 'createSharingRule', [], [], 'fallback')],
+  ['POST /api/authorization/sharingRules/subjects/:type/resolve', wiredRow('authorization', 'resolveSharingRuleSubjects', [], [], 'fallback', 'type')],
+  ['POST /api/foundation/countRecords', wiredRow('foundation', 'countRecords', [], [], 'fallback')],
+  ['POST /api/foundation/ensureScan', wiredRow('foundation', 'ensureScan', [], [], 'fallback')],
+  ['POST /api/foundation/refresh', wiredRow('foundation', 'refresh', [], [], 'fallback')],
+  ['POST /api/imports/:kind/commit', wiredRow('imports', 'commit', [], [], 'fallback', 'kind')],
+  ['POST /api/imports/:kind/dry-run', wiredRow('imports', 'dry_run', [], [], 'fallback', 'kind')],
+  ['POST /api/imports/:kind/parse', wiredRow('imports', 'parse', [], [], 'fallback', 'kind')],
+  ['POST /api/knowledge/docs', wiredRow('knowledge', 'create', [], [], 'fallback')],
+  ['POST /api/knowledge/docs/:docId/archive', wiredRow('knowledge', 'archive', [], [], 'fallback', 'docId')],
+  ['POST /api/knowledge/docs/:docId/move', wiredRow('knowledge', 'move', [], [], 'fallback', 'docId')],
+  ['POST /api/knowledge/docs/:docId/reparse', wiredRow('knowledge', 'reparse', [], [], 'fallback', 'docId')],
+  ['POST /api/knowledge/docs/:docId/replaceFile', wiredRow('knowledge', 'replaceFile', [], [], 'fallback', 'docId')],
+  ['POST /api/knowledge/docs/:docId/restore', wiredRow('knowledge', 'restore', [], [], 'fallback', 'docId')],
+  ['POST /api/knowledge/docs/:docId/verify', wiredRow('knowledge', 'verify', [], [], 'fallback', 'docId')],
+  ['POST /api/knowledge/docs/upload', wiredRow('knowledge', 'upload', [], [], 'fallback')],
+  ['POST /api/knowledge/proposals', wiredRow('knowledge', 'create', [], [], 'fallback')],
+  ['POST /api/knowledge/proposals/:proposalId/accept', wiredRow('knowledge', 'accept', [], [], 'fallback', 'proposalId')],
+  ['POST /api/knowledge/proposals/:proposalId/reject', wiredRow('knowledge', 'reject', [], [], 'fallback', 'proposalId')],
+  ['POST /api/knowledge/proposals/:proposalId/withdraw', wiredRow('knowledge', 'withdraw', [], [], 'fallback', 'proposalId')],
+  ['POST /api/knowledge/proposals/upload', wiredRow('knowledge', 'upload', [], [], 'fallback')],
+  ['POST /api/knowledge/tickets/:ticketId/redeem', wiredRow('knowledge', 'redeem', [], [], 'fallback', 'ticketId')],
+  ['POST /api/mail/accounts/:accountId/messages/:messageId/modifyLabels', wiredRow('mail', 'modifyLabels', [], [], 'fallback', 'messageId')],
+  ['POST /api/mail/accounts/:accountId/messages/:messageId/move', wiredRow('mail', 'move', [], [], 'fallback', 'messageId')],
+  ['POST /api/mail/accounts/:accountId/messages/:messageId/resolveDraftConflict', wiredRow('mail', 'resolveDraftConflict', [], [], 'fallback', 'messageId')],
+  ['POST /api/mail/accounts/:accountId/messages/:messageId/retryContent', wiredRow('mail', 'retryContent', [], [], 'fallback', 'messageId')],
+  ['POST /api/mail/accounts/:accountId/signatures', wiredRow('mail', 'create', [], [], 'fallback', 'accountId')],
+  ['POST /api/mail/accounts/:accountId/sync', wiredRow('mail', 'sync', [], [], 'fallback', 'accountId')],
+  ['POST /api/mail/accounts/connect', wiredRow('mail', 'connect', [], [], 'fallback')],
+  ['POST /api/mail/attachments', wiredRow('mail', 'create', [], [], 'fallback')],
+  ['POST /api/mail/authorizations', wiredRow('mail', 'create', [], [], 'fallback')],
+  ['POST /api/mail/labels', wiredRow('mail', 'create', [], [], 'fallback')],
+  ['POST /api/mail/management/messages/batchApply', wiredRow('mail', 'batchApply', [], [], 'fallback')],
+  ['POST /api/mail/messages/saveDraft', wiredRow('mail', 'saveDraft', [], [], 'fallback')],
+  ['POST /api/mail/messages/send', wiredRow('mail', 'send', [], [], 'fallback')],
+  ['POST /api/mail/messages/sendBulk', wiredRow('mail', 'sendBulk', [], [], 'fallback')],
+  ['POST /api/mail/submissions/:submissionId/cancel', wiredRow('mail', 'cancel', [], [], 'fallback', 'submissionId')],
+  ['POST /api/mail/submissions/:submissionId/retry', wiredRow('mail', 'retry', [], [], 'fallback', 'submissionId')],
+  ['POST /api/mail/syncRuns/:syncRunId/cancel', wiredRow('mail', 'cancel', [], [], 'fallback', 'syncRunId')],
+  ['POST /api/mail/syncRuns/:syncRunId/retry', wiredRow('mail', 'retry', [], [], 'fallback', 'syncRunId')],
+  ['POST /api/mail/templates', wiredRow('mail', 'create', [], [], 'fallback')],
+  ['POST /api/notificationInApp/messages/:messageId/markRead', wiredRow('notificationInApp', 'markRead', [], [], 'fallback', 'messageId')],
+  ['POST /api/notificationInApp/messages/:messageId/markUnread', wiredRow('notificationInApp', 'markUnread', [], [], 'fallback', 'messageId')],
+  ['POST /api/notificationInApp/messages/markAllRead', wiredRow('notificationInApp', 'markAllRead', [], [], 'fallback')],
+  ['POST /api/notifications/templates/:templateId/preview', wiredRow('notifications', 'preview', [], [], 'fallback', 'templateId')],
+  ['POST /api/scheduler/schedules/:scheduleId/disable', wiredRow('scheduler', 'disable', [], [], 'fallback', 'scheduleId')],
+  ['POST /api/scheduler/schedules/:scheduleId/enable', wiredRow('scheduler', 'enable', [], [], 'fallback', 'scheduleId')],
+  ['POST /api/users', wiredRow('users', 'create', [], [], 'fallback')],
+  ['POST /api/users/:userId/disable', wiredRow('users', 'disable', [], [], 'fallback', 'userId')],
+  ['POST /api/users/:userId/enable', wiredRow('users', 'enable', [], [], 'fallback', 'userId')],
+  ['POST /api/users/:userId/resetPassword', wiredRow('users', 'resetPassword', [], [], 'fallback', 'userId')],
+  ['POST /api/users/:userId/revokeSessions', wiredRow('users', 'revokeSessions', [], [], 'fallback', 'userId')],
+  ['POST /api/users/invitations', wiredRow('users', 'create', [], [], 'fallback')],
+  ['POST /api/users/invitations/:invitationId/resend', wiredRow('users', 'resend', [], [], 'fallback', 'invitationId')],
+  ['POST /api/users/invitations/accept', wiredRow('users', 'accept', [], [], 'fallback')],
+  ['POST /api/users/invitations/lookup', wiredRow('users', 'lookup', [], [], 'fallback')],
+  ['PUT /api/agents/conversations/:conversationId/shares/:userId', wiredRow('agents', 'replace', [], [], 'fallback', 'userId')],
+  ['PUT /api/agents/prices', wiredRow('agents', 'replace', [], [], 'fallback')],
+  ['PUT /api/agents/skillAttachments/:scopeKind/:scopeId', wiredRow('agents', 'replace', [], [], 'fallback', 'scopeId')],
+  ['PUT /api/agents/variables/:scopeKind/:scopeId/:variableName', wiredRow('agents', 'replace', [], [], 'fallback', 'variableName')],
+  ['PUT /api/application-api-keys/accounts/:userId/roles', wiredRow('application-api-keys', 'replaceApiKeyRoles', [], [], 'fallback', 'userId')],
+  ['PUT /api/i18n/locale', wiredRow('i18n', 'replace', [], [], 'fallback')],
+  ['PUT /api/knowledge/docs/:docId/permissions', wiredRow('knowledge', 'replace', [], [], 'fallback', 'docId')],
+  ['PUT /api/users/:userId/roleScopes/:scope', wiredRow('users', 'replace', [], [], 'fallback', 'userId')],
+  ['PUT /api/users/me/preferences/:key', wiredRow('users', 'replace', [], [], 'fallback', 'key')],
+]);
+
+/** 所有接入批次的表，按并入的先后排；一张表一行，新批次添在最后。 */
+const REQUEST_FIELDS = ['requestDate', 'projectCode', 'customText1', 'customText2', 'description'] as const;
+const REQUEST_SENSITIVE = ['departmentId', 'requesterUserId'] as const;
+const FINANCE_REQUEST_FIELDS = ['requestDate', 'expenseTypeCode', 'amount', 'reason', 'projectCode', 'handlerUserId'] as const;
+const FINANCE_REQUEST_SENSITIVE = ['handlerUserId', 'payeeAccountNo', 'payeeBankName', 'payeeBankCode', 'contactPhone'] as const;
+const APPROVAL_SENSITIVE = ['data', 'approvers', 'candidates', 'financeApprovers'] as const;
+const APPROVAL_PERSONS = ['assigneeId', 'toUserId', 'userIds'] as const;
+
+/** 接入批次②（请购、请款报销与审批）：20 行。其他批次各建各的表，不要往这张里加。 */
+const REQUESTS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/purchase-requests/:id', wiredRow('purchaseRequests', 'update', REQUEST_FIELDS, REQUEST_SENSITIVE)],
+  ['POST /api/purchase-requests', wiredRow('purchaseRequests', 'create', REQUEST_FIELDS, REQUEST_SENSITIVE)],
+  ['POST /api/purchase-requests/:id/create-order', wiredRow('purchaseRequests', 'convert', ['status'], [])],
+  ['POST /api/purchase-requests/:id/lines', wiredRow('purchaseRequests', 'set_lines', ['totalQty', 'estimatedTotal'], [])],
+  ['POST /api/purchase-requests/:id/submit', wiredRow('purchaseRequests', 'submit', ['status'], [])],
+  ['POST /api/purchase-requests/:id/void', wiredRow('purchaseRequests', 'void', ['status'], [])],
+  ['PATCH /api/finance-requests/:id', wiredRow('financeRequests', 'update', FINANCE_REQUEST_FIELDS, FINANCE_REQUEST_SENSITIVE)],
+  ['POST /api/finance-requests', wiredRow('financeRequests', 'create', FINANCE_REQUEST_FIELDS, FINANCE_REQUEST_SENSITIVE)],
+  ['POST /api/finance-requests/:id/create-expense', wiredRow('financeRequests', 'convert', ['status'], [])],
+  ['POST /api/finance-requests/:id/submit', wiredRow('financeRequests', 'submit', ['status'], [])],
+  ['POST /api/finance-requests/:id/void', wiredRow('financeRequests', 'void', ['status'], [])],
+  ['PATCH /api/approvals/:id', wiredRow('approval', 'update', ['status'], APPROVAL_SENSITIVE)],
+  ['POST /api/approvals', wiredRow('approval', 'create', ['status'], APPROVAL_SENSITIVE)],
+  ['POST /api/approvals/:id/abort', wiredRow('approval', 'abort', ['status'], [])],
+  ['POST /api/approvals/:id/withdraw', wiredRow('approval', 'withdraw', ['status'], [])],
+  ['POST /api/approvals/tasks/:id/add-sign', wiredRow('approval', 'add_sign', ['status'], APPROVAL_PERSONS)],
+  ['POST /api/approvals/tasks/:id/approve', wiredRow('approval', 'approve', ['status', 'comment'], [])],
+  ['POST /api/approvals/tasks/:id/delegate', wiredRow('approval', 'delegate', ['status', 'comment'], APPROVAL_PERSONS)],
+  ['POST /api/approvals/tasks/:id/reject', wiredRow('approval', 'reject', ['status', 'comment'], [])],
+  ['POST /api/approvals/tasks/:id/return', wiredRow('approval', 'return', ['status', 'comment'], ['returnToNodeKey'])],
+]);
+
+const FQC_CONTACT_SENSITIVE = ['senderContact', 'senderName'] as const;
+const FQC_DISPATCH_WHITE = ['category', 'severity', 'departmentId', 'assigneeId'] as const;
+const MES_OPERATION_WHITE = [
+  'code', 'name', 'defaultWorkCenterId', 'sortOrder', 'unitHourlyCapacity',
+  'equipmentRequired', 'handoverConfirm', 'inspectionFree', 'autoComplete',
+  'currentReportLimit', 'previousReportLimit', 'displayStatus', 'active',
+] as const;
+const MES_OPERATION_UPDATE_WHITE = [
+  'name', 'defaultWorkCenterId', 'sortOrder', 'equipmentRequired', 'handoverConfirm',
+  'inspectionFree', 'autoComplete', 'currentReportLimit', 'previousReportLimit',
+  'displayStatus', 'active',
+] as const;
+
+/** 接入批次⑥a（质量与 MES 设置）：25 行。动作码按业务语义，作废类理由由端点透传或固定串。 */
+const QUALITY_MES_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/inspections/:id', wiredRow('inspectionOrders', 'update', ['inspectionDate', 'verdict', 'remark', 'lineCount'], [])],
+  ['PATCH /api/operations/:id', wiredRow('operations', 'update', MES_OPERATION_UPDATE_WHITE, ['unitHourlyCapacity'])],
+  ['PATCH /api/process-routes/:id', wiredRow('processRoutes', 'update', ['name', 'productId', 'active'], [])],
+  ['PATCH /api/process-routes/:routeId/steps', wiredRow('processRouteSteps', 'replace', ['stepCount', 'steps'], [])],
+  ['PATCH /api/quality/feedbacks/:feedbackId', wiredRow('fqc', 'update', ['customerName', 'productName', 'model', 'batchNo', 'note'], [])],
+  ['PATCH /api/work-centers/:id', wiredRow('workCenters', 'update', ['name', 'workerCount', 'active'], ['managerUserId'])],
+  ['POST /api/inspections', wiredRow('inspectionOrders', 'create', ['scene', 'inspectionDate', 'remark', 'verdict', 'lineCount'], [])],
+  ['POST /api/inspections/:id/complete', wiredRow('inspectionOrders', 'complete', ['status', 'verdict'], [])],
+  ['POST /api/inspections/:id/void', wiredRow('inspectionOrders', 'void', ['status'], [])],
+  ['POST /api/operation-prices', wiredRow('operationPrices', 'upsert', ['itemId', 'operationId', 'note'], ['unitPrice'])],
+  ['POST /api/operations', wiredRow('operations', 'create', MES_OPERATION_WHITE, ['unitHourlyCapacity'])],
+  ['POST /api/process-documents', wiredRow('processDocuments', 'create', ['itemId', 'docKey', 'category', 'name', 'version', 'description'], [])],
+  ['POST /api/process-documents/:id/changes', wiredRow('processDocuments', 'append', ['reason', 'fromVersion', 'toVersion'], [])],
+  ['POST /api/process-documents/:id/disable', wiredRow('processDocuments', 'disable', ['status'], [])],
+  ['POST /api/process-routes', wiredRow('processRoutes', 'create', ['docNo', 'name', 'productId'], [])],
+  ['POST /api/quality/feedback-files', wiredRow('fqc', 'upload', ['filename', 'mimeType', 'size'], [])],
+  ['POST /api/quality/feedbacks', wiredRow('fqc', 'submit', ['channel', 'customerName', 'productName', 'model', 'batchNo', 'content'], FQC_CONTACT_SENSITIVE)],
+  ['POST /api/quality/feedbacks/:feedbackId/discard', wiredRow('fqc', 'discard', ['status', 'reason'], [])],
+  ['POST /api/quality/intake', wiredRow('fqc', 'intake', ['channel', 'externalId', 'content', 'customerName', 'productName', 'model', 'batchNo'], FQC_CONTACT_SENSITIVE)],
+  ['POST /api/quality/screenings/:screeningId/dispatch', wiredRow('fqc', 'dispatch', FQC_DISPATCH_WHITE, [])],
+  ['POST /api/quality/screenings/:screeningId/review', wiredRow('fqc', 'review', ['kind', 'category', 'severity', 'departmentId'], [])],
+  ['POST /api/quality/tickets/:ticketId/assignee', wiredRow('fqc', 'assign', ['assigneeId'], [])],
+  ['POST /api/quality/tickets/:ticketId/transitions', wiredRow('fqc', 'transition', ['name', 'state'], [])],
+  ['POST /api/work-centers', wiredRow('workCenters', 'create', ['code', 'name', 'workerCount'], ['managerUserId'])],
+  ['PUT /api/quality/routing-rules', wiredRow('fqc', 'replace', ['ruleCount'], [])],
+]);
+
+/**
+ * 接入批次 ⑦a（人事）：22 行。docType 取授权资源名 —— 员工 / 部门 / 班次用 composite
+ * resource 的 id；岗位与职级在 `EMPLOYEE_COLLECTIONS` 里按授权集合名登记（路径上的
+ * `job-grades` 不是资源名）。动作码只用动词，页面词条可直接映射。白名单只放岗位、
+ * 部门、职级、班次时间、入职日期这类非个人敏感字段；工号、姓名、联系方式、口令、
+ * 人员与成员标识只记「改过」。
+ */
+const HR_HIRE_FIELDS = ['hiredOn', 'positionId', 'gradeId', 'primaryDepartmentId'] as const;
+const HR_HIRE_SENSITIVE = [
+  'employeeNo', 'name', 'username', 'email', 'password', 'reportsToUserId', 'userId', 'note',
+] as const;
+const HR_DEPT_FIELDS = [
+  'title', 'code', 'kind', 'parentId', 'sortOrder', 'active', 'successorId',
+] as const;
+const HR_MEMBER_SENSITIVE = ['userId', 'userIds'] as const;
+const HR_SHIFT_FIELDS = [
+  'id', 'title', 'startMinute', 'endMinute', 'breakStartMinute', 'breakEndMinute', 'sortOrder', 'active',
+] as const;
+const HR_DICT_FIELDS = ['title', 'sortOrder', 'rank', 'active'] as const;
+
+const HR_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/employees', wiredRow('employees', 'create', HR_HIRE_FIELDS, HR_HIRE_SENSITIVE)],
+  ['PATCH /api/employees/:userId', wiredRow('employees', 'update', ['positionId', 'gradeId'], ['reportsToUserId'])],
+  ['POST /api/employees/:userId/leave', wiredRow('employees', 'leave', ['leftOn', 'status'], ['note'])],
+  ['POST /api/employees/:userId/rehire', wiredRow('employees', 'rehire', HR_HIRE_FIELDS, HR_HIRE_SENSITIVE)],
+  ['POST /api/employees/link', wiredRow('employees', 'link', HR_HIRE_FIELDS, HR_HIRE_SENSITIVE)],
+  ['POST /api/departments', wiredRow('departments', 'create', HR_DEPT_FIELDS, ['managerId'])],
+  ['PATCH /api/departments/:id', wiredRow('departments', 'update', HR_DEPT_FIELDS, ['managerId'])],
+  ['POST /api/departments/:id/activate', wiredRow('departments', 'activate', HR_DEPT_FIELDS, [])],
+  ['POST /api/departments/:id/deactivate', wiredRow('departments', 'deactivate', HR_DEPT_FIELDS, [])],
+  ['POST /api/departments/:id/members', wiredRow('departments', 'addMembers', ['departmentId'], HR_MEMBER_SENSITIVE)],
+  ['POST /api/departments/:id/members/:userId/primary', wiredRow('departments', 'setPrimary', ['departmentId'], HR_MEMBER_SENSITIVE)],
+  ['POST /api/departments/:id/merge', wiredRow('departments', 'merge', [...HR_DEPT_FIELDS, 'targetId', 'moved', 'removed'], [])],
+  ['POST /api/departments/members/transfer', wiredRow('departments', 'transferMembers', ['fromDepartmentId', 'toDepartmentId', 'moved', 'removed'], HR_MEMBER_SENSITIVE)],
+  ['DELETE /api/departments/:id/members/:userId', wiredRow('departments', 'removeMember', [], HR_MEMBER_SENSITIVE)],
+  ['POST /api/shifts', wiredRow('shifts', 'create', HR_SHIFT_FIELDS, [])],
+  // D-050：同一请求动两张单据，一条 copy 记新班次、一条 deactivate 记旧班次。
+  ['POST /api/shifts/:id/copy', wiredRow('shifts', 'copy', HR_SHIFT_FIELDS, [])],
+  ['PATCH /api/shifts/:id', wiredRow('shifts', 'update', ['title', 'sortOrder'], [])],
+  ['POST /api/shifts/:id/activate', wiredRow('shifts', 'activate', ['active'], [])],
+  ['POST /api/shifts/:id/deactivate', wiredRow('shifts', 'deactivate', ['active'], [])],
+  ['POST /api/positions', wiredRow('positions', 'create', HR_DICT_FIELDS, [])],
+  ['PATCH /api/positions/:id', wiredRow('positions', 'update', HR_DICT_FIELDS, [])],
+  ['POST /api/job-grades', wiredRow('jobGrades', 'create', HR_DICT_FIELDS, [])],
+  ['PATCH /api/job-grades/:id', wiredRow('jobGrades', 'update', HR_DICT_FIELDS, [])],
+]);
+
+/** 接入批次⑨（R-017 管理员指派）：一行一张表，不改批次②的表。 */
+const APPROVAL_ASSIGN_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/approvals/:id/assign', wiredRow('approval', 'assign', ['assigneeId'], [])],
+]);
+
+/** R-004 接入批次：只有一行，新批次添在最后；一问一答不写业务表、不记操作记录。 */
+const ASK_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/quality/ask', wiredRow('qualityAsk', 'ask', ['question'], [])],
+]);
+
+const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
+  FINANCE_WIRED,
+  STOCK_WIRED,
+  FALLBACK_WIRED,
+  REQUESTS_WIRED,
+  MASTER_WIRED,
+  PRODUCTION_DOCS_WIRED,
+  ORDERS_WIRED,
+  QUALITY_MES_WIRED,
+  HR_WIRED,
+  APPROVAL_ASSIGN_WIRED,
+  ASK_WIRED,
+];
+
+/** 各批次表的行数，顺序同 WIRED_BATCHES；守门测试用它查同一个端点被两批接入。 */
+export const WIRED_BATCH_ROW_COUNTS: readonly number[] = WIRED_BATCHES.map(
+  (batch) => batch.size,
+);
+
 export const WRITE_ENDPOINT_REGISTRY: readonly WriteEndpointRegistration[] =
-  RAW_ENDPOINTS.map(([method, pathPattern]) => ({
-    method,
-    pathPattern,
-    docType: deriveDocType(pathPattern),
-    action: deriveAction(method, pathPattern),
-    whitelist: [],
-    sensitiveFields: [],
-    status: 'pending',
-  }));
+  RAW_ENDPOINTS.map(([method, pathPattern]) => {
+    const key = keyOf(method, pathPattern);
+    const entry = WIRED_BATCHES.map((batch) => batch.get(key)).find(
+      (row) => row !== undefined,
+    );
+    return {
+      method,
+      pathPattern,
+      ...(entry ?? {
+        docType: deriveDocType(pathPattern),
+        action: deriveAction(method, pathPattern),
+        whitelist: [],
+        sensitiveFields: [],
+      }),
+      status: entry === undefined ? 'pending' : 'wired',
+    };
+  });
 
 /** 底座交付时全部 pending；钉死条数，只减不增。 */
-export const PINNED_PENDING_COUNT = 369;
+/** 369 - 28（接入批次④财务类：支出/到票/收入/开票/两张对账/报表） */
+/** 341 - 27（接入批次③库存类：出入库/盘点/调拨/退货/领料/退料） */
+/** 113 - 22（接入批次⑤主数据：往来单位 / 物料 / 分类 / 单位 / 仓库 / 字典 / BOM / 不良品项） */
+/** 91 - 21（接入批次⑥b：生产单据 21 个写端点） */
+/** 70 - 23（接入批次①订单类：报价/采购/销售/评审/内部生产单） */
+/** 47 - 22（接入批次⑦a人事：员工/部门/班次/岗位/职级） */
+/** 25 - 25（接入批次⑥a 质量与 MES 设置：质量反馈/工单、检验单、MES 设置、工艺文件）—— 待接入清零 */
+/**
+ * R-004：新增 `POST /api/quality/ask` 一行，但它已由末批 ASK_WIRED 接入（wired），
+ * 所以 pending 不增，主线现值 0 保持不变。任务书提示「按主线现值加 1」与守门测试冲突：
+ * assertRegistryCovers 逐行数 pending，改成 1 会立刻红；这里按守门测试取 0。
+ */
+export const PINNED_PENDING_COUNT = 0;
 
 function keyOf(method: string, path: string): string {
   return `${method.toUpperCase()} ${path}`;

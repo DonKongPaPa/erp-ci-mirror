@@ -6,7 +6,9 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useEffect, useId, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
+import { AmountField } from '#components/erp/amount-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
+import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import {
@@ -228,7 +230,12 @@ function ReconFormView({
           <DetailSection title={t('reconciliation.header')}>
             <FieldGroup className='grid gap-4 sm:grid-cols-2'>
               <ReconField id={`${formId}-reconDate`} label={t('reconciliation.reconDate')} required error={errors.reconDate}>
-                <Input id={`${formId}-reconDate`} inputMode='numeric' value={values.reconDate} onChange={(event) => set('reconDate', event.target.value)} />
+                <DateField
+                  id={`${formId}-reconDate`}
+                  invalid={Boolean(errors.reconDate)}
+                  value={values.reconDate}
+                  onChange={(next) => set('reconDate', next)}
+                />
               </ReconField>
               <ReconField id={`${formId}-partnerId`} label={t(kind.partnerKind === 'customer' ? 'reconciliation.customer' : 'reconciliation.supplier')} required error={errors.partnerId}>
                 <Select items={partnerChoices} value={values.partnerId || null} onValueChange={(next) => set('partnerId', next ?? '')}>
@@ -237,10 +244,14 @@ function ReconFormView({
                 </Select>
               </ReconField>
               <ReconField id={`${formId}-periodAmount`} label={t('reconciliation.periodAmount')} required error={errors.periodAmount}>
-                <Input id={`${formId}-periodAmount`} inputMode='decimal' value={values.periodAmount} onChange={(event) => set('periodAmount', event.target.value)} />
+                <AmountField id={`${formId}-periodAmount`} label={t('reconciliation.periodAmount')} value={values.periodAmount} onChange={(value) => set('periodAmount', value)} min={0} />
               </ReconField>
               <ReconField id={`${formId}-expectedPayDate`} label={t('reconciliation.expectedPayDate')}>
-                <Input id={`${formId}-expectedPayDate`} inputMode='numeric' value={values.expectedPayDate} onChange={(event) => set('expectedPayDate', event.target.value)} />
+                <DateField
+                  id={`${formId}-expectedPayDate`}
+                  value={values.expectedPayDate}
+                  onChange={(next) => set('expectedPayDate', next)}
+                />
               </ReconField>
               <ReconField id={`${formId}-contactName`} label={t('reconciliation.contactName')}>
                 <Input id={`${formId}-contactName`} value={values.contactName} onChange={(event) => set('contactName', event.target.value)} />

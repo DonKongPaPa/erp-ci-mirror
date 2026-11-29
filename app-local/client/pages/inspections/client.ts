@@ -11,6 +11,27 @@ import type { EntityPage } from '#components/erp/list-state';
 export type InspectionStatus =
   | 'pending' | 'passed' | 'partial' | 'failed' | 'void';
 export type InspectionTypeCode = 'full' | 'sampling' | 'exempt';
+/** R-070 加片二：一张表承接三种场景，判定只有两种。 */
+export type InspectionScene = 'iqc' | 'ipqc' | 'fqc';
+export type InspectionVerdict = 'pass' | 'fail';
+/** 上游摘要只回单号与状态，不含金额、工价与经办人联系方式。 */
+export interface SourceRef {
+  readonly id: string;
+  readonly docNo: string;
+  readonly status: string;
+}
+/** 详情追加的 IPQC 工序摘要：序号与名称。 */
+export interface WorkOrderOperationSummary {
+  readonly id: string;
+  readonly stepNo: number;
+  readonly name: string;
+}
+/** 详情追加的 FQC 引用清单：只要单号与状态。 */
+export interface ReferencedStockDoc {
+  readonly stockDocId: string;
+  readonly docNo: string;
+  readonly status: string;
+}
 
 export interface ItemSummary {
   readonly id: string;
@@ -48,14 +69,25 @@ export interface InspectionLine {
   readonly lossQty: number;
   readonly retainedQty: number;
   readonly note: string | null;
+  /** IPQC 挂到工单工序；FQC 挂到完工入库明细行；IQC 两者都为空。 */
+  readonly workOrderOperationId: string | null;
+  readonly sourceLineId: string | null;
 }
 
 export interface InspectionOrder {
   readonly id: string;
   readonly docNo: string;
   readonly inspectionDate: string;
+  readonly scene: InspectionScene;
+  /** IPQC = 工单 id；FQC = 完工入库单 id；IQC 为空。 */
+  readonly sourceId: string | null;
+  readonly verdict: InspectionVerdict | null;
+  readonly workOrder: SourceRef | null;
+  readonly stockDoc: SourceRef | null;
+  readonly workOrderOperation: WorkOrderOperationSummary | null;
+  readonly referencedBy: readonly ReferencedStockDoc[];
   readonly status: InspectionStatus;
-  readonly purchaseOrder: OrderSummary;
+  readonly purchaseOrder: OrderSummary | null;
   readonly supplier: SupplierSummary | null;
   readonly inspector: PersonSummary | null;
   readonly remark: string;
@@ -65,11 +97,16 @@ export interface InspectionOrder {
   readonly files: readonly InspectionFile[];
 }
 
-/** 列表行不带明细与附件。 */
-export type InspectionSummary = Omit<InspectionOrder, 'lines' | 'files'>;
+/** 列表行不带明细、附件与详情专属的两段摘要。 */
+export type InspectionSummary = Omit<
+  InspectionOrder,
+  'lines' | 'files' | 'workOrderOperation' | 'referencedBy'
+>;
 
 export interface InspectionListQuery {
   readonly status?: InspectionStatus;
+  readonly scene?: InspectionScene;
+  readonly workOrderId?: string;
   readonly purchaseOrderId?: string;
   readonly supplierId?: string;
   readonly inspectorUserId?: string;
@@ -111,11 +148,17 @@ export interface InspectionLineInput {
   readonly lossQty?: number;
   readonly retainedQty?: number;
   readonly note?: string;
+  readonly workOrderOperationId?: string | null;
+  readonly sourceLineId?: string | null;
 }
 
 export interface CreateInspectionInput {
   readonly inspectionDate?: string;
-  readonly purchaseOrderId: string;
+  readonly scene?: InspectionScene;
+  readonly sourceId?: string | null;
+  readonly verdict?: InspectionVerdict | null;
+  /** IQC 专用；IPQC / FQC 场景整键不传，不是传空串。 */
+  readonly purchaseOrderId?: string;
   readonly inspectorUserId?: string;
   readonly remark?: string;
   readonly fileIds?: readonly string[];
@@ -148,6 +191,34 @@ export interface ReceivableInspection {
 }
 export interface ReceivableQuery {
   readonly purchaseOrderId?: string;
+  readonly q?: string;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+/**
+ * R-070 加片二：FQC 可入库窄读。响应没有备注、检验人、单价与上游单号，
+ * 仓管只需要「哪张 FQC 还能入多少」，不要绕路用整张检验单详情拼。
+ */
+export interface FqcReceivableLine {
+  readonly inspectionLineId: string;
+  readonly itemId: string;
+  readonly warehouseId: string;
+  readonly batchNo: string;
+  readonly releasableQty: number;
+  readonly remainQty: number;
+}
+export interface FqcReceivableInspection {
+  readonly id: string;
+  readonly docNo: string;
+  readonly inspectionDate: string;
+  readonly status: 'passed' | 'partial';
+  readonly sourceId: string;
+  readonly workOrderId: string | null;
+  readonly lines: readonly FqcReceivableLine[];
+}
+export interface FqcReceivableQuery {
+  readonly workOrderId?: string;
   readonly q?: string;
   readonly page: number;
   readonly pageSize: number;
@@ -199,10 +270,11 @@ export class InspectionsClient {
     });
   }
 
-  void(id: string): Promise<InspectionOrder> {
+  void(id: string, reason: string): Promise<InspectionOrder> {
     return this.api.request<InspectionOrder>({
       path: `inspections/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 
@@ -216,6 +288,13 @@ export class InspectionsClient {
   receivable(query: ReceivableQuery): Promise<EntityPage<ReceivableInspection>> {
     return this.api.request<EntityPage<ReceivableInspection>>({
       path: `inspections/receivable-options?${searchOf(query)}`,
+    });
+  }
+
+  /** 仓管建完工入库单时按工单取 FQC 可入库数量，窄读动作 fqcReceiveView。 */
+  fqcReceivable(query: FqcReceivableQuery): Promise<EntityPage<FqcReceivableInspection>> {
+    return this.api.request<EntityPage<FqcReceivableInspection>>({
+      path: `inspections/receivable-for-production?${searchOf(query)}`,
     });
   }
 }

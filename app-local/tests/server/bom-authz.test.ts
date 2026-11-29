@@ -137,7 +137,7 @@ test('R-019 波2 验收6: craft / planning 只读只读得到，维护端点 403
         lines: [{ itemId, qty: 1 }],
       }))],
       ['改单', await session.fetch(`/boms/${bomId}`, write({ remark: '改' }, 'PATCH'))],
-      ['停用', await session.fetch(`/boms/${bomId}/void`, write())],
+      ['停用', await session.fetch(`/boms/${bomId}/void`, write({}))],
     ] as const) {
       expect(response.status, `${role} ${label} 应被拒绝`).toBe(403);
     }
@@ -162,7 +162,7 @@ test('R-019 波2 验收6: 采购/销售/仓管/财务/质量七个端点全 403�
       })],
       // zod 合法但业务不合法（数量为负）：先授权后读内容的证据。
       [`/boms/${bomId}`, write({ lines: [{ itemId, qty: -1 }] }, 'PATCH')],
-      [`/boms/${bomId}/void`, write()],
+      [`/boms/${bomId}/void`, write({})],
       [`/boms/effective?productId=${productId}&asOf=2026-03-15`, get()],
       [`/boms/explode?productId=${productId}&asOf=2026-03-15`, get()],
     ];

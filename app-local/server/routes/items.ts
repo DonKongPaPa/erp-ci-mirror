@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -33,6 +34,8 @@ import {
   CreateItemBody,
   ItemListQuery,
   ItemListSchema,
+  ItemOptionsQuery,
+  ItemOptionsSchema,
   ItemSchema,
   UpdateItemBody,
 } from './schemas.js';
@@ -232,6 +235,20 @@ export function missingItem(
  * R-019 的四个物料端点：读给 `items.view`，写给 `items.manage`，没有删除。
  * 授权在 handler 第一行、进服务之前；非 root 撞码也先得 403。
  */
+
+/** R-079：操作人来自会话；requestId 优先幂等键，缺失取框架请求标识，同一次请求共用。 */
+function operationOf(context: ItemsContext): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const session = context.get('auth');
+  const actorId = String(session?.user?.id ?? '');
+  return {
+    actor: { actorId, actorName: String(session?.user?.name ?? actorId) },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
   (app) => {
     const router = new Hono<AuthEnv & AuthorizationEnv>();
@@ -271,6 +288,35 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             visibleItem(row, visible.canPurchase, visible.canSales),
           ),
           total: result.total,
+          page: query.page,
+          pageSize: query.pageSize,
+        });
+      },
+    );
+
+    router.get(
+      '/items/options',
+      describeRoute({
+        tags: ['Items'],
+        summary: 'Narrow item picker for searchable selects',
+        description:
+          'Requires items.view. Returns only active items as id, code, name, spec and unit. q matches code and name; prices and other columns never enter the response.',
+        operationId: 'listItemOptions',
+        responses: {
+          '200': objectResponse(ItemOptionsSchema, 'One page of narrow items'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      apiValidator('query', ItemOptionsQuery),
+      async (context) => {
+        await authorizeItems(context, 'view');
+        const query = context.req.valid('query');
+        const result = await reader.options(query);
+        return context.json({
+          ...result,
           page: query.page,
           pageSize: query.pageSize,
         });
@@ -326,7 +372,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           throw itemRuleError(context, 'invalid-input', 'auth');
         }
         const row = await withItemErrors(context, async () =>
-          mutations.create(context.req.valid('json'), String(session.user.id)),
+          mutations.create(context.req.valid('json'), String(session.user.id), undefined, operationOf(context)),
         );
         const visible = await priceVisibility(context);
         return context.json(visibleItem(row, visible.canPurchase, visible.canSales), 201);
@@ -365,7 +411,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           throw itemRuleError(context, 'empty-patch');
         }
         const row = await withItemErrors(context, async () =>
-          mutations.update(context.req.param('id'), body),
+          mutations.update(context.req.param('id'), body, undefined, operationOf(context)),
         );
         const visible = await priceVisibility(context);
         return context.json(visibleItem(row, visible.canPurchase, visible.canSales));

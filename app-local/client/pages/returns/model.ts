@@ -16,6 +16,8 @@ export interface LineDraft {
   readonly sourceLineId: string;
   readonly itemId: string;
   readonly itemLabel: string;
+  /** 物料单位，给数量框做单位后缀；来源行没带就是空串。 */
+  readonly unitCode: string;
   readonly warehouseId: string;
   readonly batchNo: string;
   /** 来源行数量快照，只回显。 */
@@ -61,6 +63,7 @@ export function returnFormOf(doc: ReturnDoc): ReturnFormValues {
       sourceLineId: line.sourceLineId ?? '',
       itemId: line.itemId,
       itemLabel: `${line.item.code} ${line.item.name}`,
+      unitCode: line.item.unitCode ?? '',
       warehouseId: line.warehouseId,
       batchNo: line.batchNo,
       qty: line.qty,

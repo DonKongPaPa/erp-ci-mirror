@@ -9,7 +9,7 @@ import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -79,7 +79,7 @@ export default function FinanceRequestDetailPage(): ReactElement {
   const [filesBusy, setFilesBusy] = useState(false);
   const [fileError, setFileError] = useState<string>();
 
-  const act = async (kind: 'submit' | 'void' | 'convert'): Promise<void> => {
+  const act = async (kind: 'submit' | 'void' | 'convert', reason?: string): Promise<void> => {
     if (!request) return;
     setBusy(true);
     setActionError(undefined);
@@ -93,7 +93,8 @@ export default function FinanceRequestDetailPage(): ReactElement {
         await navigate(`/expenses/${result.expenseRecordId}`);
         return;
       }
-      await client[kind](request.id);
+      if (kind === 'void') await client.void(request.id, reason ?? '');
+      else await client[kind](request.id);
       toaster.show({
         type: 'success',
         title: t(
@@ -258,15 +259,13 @@ export default function FinanceRequestDetailPage(): ReactElement {
           </>
         ) : null}
       </DocumentPage>
-      <ConfirmDialog
+      <VoidReasonDialog
         open={confirming}
-        title={t('financeRequestDocs.voidTitle', { name: request?.docNo ?? '' })}
-        description={t('financeRequestDocs.voidDescription')}
-        confirmLabel={t('financeRequestDocs.actions.void')}
+        summary={request?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setConfirming(false)}
-        onConfirm={() => void act('void')}
+        onConfirm={(reason) => void act('void', reason)}
       />
       <Outlet />
     </>

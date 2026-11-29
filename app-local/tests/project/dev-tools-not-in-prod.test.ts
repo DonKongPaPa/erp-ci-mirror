@@ -105,6 +105,8 @@ const SERVER_ARTIFACT_MARKERS = [
   'demo.sales',
   'demo.finance',
   'demo.planning',
+  'demo.craft',
+  'demo.production',
 ];
 
 /**

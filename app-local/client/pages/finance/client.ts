@@ -185,10 +185,11 @@ export class FinanceClient {
     });
   }
 
-  async void(kind: string, id: string): Promise<FinanceRecord> {
+  async void(kind: string, id: string, reason: string): Promise<FinanceRecord> {
     return this.api.request<FinanceRecord>({
       path: `${kind}/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 

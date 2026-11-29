@@ -31,6 +31,7 @@ import {
   docFilesToken,
   type DocFileRecord,
 } from '../providers/doc-files.js';
+import { operationLogCallOf } from '../helpers/operation-log-call.js';
 import { DocFileIdParam } from './schemas.js';
 
 type DocContext = Context<AuthEnv & AuthorizationEnv>;
@@ -233,7 +234,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         });
       }
       try {
-        const view = await docFiles.upload(file, actorId);
+        const view = await docFiles.upload(file, actorId, operationLogCallOf(context));
         return context.json(view, 201);
       } catch (error) {
         return fileError(error);

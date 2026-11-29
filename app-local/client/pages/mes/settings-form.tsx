@@ -4,9 +4,13 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useMemo, type ReactElement } from 'react';
 import { useLocation, useParams } from 'react-router';
 
+import { ItemSearchSelect } from '#components/erp/item-search-select';
 import type { EntityPage } from '#components/erp/list-state';
 import { FormDialog, FormField, FormGrid } from '#components/erp/form-dialog';
 import { FormRoute, RecordRoute } from '#components/erp/form-route';
+import { PersonSelect } from '#components/erp/person-select';
+import { archiveSelectLabels as selectLabels } from '#components/erp/select-labels';
+import { WorkCenterSelect } from '#components/erp/work-center-select';
 import { useListData } from '#hooks/use-list-data';
 import { Input } from '#components/ui/input';
 import { Switch } from '#components/ui/switch';
@@ -147,12 +151,11 @@ export function MesSettingsForm({
                         label={t('mesSettings.fields.manager')}
                       >
                         {(id) => (
-                          <Input
+                          <PersonSelect
                             id={id}
                             value={form.values.managerUserId}
-                            onChange={(event) =>
-                              set('managerUserId', event.target.value)
-                            }
+                            onChange={(value) => set('managerUserId', value)}
+                            labels={selectLabels(t, t('mesSettings.fields.manager'))}
                           />
                         )}
                       </FormField>
@@ -180,12 +183,11 @@ export function MesSettingsForm({
                         label={t('mesSettings.fields.defaultWorkCenter')}
                       >
                         {(id) => (
-                          <Input
+                          <WorkCenterSelect
                             id={id}
                             value={form.values.defaultWorkCenterId}
-                            onChange={(event) =>
-                              set('defaultWorkCenterId', event.target.value)
-                            }
+                            onChange={(value) => set('defaultWorkCenterId', value)}
+                            labels={selectLabels(t, t('mesSettings.fields.defaultWorkCenter'))}
                           />
                         )}
                       </FormField>
@@ -223,15 +225,30 @@ export function MesSettingsForm({
                         name='displayStatus'
                         label={t('mesSettings.fields.displayStatus')}
                       >
-                        {(id) => (
-                          <Input
-                            id={id}
-                            value={form.values.displayStatus}
-                            onChange={(event) =>
-                              set('displayStatus', event.target.value)
-                            }
-                          />
-                        )}
+                        {(id) => {
+                          const visible = form.values.displayStatus === 'active';
+                          return (
+                            <div className='flex items-center gap-2'>
+                              <Switch
+                                id={id}
+                                checked={visible}
+                                onCheckedChange={(checked) =>
+                                  set(
+                                    'displayStatus',
+                                    checked === true ? 'active' : 'inactive',
+                                  )
+                                }
+                              />
+                              <span className='text-sm text-muted-foreground'>
+                                {t(
+                                  visible
+                                    ? 'mesSettings.fields.displayStatusOn'
+                                    : 'mesSettings.fields.displayStatusOff',
+                                )}
+                              </span>
+                            </div>
+                          );
+                        }}
                       </FormField>
                       {MES_OPERATION_SWITCHES.map((key) => (
                         <FormField
@@ -274,12 +291,11 @@ export function MesSettingsForm({
                       required
                     >
                       {(id) => (
-                        <Input
+                        <ItemSearchSelect
                           id={id}
                           value={form.values.productId}
-                          onChange={(event) =>
-                            set('productId', event.target.value)
-                          }
+                          onChange={(value) => set('productId', value)}
+                          labels={selectLabels(t, t('mesSettings.fields.productId'))}
                         />
                       )}
                     </FormField>

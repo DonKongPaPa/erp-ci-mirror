@@ -19,6 +19,7 @@ import {
   defineApiRoutes,
   describeRoute,
   resolver,
+  getRequestId,
   type ApiErrorStatus,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
@@ -44,6 +45,7 @@ import {
   QuotationSchemaOut,
   UpdateQuotationBody,
 } from './quotation-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 
 /** R-022 复刻波 1：七条报价端点，先授权、后读内容。没有 DELETE 路由。 */
 type QuotationAction = 'view' | 'create' | 'update' | 'confirm' | 'convert' | 'void';
@@ -153,6 +155,11 @@ function actorOf(context: QuotationContext): string {
     });
   }
   return session.user.id;
+}
+
+/** R-079：同一次请求的所有操作记录共用一个 requestId；幂等键优先，缺失取框架标识。 */
+function requestIdOf(context: QuotationContext): string {
+  return context.req.header('Idempotency-Key') ?? getRequestId(context);
 }
 
 const withMappedErrors = async <T>(
@@ -307,7 +314,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,
             lines: body.lines ?? [],
-          }, actorOf(context)),
+          }, actorOf(context), requestIdOf(context)),
         );
         return context.json(row, 201);
       },
@@ -350,7 +357,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,
             lines: body.lines,
-          }, actorOf(context)),
+          }, actorOf(context), requestIdOf(context)),
         );
         return context.json(row);
       },
@@ -374,7 +381,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
       async (context) => {
         await authorizeQuotation(context, 'confirm');
         const row = await withMappedErrors(context, async () =>
-          mutations.confirm(context.req.param('id')),
+          mutations.confirm(context.req.param('id'), actorOf(context), requestIdOf(context)),
         );
         return context.json(row);
       },
@@ -399,7 +406,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
       async (context) => {
         await authorizeQuotation(context, 'convert');
         const row = await withMappedErrors(context, async () =>
-          mutations.convert(context.req.param('id'), actorOf(context)),
+          mutations.convert(context.req.param('id'), actorOf(context), requestIdOf(context)),
         );
         return context.json(row);
       },
@@ -413,6 +420,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
         operationId: 'voidQuotation',
         responses: {
           '200': objectResponse(QuotationSchemaOut, 'The voided quotation'),
+          '400': apiErrorResponse(400),
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '404': apiErrorResponse(404),
@@ -420,10 +428,14 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
           '500': apiErrorResponse(500),
         },
       }),
+      apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeQuotation(context, 'void');
         const row = await withMappedErrors(context, async () =>
-          mutations.void(context.req.param('id')),
+          mutations.void(
+            context.req.param('id'), actorOf(context), requestIdOf(context),
+            context.req.valid('json').reason,
+          ),
         );
         return context.json(row);
       },

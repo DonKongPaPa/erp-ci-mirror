@@ -1,7 +1,11 @@
+import { PackagePlus } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 
+import { ACTION_ICONS } from '../../client/lib/action-icons.js';
 import {
   DEFAULT_ROLE,
+  INVENTORY_SHORTCUTS,
+  QUICK_ACTIONS,
   ROLE_DEFAULTS,
   ROLE_WIDGETS,
   WIDGETS,
@@ -114,6 +118,23 @@ describe('per-account overrides', () => {
         ],
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('dashboard entry icons (R-093)', () => {
+  it('gives the new-inbound action the create glyph but keeps the page glyph on inboundOrders', () => {
+    const inbounds = Object.values(QUICK_ACTIONS)
+      .flat()
+      .filter((entry) => entry.id === 'inventoryInbound');
+    expect(inbounds.length).toBeGreaterThan(0);
+    for (const entry of inbounds)
+      expect(
+        entry.icon,
+        `${entry.titleKey} 应取映射表的 create 图标`,
+      ).toBe(ACTION_ICONS.create);
+    expect(
+      INVENTORY_SHORTCUTS.find((entry) => entry.id === 'inboundOrders')?.icon,
+    ).toBe(PackagePlus);
   });
 });
 

@@ -474,12 +474,14 @@ export class OrdersClient {
       .then((row) => this.order(row));
   }
 
-  /** 草稿或已提交、且没有任何关联出入库单（含草稿与已作废）才能取消。 */
-  cancel(id: string): Promise<Order> {
+  /** 草稿或已提交、且没有任何关联出入库单（含草稿与已作废）才能取消。
+   * 已提交订单取消必填 reason；草稿放弃不传 reason（服务端记 abandonDraft）。 */
+  cancel(id: string, reason?: string): Promise<Order> {
     return this.api
       .request<OrderResponse>({
         path: `${this.def.api}/${enc(id)}/cancel`,
         method: 'POST',
+        ...(reason === undefined ? {} : { json: { reason } }),
       })
       .then((row) => this.order(row));
   }

@@ -1,19 +1,17 @@
 import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
-import { errorText, serverMessage, type Translate } from '#components/erp/messages';
+import { errorText, lineFieldErrors, serverMessage, type Translate } from '#components/erp/messages';
+import { parseNumber } from '#lib/number-parse';
 
 import { parseDate, today } from '../orders/model.js';
 import type { DocRecord, ReconRecord } from './client.js';
 import type { DocKind, ReconKind } from './kinds.js';
 
-/** 金额：大于 0，最多两位小数。 */
-const MONEY = /^\d+(\.\d{1,2})?$/u;
+/** 与服务端 reconciliation.ts 一致：大于 0、最多两位小数，多出的小数位拒绝而不是取整。 */
 function money(text: string): number | undefined {
-  const value = text.trim();
-  if (!MONEY.test(value)) return undefined;
-  const number = Number(value);
-  return number > 0 ? number : undefined;
+  const amount = parseNumber(text, { min: 0, decimals: 2 });
+  return amount !== undefined && amount > 0 ? amount : undefined;
 }
 
 function text(value: string): string | undefined {
@@ -26,12 +24,14 @@ export interface DocLineDraft {
   readonly key: string;
   readonly salesOrderId: string;
   readonly receivableReconId: string;
+  /** 只读展示用：上游单据的单号；请求体只送标识，不送这一列。 */
+  readonly upstreamNo: string;
   readonly amount: string;
   readonly note: string;
 }
 export const emptyLine = (): DocLineDraft => ({
   key: `new-${(sequence += 1)}`,
-  salesOrderId: '', receivableReconId: '', amount: '', note: '',
+  salesOrderId: '', receivableReconId: '', upstreamNo: '', amount: '', note: '',
 });
 
 export interface DocFormValues {
@@ -75,6 +75,8 @@ export function docFormOf(record: DocRecord): DocFormValues {
       key: line.id,
       salesOrderId: line.salesOrderId ?? '',
       receivableReconId: line.receivableReconId ?? '',
+      // 详情端点只在行里给标识、不给上游单号，编辑时由页面按标识补齐。
+      upstreamNo: '',
       amount: String(line.amount),
       note: line.note ?? '',
     })),
@@ -142,9 +144,16 @@ export function docInputOf(values: DocFormValues, kind: DocKind, register = fals
   };
 }
 
-export function docFieldErrors(error: unknown): FieldErrors {
+export function docFieldErrors(error: unknown, _lines?: unknown, t?: Translate): FieldErrors {
   if (!(error instanceof ApiClientError)) return {};
   const message = serverMessage(error);
+  const positioned = lineFieldErrors(
+    error,
+    message,
+    ({ line, field }) => `line.${line - 1}.${field}`,
+    t,
+  );
+  if (positioned !== undefined) return positioned;
   switch (error.reason) {
     case 'FINANCE_LINE_INVALID':
     case 'FINANCE_LINE_DUPLICATED':

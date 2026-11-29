@@ -1,6 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement } from 'react';
 
+import { useCodeAvailabilityBlur } from '#components/erp/code-availability';
 import { FormApi, FormField, ReadonlyField } from '#components/erp/form-dialog';
 import { Input } from '#components/ui/input';
 
@@ -30,6 +31,10 @@ export function CategoryFields({
   const { t } = useTranslation();
   const values = form.values;
   const options = parentOptions(dictionaries, category?.id, values.parentId, t);
+  const checkCode = useCodeAvailabilityBlur(form, 'code', (code) => ({
+    type: 'category',
+    code,
+  }));
   return (
     <FormRows>
       {category ? (
@@ -51,6 +56,7 @@ export function CategoryFields({
               onChange={(event) =>
                 form.set('code', event.target.value.toUpperCase())
               }
+              onBlur={(event) => checkCode(event.target.value)}
             />
           )}
         </FormField>

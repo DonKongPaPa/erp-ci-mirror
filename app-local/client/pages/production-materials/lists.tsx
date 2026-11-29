@@ -22,7 +22,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
-import { Input } from '#components/ui/input';
+import { DateField } from '#components/erp/date-field';
 
 import { formatDateTime, formatNumber } from '../orders/model.js';
 import {
@@ -300,22 +300,15 @@ function ProductionDocList({ config }: { readonly config: ListConfig }): ReactEl
                 options={workOrderOptions}
                 onChange={(value) => list.setFilter('workOrderId', value)}
               />
-              {/*
-                ui-component-exception: 项目尚无日期选择器与日历依赖，沿用库存页与盘点页的两个原生日期输入；
-                服务端 DocListQuery 没有 from / to，这里按单据日期在本地收窄本页行，缺口写进交付。
-              */}
-              <Input
-                type='date'
-                aria-label={t('productionMaterials.filters.from')}
+              <DateField
+                ariaLabel={t('productionMaterials.filters.from')}
                 value={list.filters.from ?? ''}
-                onChange={(event) => list.setFilter('from', event.target.value)}
+                onChange={(value) => list.setFilter('from', value)}
               />
-              {/* ui-component-exception: 同上，沿用库存页的原生日期输入；服务端没有 to 参数。 */}
-              <Input
-                type='date'
-                aria-label={t('productionMaterials.filters.to')}
+              <DateField
+                ariaLabel={t('productionMaterials.filters.to')}
                 value={list.filters.to ?? ''}
-                onChange={(event) => list.setFilter('to', event.target.value)}
+                onChange={(value) => list.setFilter('to', value)}
               />
             </FilterRow>
           ) : undefined

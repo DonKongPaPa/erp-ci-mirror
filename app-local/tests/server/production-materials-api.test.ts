@@ -224,7 +224,7 @@ test('R-020 加片三：作废草稿放回占用、现存量与流水不变；�
   expect(await service.occupiedOf(materialId, warehouseId)).toBe(5);
   expect(await balanceOf()).toBe(100);
   const beforeTx = await txCount();
-  expect((await admin.fetch(`/production-issues/${String(draft.id)}/void`, write())).status).toBe(200);
+  expect((await admin.fetch(`/production-issues/${String(draft.id)}/void`, write({ reason: 'R080 录错了重复单' }))).status).toBe(200);
   expect(await service.occupiedOf(materialId, warehouseId), '作废草稿放回占用').toBe(0);
   expect(await balanceOf(), '草稿作废不动现存量').toBe(100);
   expect(await txCount(), '草稿作废不写流水').toBe(beforeTx);
@@ -239,7 +239,7 @@ test('R-020 加片三：作废草稿放回占用、现存量与流水不变；�
   expect(outDoc?.source_type).toBe('productionIssue');
   const afterOutTx = await txCount();
 
-  expect((await admin.fetch(`/production-issues/${String(posted.id)}/void`, write())).status).toBe(200);
+  expect((await admin.fetch(`/production-issues/${String(posted.id)}/void`, write({ reason: 'R080 已过账冲回作废' }))).status).toBe(200);
   expect(await balanceOf(), '已过账作废库存加回').toBe(100);
   expect(await txCount(), '已过账作废写反向流水').toBe(afterOutTx + 1);
   expect(await service.occupiedOf(materialId, warehouseId), '已出库不存在占用').toBe(0);

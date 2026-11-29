@@ -186,9 +186,10 @@ export class ReconciliationClient {
     });
   }
 
-  async void(kind: string, id: string): Promise<DocRecord | ReconRecord> {
+  async void(kind: string, id: string, reason: string): Promise<DocRecord | ReconRecord> {
     return this.api.request<DocRecord | ReconRecord>({
       path: `${kind}/${encodeURIComponent(id)}/void`, method: 'POST',
+      json: { reason },
     });
   }
 

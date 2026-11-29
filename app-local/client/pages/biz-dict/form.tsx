@@ -1,6 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement } from 'react';
 
+import { useCodeAvailabilityBlur } from '#components/erp/code-availability';
 import {
   CheckRow,
   FormApi,
@@ -9,6 +10,7 @@ import {
   FormGroupField,
   ReadonlyField,
 } from '#components/erp/form-dialog';
+import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
@@ -28,6 +30,11 @@ export function EntryFields({
 }): ReactElement {
   const { t } = useTranslation();
   const values = form.values;
+  const checkCode = useCodeAvailabilityBlur(form, 'code', (code) => ({
+    type: 'bizDictEntry',
+    code,
+    dictType,
+  }));
   return (
     <FormGrid>
       {entry ? (
@@ -50,6 +57,7 @@ export function EntryFields({
               aria-invalid={invalid}
               value={values.code}
               onChange={(event) => form.set('code', event.target.value)}
+              onBlur={(event) => checkCode(event.target.value)}
             />
           )}
         </FormField>
@@ -84,25 +92,21 @@ export function EntryFields({
         <>
           <FormField name='startDate' label={t('bizDict.fields.startDate')}>
             {(id, invalid) => (
-              // ui-component-exception: 项目尚无日期选择器与日历依赖，本片沿用仓库与库存页的原生日期输入（D-056），不在这一片补 DatePicker
-              <Input
+              <DateField
                 id={id}
-                type='date'
-                aria-invalid={invalid}
+                invalid={invalid}
                 value={values.startDate}
-                onChange={(event) => form.set('startDate', event.target.value)}
+                onChange={(value) => form.set('startDate', value)}
               />
             )}
           </FormField>
           <FormField name='endDate' label={t('bizDict.fields.endDate')}>
             {(id, invalid) => (
-              // ui-component-exception: 项目尚无日期选择器与日历依赖，本片沿用仓库与库存页的原生日期输入（D-056），不在这一片补 DatePicker
-              <Input
+              <DateField
                 id={id}
-                type='date'
-                aria-invalid={invalid}
+                invalid={invalid}
                 value={values.endDate}
-                onChange={(event) => form.set('endDate', event.target.value)}
+                onChange={(value) => form.set('endDate', value)}
               />
             )}
           </FormField>

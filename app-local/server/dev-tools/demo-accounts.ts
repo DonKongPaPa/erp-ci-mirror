@@ -61,6 +61,16 @@ export const DEMO_ACCOUNTS: readonly DemoAccountDefinition[] = [
     name: '演示 · 计划',
     role: 'planning',
   },
+  {
+    username: 'demo.craft',
+    name: '演示 · 工艺',
+    role: 'craft',
+  },
+  {
+    username: 'demo.production',
+    name: '演示 · 生产',
+    role: 'production',
+  },
 ];
 
 /** 接口出参：标识、姓名、用户名、角色名。不外带邮箱等人员信息（R-028）。 */

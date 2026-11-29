@@ -1,19 +1,17 @@
 import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
-import { serverMessage, type Translate } from '#components/erp/messages';
+import { lineFieldErrors, serverMessage, type Translate } from '#components/erp/messages';
+import { parseNumber } from '#lib/number-parse';
 
 import type { CreateFinanceInput, FinanceRecord } from './client.js';
 import { parseDate, today } from '../orders/model.js';
 import type { FinanceKind } from './kinds.js';
 
-/** 两分钱的金额：大于 0，最多两位小数。 */
-const MONEY = /^\d+(\.\d{1,2})?$/u;
+/** 与服务端 finance.ts 一致：大于 0、最多两位小数，多出的小数位拒绝而不是取整。 */
 export function parseMoney(text: string): number | undefined {
-  const value = text.trim();
-  if (!MONEY.test(value)) return undefined;
-  const number = Number(value);
-  return number > 0 ? number : undefined;
+  const amount = parseNumber(text, { min: 0, decimals: 2 });
+  return amount !== undefined && amount > 0 ? amount : undefined;
 }
 
 export interface FinanceLineDraft {
@@ -167,9 +165,16 @@ export function inputOf(
 }
 
 /** 服务端的规则码落到哪一项下面；提示仍用服务端翻好的那句话。 */
-export function fieldErrors(error: unknown): FieldErrors {
+export function fieldErrors(error: unknown, _lines?: unknown, t?: Translate): FieldErrors {
   if (!(error instanceof ApiClientError)) return {};
   const message = serverMessage(error);
+  const positioned = lineFieldErrors(
+    error,
+    message,
+    ({ line, field }) => `line.${line - 1}.${field}`,
+    t,
+  );
+  if (positioned !== undefined) return positioned;
   switch (error.reason) {
     case 'FINANCE_ORDER_NOT_PAYABLE':
     case 'FINANCE_LINE_INVALID':

@@ -36,6 +36,7 @@ import { RoutingRulesCard } from './RoutingRules.js';
 import { ScreeningsCard } from './Screenings.js';
 import { StatsRow } from './Stats.js';
 import { TicketsCard } from './Tickets.js';
+import { ticketErrorText } from './ticket-errors.js';
 
 /**
  * 质量页（R-003 第九片）：只做装配。
@@ -106,14 +107,14 @@ export default function QualityPage(): ReactElement {
       },
       (next: unknown) => {
         if (!active) return;
-        setError(next instanceof Error ? next.message : String(next));
+        setError(ticketErrorText(next, t));
         setLoading(false);
       },
     );
     return () => {
       active = false;
     };
-  }, [fetchAll, reloadToken]);
+  }, [fetchAll, reloadToken, t]);
 
   useEffect(() => {
     let active = true;
@@ -127,13 +128,13 @@ export default function QualityPage(): ReactElement {
         if (!active) return;
         // 有上一轮的数字就继续显示它们，但失败要亮在卡片上（stale 提示），
         // 不能让旧数字悄悄装成当前值；一个数字都没有才显示整卡的读取失败。
-        setStatsError(next instanceof Error ? next.message : String(next));
+        setStatsError(ticketErrorText(next, t));
       },
     );
     return () => {
       active = false;
     };
-  }, [fetchStats, reloadToken, statsReloadToken]);
+  }, [fetchStats, reloadToken, statsReloadToken, t]);
 
   const refresh = useCallback(() => {
     setLoading(true);

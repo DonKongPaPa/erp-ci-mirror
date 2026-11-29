@@ -12,6 +12,7 @@ import {
 import { DataTable } from '#components/data-table';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { NumberField } from '#components/erp/number-field';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 
@@ -81,6 +82,84 @@ function TextCell({
     </CellField>
   );
 }
+
+type NumericLineField = 'qty' | 'price' | 'taxExcludedPrice' | 'taxRate';
+
+/** 数量、单价、税率走共享数字框：下限/步长/小数位照服务端列，负号与超精度在输入层挡住。 */
+function NumberCell({
+  line,
+  field,
+  label,
+  error,
+  precision,
+  unit,
+  max,
+  rangeError,
+}: Line & {
+  readonly field: NumericLineField;
+  readonly label: string;
+  readonly error?: string;
+  readonly precision: number;
+  readonly unit?: string;
+  readonly max?: number;
+  readonly rangeError?: string;
+}): ReactElement {
+  const { formId, disabled, onChange } = useEditor();
+  return (
+    <CellField invalid={Boolean(error)} error={error}>
+      <NumberField
+        id={`${formId}-${field}-${line.key}`}
+        label={label}
+        value={String(line[field] ?? '')}
+        onChange={(value) => onChange(line.key, { [field]: value })}
+        min={0}
+        max={max}
+        step={1}
+        precision={precision}
+        unit={unit}
+        rangeError={rangeError}
+        disabled={disabled}
+      />
+    </CellField>
+  );
+}
+
+/** 税率 0–100、带 `%`；数量与两套单价带行内物料的单位（拿不到就不显示）。 */
+const numberFieldCell = (
+  field: NumericLineField,
+  name: string,
+  precision: number,
+  options: {
+    readonly max?: number;
+    readonly percent?: boolean;
+    readonly itemUnit?: boolean;
+    readonly rangeKeyError?: string;
+  } = {},
+) =>
+  function Cell(context: CellContext<LineDraft, unknown>): ReactElement {
+    const cell = line(context);
+    const { errors, itemsById } = useEditor();
+    const { t } = useTranslation();
+    const unit = options.percent
+      ? '%'
+      : options.itemUnit
+        ? itemsById.get(cell.line.itemId)?.unitCode
+        : undefined;
+    return (
+      <NumberCell
+        {...cell}
+        field={field}
+        label={t(`orderDocs.fields.${name}InLine`, { row: cell.index + 1 })}
+        error={errors[`${field}-${cell.line.key}`]}
+        precision={precision}
+        unit={unit}
+        max={options.max}
+        rangeError={
+          options.rangeKeyError ? t(options.rangeKeyError) : undefined
+        }
+      />
+    );
+  };
 
 function ItemLineCell({ line, index }: Line): ReactElement {
   const { formId, choices, errors, disabled, onChange } = useEditor();
@@ -181,10 +260,14 @@ const CELLS = {
   unit: (context: CellContext<LineDraft, unknown>): ReactElement => (
     <UnitLineCell line={context.row.original} />
   ),
-  qty: fieldCell('qty', 'qty'),
-  price: fieldCell('price', 'price'),
-  taxExcludedPrice: fieldCell('taxExcludedPrice', 'taxExcludedPrice'),
-  taxRate: fieldCell('taxRate', 'taxRate'),
+  qty: numberFieldCell('qty', 'qty', 4, { itemUnit: true }),
+  price: numberFieldCell('price', 'price', 4),
+  taxExcludedPrice: numberFieldCell('taxExcludedPrice', 'taxExcludedPrice', 4),
+  taxRate: numberFieldCell('taxRate', 'taxRate', 2, {
+    max: 100,
+    percent: true,
+    rangeKeyError: 'orderDocs.errors.taxRateInvalid',
+  }),
   deliveryDate: fieldCell('deliveryDate', 'deliveryDate'),
   note: (context: CellContext<LineDraft, unknown>): ReactElement => {
     const value = line(context);

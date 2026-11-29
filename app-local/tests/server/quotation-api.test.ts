@@ -283,7 +283,7 @@ test('拒绝路径：有效期、优惠、只给未税单价、空明细确定�
   expect(notDraft.status).toBe(422);
   expect((await jsonOf(notDraft)).error?.reason).toBe('QUOTATION_NOT_DRAFT');
 
-  const voided = await seller.fetch(`${PATH}/${id}/void`, write());
+  const voided = await seller.fetch(`${PATH}/${id}/void`, write({ reason: '重复报价，作废' }));
   expect(voided.status, `作废失败：${await voided.clone().text()}`).toBe(200);
   expect((await jsonOf(voided)).status).toBe('void');
   const afterVoid = await seller.fetch(`${PATH}/${id}/create-sales-order`, write());

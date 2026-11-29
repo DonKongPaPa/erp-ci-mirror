@@ -101,6 +101,12 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // R-091 第一片：生产看板只读授权的新种子，排在 039 之后；随本片入库后同样不可改。
   '202611280040_seed_production_dashboard_grants.ts':
     'b2c383069af6aab2ee6a69b36f5634a54a20a2cb563fda699703840312a85d86',
+  // R-077 P-3：给 planning 补采购订单台账窄读与盘点只读的新种子，排在 040 之后。
+  '202611280041_seed_planning_gap_grants.ts':
+    'eb869feb5b70fcb2bc95249999a0570ed0b2f1eb8661c813c2a1050067699cb3',
+  // 本片：只给仓管与车间补 items.view 的新种子，排在 040 之后；随本片入库后不可改。
+  '202611280043_seed_item_view_for_warehouse_production_grants.ts':
+    '998cacdc9b2f89a697c19bf2e49249ddd7598c027295ae93d5a6b209b03278ef',
 };
 
 const RULE =

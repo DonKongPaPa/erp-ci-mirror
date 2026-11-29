@@ -33,9 +33,13 @@ export const StatRowSchema = z.object({
   goodRate: z.number(), hours: z.number(),
 });
 
+/** 全量合计：只含数量，不带金额、客户与人员。 */
+export const BoardTotalsSchema = z.object({
+  planQty: z.number(), goodQty: z.number(), badQty: z.number(), orders: z.number(),
+});
 export const BoardListSchema = z.object({
   items: z.array(BoardRowSchema), total: z.number(),
-  page: z.number(), pageSize: z.number(),
+  page: z.number(), pageSize: z.number(), totals: BoardTotalsSchema,
 });
 export const StatListSchema = z.object({
   items: z.array(StatRowSchema), total: z.number(),

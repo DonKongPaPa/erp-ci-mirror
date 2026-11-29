@@ -21,6 +21,7 @@ import {
 } from '#components/erp/document';
 import { ActionGlyph } from '#components/action-glyph';
 import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { errorText, type Translate } from '#components/erp/messages';
@@ -163,12 +164,14 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
   };
 
   /** 过账与作废。都先过下面的确认框。 */
-  const run = async (action: Action, target: StockDoc) => {
+  const run = async (action: Action, target: StockDoc, reason?: string) => {
     setBusy(true);
     setActionError(undefined);
     try {
       const saved =
-        action === 'post' ? await client.post(target.id) : await client.voidDoc(target.id);
+        action === 'post'
+          ? await client.post(target.id)
+          : await client.voidDoc(target.id, reason ?? '');
       record.replaceData(saved);
       toaster.show({
         type: 'success',
@@ -599,28 +602,28 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
         ) : null}
       </DocumentSection>
       <ConfirmDialog
-        open={confirm !== undefined}
-        title={
-          confirm === 'post'
-            ? t(`stockDocs.${def.words}.postTitle`, { docNo: doc.docNo })
-            : t(`stockDocs.${def.words}.voidTitle`, { docNo: doc.docNo })
-        }
-        description={
-          confirm === 'post'
-            ? t(`stockDocs.${def.words}.postDescription`)
-            : t('stockDocs.voidDescription')
-        }
-        confirmLabel={
-          confirm === 'post' ? t('stockDocs.post') : t('stockDocs.void')
-        }
+        open={confirm === 'post'}
+        title={t(`stockDocs.${def.words}.postTitle`, { docNo: doc.docNo })}
+        description={t(`stockDocs.${def.words}.postDescription`)}
+        confirmLabel={t('stockDocs.post')}
         error={
           actionError ? <span role='alert'>{actionError}</span> : undefined
         }
         busy={busy}
         onCancel={() => setConfirm(undefined)}
         onConfirm={() => {
-          if (confirm) void runRef.current(confirm, doc);
+          if (confirm === 'post') void runRef.current('post', doc);
         }}
+      />
+      <VoidReasonDialog
+        open={confirm === 'void'}
+        summary={doc.docNo}
+        error={
+          actionError ? <span role='alert'>{actionError}</span> : undefined
+        }
+        busy={busy}
+        onCancel={() => setConfirm(undefined)}
+        onConfirm={(reason) => void runRef.current('void', doc, reason)}
       />
       {/* 编辑这一张单的子页从这里出来。 */}
       <Outlet context={{ levels, reload: record.reload } satisfies StockDocDetailContext} />

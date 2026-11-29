@@ -259,6 +259,7 @@ describe('System settings navigation', () => {
         'settingsSystem',
         [
           ['notificationManagement', '/settings/notifications/logs'],
+          ['operationLogs', '/settings/operation-logs'],
           ['imports', '/settings/imports'],
           ['databaseExplorer', '/settings/database-explorer'],
         ],
@@ -300,6 +301,7 @@ describe('System settings navigation', () => {
       'outsourcingOrders',
       'productionIssueDocs',
       'materialReturnDocs',
+      'productUnits',
     ]);
   });
 });
@@ -344,6 +346,7 @@ it('hides the notification module and the application API keys card when their p
       'settingsSystem',
       [
         ['notificationManagement', '/settings/notifications/templates'],
+        ['operationLogs', '/settings/operation-logs'],
         ['imports', '/settings/imports'],
         ['databaseExplorer', '/settings/database-explorer'],
       ],
@@ -378,6 +381,7 @@ it('hides the notification module and the application API keys card when their p
     [
       'settingsSystem',
       [
+        ['operationLogs', '/settings/operation-logs'],
         ['imports', '/settings/imports'],
         ['databaseExplorer', '/settings/database-explorer'],
       ],
@@ -436,6 +440,7 @@ it('places database browsing in System and hides its card when access is denied'
       'settingsSystem',
       [
         ['notificationManagement', '/settings/notifications/logs'],
+        ['operationLogs', '/settings/operation-logs'],
         ['imports', '/settings/imports'],
         ['databaseExplorer', '/settings/database-explorer'],
       ],
@@ -466,6 +471,7 @@ it('places database browsing in System and hides its card when access is denied'
       'settingsSystem',
       [
         ['notificationManagement', '/settings/notifications/logs'],
+        ['operationLogs', '/settings/operation-logs'],
         ['imports', '/settings/imports'],
       ],
     ],
@@ -517,5 +523,6 @@ it('R-020 W3-2: 领料单与退料单排在生产分组末尾，接在工单、�
     'outsourcingOrders',
     'productionIssueDocs',
     'materialReturnDocs',
+    'productUnits',
   ]);
 });

@@ -12,6 +12,11 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
+import {
+  recordOperation,
+  type ChangeEntry,
+  type OperationActor,
+} from '../helpers/record-operation.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import {
   AmountRuleError,
@@ -20,6 +25,7 @@ import {
   type AmountLineResult,
 } from './doc-amounts.js';
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
+import type { LineViolation } from './line-violations.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import {
   stockMutationsToken,
@@ -75,14 +81,15 @@ export class OrderRuleError extends Error {
   public constructor(
     readonly code: OrderRuleCode,
     readonly detail?: string,
+    readonly violations?: readonly LineViolation[],
   ) {
     super(detail === undefined ? `Order rule violated: ${code}` : `Order rule violated: ${code} (${detail})`);
     this.name = 'OrderRuleError';
   }
 }
 
-function fail(code: OrderRuleCode, detail?: string): never {
-  throw new OrderRuleError(code, detail);
+function fail(code: OrderRuleCode, detail?: string, violations?: readonly LineViolation[]): never {
+  throw new OrderRuleError(code, detail, violations);
 }
 
 export interface PartnerSummary {
@@ -542,21 +549,29 @@ function lineView(
 function validateLines(lines: readonly LineInput[]): void {
   if (lines.length === 0) return fail('line-invalid', 'empty');
   const seen = new Set<string>();
-  for (const line of lines) {
-    if (
-      typeof line.itemId !== 'string' ||
-      line.itemId.trim() === '' ||
-      typeof line.qty !== 'number' ||
-      !Number.isFinite(line.qty) ||
-      line.qty <= 0 ||
-      (line.price !== undefined &&
-        line.price !== null &&
-        (!Number.isFinite(line.price) || line.price < 0))
-    ) {
-      return fail('line-invalid');
+  const invalid: LineViolation[] = [];
+  const duplicated: LineViolation[] = [];
+  let duplicateDetail: string | undefined;
+  for (const [index, line] of lines.entries()) {
+    const row = index + 1;
+    const badItem = typeof line.itemId !== 'string' || line.itemId.trim() === '';
+    const badQty = typeof line.qty !== 'number' || !Number.isFinite(line.qty) || line.qty <= 0;
+    const badPrice = line.price !== undefined && line.price !== null &&
+      (!Number.isFinite(line.price) || line.price < 0);
+    if (badItem) invalid.push({ line: row, field: 'item' });
+    if (badQty) invalid.push({ line: row, field: 'qty' });
+    if (badPrice) invalid.push({ line: row, field: 'price' });
+    if (!badItem && seen.has(line.itemId)) {
+      duplicated.push({ line: row, field: 'item' });
+      duplicateDetail ??= line.itemId;
     }
-    if (seen.has(line.itemId)) return fail('line-duplicated', line.itemId);
-    seen.add(line.itemId);
+    if (!badItem) seen.add(line.itemId);
+  }
+  if (invalid.length > 0 || duplicated.length > 0) {
+    const violations = [...invalid, ...duplicated];
+    return invalid.length > 0
+      ? fail('line-invalid', undefined, violations)
+      : fail('line-duplicated', duplicateDetail, violations);
   }
 }
 
@@ -665,20 +680,36 @@ export interface OrderReader {
   receivable(kind: OrderKind, query: OrderListQuery): Promise<Page<NarrowOrder>>;
 }
 
+/** R-079 接入批次①：字段口径与登记表逐行一致；联系方式只记「改过」。 */
+const HEAD_WHITELIST = [
+  'orderDate', 'remark', 'warehouseId', 'projectCode',
+  'settlementCode', 'customerOrderNo', 'discountAmount',
+] as const;
+const SENSITIVE_FIELDS = ['contactPhone', 'deliveryAddress', 'contactName', 'handlerUserId'] as const;
+const STATUS_WHITELIST = ['status', 'submittedAt'] as const;
+
+/** 操作人姓名按 byUserId 在同一事务里查快照，不扩路由层的授权。 */
+async function operationActor(knex: Knex, userId: string): Promise<OperationActor> {
+  const row = await knex<{ name: string | null }>('user')
+    .select('name').where('id', userId).first();
+  return { actorId: userId, actorName: row?.name ?? userId };
+}
+
 export interface OrderMutations {
   /** 传入事务时复用调用方的事务（转单需要同一事务）；普通建单不传。 */
   create(
     kind: OrderKind, input: CreateOrderInput, byUserId: string,
-    transaction?: DatabaseConnection,
+    transaction?: DatabaseConnection, requestId?: string,
   ): Promise<OrderRecord>;
-  update(kind: OrderKind, id: string, input: UpdateOrderInput, byUserId?: string): Promise<OrderRecord>;
-  submit(kind: OrderKind, id: string): Promise<OrderRecord>;
-  cancel(kind: OrderKind, id: string): Promise<OrderRecord>;
+  update(kind: OrderKind, id: string, input: UpdateOrderInput, byUserId?: string, requestId?: string): Promise<OrderRecord>;
+  submit(kind: OrderKind, id: string, byUserId: string, requestId: string): Promise<OrderRecord>;
+  cancel(kind: OrderKind, id: string, byUserId: string, requestId: string, reason?: string): Promise<OrderRecord>;
   issue(
     kind: OrderKind,
     id: string,
     input: IssueInput,
     byUserId: string,
+    requestId: string,
   ): Promise<StockDocRecord>;
 }
 
@@ -989,6 +1020,7 @@ export class DatabaseOrderMutations implements OrderMutations {
     input: CreateOrderInput,
     byUserId: string,
     transaction?: DatabaseConnection,
+    requestId?: string,
   ): Promise<OrderRecord> {
     validateLines(input.lines);
     return await this.inTransaction(transaction, async (tx) => {
@@ -1050,6 +1082,35 @@ export class DatabaseOrderMutations implements OrderMutations {
         updated_at: now,
       });
       await this.insertLines(knex, kind, id, input.lines, amounts);
+      // 同事务追加操作记录；故意放在附件绑定之前，附件失败时这一行一起回滚。
+      const changed: ChangeEntry[] = [
+        { field: 'orderDate', after: input.orderDate },
+        ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+        { field: kind === 'purchase' ? 'supplierId' : 'customerId', after: input.partnerId },
+        ...(input.warehouseId === undefined ? [] : [{ field: 'warehouseId', after: input.warehouseId }]),
+        ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', after: input.projectCode }]),
+        ...(input.settlementCode === undefined ? [] : [{ field: 'settlementCode', after: input.settlementCode }]),
+        ...(input.customerOrderNo === undefined ? [] : [{ field: 'customerOrderNo', after: input.customerOrderNo }]),
+        { field: 'discountAmount', after: totals.discountAmount },
+        { field: 'lineCount', after: input.lines.length },
+        // 完整联系方式进摘要也只记「改过」，值不入库。
+        ...(input.contactPhone === undefined ? [] : [{ field: 'contactPhone', after: input.contactPhone }]),
+        ...(input.deliveryAddress === undefined ? [] : [{ field: 'deliveryAddress', after: input.deliveryAddress }]),
+      ];
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: kind === 'purchase' ? 'purchaseOrders' : 'salesOrders',
+        docId: id,
+        docNo: orderNo,
+        action: 'create',
+        changeSummary: { changed },
+        requestId: requestId ?? randomUUID(),
+        whitelist: [
+          ...HEAD_WHITELIST,
+          kind === 'purchase' ? 'supplierId' : 'customerId',
+          'lineCount',
+        ],
+        sensitiveFields: SENSITIVE_FIELDS,
+      });
       await this.docFiles.bind(
         knex, kind === 'purchase' ? 'purchase_order' : 'sales_order', id, input.fileIds, byUserId,
       );
@@ -1062,6 +1123,7 @@ export class DatabaseOrderMutations implements OrderMutations {
     id: string,
     input: UpdateOrderInput,
     byUserId: string,
+    requestId?: string,
   ): Promise<OrderRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
@@ -1139,6 +1201,30 @@ export class DatabaseOrderMutations implements OrderMutations {
         payable_total: totals.payableTotal,
         latest_delivery_date: latestOf(finalLines),
       });
+      const beforePartner = kind === 'purchase' ? header.supplier_id : header.customer_id;
+      const changed: ChangeEntry[] = [
+        ...(input.orderDate === undefined ? [] : [{ field: 'orderDate', before: dayString(header.order_date), after: input.orderDate }]),
+        ...(input.remark === undefined ? [] : [{ field: 'remark', before: header.remark, after: input.remark }]),
+        ...(input.partnerId === undefined ? [] : [{ field: kind === 'purchase' ? 'supplierId' : 'customerId', before: beforePartner, after: input.partnerId }]),
+        ...(input.warehouseId === undefined ? [] : [{ field: 'warehouseId', before: header.warehouse_id, after: input.warehouseId }]),
+        ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', before: header.project_code, after: input.projectCode }]),
+        ...(input.settlementCode === undefined ? [] : [{ field: 'settlementCode', before: header.settlement_code, after: input.settlementCode }]),
+        ...(input.customerOrderNo === undefined ? [] : [{ field: 'customerOrderNo', before: header.customer_order_no ?? null, after: input.customerOrderNo }]),
+        ...(input.contactPhone === undefined ? [] : [{ field: 'contactPhone', before: header.contact_phone, after: input.contactPhone }]),
+      ];
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: kind === 'purchase' ? 'purchaseOrders' : 'salesOrders',
+        docId: id,
+        docNo: header.order_no,
+        action: 'update',
+        changeSummary: { changed },
+        requestId: requestId ?? randomUUID(),
+        whitelist: [
+          ...HEAD_WHITELIST,
+          kind === 'purchase' ? 'supplierId' : 'customerId',
+        ],
+        sensitiveFields: SENSITIVE_FIELDS,
+      });
       await this.docFiles.bind(
         knex, kind === 'purchase' ? 'purchase_order' : 'sales_order', id, input.fileIds, byUserId,
       );
@@ -1166,7 +1252,7 @@ export class DatabaseOrderMutations implements OrderMutations {
     }));
   }
 
-  public async submit(kind: OrderKind, id: string): Promise<OrderRecord> {
+  public async submit(kind: OrderKind, id: string, byUserId: string, requestId: string): Promise<OrderRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, kind, id);
@@ -1177,11 +1263,28 @@ export class DatabaseOrderMutations implements OrderMutations {
         submitted_at: at,
         updated_at: at,
       });
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: kind === 'purchase' ? 'purchaseOrders' : 'salesOrders',
+        docId: id,
+        docNo: header.order_no,
+        action: 'submit',
+        changeSummary: {
+          changed: [
+            { field: 'status', before: header.status, after: 'ordered' },
+            { field: 'submittedAt', after: at.toISOString() },
+          ],
+        },
+        requestId,
+        whitelist: STATUS_WHITELIST,
+        sensitiveFields: [],
+      });
       return await this.detailIn(knex, kind, id);
     });
   }
 
-  public async cancel(kind: OrderKind, id: string): Promise<OrderRecord> {
+  public async cancel(
+    kind: OrderKind, id: string, byUserId: string, requestId: string, reason?: string,
+  ): Promise<OrderRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, kind, id);
@@ -1202,6 +1305,20 @@ export class DatabaseOrderMutations implements OrderMutations {
         status: 'cancelled',
         updated_at: new Date(),
       });
+      // 草稿的放弃没有业务后果，用 abandonDraft 不要求原因；已提交订单进终态用 cancel，
+      // reason 由 recordOperation 强制必填，缺原因时上面的状态写入随事务一起回滚。
+      const draft = header.status === 'draft';
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: kind === 'purchase' ? 'purchaseOrders' : 'salesOrders',
+        docId: id,
+        docNo: header.order_no,
+        action: draft ? 'abandonDraft' : 'cancel',
+        ...(draft ? {} : { reason }),
+        changeSummary: { changed: [{ field: 'status', before: header.status, after: 'cancelled' }] },
+        requestId,
+        whitelist: ['status'],
+        sensitiveFields: [],
+      });
       return await this.detailIn(knex, kind, id);
     });
   }
@@ -1211,6 +1328,7 @@ export class DatabaseOrderMutations implements OrderMutations {
     id: string,
     input: IssueInput,
     byUserId: string,
+    requestId: string,
   ): Promise<StockDocRecord> {
     const config = CONFIG[kind];
     return await this.inTransaction(undefined, async (tx) => {
@@ -1237,22 +1355,34 @@ export class DatabaseOrderMutations implements OrderMutations {
         ]),
       );
       let selected: readonly IssueLineInput[];
+      const lineViolations: LineViolation[] = [];
+      let lineCode: OrderRuleCode | undefined;
+      let lineDetail: string | undefined;
+      const markLine = (code: OrderRuleCode, row: number, detail?: string): void => {
+        lineCode ??= code;
+        lineDetail ??= detail;
+        lineViolations.push({ line: row, field: 'qty' });
+      };
       if (input.lines === undefined) {
         selected = orderLines
           .filter((line) => (remainingOf.get(line.id) ?? 0) > 0)
           .map((line) => ({ lineId: line.id, qty: remainingOf.get(line.id)! }));
       } else {
         const seen = new Set<string>();
-        selected = input.lines.map((entry) => {
-          if (seen.has(entry.lineId)) return fail('line-invalid', 'duplicate lineId');
+        selected = input.lines.map((entry, index) => {
+          const row = index + 1;
+          if (seen.has(entry.lineId)) markLine('line-invalid', row, 'duplicate lineId');
           seen.add(entry.lineId);
           const remaining = remainingOf.get(entry.lineId);
-          if (remaining === undefined) return fail('line-invalid', 'unknown lineId');
-          if (!Number.isFinite(entry.qty) || entry.qty <= 0) return fail('line-invalid', 'qty');
-          if (remaining <= 0) return fail('lines-issued', entry.lineId);
-          if (entry.qty > remaining) return fail('qty-exceeds', entry.lineId);
+          if (remaining === undefined) markLine('line-invalid', row, 'unknown lineId');
+          else if (!Number.isFinite(entry.qty) || entry.qty <= 0) markLine('line-invalid', row, 'qty');
+          else if (remaining <= 0) markLine('lines-issued', row, entry.lineId);
+          else if (entry.qty > remaining) markLine('qty-exceeds', row, entry.lineId);
           return entry;
         });
+      }
+      if (lineViolations.length > 0) {
+        fail(lineCode ?? 'line-invalid', lineDetail, lineViolations);
       }
       if (selected.length === 0) return fail('lines-issued');
       const items = selected.map((entry) =>
@@ -1264,7 +1394,7 @@ export class DatabaseOrderMutations implements OrderMutations {
       }).format(new Date());
       // 生成的草稿带头的联系信息与经办人（当前操作人，不是订单上的经办人），
       // 以及算过金额的行带来的含税单价与税率；没算金额的行不带价格。
-      return await this.stock.createDoc(
+      const stockDoc = await this.stock.createDoc(
         {
           docType: config.docType,
           reason: config.reason,
@@ -1298,6 +1428,19 @@ export class DatabaseOrderMutations implements OrderMutations {
         byUserId,
         tx,
       );
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: kind === 'purchase' ? 'purchaseOrders' : 'salesOrders',
+        docId: id,
+        docNo: header.order_no,
+        action: 'create',
+        changeSummary: {
+          changed: [{ field: 'stockDocId', after: String(stockDoc.id) }],
+        },
+        requestId,
+        whitelist: ['stockDocId'],
+        sensitiveFields: [],
+      });
+      return stockDoc;
     });
   }
 }

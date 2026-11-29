@@ -69,6 +69,11 @@ export default function WorkReportDetailPage(): ReactElement {
   };
 
   const draft = row?.status === 'draft';
+  const operationText = row?.operation
+    ? `${row.operation.stepNo} ${row.operation.name}`
+    : '';
+  const defect = row?.defectItems?.[0]?.defectItem;
+  const defectText = defect === undefined ? '' : `${defect.code} ${defect.name}`;
   return (
     <PageContainer>
       <PageHeader
@@ -94,13 +99,13 @@ export default function WorkReportDetailPage(): ReactElement {
             fields={[
               {
                 label: t('workReports.fields.workOrder'),
-                value: row.workOrderId,
+                value: row.workOrder?.docNo ?? '',
               },
               {
                 label: t('workReports.fields.operation'),
-                value: row.workOrderOperationId,
+                value: operationText,
               },
-              { label: t('workReports.fields.shift'), value: row.shiftId },
+              { label: t('workReports.fields.shift'), value: row.shift?.title ?? '' },
               {
                 label: t('workReports.fields.employeeReadOnly'),
                 value: row.employee.name || row.employee.userId,
@@ -119,7 +124,7 @@ export default function WorkReportDetailPage(): ReactElement {
               },
               {
                 label: t('workReports.fields.defectItem'),
-                value: row.defectItemId,
+                value: defectText,
               },
               {
                 label: t('workReports.fields.simultaneousComplete'),

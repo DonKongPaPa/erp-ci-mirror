@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -42,6 +43,7 @@ import {
   shiftReaderToken,
   type ShiftRuleCode,
 } from '../providers/shifts.js';
+import type { HrOperationActor } from '../helpers/hr-operation.js';
 
 type ShiftAction = 'view' | 'manage';
 type ShiftContext = Context<AuthEnv & AuthorizationEnv>;
@@ -140,6 +142,25 @@ function emptyPatch(): ApiError {
   });
 }
 
+/** R-079：姓名快照由会话带来，请求标识取幂等键或框架请求 id。 */
+function actorOf(context: ShiftContext): HrOperationActor {
+  const session = context.get('auth');
+  if (session === null) {
+    throw new ApiError({
+      status: 'UNAUTHENTICATED',
+      reason: 'AUTHENTICATION_REQUIRED',
+      domain: 'shifts',
+      message: 'An authenticated user is required.',
+    });
+  }
+  const name = (session.user as { name?: unknown }).name;
+  return {
+    id: session.user.id,
+    name: typeof name === 'string' && name.length > 0 ? name : session.user.id,
+    requestId: context.req.header('Idempotency-Key')?.trim() || getRequestId(context),
+  };
+}
+
 const withMappedErrors = async <T>(
   context: ShiftContext,
   work: () => Promise<T>,
@@ -234,9 +255,45 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeShifts(context, 'manage');
         const row = await withMappedErrors(context, async () =>
-          mutations.create(context.req.valid('json')),
+          mutations.create(context.req.valid('json'), undefined, actorOf(context)),
         );
         return context.json(row, 201);
+      },
+    );
+
+    // D-050：页面原先分两次请求，建成功而停用失败会留下两条在用的班次。
+    // 这一条把两步合成一个事务；响应仍是「一条班次」，与 POST /shifts 同形。
+    router.post(
+      '/shifts/:id/copy',
+      describeRoute({
+        tags: ['Shifts'],
+        summary: 'Copy-create a shift and deactivate the old one in one transaction',
+        description:
+          'Requires shifts.manage. D-050: creates the new shift and deactivates the old one atomically; if either step fails, nothing is written. The response is the created shift, same shape as createShift.',
+        operationId: 'copyAndDeactivateShift',
+        responses: {
+          '201': objectResponse(ShiftSchema, 'The created shift'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '409': apiErrorResponse(409),
+          '422': unprocessableResponse,
+          '500': apiErrorResponse(500),
+        },
+      }),
+      apiValidator('json', CreateShiftBody),
+      async (context) => {
+        await authorizeShifts(context, 'manage');
+        const { created } = await withMappedErrors(context, async () =>
+          mutations.copyAndDeactivate(
+            context.req.param('id'),
+            context.req.valid('json'),
+            undefined,
+            actorOf(context),
+          ),
+        );
+        return context.json(created, 201);
       },
     );
 
@@ -258,7 +315,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeShifts(context, 'manage');
         const row = await withMappedErrors(context, async () =>
-          mutations.setActive(context.req.param('id'), false),
+          mutations.setActive(context.req.param('id'), false, undefined, actorOf(context)),
         );
         return context.json(row);
       },
@@ -282,7 +339,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeShifts(context, 'manage');
         const row = await withMappedErrors(context, async () =>
-          mutations.setActive(context.req.param('id'), true),
+          mutations.setActive(context.req.param('id'), true, undefined, actorOf(context)),
         );
         return context.json(row);
       },
@@ -327,7 +384,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           throw emptyPatch();
         }
         const row = await withMappedErrors(context, async () =>
-          mutations.update(context.req.param('id'), body),
+          mutations.update(context.req.param('id'), body, undefined, actorOf(context)),
         );
         return context.json(row);
       },

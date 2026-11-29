@@ -17,6 +17,7 @@ import type { Knex } from 'knex';
 
 import { activeIdsOf } from '../active-users.js';
 import { approvalsServiceToken, type ApprovalsService } from '../approvals-service.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import { assertActiveCodes } from './biz-dict.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
@@ -163,6 +164,20 @@ export interface ApprovalFinalEvent {
   readonly transactionHandle: unknown;
 }
 
+/** R-079：姓名快照由端点从会话带来；老调用方只给 id 时回落到 id。 */
+export type FinanceRequestActor = { readonly id: string; readonly name?: string; readonly requestId?: string };
+const opActor = (actor: FinanceRequestActor) => ({
+  actorId: actor.id,
+  actorName: actor.name ?? actor.id,
+});
+const requestIdOf = (actor: FinanceRequestActor): string => actor.requestId ?? randomUUID();
+const EDIT_FIELDS = ['requestDate', 'expenseTypeCode', 'amount', 'reason', 'projectCode', 'handlerUserId'] as const;
+/** 经办人标识、收款账号、开户行与联系方式只记「改过」，绝不存值。 */
+const EDIT_SENSITIVE = [
+  'handlerUserId', 'payeeAccountNo', 'payeeBankName', 'payeeBankCode', 'contactPhone',
+] as const;
+const STATUS_FIELDS = ['status'] as const;
+
 /** 服务到服务调用的审批授权：端点已对请款单动作授权，这里只补建单所需的库范围。 */
 const INTERNAL_APPROVAL_POLICY: RepositoryPolicy = {
   read: true, create: true, update: true, delete: false,
@@ -265,7 +280,7 @@ export class FinanceRequestService {
     return { items, total: visible.length, page: query.page, pageSize: query.pageSize };
   }
 
-  public async create(input: CreateRequestInput, actor: { readonly id: string }): Promise<FinanceRequestView> {
+  public async create(input: CreateRequestInput, actor: FinanceRequestActor): Promise<FinanceRequestView> {
     const knex = await this.knex();
     await this.checkAmount(input.amount);
     await this.checkPerson(knex, input.handlerUserId ?? actor.id);
@@ -293,6 +308,21 @@ export class FinanceRequestService {
         created_at: now,
         updated_at: now,
       });
+      const stored = await txKnex<{ doc_no: string }>('finance_request_docs')
+        .select('doc_no').where('id', id).first();
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'financeRequests', docId: id, docNo: stored?.doc_no ?? null,
+        action: 'create', requestId: requestIdOf(actor),
+        whitelist: EDIT_FIELDS, sensitiveFields: EDIT_SENSITIVE,
+        changeSummary: { changed: [
+          { field: 'requestDate', after: input.requestDate ?? today() },
+          { field: 'expenseTypeCode', after: input.expenseTypeCode ?? null },
+          { field: 'amount', after: input.amount },
+          { field: 'reason', after: input.reason ?? '' },
+          { field: 'handlerUserId', after: input.handlerUserId ?? actor.id },
+          { field: 'projectCode', after: input.projectCode ?? null },
+        ] },
+      });
       await this.docFiles.bind(txKnex, OWNER_TYPE[input.docType], id, input.fileIds, actor.id);
     });
     return this.requireView(await this.detail(id));
@@ -301,7 +331,7 @@ export class FinanceRequestService {
   public async update(
     id: string,
     input: UpdateRequestInput,
-    actor: { readonly id: string },
+    actor: FinanceRequestActor,
     policy?: RepositoryPolicy,
   ): Promise<FinanceRequestView> {
     const row = this.requireRow(await this.findRow(this.connection(), id, policy));
@@ -325,6 +355,19 @@ export class FinanceRequestService {
     await this.database.connection().transaction(async (tx) => {
       const txKnex = await this.knex(tx);
       await txKnex('finance_request_docs').where('id', id).update(values);
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'financeRequests', docId: id, docNo: row.docNo,
+        action: 'update', requestId: requestIdOf(actor),
+        whitelist: EDIT_FIELDS, sensitiveFields: EDIT_SENSITIVE,
+        changeSummary: { changed: [
+          ...(input.requestDate === undefined ? [] : [{ field: 'requestDate', before: dayString(row.requestDate), after: input.requestDate }]),
+          ...(input.expenseTypeCode === undefined ? [] : [{ field: 'expenseTypeCode', before: row.expenseTypeCode, after: input.expenseTypeCode }]),
+          ...(input.amount === undefined ? [] : [{ field: 'amount', before: num(row.amount), after: input.amount }]),
+          ...(input.reason === undefined ? [] : [{ field: 'reason', before: row.reason, after: input.reason }]),
+          ...(input.handlerUserId === undefined ? [] : [{ field: 'handlerUserId', before: row.handlerUserId, after: input.handlerUserId }]),
+          ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', before: row.projectCode, after: input.projectCode }]),
+        ] },
+      });
       if (input.fileIds !== undefined) {
         await this.docFiles.bind(txKnex, OWNER_TYPE[row.docType], id, input.fileIds, actor.id);
       }
@@ -334,7 +377,7 @@ export class FinanceRequestService {
 
   public async submit(
     id: string,
-    actor: { readonly id: string },
+    actor: FinanceRequestActor,
     policy?: RepositoryPolicy,
   ): Promise<FinanceRequestView> {
     const connection = this.connection();
@@ -353,11 +396,18 @@ export class FinanceRequestService {
           workflowKey: 'finance_request',
           data: snapshot,
           submit: true,
-        }, actor, INTERNAL_APPROVAL_POLICY, tx);
-        const updated = await (await this.knex(tx))('finance_request_docs')
+        }, actor, INTERNAL_APPROVAL_POLICY, tx, false);
+        const txKnex = await this.knex(tx);
+        const updated = await txKnex('finance_request_docs')
           .where('id', id).whereIn('status', ['draft', 'rejected'])
           .update({ status: 'approving', approval_id: approval.id, updated_at: new Date() });
         if (updated === 0) fail('not-editable');
+        await recordOperation(txKnex, opActor(actor), {
+          docType: 'financeRequests', docId: id, docNo: row.docNo,
+          action: 'submit', requestId: requestIdOf(actor),
+          whitelist: STATUS_FIELDS, sensitiveFields: [],
+          changeSummary: { changed: [{ field: 'status', before: row.status, after: 'approving' }] },
+        });
       });
     } catch (error) {
       if (error instanceof FinanceRequestRuleError) throw error;
@@ -366,17 +416,31 @@ export class FinanceRequestService {
     return this.requireView(await this.detail(id, policy));
   }
 
-  public async void(id: string, policy?: RepositoryPolicy): Promise<FinanceRequestView> {
+  public async void(
+    id: string,
+    actor: FinanceRequestActor,
+    policy?: RepositoryPolicy,
+    reason?: string,
+  ): Promise<FinanceRequestView> {
     const row = this.requireRow(await this.findRow(this.connection(), id, policy));
     if (row.status !== 'draft') fail('not-editable', row.status);
-    await (await this.knex())('finance_request_docs').where('id', id).where('status', 'draft')
-      .update({ status: 'void', updated_at: new Date() });
+    await this.database.connection().transaction(async (tx) => {
+      const txKnex = await this.knex(tx);
+      await txKnex('finance_request_docs').where('id', id).where('status', 'draft')
+        .update({ status: 'void', updated_at: new Date() });
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'financeRequests', docId: id, docNo: row.docNo,
+        action: 'void', reason, requestId: requestIdOf(actor),
+        whitelist: STATUS_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [{ field: 'status', before: row.status, after: 'void' }] },
+      });
+    });
     return this.requireView(await this.detail(id, policy));
   }
 
   public async convert(
     id: string,
-    actor: { readonly id: string },
+    actor: FinanceRequestActor,
     policy?: RepositoryPolicy,
     connection?: DatabaseConnection,
   ): Promise<ConvertedRequest> {
@@ -403,6 +467,12 @@ export class FinanceRequestService {
       }, actor.id, tx);
       await txKnex('finance_request_docs').where({ id }).update({
         expense_record_id: record.id, status: 'converted', updated_at: new Date(),
+      });
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'financeRequests', docId: id, docNo: row.docNo,
+        action: 'convert', requestId: requestIdOf(actor),
+        whitelist: STATUS_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [{ field: 'status', before: 'approved', after: 'converted' }] },
       });
       return record.id;
     };

@@ -161,7 +161,7 @@ test('R-094: 计划能建单与完成，仓管能作废草稿', async ({ testApp
   expect(completed.status).toBe(200);
 
   const draft = await jsonOf(await planning.fetch('/outsourcing-orders', write(bodyOf(fix))));
-  const voided = await warehouse.fetch(`/outsourcing-orders/${String(draft.id)}/void`, write());
+  const voided = await warehouse.fetch(`/outsourcing-orders/${String(draft.id)}/void`, write({ reason: 'R080 录错了重复单' }));
   expect(voided.status).toBe(200);
   expect((await jsonOf(voided)).status).toBe('void');
 });

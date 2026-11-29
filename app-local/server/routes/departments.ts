@@ -23,6 +23,7 @@ import {
   dataResponse,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   listResponse,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
@@ -55,6 +56,7 @@ import {
   type DepartmentRuleCode,
   peopleQueryServiceToken,
 } from '../providers/departments.js';
+import type { HrOperationActor } from '../helpers/hr-operation.js';
 
 type DepartmentAction = 'view' | 'manage';
 type DepartmentDecision = AuthorizationDecision<CompositeResourceConditions>;
@@ -147,8 +149,11 @@ async function authorizeDepartments(
   return decision;
 }
 
-/** 操作人。`auth.required()` 已经挡过未登录，这里是给类型收窄的兜底。 */
-function actorOf(context: Context<AuthEnv & AuthorizationEnv>): string {
+/**
+ * 操作人。`auth.required()` 已经挡过未登录，这里是给类型收窄的兜底。
+ * R-079：姓名快照由会话带来，请求标识取幂等键或框架请求 id。
+ */
+function actorOf(context: Context<AuthEnv & AuthorizationEnv>): HrOperationActor {
   const session = context.get('auth');
   if (session === null) {
     throw new ApiError({
@@ -158,7 +163,12 @@ function actorOf(context: Context<AuthEnv & AuthorizationEnv>): string {
       message: 'An authenticated user is required.',
     });
   }
-  return session.user.id;
+  const name = (session.user as { name?: unknown }).name;
+  return {
+    id: session.user.id,
+    name: typeof name === 'string' && name.length > 0 ? name : session.user.id,
+    requestId: context.req.header('Idempotency-Key')?.trim() || getRequestId(context),
+  };
 }
 
 function missingDepartment(): ApiError {
@@ -412,7 +422,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const body = context.req.valid('json');
         await authorizeDepartments(context, 'manage');
         const record = await withMappedErrors(
-          async () => await mutations.createDepartment(body),
+          async () => await mutations.createDepartment(body, undefined, actorOf(context)),
         );
         return context.json({ data: record }, 201);
       },
@@ -441,7 +451,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const body = context.req.valid('json');
         await authorizeDepartments(context, 'manage');
         const record = await withMappedErrors(
-          async () => await mutations.updateDepartment(departmentId, body),
+          async () => await mutations.updateDepartment(departmentId, body, undefined, actorOf(context)),
         );
         return context.json({ data: record });
       },
@@ -468,7 +478,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const body = context.req.valid('json');
         await authorizeDepartments(context, 'manage');
         const record = await withMappedErrors(
-          async () => await mutations.deactivateDepartment(departmentId, body),
+          async () => await mutations.deactivateDepartment(departmentId, body, undefined, actorOf(context)),
         );
         return context.json({ data: record });
       },
@@ -493,7 +503,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const departmentId = context.req.param('id');
         await authorizeDepartments(context, 'manage');
         const record = await withMappedErrors(
-          async () => await mutations.activateDepartment(departmentId),
+          async () => await mutations.activateDepartment(departmentId, undefined, actorOf(context)),
         );
         return context.json({ data: record });
       },

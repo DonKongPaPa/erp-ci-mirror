@@ -74,7 +74,7 @@ test('sales 六个动作七条端点都可用；没有删除路由', async ({ te
   expect((await seller.fetch(`/quotations/${id}/confirm`, write())).status).toBe(200);
   expect((await seller.fetch(`/quotations/${id}/create-sales-order`, write())).status).toBe(200);
   const other = await jsonOf(await seller.fetch('/quotations', write({ ...body, lines: [{ itemId: item, qty: 1 }] })));
-  expect((await seller.fetch(`/quotations/${String(other.id)}/void`, write())).status).toBe(200);
+  expect((await seller.fetch(`/quotations/${String(other.id)}/void`, write({ reason: '重复报价，作废' }))).status).toBe(200);
   const removed = await seller.fetch(`/quotations/${id}`, {
     method: 'DELETE', headers: { origin: 'http://localhost' },
   });

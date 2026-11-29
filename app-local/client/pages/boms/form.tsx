@@ -12,6 +12,8 @@ import {
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { ConfirmDialog } from '#components/erp/confirm';
+import { DateField } from '#components/erp/date-field';
+import { NumberField } from '#components/erp/number-field';
 import { errorText, serverMessage } from '#components/erp/messages';
 import { FormRoute } from '#components/erp/form-route';
 import { FeedbackForm } from '#components/feedback-form';
@@ -283,30 +285,27 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
             </Select>
           </Field>
           <Field label={t('boms.fields.effectiveFrom')}>
-            <Input
-              inputMode='numeric'
-              autoComplete='off'
-              aria-label={t('boms.fields.effectiveFrom')}
+            <DateField
+              ariaLabel={t('boms.fields.effectiveFrom')}
               value={effectiveFrom}
-              onChange={(event) => setEffectiveFrom(event.target.value)}
+              onChange={setEffectiveFrom}
             />
           </Field>
           <Field label={t('boms.fields.effectiveTo')}>
-            <Input
-              inputMode='numeric'
-              autoComplete='off'
-              aria-label={t('boms.fields.effectiveTo')}
+            <DateField
+              ariaLabel={t('boms.fields.effectiveTo')}
               value={effectiveTo}
-              onChange={(event) => setEffectiveTo(event.target.value)}
+              onChange={setEffectiveTo}
             />
           </Field>
           <Field label={t('boms.fields.dailyOutput')}>
-            <Input
-              inputMode='decimal'
-              autoComplete='off'
-              aria-label={t('boms.fields.dailyOutput')}
+            <NumberField
+              label={t('boms.fields.dailyOutput')}
               value={dailyOutput}
-              onChange={(event) => setDailyOutput(event.target.value)}
+              onChange={setDailyOutput}
+              min={0}
+              step={1}
+              precision={4}
             />
           </Field>
           <Label className='flex items-center gap-2 self-end'>
@@ -356,21 +355,24 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
                 </Select>
               </Field>
               <Field label={t('boms.fields.qtyInLine', { row: index + 1 })}>
-                <Input
-                  inputMode='decimal'
-                  autoComplete='off'
-                  aria-label={t('boms.fields.qtyInLine', { row: index + 1 })}
+                <NumberField
+                  label={t('boms.fields.qtyInLine', { row: index + 1 })}
                   value={line.qty}
-                  onChange={(event) => patchLine(line.key, { qty: event.target.value })}
+                  onChange={(value) => patchLine(line.key, { qty: value })}
+                  min={0}
+                  step={1}
+                  precision={4}
                 />
               </Field>
               <Field label={t('boms.fields.lossRateInLine', { row: index + 1 })}>
-                <Input
-                  inputMode='decimal'
-                  autoComplete='off'
-                  aria-label={t('boms.fields.lossRateInLine', { row: index + 1 })}
+                <NumberField
+                  label={t('boms.fields.lossRateInLine', { row: index + 1 })}
                   value={line.lossRate}
-                  onChange={(event) => patchLine(line.key, { lossRate: event.target.value })}
+                  onChange={(value) => patchLine(line.key, { lossRate: value })}
+                  min={0}
+                  step={1}
+                  precision={6}
+                  unit='%'
                 />
               </Field>
               <Field label={t('boms.fields.childBomIdInLine', { row: index + 1 })}>

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactElement, type Reac
 import { Link, Outlet, useLocation, useParams, useResolvedPath } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -123,11 +123,11 @@ export default function StocktakingDetailPage(): ReactElement {
     }
   };
 
-  const runVoid = async (): Promise<void> => {
+  const runVoid = async (reason: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.void(id);
+      await client.void(id, reason);
       toaster.show({
         type: 'success',
         title: t('stocktaking.toasts.voided', { docNo: stock?.docNo ?? '' }),
@@ -379,15 +379,13 @@ export default function StocktakingDetailPage(): ReactElement {
           </>
         ) : null}
       </DocumentPage>
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidingOpen}
-        title={t('stocktaking.voidTitle', { docNo: stock?.docNo ?? '' })}
-        description={t('stocktaking.voidDescription')}
-        confirmLabel={t('stocktaking.actions.void')}
+        summary={stock?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setVoidingOpen(false)}
-        onConfirm={() => void runVoid()}
+        onConfirm={(reason) => void runVoid(reason)}
       />
       {finishing ? (
         <FinishDialog

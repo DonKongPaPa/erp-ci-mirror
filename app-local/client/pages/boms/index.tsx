@@ -7,7 +7,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   FilterRow,
   FilterToggle,
@@ -78,11 +78,11 @@ export function BomsPage(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  const runVoid = async (doc: BomSummary): Promise<void> => {
+  const runVoid = async (doc: BomSummary, reason: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.void(doc.id);
+      await client.void(doc.id, reason);
       toaster.show({
         type: 'success',
         title: t('boms.toasts.voided', { name: doc.docNo }),
@@ -300,16 +300,14 @@ export function BomsPage(): ReactElement {
         }
         summary={<ResultCount count={list.total} />}
       />
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidTarget !== undefined}
-        title={t('boms.voidTitle', { name: voidTarget?.docNo ?? '' })}
-        description={t('boms.voidDescription')}
-        confirmLabel={t('boms.actions.void')}
+        summary={voidTarget?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setVoidTarget(undefined)}
-        onConfirm={() => {
-          if (voidTarget) void runVoid(voidTarget);
+        onConfirm={(reason) => {
+          if (voidTarget) void runVoid(voidTarget, reason);
         }}
       />
       <Outlet />

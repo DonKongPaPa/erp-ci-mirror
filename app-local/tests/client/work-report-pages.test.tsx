@@ -133,6 +133,12 @@ function report(overrides: Record<string, unknown> = {}): Record<string, unknown
     reportedAt: AT,
     createdAt: AT,
     updatedAt: AT,
+    workOrder: { id: 'wo1', docNo: 'GD-20261129-0001' },
+    operation: { id: 'woop1', stepNo: 1, name: 'Assembly' },
+    shift: { id: 'EARLY', title: 'Sample early shift' },
+    defectItems: [
+      { defectItem: { id: 'di1', code: 'BL-20261129-0001', name: 'Sample defect' } },
+    ],
     ...overrides,
   };
 }
@@ -243,6 +249,11 @@ beforeEach(() => {
       return {
         data: [CANDIDATE],
         meta: { page: 1, pageSize: 100, total: 1 },
+      };
+    if (path === 'person-options' && call.method === 'GET')
+      return {
+        items: [{ userId: CANDIDATE.userId, name: CANDIDATE.name, departmentId: null, departmentName: null }],
+        total: 1, page: 1, pageSize: 100,
       };
     if (path === 'work-reports' && call.method === 'GET')
       return PAGE(report(), report({ id: 'r2', status: 'posted', goodRate: 1 }));
@@ -410,6 +421,35 @@ describe('R-023 W3-4 报工页', () => {
     expect(screen.queryByRole('button', { name: /delete|删除/i })).toBeNull();
   });
 
+  it('详情显示回包里的名称而不是标识，且不额外拉名称接口', async () => {
+    await renderAt('/work-reports/r1');
+
+    expect(await screen.findByText('BG-20261129-0001', {}, WAIT)).toBeVisible();
+    // 先等到详情字段真的渲染出来，再断言显示的是名称而不是标识。
+    expect(screen.getByText('GD-20261129-0001')).toBeVisible();
+    expect(screen.getByText('1 Assembly')).toBeVisible();
+    expect(screen.getByText('Sample early shift')).toBeVisible();
+    expect(screen.getByText('BL-20261129-0001 Sample defect')).toBeVisible();
+    expect(screen.queryByText('wo1')).toBeNull();
+    expect(screen.queryByText('woop1')).toBeNull();
+    expect(screen.queryByText('EARLY')).toBeNull();
+    expect(screen.queryByText('di1')).toBeNull();
+    const allGets = api.mock.calls
+      .map(([call]) => call)
+      .filter((call) => call.method === 'GET');
+    expect(
+      allGets.filter((call) => call.path === 'work-reports/r1'),
+    ).toHaveLength(1);
+    expect(
+      allGets.some((call) =>
+        ['work-orders', 'shifts', 'defect-items', 'items', 'employees'].some(
+          (prefix) =>
+            call.path === prefix || call.path.startsWith(`${prefix}/`),
+        ),
+      ),
+    ).toBe(false);
+  });
+
   it('超计划的规则码映射成中文提示', async () => {
     const user = userEvent.setup();
     writeError = serverError(422, 'REPORT_EXCEED_PLAN');
@@ -466,6 +506,49 @@ describe('R-023 W3-4 报工页', () => {
  * 上面的测试直接渲染页面组件，抓不到「列表没有 Outlet」这类路由集成缺陷。
  * 这里用与应用一致的真路由树（父页 + 子页）在应用外壳里打开三个地址。
  */
+describe('D-097 新建报工没有在线工单时', () => {
+  const withoutOrders = (): ((call: ApiCall) => unknown) => {
+    const base = answer;
+    return (call: ApiCall) =>
+      call.path === 'work-orders' && call.method === 'GET' ? PAGE() : base(call);
+  };
+  const NO_ONLINE = /No online work orders/i;
+  const ENTRY = 'Go to work orders';
+
+  it('空列表时给一句说明和去工单列表的入口', async () => {
+    answer = withoutOrders();
+    await renderAt('/work-reports/new');
+
+    expect(await screen.findByText(NO_ONLINE, {}, WAIT)).toBeVisible();
+    // 项目里的按钮即使渲染成 <a> 也保留 role=button（见 NewButton）。
+    const entry = await screen.findByRole('button', { name: ENTRY }, WAIT);
+    expect(entry).toHaveAttribute('href', '/work-orders');
+  });
+
+  it('没有 workOrders 读权限时只给说明，不给入口', async () => {
+    answer = withoutOrders();
+    const limited: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: workshop.permissions.filter(
+        (grant) => grant.resource.id !== 'workOrders',
+      ),
+    };
+    await renderAt('/work-reports/new', { grants: limited });
+
+    expect(await screen.findByText(NO_ONLINE, {}, WAIT)).toBeVisible();
+    expect(screen.queryByRole('button', { name: ENTRY })).not.toBeInTheDocument();
+  });
+
+  it('有在线工单时不显示空态说明', async () => {
+    await renderAt('/work-reports/new');
+
+    expect(
+      await screen.findByRole('combobox', { name: L.fields.workOrder }, WAIT),
+    ).toBeVisible();
+    expect(screen.queryByText(NO_ONLINE)).not.toBeInTheDocument();
+  });
+});
+
 describe('R-023 W3-4 报工子路由在外壳里打开', () => {
   async function renderShellAt(route: string) {
     permissions = workshop;
@@ -522,5 +605,22 @@ describe('R-023 W3-4 报工子路由在外壳里打开', () => {
       await screen.findByRole('spinbutton', { name: L.fields.goodQty }, WAIT),
     ).toBeVisible();
     editView.unmount();
+  });
+
+  it('员工筛选是可搜索下拉，选中后把人员标识写进筛选', async () => {
+    const user = userEvent.setup();
+    await renderAt('/work-reports');
+    await screen.findByRole('heading', { name: L.title }, WAIT);
+    await user.click(await screen.findByRole('button', { name: enUS.erp.list.filters }, WAIT));
+    const picker = await screen.findByRole('combobox', { name: L.filters.employee }, WAIT);
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: CANDIDATE.name }, WAIT));
+    await waitFor(() => {
+      const asked = api.mock.calls
+        .map(([call]) => call)
+        .some((call) => call.path === 'work-reports'
+          && call.query?.employeeUserId === CANDIDATE.userId);
+      expect(asked, '筛选请求应带选中的人员标识').toBe(true);
+    }, WAIT);
   });
 });

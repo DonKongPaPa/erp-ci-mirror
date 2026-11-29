@@ -15,7 +15,9 @@ import {
   useResolvedPath,
 } from 'react-router';
 
+import { ActionGlyph } from '#components/action-glyph';
 import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -25,6 +27,7 @@ import {
 } from '#components/erp/document';
 import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
+import { OperationLogPanel } from '#components/erp/operation-log-panel';
 import { errorText, type Translate } from '#components/erp/messages';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
@@ -86,8 +89,14 @@ export interface OrderOutletContext {
  */
 export function OrderDetailPage({
   def,
+  operationLog,
 }: {
   readonly def: OrderKindDef;
+  /** R-079：只给本片接入的单据类型传；其余单据这一批不挂页签。 */
+  readonly operationLog?: {
+    readonly docType: string;
+    readonly docId: string;
+  };
 }): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
@@ -157,13 +166,14 @@ export function OrderDetailPage({
     }
   };
 
-  /** 提交（下单 / 确认）与取消订单。取消有确认框，错写在框里；提交被拒用提示说。 */
-  const act = async (action: 'submit' | 'cancel'): Promise<void> => {
+  /** 提交（下单 / 确认）与取消订单。草稿取消直接确认、已提交必填原因；错写在框里。 */
+  const act = async (action: 'submit' | 'cancel', reason?: string): Promise<void> => {
     if (!order) return;
     setBusy(true);
     setActionError(undefined);
     try {
-      await client[action](order.id);
+      if (action === 'cancel') await client.cancel(order.id, reason);
+      else await client.submit(order.id);
       toaster.show({
         type: 'success',
         title:
@@ -319,6 +329,7 @@ export function OrderDetailPage({
         disabled={busy}
         onClick={() => setConfirming(true)}
       >
+        <ActionGlyph action='cancel' />
         {t('orderDocs.actions.cancelOrder')}
       </Button>
     ) : null;
@@ -452,6 +463,7 @@ export function OrderDetailPage({
                   nativeButton={false}
                   render={<Link to={{ pathname: `${base}/edit`, search }} />}
                 >
+                  <ActionGlyph action='edit' />
                   {t('erp.actions.edit')}
                 </Button>
               ) : null}
@@ -535,13 +547,21 @@ export function OrderDetailPage({
                 </p>
               ) : null}
             </DocumentSection>
+            {operationLog ? (
+              <DocumentSection title={t('operationLog.tab')}>
+                <OperationLogPanel
+                  docType={operationLog.docType}
+                  docId={operationLog.docId}
+                />
+              </DocumentSection>
+            ) : null}
               </>
             )}
           </>
         ) : null}
       </DocumentPage>
       <ConfirmDialog
-        open={confirming}
+        open={confirming && order?.status === 'draft'}
         title={t(`${def.l}.cancelTitle`, { name: order?.orderNo ?? '' })}
         description={t(`${def.l}.cancelDescription`)}
         confirmLabel={t('orderDocs.actions.cancelOrder')}
@@ -551,6 +571,16 @@ export function OrderDetailPage({
         busy={busy}
         onCancel={() => setConfirming(false)}
         onConfirm={() => void act('cancel')}
+      />
+      <VoidReasonDialog
+        open={confirming && order !== undefined && order.status !== 'draft'}
+        summary={order?.orderNo ?? ''}
+        busy={busy}
+        error={
+          actionError ? <span role='alert'>{actionError}</span> : undefined
+        }
+        onCancel={() => setConfirming(false)}
+        onConfirm={(reason) => void act('cancel', reason)}
       />
       {/* 编辑的子页与生成出入库单的对话框从这里出来：放在子页旁边，下一层盖住这一层。 */}
       <Outlet

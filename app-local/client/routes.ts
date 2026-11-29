@@ -3,6 +3,7 @@ import { createAppClientConfig } from '@nocobase/app-client';
 import { readAppClientRuntimeConfig } from '@nocobase/app-client/runtime';
 import { includeNotificationTemplateRoutes } from './pages/settings/notification-routes.js';
 import notificationLogRoutes from './pages/settings/notification-log-routes.js';
+import operationLogRoutes from './pages/settings/operation-log-routes.js';
 import { ITEMS_PAGE_ID } from './pages/items/page-id.js';
 import { BOMS_PAGE_ID } from './pages/boms/page-id.js';
 import { BIZ_DICT_PAGE_ID } from './pages/biz-dict/page-id.js';
@@ -10,6 +11,7 @@ import { PURCHASE_ORDERS_PAGE_ID } from './pages/purchase-orders/page-id.js';
 import { PURCHASE_REQUESTS_PAGE_ID } from './pages/purchase-requests/page-id.js';
 import { INSPECTIONS_PAGE_ID } from './pages/inspections/page-id.js';
 import { MATERIAL_SHORTAGES_PAGE_ID } from './pages/material-shortages/page-id.js';
+import { PRODUCT_UNITS_PATH } from './pages/product-units/page-id.js';
 import { FINANCE_REQUESTS_PAGE_ID } from './pages/finance-requests/page-id.js';
 import { REPORTS_PAGE_ID } from './pages/reports/page-id.js';
 import { OUTSOURCING_ORDERS_PAGE_ID } from './pages/outsourcing-orders/page-id.js';
@@ -80,6 +82,8 @@ import {
   ReceiptText,
   RotateCcw,
   Route,
+  ScanLine,
+  Sparkles,
   ShieldAlert,
   SlidersHorizontal,
   ShieldCheck,
@@ -1204,6 +1208,15 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     path: '/quality',
   },
   {
+    // R-004：独立的问答页。页面授权 qualityAsk 与质量页分开，没授权的人连导航入口都没有。
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'qualityAsk' }, action: 'access' },
+    componentLoader: () => import('./pages/quality/ask.js'),
+    name: 'qualityAsk',
+    navigation: { title: 'navigation.qualityAsk', icon: Sparkles },
+    path: '/quality/ask',
+  },
+  {
     // R-026：反馈单。另设页面授权（两个动作任一都能进来），能做什么在页面里按动作分；
     // 不挂在质量页下面，否则普通员工会连质量页一起打得开。
     auth: 'required',
@@ -1646,6 +1659,20 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     ],
   },
   {
+    // R-092 单台码与追溯：页面授权直接用业务资源 productUnits 的 view，不写页面授权种子。
+    // 侧栏由 business-navigation.ts 收进「生产」分组，排在退料单之后。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'productUnits' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.productUnits' },
+    componentLoader: () => import('./pages/product-units/index.js'),
+    name: 'productUnits',
+    navigation: { title: 'navigation.productUnits', icon: ScanLine },
+    path: PRODUCT_UNITS_PATH,
+  },
+  {
     // R-078 报表中心：跨模块工具，按主会话决定保留在侧栏顶层，与 inventory、approvals 同级。
     // 页面授权只管能不能进来；列表、出数与导出再按每张报表的 baseActions 与列动作逐次判定。
     auth: 'required',
@@ -1760,6 +1787,7 @@ export function createApplicationRoutes(
       systemSettingsRoutes,
       databaseExplorerRoutes,
       notificationLogRoutes,
+      operationLogRoutes,
       importRoutes,
     ],
     config.get<boolean>('notificationTemplates.invitationConfigured') === true,

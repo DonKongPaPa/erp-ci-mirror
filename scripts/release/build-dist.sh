@@ -35,6 +35,7 @@ DEV_TOOLS_DIST_MODULES=(
   dist/server/dev-tools/confirmations-files
   dist/server/dev-tools/feedback
   dist/server/dev-tools/feedback-files
+  dist/server/dev-tools/feedback-schema
   dist/server/dev-tools/tendencies
   dist/server/dev-tools/tendencies-files
   dist/server/routes/dev-account-switcher

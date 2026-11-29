@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -44,6 +45,7 @@ import {
   WarehouseListQuery,
   WarehouseListSchema,
 } from './inventory-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 import { DocFileRuleError } from '../providers/doc-files.js';
 import { IqcRuleError } from '../providers/iqc.js';
 import { OutsourceRuleError } from '../providers/outsourcing-rules.js';
@@ -290,6 +292,20 @@ function actorOf(context: InventoryContext): string {
   return session.user.id;
 }
 
+/** R-079：操作人来自会话；请求标识优先用幂等键，缺失由服务层生成一个。 */
+function operationOf(context: InventoryContext): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const actorId = actorOf(context);
+  const session = context.get('auth');
+  return {
+    actor: { actorId, actorName: String(session?.user.name ?? actorId) },
+    // 有幂等键就用它；否则用框架的 x-request-id / 生成标识，同一次请求共用。
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}
+
 const withMappedErrors = async <T>(
   context: InventoryContext,
   work: () => Promise<T>,
@@ -310,6 +326,7 @@ const withMappedErrors = async <T>(
  * 所以无授权的人发一个重复编码或空明细的请求得到 403，不是 409/422。
  * 不提供删除：没有 DELETE 路由。
  */
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
   (app) => {
     const router = new Hono<AuthEnv & AuthorizationEnv>();
@@ -375,7 +392,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeInventory(context, 'warehouseManage');
         const row = await withMappedErrors(context, async () =>
-          mutations.createWarehouse(context.req.valid('json')),
+          mutations.createWarehouse(context.req.valid('json'), undefined, operationOf(context)),
         );
         return context.json(row, 201);
       },
@@ -410,7 +427,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           );
         }
         const row = await withMappedErrors(context, async () =>
-          mutations.updateWarehouse(context.req.param('id'), body),
+          mutations.updateWarehouse(context.req.param('id'), body, undefined, operationOf(context)),
         );
         return context.json(row);
       },
@@ -549,7 +566,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeInventory(context, 'stockWrite');
         const row = await withMappedErrors(context, async () =>
-          mutations.createDoc(context.req.valid('json'), actorOf(context)),
+          mutations.createDoc(context.req.valid('json'), actorOf(context), undefined, operationOf(context)),
         );
         return context.json(row, 201);
       },
@@ -577,7 +594,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeInventory(context, 'stockWrite');
         const row = await withMappedErrors(context, async () =>
-          mutations.updateDoc(context.req.param('id'), context.req.valid('json'), actorOf(context)),
+          mutations.updateDoc(context.req.param('id'), context.req.valid('json'), actorOf(context), undefined, operationOf(context)),
         );
         return context.json(row);
       },
@@ -603,7 +620,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeInventory(context, 'stockPost');
         const row = await withMappedErrors(context, async () =>
-          mutations.post(context.req.param('id'), actorOf(context)),
+          mutations.post(context.req.param('id'), actorOf(context), undefined, operationOf(context)),
         );
         return context.json(row);
       },
@@ -626,10 +643,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeInventory(context, 'stockVoid');
         const row = await withMappedErrors(context, async () =>
-          mutations.void(context.req.param('id'), actorOf(context)),
+          mutations.void(context.req.param('id'), actorOf(context), undefined, operationOf(context), context.req.valid('json').reason),
         );
         return context.json(row);
       },

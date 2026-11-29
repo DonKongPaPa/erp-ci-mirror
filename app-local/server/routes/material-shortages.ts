@@ -35,6 +35,7 @@ import {
   materialShortageServiceToken,
   type ShortageRuleCode,
 } from '../providers/material-shortage.js';
+import { operationLogCallOf } from '../helpers/operation-log-call.js';
 import {
   ConvertShortageBody,
   ConvertResultSchema,
@@ -45,6 +46,7 @@ import {
   ShortageViewSchema,
   UpdateShortageBody,
 } from './material-shortage-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 
 /**
  * R-019 波 3 加片二：六条端点。每条 handler 第一行先授权，再读请求内容；
@@ -266,7 +268,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         requireOrigin(context);
         const actor = actorOf(context);
         const created = await withMappedErrors(context, () =>
-          service.create(context.req.valid('json'), { id: actor }));
+          service.create(context.req.valid('json'), { id: actor }, operationLogCallOf(context)));
         return context.json(created, 201);
       },
     );
@@ -289,7 +291,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         requireOrigin(context);
         const { id } = context.req.valid('param');
         const updated = await withMappedErrors(context, () =>
-          service.update(id, context.req.valid('json'), policyOf(decision)));
+          service.update(id, context.req.valid('json'), policyOf(decision), operationLogCallOf(context)));
         return context.json(updated);
       },
     );
@@ -315,7 +317,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const actor = actorOf(context);
         const { id } = context.req.valid('param');
         const result = await withMappedErrors(context, () =>
-          service.convert(id, context.req.valid('json').departmentId, { id: actor }, policyOf(decision)));
+          service.convert(
+            id, context.req.valid('json').departmentId, { id: actor }, policyOf(decision),
+            operationLogCallOf(context)));
         return context.json(result);
       },
     );
@@ -332,12 +336,13 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       apiValidator('param', ShortageIdParam),
+      apiValidator('json', VoidReasonBody),
       async (context) => {
         const decision = await authorizeShortages(context, 'void');
         requireOrigin(context);
         const { id } = context.req.valid('param');
         const voided = await withMappedErrors(context, () =>
-          service.void(id, policyOf(decision)));
+          service.void(id, policyOf(decision), operationLogCallOf(context), context.req.valid('json').reason));
         return context.json(voided);
       },
     );

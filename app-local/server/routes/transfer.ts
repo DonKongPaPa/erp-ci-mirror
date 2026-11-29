@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -30,7 +31,7 @@ import {
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
-import { FileIdsSchema } from './schemas.js';
+import { FileIdsSchema, VoidReasonBody } from './schemas.js';
 import { DocFileRuleError } from '../providers/doc-files.js';
 import {
   TransferRuleError,
@@ -217,6 +218,20 @@ function actorOf(context: TransferContext): string {
   return session.user.id;
 }
 
+/** R-079：操作人来自会话；请求标识优先用幂等键，缺失由服务层生成一个。 */
+function operationOf(context: TransferContext): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const actorId = actorOf(context);
+  const session = context.get('auth');
+  return {
+    actor: { actorId, actorName: String(session?.user.name ?? actorId) },
+    // 有幂等键就用它；否则用框架的 x-request-id / 生成标识，同一次请求共用。
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}
+
 const withMappedErrors = async <T>(
   context: TransferContext,
   work: () => Promise<T>,
@@ -305,7 +320,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorizeTransfer(context, 'create');
       const row = await withMappedErrors(context, async () =>
-        mutations.create(context.req.valid('json'), actorOf(context)),
+        mutations.create(context.req.valid('json'), actorOf(context), operationOf(context)),
       );
       return context.json(row, 201);
     },
@@ -328,7 +343,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorizeTransfer(context, 'update');
       const row = await withMappedErrors(context, async () =>
-        mutations.update(context.req.param('id'), context.req.valid('json'), actorOf(context)),
+        mutations.update(context.req.param('id'), context.req.valid('json'), actorOf(context), operationOf(context)),
       );
       return context.json(row);
     },
@@ -351,7 +366,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorizeTransfer(context, 'post');
       const result = await withMappedErrors(context, async () =>
-        mutations.post(context.req.param('id'), actorOf(context)),
+        mutations.post(context.req.param('id'), actorOf(context), undefined, operationOf(context)),
       );
       return context.json(result);
     },
@@ -369,10 +384,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    apiValidator('json', VoidReasonBody),
     async (context) => {
       await authorizeTransfer(context, 'void');
       const row = await withMappedErrors(context, async () =>
-        mutations.void(context.req.param('id'), actorOf(context)),
+        mutations.void(context.req.param('id'), actorOf(context), operationOf(context), context.req.valid('json').reason),
       );
       return context.json(row);
     },

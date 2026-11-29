@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -193,6 +193,8 @@ beforeEach(() => {
   getSession.mockClear();
   rows = {
     'work-centers': [WORK_CENTER],
+    'person-options': [{ userId: 'u1', name: 'Sample Manager', departmentId: null, departmentName: null }],
+    'items/options': [{ id: 'item-9', code: 'P-0001', name: 'Sample product', spec: null, unit: 'piece' }],
     operations: [OPERATION],
     'process-routes': [ROUTE_ROW],
     'defect-items': [DEFECT],
@@ -302,9 +304,11 @@ const crudCases: readonly CrudCase[] = [
         await screen.findByRole('textbox', { name: L.fields.name }, WAIT),
         'Sample new route',
       );
-      await user.type(
-        screen.getByRole('textbox', { name: L.fields.productId }),
-        'item-9',
+      await user.click(
+        await screen.findByRole('combobox', { name: L.fields.productId }, WAIT),
+      );
+      await user.click(
+        await screen.findByRole('option', { name: 'P-0001 Sample product piece' }, WAIT),
       );
     },
     body: { name: 'Sample new route', productId: 'item-9' },
@@ -390,6 +394,21 @@ describe.each(crudCases)('MES $title', (entry) => {
 });
 
 describe('MES settings specifics', () => {
+  it('shows the default work center by name, not its id, in the operations list', async () => {
+    await renderAt('/mes/operations', reader);
+    // 等到真正的行出现，而不是骨架，才能断言列里有名称。
+    expect(await screen.findByText(OPERATION.name, {}, WAIT)).toBeVisible();
+    expect(
+      await screen.findByRole(
+        'columnheader',
+        { name: L.fields.defaultWorkCenter },
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(await screen.findByText(WORK_CENTER.name, {}, WAIT)).toBeVisible();
+    expect(screen.queryByText(OPERATION.defaultWorkCenterId)).toBeNull();
+  });
+
   it('shows the six operation switches as editable controls and keeps their raw values', async () => {
     const user = userEvent.setup();
     await renderAt('/mes/operations/op1/edit', admin);
@@ -549,7 +568,7 @@ describe('MES settings specifics', () => {
       'op-9',
     );
     await user.type(
-      screen.getByRole('spinbutton', { name: L.fields.unitPrice }),
+      screen.getByRole('textbox', { name: L.fields.unitPrice }),
       '15.6',
     );
     await user.type(
@@ -569,10 +588,44 @@ describe('MES settings specifics', () => {
       });
     }, WAIT);
   });
+
+  it('formats the unit price with thousands separators through the shared amount field', async () => {
+    const user = userEvent.setup();
+    await renderAt('/mes/operation-prices/new', admin);
+    const price = await screen.findByRole('textbox', { name: L.fields.unitPrice }, WAIT);
+    expect(price).toHaveAttribute('inputmode', 'decimal');
+    await user.type(price, '1234.5');
+    fireEvent.blur(price);
+    expect(price).toHaveValue('1,234.50');
+  });
+
+  it('blocks a negative unit price in the form with a localized message', async () => {
+    const user = userEvent.setup();
+    await renderAt('/mes/operation-prices/new', admin);
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.itemId }, WAIT),
+      'item-neg',
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: L.fields.operationId }),
+      'op-neg',
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: L.fields.unitPrice }),
+      '-1',
+    );
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(
+      await screen.findByText(L.errors.priceInvalid, {}, WAIT),
+    ).toBeVisible();
+    expect(
+      calls().some((item) => item.method === 'POST' && item.path === 'operation-prices'),
+    ).toBe(false);
+  });
 });
 
 describe('MES operations phone cards', () => {
-  it('shows all ten columns with their localized names instead of a three-field card', async () => {
+  it('shows all eleven columns with their localized names instead of a three-field card', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(max-width: 767px)',
       addEventListener: vi.fn(),
@@ -587,6 +640,7 @@ describe('MES operations phone cards', () => {
       const labels = [
         L.fields.code,
         L.fields.name,
+        L.fields.defaultWorkCenter,
         L.fields.sortOrder,
         L.fields.equipmentRequired,
         L.fields.handoverConfirm,
@@ -597,10 +651,81 @@ describe('MES operations phone cards', () => {
         enUS.erp.fields.status,
       ];
       for (const label of labels) expect(list).toHaveTextContent(label);
-      for (const value of ['OP-01', '2', 'Yes', 'No', '3', 'Active'])
+      for (const value of [
+        'OP-01',
+        WORK_CENTER.name,
+        '2',
+        'Yes',
+        'No',
+        '3',
+        'Active',
+      ])
         expect(list).toHaveTextContent(value);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('MES 设置的档案下拉与显示状态开关', () => {
+  it('班组长下拉选中后提交的是人员标识', async () => {
+    const user = userEvent.setup();
+    await renderAt('/mes/work-centers/new', admin);
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.code }, WAIT),
+      'WC-10',
+    );
+    await user.type(screen.getByRole('textbox', { name: L.fields.name }), 'Team center');
+    await user.click(await screen.findByRole('combobox', { name: L.fields.manager }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Sample Manager' }, WAIT));
+    await user.click(await screen.findByRole('button', { name: 'Create' }, WAIT));
+    await waitFor(() => {
+      const created = calls().find(
+        (call) => call.method === 'POST' && call.path === 'work-centers',
+      );
+      expect(created?.json).toMatchObject({ managerUserId: 'u1' });
+    }, WAIT);
+  });
+
+  it('默认工作中心下拉选中后提交的是工作中心标识', async () => {
+    const user = userEvent.setup();
+    await renderAt('/mes/operations/new', admin);
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.code }, WAIT),
+      'OP-10',
+    );
+    await user.type(screen.getByRole('textbox', { name: L.fields.name }), 'Team operation');
+    await user.click(
+      await screen.findByRole('combobox', { name: L.fields.defaultWorkCenter }, WAIT),
+    );
+    await user.click(await screen.findByRole('option', { name: 'WC-01 Sample work center' }, WAIT));
+    await user.click(await screen.findByRole('button', { name: 'Create' }, WAIT));
+    await waitFor(() => {
+      const created = calls().find(
+        (call) => call.method === 'POST' && call.path === 'operations',
+      );
+      expect(created?.json).toMatchObject({ defaultWorkCenterId: 'wc1' });
+    }, WAIT);
+  });
+
+  it('显示状态是开关：默认有效，关掉后提交 inactive', async () => {
+    const user = userEvent.setup();
+    await renderAt('/mes/operations/new', admin);
+    const toggle = await screen.findByRole('switch', { name: L.fields.displayStatus }, WAIT);
+    expect(toggle).toBeChecked();
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.code }, WAIT),
+      'OP-11',
+    );
+    await user.type(screen.getByRole('textbox', { name: L.fields.name }), 'Hidden operation');
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    await user.click(await screen.findByRole('button', { name: 'Create' }, WAIT));
+    await waitFor(() => {
+      const created = calls().find(
+        (call) => call.method === 'POST' && call.path === 'operations',
+      );
+      expect(created?.json).toMatchObject({ displayStatus: 'inactive' });
+    }, WAIT);
   });
 });

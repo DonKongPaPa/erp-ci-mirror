@@ -1,6 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement } from 'react';
 
+import { useCodeAvailabilityBlur } from '#components/erp/code-availability';
 import {
   FormApi,
   FormField,
@@ -24,6 +25,10 @@ export function WarehouseFormFields({
 }): ReactElement {
   const { t } = useTranslation();
   const values = form.values;
+  const checkCode = useCodeAvailabilityBlur(form, 'code', (code) => ({
+    type: 'warehouse',
+    code,
+  }));
   return (
     <FormGrid>
       {mode === 'edit' ? (
@@ -46,6 +51,7 @@ export function WarehouseFormFields({
               onChange={(event) =>
                 form.set('code', event.target.value.toUpperCase())
               }
+              onBlur={(event) => checkCode(event.target.value)}
             />
           )}
         </FormField>

@@ -14,6 +14,7 @@ import { formatDateTime } from './model.js';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '#components/ui/dialog';
+import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
 import { Label } from '#components/ui/label';
 import {
@@ -375,13 +376,11 @@ export function OrderReviewPanel({
               <Label htmlFor='order-review-delivery-date'>
                 {t('orderReviews.confirmedDeliveryDate')}
               </Label>
-              {/* ui-component-exception: 项目尚无日期选择器与日历依赖，本片沿用订单与库存页的原生日期输入（D-056），不另造 DatePicker */}
-              <Input
+              <DateField
                 id='order-review-delivery-date'
-                type='date'
-                aria-label={t('orderReviews.confirmedDeliveryDate')}
+                ariaLabel={t('orderReviews.confirmedDeliveryDate')}
                 value={deliveryDate}
-                onChange={(event) => setDeliveryDate(event.target.value)}
+                onChange={setDeliveryDate}
               />
             </div>
             {actionError !== undefined ? (

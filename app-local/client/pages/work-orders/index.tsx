@@ -20,7 +20,7 @@ import {
 import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
 import { StatusBadge } from '#components/status-badge';
-import { Input } from '#components/ui/input';
+import { DateField } from '#components/erp/date-field';
 
 import { useOptionPage } from '#components/erp/options';
 import { formatNumber } from '../orders/model.js';
@@ -213,13 +213,11 @@ export default function WorkOrdersPage(): ReactElement {
                 <span className='text-sm font-medium'>
                   {t('workOrders.filters.from')}
                 </span>
-                {/* ui-component-exception: 项目尚无日期选择器与日历依赖，沿用 stock-docs 的原生日期输入；补 DatePicker 要先引依赖，超出本片范围 */}
-                <Input
-                  type='date'
-                  aria-label={t('workOrders.filters.from')}
+                <DateField
+                  ariaLabel={t('workOrders.filters.from')}
                   value={list.filters.from ?? ''}
-                  onChange={(event) =>
-                    list.setFilter('from', event.target.value)
+                  onChange={(value) =>
+                    list.setFilter('from', value)
                   }
                 />
               </div>
@@ -227,12 +225,10 @@ export default function WorkOrdersPage(): ReactElement {
                 <span className='text-sm font-medium'>
                   {t('workOrders.filters.to')}
                 </span>
-                {/* ui-component-exception: 项目尚无日期选择器与日历依赖，沿用 stock-docs 的原生日期输入；补 DatePicker 要先引依赖，超出本片范围 */}
-                <Input
-                  type='date'
-                  aria-label={t('workOrders.filters.to')}
+                <DateField
+                  ariaLabel={t('workOrders.filters.to')}
                   value={list.filters.to ?? ''}
-                  onChange={(event) => list.setFilter('to', event.target.value)}
+                  onChange={(value) => list.setFilter('to', value)}
                 />
               </div>
             </FilterRow>

@@ -239,6 +239,41 @@ test('R-094: 同一物料在原料明细占两行 60+40，累计发 100 成功�
   expect((await jsonOf(posted)).error?.reason).toBe('OUTSOURCE_ISSUE_EXCEED');
 });
 
+test('D-090: 同一物料两行计划 3+4，发料 7 通过、再发 1 被拒', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const fix = await fixture(admin, connection);
+  const order = await createOrder(admin, fix, {
+    materialLines: [
+      { itemId: fix.materialItem, qty: 3 },
+      { itemId: fix.materialItem, qty: 4 },
+    ],
+  });
+  expect(order.httpStatus).toBe(201);
+  const orderId = String(order.id);
+  const issue = await stockDocOf(admin, orderId, 'other_out');
+  expect((issue.lines as Row[]).map((line) => Number(line.qty)).sort((a, b) => a - b)).toEqual([3, 4]);
+
+  // 一张单据发 7：上限要按两行合计 7 算，不能只认最后一行 4。
+  const trimmed = await admin.fetch(`/stock-docs/${String(issue.id)}`, write({
+    lines: [{ ...((issue.lines as Row[])[0] as Row), itemId: fix.materialItem, qty: 7 }],
+  }, 'PATCH'));
+  expect(trimmed.status).toBe(200);
+  expect((await admin.fetch(`/stock-docs/${String(issue.id)}/post`, write())).status).toBe(200);
+  expect((await jsonOf(await admin.fetch(`/outsourcing-orders/${orderId}`, get()))).status).toBe('issued');
+
+  const over = await admin.fetch('/stock-docs', write({
+    docType: 'out', reason: 'other_out', partnerId: fix.partner.id,
+    sourceType: 'outsourcingOrder', sourceId: order.id,
+    lines: [{ itemId: fix.materialItem, warehouseId: fix.sourceWarehouse.id, qty: 1 }],
+  }));
+  expect(over.status).toBe(201);
+  const posted = await admin.fetch(`/stock-docs/${String((await jsonOf(over)).id)}/post`, write());
+  expect(posted.status).toBe(422);
+  expect((await jsonOf(posted)).error?.reason).toBe('OUTSOURCE_ISSUE_EXCEED');
+});
+
 test('R-094: 完成生成 other_in 入库草稿；回厂按行累计 60+40 后再入 1 被拒', async ({
   testApp, connection,
 }) => {
@@ -339,7 +374,7 @@ test('R-094: 草稿作废同事务作废出库草稿，占用归零；完成后�
   const txCountBefore = await (await connection.client<Knex>())('stock_transactions').count<{ count: string | number }[]>();
   const stockBefore = await balances(connection, fix.materialItem, String(fix.sourceWarehouse.id));
 
-  const voided = await admin.fetch(`/outsourcing-orders/${orderId}/void`, write());
+  const voided = await admin.fetch(`/outsourcing-orders/${orderId}/void`, write({ reason: 'R080 录错了重复单' }));
   expect(voided.status).toBe(200);
   expect((await jsonOf(voided)).status).toBe('void');
   expect((await jsonOf(await admin.fetch(`/stock-docs/${String(issue.id)}`, get()))).status).toBe('void');
@@ -404,4 +439,13 @@ test('R-094: 敏感信息不外泄，加工费只有 feeView 才有键', async (
   expect(noFee.status).toBe(200); // admin/root 持 feeView，这里只验列表裁列。
   void noFee;
   expect(unique('prefix')).toMatch(/^prefix/);
+});
+
+test('字段校验修复: 加工费填 0 被服务端接受', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const fix = await fixture(admin, connection);
+
+  const created = await createOrder(admin, fix, { processingFee: 0 });
+  expect(created.httpStatus, `加工费 0 应被接受：${JSON.stringify(created)}`).toBe(201);
+  expect(created.processingFee).toBe(0);
 });

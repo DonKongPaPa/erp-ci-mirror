@@ -865,6 +865,25 @@ export const PartnerListQuery = z.object({
 });
 export type PartnerListQueryInput = z.infer<typeof PartnerListQuery>;
 
+/** 选项端点：只回 id/code/name，q 匹配编码与名称，kind 过滤客户/供应商。 */
+export const PartnerOptionsQuery = z.object({
+  kind: z.enum(['customer', 'supplier']).optional(),
+  q: z.string().min(1).max(128).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+export const PartnerOptionSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  name: z.string(),
+});
+export const PartnerOptionsSchema = z.object({
+  items: z.array(PartnerOptionSchema),
+  total: z.number(),
+  page: z.number(),
+  pageSize: z.number(),
+});
+
 /**
  * 两个标志都不给时不在 schema 层拒，交给服务抛 422 PARTNER_KIND_REQUIRED，
  * 这样无授权的人先被 403 拦下、拿不到规则码（照 routes/shifts.ts）。
@@ -969,6 +988,26 @@ export const ItemListQuery = z.object({
   includeSubcategories,
 });
 export type ItemListQueryInput = z.infer<typeof ItemListQuery>;
+
+/** 选项端点：只回五列，q 匹配编码与名称；unit 是单位名，取不到时退回编码。 */
+export const ItemOptionsQuery = z.object({
+  q: z.string().min(1).max(64).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+export const ItemOptionSchema = z.object({
+  id: z.string(),
+  code: itemCode,
+  name: itemName,
+  spec: z.string().nullable(),
+  unit: z.string(),
+});
+export const ItemOptionsSchema = z.object({
+  items: z.array(ItemOptionSchema),
+  total: z.number(),
+  page: z.number(),
+  pageSize: z.number(),
+});
 
 /** parentId=root 取顶层类目；其它值精确匹配父 id。 */
 export const DictionaryListQuery = z.object({
@@ -1339,3 +1378,24 @@ export const UpdateBomBody = z.object({
   lines: z.array(bomLineBody).optional(),
 });
 export type UpdateBomBodyInput = z.infer<typeof UpdateBomBody>;
+
+/**
+ * 编码查重的只读查询：只带编码、要排除的自己，以及字典条目需要的字典类型。
+ * 响应只有 `{ available }`，不回占用者的任何信息。
+ */
+export const CodeAvailabilityQuery = z.object({
+  type: z.enum(['warehouse', 'shift', 'unit', 'category', 'bizDictEntry']),
+  code: z.string().min(1).max(128),
+  excludeId: z.string().min(1).max(128).optional(),
+  dictType: z.string().min(1).max(64).optional(),
+});
+export type CodeAvailabilityQueryInput = z.infer<typeof CodeAvailabilityQuery>;
+
+/**
+ * R-080：所有作废 / 撤回 / 更正端点共用的理由入参。
+ * schema 里可选（为空时不在这里报 400），必填规则由 recordOperation 统一守，
+ * 这样没带理由时业务写入与操作记录一起回滚，错误码始终是 OPLOG_REASON_REQUIRED。
+ */
+export const VoidReasonBody = z.object({
+  reason: z.string().min(1).max(200).optional(),
+});

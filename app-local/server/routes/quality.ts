@@ -32,6 +32,7 @@ import {
   defineApiRoutes,
   describeRoute,
   executeIdempotentMutation,
+  getRequestId,
   listResponse,
   repositoryIdempotencyToken,
   type AppApiRouteContribution,
@@ -47,6 +48,12 @@ import { z } from 'zod';
 import { bodyLimit } from 'hono/body-limit';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
+import type { Knex } from 'knex';
+
+import {
+  recordOperation,
+  type ChangeEntry,
+} from '../helpers/record-operation.js';
 
 import {
   ApproveScreeningBody,
@@ -97,6 +104,14 @@ import {
   departmentServiceToken,
   peopleQueryServiceToken,
 } from '../providers/departments.js';
+import type { QualityConfig } from '../config/quality.js';
+import {
+  AskServiceError,
+  computeTicketStats,
+  qualityAskToken,
+  type AskResult,
+} from '../providers/quality-ask.js';
+import { qualityModelGatewayToken } from '../providers/quality-model-gateway.js';
 import {
   inTicketScope,
   ticketScopeOfDecision,
@@ -129,6 +144,17 @@ const unprocessableResponse = {
     },
   },
 } as const;
+
+/** R-004：一问一答的请求体；空白与超长用各自的 code，校验器只保证是字符串。 */
+const AskBodySchema = z.object({ question: z.string() });
+/** OpenAPI 的形状声明；真正出网的字段由 AskResult 类型定死。 */
+const AskResultSchema = z.object({
+  answer: z.string(),
+  ticketStats: z.unknown().optional(),
+  draftingStats: z.unknown().optional(),
+  assignees: z.array(z.object({ key: z.string(), name: z.string() })).optional(),
+});
+
 type FqcDecision = AuthorizationDecision<CompositeResourceConditions>;
 
 /** 列表随行带出去的确认记录，只比库里那一行多一个姓名（不回邮箱、手机号）。 */
@@ -462,6 +488,43 @@ async function applyFeedbackAttachments(
  * 登记进授权，但读写都发生在已按业务动作授权过的端点里、并在这个事务内，
  * 所以这里直接取仓储，没有带策略的版本。
  */
+/** R-079 ⑥a：操作人/姓名快照/请求标识只从会话与请求头取，不进请求体。 */
+export interface QualityActor {
+  readonly id: string;
+  readonly name: string;
+  readonly requestId: string;
+}
+const opActor = (actor: QualityActor) => ({ actorId: actor.id, actorName: actor.name });
+
+function actorOf(context: Context<AuthEnv & AuthorizationEnv>): QualityActor {
+  const session = context.get('auth');
+  if (!session?.user?.id) {
+    throw new ApiError({
+      status: 'UNAUTHENTICATED', reason: 'AUTHENTICATION_REQUIRED',
+      domain: 'quality', message: 'An authenticated user is required.',
+    });
+  }
+  return {
+    id: String(session.user.id),
+    name: String(session.user.name ?? session.user.id),
+    requestId: context.req.header('Idempotency-Key')?.trim() || getRequestId(context),
+  };
+}
+
+/** 录入与投递各自的动作码与单据标识口径；登记表逐行一致。 */
+const INGEST_LOG: Readonly<Record<string, {
+  readonly whitelist: readonly string[]; readonly sensitiveFields: readonly string[];
+}>> = {
+  submit: {
+    whitelist: ['channel', 'customerName', 'productName', 'model', 'batchNo', 'content'],
+    sensitiveFields: ['senderContact', 'senderName'],
+  },
+  intake: {
+    whitelist: ['channel', 'externalId', 'content', 'customerName', 'productName', 'model', 'batchNo'],
+    sensitiveFields: ['senderContact', 'senderName'],
+  },
+};
+
 export async function ingestFeedback(
   input: FeedbackIngestInput,
   transaction: DatabaseConnection,
@@ -471,6 +534,11 @@ export async function ingestFeedback(
   },
   attachmentOwnerId: string | null,
   screen: (text: string) => ScreeningResult = screenByRules,
+  operation?: {
+    readonly actor: QualityActor;
+    readonly action: 'submit' | 'intake';
+    readonly docKind: 'message' | 'screening';
+  },
 ): Promise<{
   message: Record<string, unknown>;
   screening: Record<string, unknown>;
@@ -551,6 +619,42 @@ export async function ingestFeedback(
     .withPolicy(policies.screenings)
     .createMany({ values: [screening] as never });
 
+  if (operation !== undefined) {
+    const rule = INGEST_LOG[operation.action];
+    const changed: ChangeEntry[] = [
+      { field: 'channel', after: input.channel },
+      { field: 'content', after: input.content },
+      ...(input.externalId === undefined ? [] : [{ field: 'externalId', after: input.externalId }]),
+      ...(input.senderName === undefined || input.senderName === null
+        ? []
+        : [{ field: 'senderName', after: input.senderName }]),
+      ...(input.senderContact === undefined || input.senderContact === null
+        ? []
+        : [{ field: 'senderContact', after: input.senderContact }]),
+      ...(input.customerName === undefined || input.customerName === null
+        ? []
+        : [{ field: 'customerName', after: input.customerName }]),
+      ...(input.productName === undefined || input.productName === null
+        ? []
+        : [{ field: 'productName', after: input.productName }]),
+      ...(input.model === undefined || input.model === null
+        ? []
+        : [{ field: 'model', after: input.model }]),
+      ...(input.batchNo === undefined || input.batchNo === null
+        ? []
+        : [{ field: 'batchNo', after: input.batchNo }]),
+    ];
+    await recordOperation(await transaction.client<Knex>(), opActor(operation.actor), {
+      docType: 'fqc',
+      docId: operation.docKind === 'message' ? String(message.id) : String(screening.id),
+      action: operation.action,
+      changeSummary: { changed },
+      requestId: operation.actor.requestId,
+      whitelist: rule.whitelist,
+      sensitiveFields: rule.sensitiveFields,
+    });
+  }
+
   return { message, screening };
 }
 
@@ -571,6 +675,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const authz = app.container.resolve(authorizationToken);
     const screening = app.container.resolve(qualityScreeningToken);
     const drafting = app.container.resolve(qualityDraftingToken);
+    const askService = app.container.resolve(qualityAskToken);
     const database = app.container.resolve(databaseManagerToken);
     const logger = app.container.has(loggingToken)
       ? app.container.resolve(loggingToken).getLogger('quality')
@@ -592,6 +697,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         readonly screenings: RepositoryPolicy;
       },
       attachmentOwnerId: string | null,
+      operation?: {
+        readonly actor: QualityActor;
+        readonly action: 'submit' | 'intake';
+        readonly docKind: 'message' | 'screening';
+      },
     ) {
       // 四件事都在调用方给的这一个事务里；任何一件失败都整笔回滚。
       const { message, screening: record } = await ingestFeedback(
@@ -614,6 +724,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         { messages: policies.messages, screenings: policies.screenings },
         attachmentOwnerId,
         (text) => screening.screen(text),
+        operation,
       );
       // 录入只写十五列；投递的 201 按列的默认值（或空）把其余列拼回来，
       // 与随后按「查看」读到的同一条逐字段相等。写库的值不变。
@@ -743,7 +854,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
      * 服务端文件仓储：只有上传路径绑策略（插件自己从 `create.defaults` 写 ownerId），
      * 不建表、不登记路由。普通读写仍走应用自己的仓储，与录入函数同一张表。
      */
-    const feedbackFileRepository = (ownerId: string) =>
+    const feedbackFileRepository = (
+      ownerId: string,
+      transaction?: DatabaseConnection,
+    ) =>
       app.container
         .resolve(serverFileRepositoryManagerToken)
         .repository('fqcFeedbackFiles', {
@@ -752,6 +866,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           storagePrefix: FEEDBACK_FILE_STORAGE_PREFIX,
           accessPath: FEEDBACK_FILE_ACCESS_PATH,
           policy: feedbackFileUploadPolicy(ownerId),
+          ...(transaction === undefined ? {} : { transaction }),
         });
 
     /**
@@ -1080,6 +1195,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     router.use('/quality/screenings', auth.required(), authz.middleware());
     router.use('/quality/screenings/*', auth.required(), authz.middleware());
     router.use('/quality/drafting/stats', auth.required(), authz.middleware());
+    // R-004：与质量端点同一条认证与授权中间件；不经过 agents 的底线守卫。
+    router.use('/quality/ask', auth.required(), authz.middleware());
     router.use('/quality/feedbacks', auth.required(), authz.middleware());
     router.use('/quality/feedbacks/*', auth.required(), authz.middleware());
     router.use('/quality/feedback-files', auth.required(), authz.middleware());
@@ -1172,6 +1289,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
                 screenings: policyOf(decision, 'fqcScreenings'),
               },
               session?.user?.id === undefined ? null : String(session.user.id),
+              { actor: actorOf(context), action: 'intake', docKind: 'screening' },
             );
           },
         });
@@ -1621,6 +1739,14 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
               },
             });
           }
+          const actor = actorOf(context);
+          await recordOperation(await transaction.client<Knex>(), opActor(actor), {
+            docType: 'fqc', docId: 'routing-rules', action: 'replace',
+            changeSummary: { changed: [{ field: 'ruleCount', after: rules.length }] },
+            requestId: actor.requestId,
+            whitelist: ['ruleCount'],
+            sensitiveFields: [],
+          });
           return rules;
         });
         return context.json({ data: stored });
@@ -1690,17 +1816,28 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           });
         }
         try {
-          const result = await lifecycle.fire(
-            'fqcTickets',
-            ticketId,
-            body.name,
-            {
+          const sessionActor = actorOf(context);
+          const result = await lifecycle.transaction(async (tx) => {
+            const fired = await tx.fire('fqcTickets', ticketId, body.name, {
               actor,
               manual: true,
               input: (body.input ?? {}) as JsonObject,
               ...(requestId === undefined ? {} : { requestId }),
-            },
-          );
+            });
+            await recordOperation(await (tx.handle as DatabaseConnection).client<Knex>(), {
+              actorId: sessionActor.id, actorName: sessionActor.name,
+            }, {
+              docType: 'fqc', docId: ticketId, action: 'transition',
+              changeSummary: { changed: [
+                { field: 'name', after: body.name },
+                { field: 'state', after: String(fired.record.state) },
+              ] },
+              requestId: sessionActor.requestId,
+              whitelist: ['name', 'state'],
+              sensitiveFields: [],
+            });
+            return fired;
+          });
           // 审计 B1：只持「处理工单」的人能点按钮，但不因此拿到工单的客户正文。
           // 审计 B3：重放返回第一次的结果（effectRuns 为空，通知不会重发）。
           return context.json({
@@ -1781,22 +1918,38 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         }
         // 审计 A2：不设版本前提（设计 :177），但关单不能与改经办人竞态：
         // 带 state 谓词更新，读到未关闭却更新 0 行只可能是并发关单。
-        const changed = await repo.updateMany({
-          filter: (filter) =>
-            filter.and([
-              filter.string('id').eq(ticketId),
-              filter.string('state').ne('closed'),
-            ]),
-          values: { assigneeId },
-        });
-        if (changed.updatedCount !== 1) {
-          throw new ApiError({
-            status: 'ABORTED',
-            reason: 'TICKET_CLOSED',
-            domain: 'quality',
-            message: 'The ticket is closed; reopen it before changing the assignee.',
+        const actor = actorOf(context);
+        await database.connection().transaction(async (transaction) => {
+          const updated = await transaction
+            .repository('fqcTickets')
+            .withPolicy(policyOf(decision, 'fqcTickets'))
+            .updateMany({
+              filter: (filter) =>
+                filter.and([
+                  filter.string('id').eq(ticketId),
+                  filter.string('state').ne('closed'),
+                ]),
+              values: { assigneeId },
+            });
+          if (updated.updatedCount !== 1) {
+            throw new ApiError({
+              status: 'ABORTED',
+              reason: 'TICKET_CLOSED',
+              domain: 'quality',
+              message: 'The ticket is closed; reopen it before changing the assignee.',
+            });
+          }
+          await recordOperation(await transaction.client<Knex>(), opActor(actor), {
+            docType: 'fqc', docId: ticketId, action: 'assign',
+            changeSummary: { changed: [
+              { field: 'assigneeId', before: ticket.assigneeId ?? null, after: assigneeId },
+            ] },
+            requestId: actor.requestId,
+            whitelist: ['assigneeId'],
+            sensitiveFields: [],
           });
-        }
+          return updated;
+        });
         return context.json({
           data: {
             id: asText(ticket.id),
@@ -2222,6 +2375,32 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
               message: 'The new ticket could not be read back.',
             });
           }
+          const actor = actorOf(context);
+          const knex = await transaction.client<Knex>();
+          await recordOperation(knex, opActor(actor), {
+            docType: 'fqc', docId: screeningId, action: 'dispatch',
+            changeSummary: { changed: [
+              { field: 'category', after: category },
+              { field: 'severity', after: severity },
+              { field: 'departmentId', after: departmentId },
+              ...(assigneeId === null ? [] : [{ field: 'assigneeId', after: assigneeId }]),
+            ] },
+            requestId: actor.requestId,
+            whitelist: ['category', 'severity', 'departmentId', 'assigneeId'],
+            sensitiveFields: [],
+          });
+          // 代建工单也记一行：操作人=触发人、requestId 同父、理由写明来源。
+          await recordOperation(knex, opActor(actor), {
+            docType: 'fqc', docId: String(values.id), action: 'create',
+            reason: `由派单端点代建，来源初筛 ${screeningId}`,
+            changeSummary: { changed: [
+              { field: 'title', after: values.title },
+              { field: 'departmentId', after: departmentId },
+            ] },
+            requestId: actor.requestId,
+            whitelist: ['category', 'severity', 'departmentId', 'assigneeId'],
+            sensitiveFields: [],
+          });
           return { ticket: stored, review: reviewValues };
         });
 
@@ -2492,6 +2671,21 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
                 message: 'The confirmation record could not be read back.',
               });
             }
+            const actor = actorOf(context);
+            await recordOperation(await transaction.client<Knex>(), opActor(actor), {
+              docType: 'fqc', docId: screeningId, action: 'review',
+              changeSummary: { changed: [
+                { field: 'kind', after: reviewValues.kind },
+                { field: 'category', after: category },
+                { field: 'severity', after: severity },
+                ...(reviewValues.departmentId === null
+                  ? []
+                  : [{ field: 'departmentId', after: reviewValues.departmentId }]),
+              ] },
+              requestId: actor.requestId,
+              whitelist: ['kind', 'category', 'severity', 'departmentId'],
+              sensitiveFields: [],
+            });
             return { screening: updated, review };
           });
         // 确认当场回的这一行要和列表随行带的同形：schema 把 actorName 钉成必带，
@@ -2579,6 +2773,140 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       },
     );
 
+    /**
+     * R-004：一问一答（POST，不是 DELETE/PATCH 的形态，也不写任何行）。
+     *
+     * 顺序是「页面授权 → 开关 → fqc 查看授权 → 问题内容 → 模型」。开关关着时零外发；
+     * 没有页面授权的人得到明确的 403，不是空数字。fqc 的范围只在这里取一次，两个聚合
+     * 都经带策略的仓储读，服务自己拿不到不带范围的仓储。
+     */
+    router.post(
+      '/quality/ask',
+      describeRoute({
+        tags: ['Quality'],
+        summary: 'Ask one question about aggregated quality data',
+        operationId: 'postQualityAsk',
+        responses: {
+          '200': dataResponse(AskResultSchema),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '409': apiErrorResponse(409),
+          // 框架的错误状态表没有 502；端点用 httpStatus 覆盖成 502，OpenAPI 这里逐字声明。
+          '502': {
+            description: 'The model failed, timed out, or returned an unusable answer (502).',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ApiErrorBody' },
+              },
+            },
+          },
+        },
+      }),
+      apiValidator('json', AskBodySchema),
+      async (context) => {
+        const page = await context.get('authz').authorize({
+          resource: { type: 'page', id: 'qualityAsk' },
+          action: 'access',
+        });
+        if (page.effect !== 'permit') {
+          throw new ApiError({
+            status: 'PERMISSION_DENIED',
+            reason: 'QUALITY_ASK_REQUIRED',
+            domain: 'quality',
+            message: 'You do not have access to quality Q&A.',
+          });
+        }
+        if (
+          app.config.get<QualityConfig>('quality')?.drafting?.modelEnabled !== true
+        ) {
+          throw new ApiError({
+            status: 'ABORTED',
+            reason: 'MODEL_DISABLED',
+            domain: 'quality',
+            message: 'AI 问答未开启。',
+            localizedMessage: { locale: 'zh-CN', message: 'AI 问答未开启。' },
+          });
+        }
+        const decision = await authorizeFqc(context, 'view');
+        const question = context.req.valid('json').question.trim();
+        if (question.length === 0) {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            reason: 'EMPTY_QUESTION',
+            domain: 'quality',
+            message: 'The question must not be empty.',
+          });
+        }
+        if (question.length > 500) {
+          throw new ApiError({
+            status: 'INVALID_ARGUMENT',
+            reason: 'QUESTION_TOO_LONG',
+            domain: 'quality',
+            message: 'The question must be at most 500 characters.',
+          });
+        }
+
+        const reviewPolicy = policyOf(decision, 'fqcScreeningReviews');
+        const screeningRepo = database
+          .repository('fqcScreenings')
+          .withPolicy(policyOf(decision, 'fqcScreenings'));
+        const reviewRepo =
+          reviewPolicy.read === false
+            ? null
+            : database
+                .repository('fqcScreeningReviews')
+                .withPolicy(reviewPolicy);
+        const ticketRepo = database
+          .repository('fqcTickets')
+          .withPolicy(policyOf(decision, 'fqcTickets'));
+
+        try {
+          const result: AskResult = await askService.ask(question, {
+            gateway: () =>
+              app.container.has(qualityModelGatewayToken)
+                ? app.container.resolve(qualityModelGatewayToken)
+                : null,
+            ticketStats: (range) =>
+              computeTicketStats({
+                tickets: ticketRepo,
+                ...(range === undefined ? {} : { range }),
+                departmentTitlesByIds: (ids) => departments.titlesByIds(ids),
+              }),
+            draftingStats: (range) =>
+              computeDraftingStats(screeningRepo, reviewRepo, range),
+            namesOf: async (ids) => {
+              const rows = ids.length === 0 ? [] : await people.byIds(ids);
+              return new Map(
+                rows.map((row) => [row.id, row.name ?? UNKNOWN_ACTOR_NAME]),
+              );
+            },
+          });
+          return context.json({ data: result });
+        } catch (error) {
+          if (error instanceof AskServiceError) {
+            throw new ApiError({
+              status:
+                error.code === 'MODEL_NOT_CONFIGURED' ? 'ABORTED' : 'UNAVAILABLE',
+              reason: error.code,
+              domain: 'quality',
+              message:
+                error.code === 'INVALID_OUTPUT'
+                  ? 'The model returned an invalid answer.'
+                  : error.code === 'TIMEOUT'
+                    ? 'The model did not answer in time.'
+                    : error.code === 'MODEL_NOT_CONFIGURED'
+                      ? 'No enabled chat model is configured.'
+                      : 'The model failed.',
+              ...(error.code === 'MODEL_NOT_CONFIGURED'
+                ? {}
+                : { httpStatus: 502 as const }),
+            });
+          }
+          throw error;
+        }
+      },
+    );
 
     const notFound = (id: string) =>
       new ApiError({
@@ -2710,6 +3038,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
               },
               actorId,
               (text) => screening.screen(text),
+              { actor: actorOf(context), action: 'submit', docKind: 'message' },
             ),
         });
         context.header('Idempotency-Replayed', String(result.replayed));
@@ -3070,6 +3399,20 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             }
             throw patchConflict();
           }
+          const changed: ChangeEntry[] = Object.keys(fields)
+            .filter((field) => field !== 'updatedAt' && field !== 'attachmentIds')
+            .map((field) => ({ field, before: existing[field], after: fields[field] }));
+          if (Object.prototype.hasOwnProperty.call(fields, 'attachmentIds')) {
+            changed.push({ field: 'attachmentIds', changed: true });
+          }
+          const actor = actorOf(context);
+          await recordOperation(await transaction.client<Knex>(), opActor(actor), {
+            docType: 'fqc', docId: id, action: 'update',
+            changeSummary: { changed },
+            requestId: actor.requestId,
+            whitelist: ['customerName', 'productName', 'model', 'batchNo', 'note'],
+            sensitiveFields: [],
+          });
           return await repo.findOne({ filter: { id } });
         });
         if (!result) {
@@ -3143,6 +3486,19 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           if (updated.updatedCount !== 1) {
             throw notOpen();
           }
+          const actor = actorOf(context);
+          await recordOperation(await transaction.client<Knex>(), opActor(actor), {
+            docType: 'fqc', docId: id, action: 'discard', reason,
+            changeSummary: {
+              changed: [
+                { field: 'status', before: asText(existing.status), after: 'discarded' },
+                { field: 'reason', after: reason },
+              ],
+            },
+            requestId: actor.requestId,
+            whitelist: ['status', 'reason'],
+            sensitiveFields: [],
+          });
           return await repo.findOne({ filter: { id } });
         });
         if (!result) {
@@ -3282,8 +3638,22 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             `Attachment type ${declared} with extension "${ext}" is not allowed.`,
           );
         }
-        const { record } = await feedbackFileRepository(actorId).uploadOne({
-          file,
+        const actor = actorOf(context);
+        const { record } = await database.connection().transaction(async (transaction) => {
+          const uploaded = await feedbackFileRepository(actorId, transaction).uploadOne({ file });
+          await recordOperation(await transaction.client<Knex>(), opActor(actor), {
+            docType: 'fqc', docId: String(uploaded.record.id),
+            action: 'upload',
+            changeSummary: { changed: [
+              { field: 'filename', after: String(uploaded.record.filename) },
+              { field: 'mimeType', after: String(uploaded.record.mimeType) },
+              { field: 'size', after: Number(uploaded.record.size) },
+            ] },
+            requestId: actor.requestId,
+            whitelist: ['filename', 'mimeType', 'size'],
+            sensitiveFields: [],
+          });
+          return uploaded;
         });
         return context.json(
           {

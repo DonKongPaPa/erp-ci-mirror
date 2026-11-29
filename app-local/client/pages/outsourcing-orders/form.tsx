@@ -16,6 +16,8 @@ import {
 } from 'react';
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
+import { AmountField } from '#components/erp/amount-field';
+import { NumberField } from '#components/erp/number-field';
 import { FeedbackForm } from '#components/feedback-form';
 import { DetailSection } from '#components/erp/detail';
 import { LinesTable } from '#components/erp/document';
@@ -28,6 +30,7 @@ import { RouteChildPage } from '#components/route-child-page';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { FieldGroup } from '#components/ui/field';
+import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
 import {
   Select,
@@ -48,7 +51,6 @@ import {
 } from '../orders/reference.js';
 import {
   CellField,
-  NumberInput,
   PageField,
   SelectField,
 } from './fields.js';
@@ -324,7 +326,13 @@ function OutsourceForm({
             <Select
               items={itemOpts}
               value={line.itemId || undefined}
-              onValueChange={(value) => setLine(section, line.key, { itemId: value ?? '' })}
+              onValueChange={(value) => {
+                const chosen = items?.find((item) => item.id === value);
+                setLine(section, line.key, {
+                  itemId: value ?? '',
+                  unitCode: chosen?.unitCode ?? '',
+                });
+              }}
               disabled={busy}
             >
               <SelectTrigger aria-label={t('outsourcing.fields.item')}>
@@ -352,9 +360,12 @@ function OutsourceForm({
             invalid={Boolean(errors[`qty-${line.key}`])}
             error={errors[`qty-${line.key}`]}
           >
-            <NumberInput
+            <NumberField
               id={`${formId}-qty-${line.key}`}
               label={t('outsourcing.fields.qty')}
+              min={0}
+              step={1}
+              unit={line.unitCode || undefined}
               value={line.qty}
               onChange={(value) => setLine(section, line.key, { qty: value })}
               disabled={busy}
@@ -433,13 +444,11 @@ function OutsourceForm({
           <DetailSection title={t('outsourcing.form.header')}>
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>
               <PageField id={`${formId}-recordDate`} label={t('outsourcing.fields.recordDate')} required error={errors.recordDate}>
-                {/* ui-component-exception: 沿用库存与盘点页的原生日期输入，项目尚无日历依赖 */}
-                <Input
+                <DateField
                   id={`${formId}-recordDate`}
-                  type='date'
-                  aria-label={t('outsourcing.fields.recordDate')}
+                  ariaLabel={t('outsourcing.fields.recordDate')}
                   value={values.recordDate}
-                  onChange={(event) => set('recordDate', event.target.value)}
+                  onChange={(value) => set('recordDate', value)}
                   disabled={busy}
                 />
               </PageField>
@@ -483,9 +492,10 @@ function OutsourceForm({
                   label={t('outsourcing.fields.processingFee')}
                   error={errors.processingFee}
                 >
-                  <NumberInput
+                  <AmountField
                     id={`${formId}-processingFee`}
                     label={t('outsourcing.fields.processingFee')}
+                    min={0}
                     value={values.processingFee}
                     onChange={(value) => set('processingFee', value)}
                     disabled={busy}

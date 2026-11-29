@@ -28,6 +28,7 @@ import {
   type PersonOption,
 } from '#components/erp/options';
 import { FeedbackForm } from '#components/feedback-form';
+import { NumberField } from '#components/erp/number-field';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { PendingButton } from '#components/pending-button';
@@ -35,6 +36,7 @@ import { RouteChildPage } from '#components/route-child-page';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { FieldGroup } from '#components/ui/field';
+import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
 import {
   Select,
@@ -54,7 +56,7 @@ import {
   type WarehouseOption,
 } from '../orders/reference.js';
 import { today } from '../orders/model.js';
-import { CellField, NumberInput, PageField, SelectField } from './fields.js';
+import { CellField, PageField, SelectField } from './fields.js';
 import {
   emptyTransferForm,
   newTransferLine,
@@ -384,13 +386,11 @@ function TransferForm({
                 label={t('transfer.fields.docDate')}
                 error={errors.docDate}
               >
-                {/* ui-component-exception: 项目尚无日期选择器与日历依赖，沿用库存页的原生日期输入 */}
-                <Input
+                <DateField
                   id={`${formId}-docDate`}
-                  type='date'
                   disabled={busy}
                   value={values.docDate}
-                  onChange={(event) => set('docDate', event.target.value)}
+                  onChange={(value) => set('docDate', value)}
                 />
               </PageField>
               <SelectField
@@ -449,9 +449,10 @@ function TransferForm({
                         <Select
                           items={itemOpts}
                           value={line.itemId || undefined}
-                          onValueChange={(value) =>
-                            setLine(line.key, { itemId: value ?? '' })
-                          }
+                          onValueChange={(value) => {
+                            const chosen = items?.find((item) => item.id === value);
+                            setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '' });
+                          }}
                           disabled={busy}
                         >
                           <SelectTrigger aria-label={label}>
@@ -481,11 +482,14 @@ function TransferForm({
                     const label = t('transfer.fields.qtyLine', { n: row.index + 1 });
                     return (
                       <CellField invalid={Boolean(errors[`qty-${line.key}`])} error={errors[`qty-${line.key}`]}>
-                        <NumberInput
+                        <NumberField
                           id={`${formId}-qty-${line.key}`}
                           label={label}
                           value={line.qty}
                           onChange={(value) => setLine(line.key, { qty: value })}
+                          min={0}
+                          step={1}
+                          unit={line.unitCode || undefined}
                           disabled={busy}
                         />
                       </CellField>
@@ -500,13 +504,16 @@ function TransferForm({
                     const label = t('transfer.fields.transferQtyLine', { n: row.index + 1 });
                     return (
                       <CellField invalid={Boolean(errors[`transferQty-${line.key}`])} error={errors[`transferQty-${line.key}`]}>
-                        <NumberInput
+                        <NumberField
                           id={`${formId}-transferQty-${line.key}`}
                           label={label}
                           value={line.transferQty}
                           onChange={(value) =>
                             setLine(line.key, { transferQty: value })
                           }
+                          min={0}
+                          step={1}
+                          unit={line.unitCode || undefined}
                           disabled={busy}
                         />
                       </CellField>

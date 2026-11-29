@@ -3,6 +3,7 @@ import {
   Ban,
   ClipboardCheck,
   Download,
+  Pencil,
   Plus,
   Printer,
   Save,
@@ -24,7 +25,8 @@ export type ActionIconKey =
   | 'export'
   | 'review'
   | 'save'
-  | 'cancel';
+  | 'cancel'
+  | 'edit';
 
 export interface ActionIconMap {
   readonly create: LucideIcon;
@@ -36,6 +38,7 @@ export interface ActionIconMap {
   readonly review: LucideIcon;
   readonly save: LucideIcon;
   readonly cancel: LucideIcon;
+  readonly edit: LucideIcon;
 }
 
 export const ACTION_ICONS: ActionIconMap = {
@@ -48,6 +51,7 @@ export const ACTION_ICONS: ActionIconMap = {
   review: ClipboardCheck,
   save: Save,
   cancel: XIcon,
+  edit: Pencil,
 };
 
 /** RowActions 的动作键与表一致时直接取图标；其余键返回 undefined。 */

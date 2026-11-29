@@ -7,7 +7,9 @@ import { X as XIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
+import { AmountField } from '#components/erp/amount-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
+import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import {
@@ -188,6 +190,50 @@ function DocForm({
     document.getElementById(`${formId}-${focus}`)?.focus();
   }, [focus, formId]);
 
+  // 绑定明细只存上游标识；详情端点也不回单号。按标识读上游详情补出单号给只读格显示，
+  // 不拉整份名单来对；失败时保留原状，提交体照旧只送标识。
+  const api = useApiClient();
+  useEffect(() => {
+    if (values.bindMode === 'none') return;
+    const controller = new AbortController();
+    const missing = values.lines.filter(
+      (line) =>
+        !line.upstreamNo &&
+        (values.bindMode === 'sales_order'
+          ? line.salesOrderId
+          : line.receivableReconId),
+    );
+    if (missing.length === 0) return;
+    void Promise.all(
+      missing.map(async (line) => {
+        const id =
+          values.bindMode === 'sales_order'
+            ? line.salesOrderId
+            : line.receivableReconId;
+        const path =
+          values.bindMode === 'sales_order'
+            ? `sales-orders/${encodeURIComponent(id)}`
+            : `receivable-recons/${encodeURIComponent(id)}`;
+        const doc = await api.request<{ orderNo?: string; docNo?: string }>({
+          path, signal: controller.signal,
+        });
+        return { key: line.key, no: doc.orderNo ?? doc.docNo ?? '' };
+      }),
+    )
+      .then((found) => {
+        if (controller.signal.aborted) return;
+        setValues((old) => ({
+          ...old,
+          lines: old.lines.map((line) => {
+            const hit = found.find((one) => one.key === line.key);
+            return hit?.no ? { ...line, upstreamNo: hit.no } : line;
+          }),
+        }));
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [api, values.bindMode, values.lines]);
+
   const doSubmit = async (register: boolean): Promise<void> => {
     if (busy) return;
     const found = validateDoc(values, t);
@@ -214,7 +260,7 @@ function DocForm({
       { replace: true });
     } catch (cause) {
       setError(financeErrorText(cause, t));
-      setErrors(docFieldErrors(cause));
+      setErrors(docFieldErrors(cause, values.lines, t));
       if (cause instanceof ApiClientError && cause.reason === 'FINANCE_NOT_DRAFT')
         void navigate({ pathname: '..', search: location.search }, { replace: true });
     } finally {
@@ -243,7 +289,7 @@ function DocForm({
       const first = old.lines[0];
       const line = {
         key: first?.key ?? `new-${Date.now()}`,
-        salesOrderId: order.id, receivableReconId: '',
+        salesOrderId: order.id, receivableReconId: '', upstreamNo: order.orderNo,
         amount: first?.amount ?? '', note: first?.note ?? '',
       };
       return {
@@ -260,7 +306,7 @@ function DocForm({
       const first = old.lines[0];
       const line = {
         key: first?.key ?? `new-${Date.now()}`,
-        salesOrderId: '', receivableReconId: option.id,
+        salesOrderId: '', receivableReconId: option.id, upstreamNo: option.docNo,
         amount: first?.amount ?? '', note: first?.note ?? '',
       };
       return { ...old, lines: first ? [line, ...old.lines.slice(1)] : [line] };
@@ -300,7 +346,12 @@ function DocForm({
           <DetailSection title={t('reconciliation.header')}>
             <FieldGroup className='grid gap-4 sm:grid-cols-2'>
               <ReconField id={`${formId}-date`} label={t(kind.id === 'income' ? 'reconciliation.incomeDate' : 'reconciliation.invoiceDate')} required error={errors.date}>
-                <Input id={`${formId}-date`} inputMode='numeric' value={values.date} onChange={(event) => set('date', event.target.value)} />
+                <DateField
+                  id={`${formId}-date`}
+                  invalid={Boolean(errors.date)}
+                  value={values.date}
+                  onChange={(next) => set('date', next)}
+                />
               </ReconField>
               <ReconField id={`${formId}-typeCode`} label={t(kind.id === 'income' ? 'reconciliation.incomeType' : 'reconciliation.invoiceType')} error={errors.typeCode}>
                 <Select items={typeChoices} value={values.typeCode || null} onValueChange={(next) => set('typeCode', next ?? '')}>
@@ -368,7 +419,7 @@ function DocForm({
           {values.bindMode === 'none' ? (
             <DetailSection title={t('reconciliation.lines')}>
               <ReconField id={`${formId}-amount`} label={t('reconciliation.totalAmount')} required error={errors.amount}>
-                <Input id={`${formId}-amount`} inputMode='decimal' value={values.amount} onChange={(event) => set('amount', event.target.value)} />
+                <AmountField id={`${formId}-amount`} label={t('reconciliation.totalAmount')} value={values.amount} onChange={(value) => set('amount', value)} min={0} />
               </ReconField>
             </DetailSection>
           ) : (
@@ -393,11 +444,14 @@ function DocForm({
                   <ReconField id={`${formId}-line.${index}.id`} label={t('reconciliation.upstream')} required error={errors[`line.${index}.id`]}>
                     <Input
                       id={`${formId}-line.${index}.id`} readOnly
-                      value={values.bindMode === 'sales_order' ? line.salesOrderId : line.receivableReconId}
+                      value={line.upstreamNo ||
+                        (values.bindMode === 'sales_order'
+                          ? line.salesOrderId
+                          : line.receivableReconId)}
                     />
                   </ReconField>
                   <ReconField id={`${formId}-line.${index}.amount`} label={t(kind.id === 'income' ? 'reconciliation.incomeAmount' : 'reconciliation.invoiceAmount')} required error={errors[`line.${index}.amount`]}>
-                    <Input id={`${formId}-line.${index}.amount`} inputMode='decimal' value={line.amount} onChange={(event) => setLine(line.key, { amount: event.target.value })} />
+                    <AmountField id={`${formId}-line.${index}.amount`} label={t(kind.id === 'income' ? 'reconciliation.incomeAmount' : 'reconciliation.invoiceAmount')} value={line.amount} onChange={(value) => setLine(line.key, { amount: value })} min={0} />
                   </ReconField>
                   <div className='flex min-w-0 items-end gap-2 sm:col-start-3'>
                     <ReconField id={`${formId}-line.${index}.note`} label={t('erp.fields.note')} className='min-w-0 flex-1'>

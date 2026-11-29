@@ -584,6 +584,7 @@ const enUS = {
       'step-no-gap': 'Step numbers must be contiguous starting from 1.',
       'operation-not-active': 'Every step must use an active operation.',
       'step-operation-duplicate': 'An operation cannot appear twice in one process route.',
+      'price-invalid': 'Unit price cannot be negative.',
     },
   },
   productionMaterials: {
@@ -600,6 +601,17 @@ const enUS = {
       bomFailed: 'The BOM version locked on the work order cannot be exploded.',
       receiptNoGood: 'The last operation has no accumulated good quantity to receive.',
       receiptExceedGood: 'The receipt exceeds the remaining good quantity of the last operation.',
+    },
+  },
+  // Work-order rule messages; routes/work-orders.ts uses workOrders.errors.<ProductionRuleCode>.
+  workOrders: {
+    errors: {
+      'not-found': 'This work order does not exist.',
+      'state-invalid': 'The work order state does not allow this action.',
+      'bom-not-effective': 'No effective BOM version exists on the demand date.',
+      'not-editable': 'An issued work order cannot change its locked BOM.',
+      'operation-not-in-route': 'This operation is not part of the work order process route.',
+      'invalid-input': 'The work order contains an invalid value, such as a non-positive planned quantity.',
     },
   },
 } as const;

@@ -7,6 +7,7 @@ import {
   type AuthorizationEnv,
 } from '@nocobase/app-plugin-authorization/server';
 import type { Application } from '@nocobase/app-server/application';
+import { databaseManagerToken } from '@nocobase/db';
 import {
   ApiError,
   apiErrorResponse,
@@ -18,6 +19,7 @@ import {
 } from '@nocobase/app-server/router';
 import { Hono, type Context } from 'hono';
 
+import { resolveDocReadAccess } from '../operation-log-read-access.js';
 import { redactOperationLogs } from '../operation-log-redaction.js';
 import {
   OPERATION_LOG_DOC_TYPES,
@@ -129,6 +131,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const auth = app.container.resolve(authenticationToken);
     const authz = app.container.resolve(authorizationToken);
     const service: OperationLogService = app.container.resolve(operationLogServiceToken);
+    const database = app.container.resolve(databaseManagerToken);
 
     for (const base of ['/operation-logs', '/operation-logs/*']) {
       router.use(base, auth.required(), authz.middleware());
@@ -149,18 +152,16 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       apiValidator('param', DocLogParam),
       async (context) => {
         const { docType, docId } = context.req.valid('param');
-        const config = OPERATION_LOG_DOC_TYPES[docType];
-        if (config === undefined) throw notFound('OPLOG_NOT_FOUND');
-        const decision = await context.get('authz').authorize({
-          resource: { type: 'composite', id: config.resource },
-          action: config.action,
-        });
-        if (decision.effect === 'deny') throw forbidden('OPLOG_DOC_FORBIDDEN');
-        const policy = decision.conditions?.database?.[config.collection];
+        // 「谁可以读」只在 resolveDocReadAccess 里判定；这里只翻译结论。
+        const access = await resolveDocReadAccess(context, docType, docId, database);
+        if (access.verdict === 'forbidden') throw forbidden('OPLOG_DOC_FORBIDDEN');
+        if (access.verdict === 'not-found') throw notFound('OPLOG_NOT_FOUND');
         const { page, pageSize } = pageOf(context);
-        const result = await service.doc(config, docId, policy, page, pageSize);
-        if (result === undefined) throw notFound(config.notFoundReason);
-        const allowPrices = await priceAllowed(context, config);
+        const result = access.existenceChecked
+          ? await service.logsOf(access.config.docType, docId, page, pageSize)
+          : await service.doc(access.config, docId, access.policy, page, pageSize);
+        if (result === undefined) throw notFound(access.config.notFoundReason);
+        const allowPrices = await priceAllowed(context, access.config);
         return context.json({
           ...result,
           items: redactOperationLogs(result.items, () => allowPrices),

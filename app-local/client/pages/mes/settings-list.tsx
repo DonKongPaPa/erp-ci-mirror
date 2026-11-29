@@ -2,7 +2,14 @@ import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
@@ -14,6 +21,7 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
+import { useOptionPage } from '#components/erp/options';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 
@@ -50,6 +58,17 @@ export function MesSettingsList({
     enabled: view.can,
     pending: view.isPending,
   });
+  // 工序行只存工作中心标识；与其它页面一样走现成的列表选项端点取名称，
+  // 不在单元格里画裸标识，也不为这一列新增端点。
+  const workCenters = useOptionPage<{ id: string; code: string; name: string }>(
+    'work-centers',
+    view.can && kind === 'operations',
+  );
+  const workCenterName = useCallback(
+    (id: string | null | undefined): string =>
+      (workCenters.items ?? []).find((one) => one.id === id)?.name ?? '',
+    [workCenters.items],
+  );
   const [busyId, setBusyId] = useState<string>();
   const [error, setError] = useState<string>();
 
@@ -164,6 +183,12 @@ export function MesSettingsList({
     if (kind === 'operations') {
       base.push(
         {
+          id: 'defaultWorkCenterId',
+          header: t('mesSettings.fields.defaultWorkCenter'),
+          cell: ({ row }) =>
+            workCenterName(row.original.defaultWorkCenterId) || DASH,
+        },
+        {
           id: 'sortOrder',
           header: t('erp.fields.sortOrder'),
           cell: ({ row }) => row.original.sortOrder ?? DASH,
@@ -199,7 +224,7 @@ export function MesSettingsList({
     });
     if (maintain.can) base.push(actions);
     return base;
-  }, [t, kind, location.search, maintain.can, busyId]);
+  }, [t, kind, location.search, maintain.can, busyId, workCenterName]);
 
   const copy = t(`mesSettings.${kind}.search`);
   const skeleton = list.skeleton;

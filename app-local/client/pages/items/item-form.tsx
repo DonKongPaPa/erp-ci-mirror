@@ -7,6 +7,7 @@ import {
   FormGrid,
   ReadonlyField,
 } from '#components/erp/form-dialog';
+import { ScanField } from '#components/erp/scan-field';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
@@ -236,12 +237,12 @@ export function ItemFields({
         </FormField>
       ) : null}
       <FormField name='barcode' label={t('items.columns.barcode')}>
-        {(id, invalid) => (
-          <Input
-            id={id}
-            aria-invalid={invalid}
-            value={values.barcode}
-            onChange={(event) => form.set('barcode', event.target.value)}
+        {() => (
+          <ScanField
+            label={t('items.columns.barcode')}
+            placeholder={t('stockDocs.productUnits.placeholder')}
+            actionLabel={t('erp.actions.add')}
+            onCode={(code) => form.set('barcode', code)}
           />
         )}
       </FormField>

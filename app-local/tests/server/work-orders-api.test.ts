@@ -344,3 +344,19 @@ test('R-023 W3-3: 工序只能由工艺流程带出，流程外的 operationId 4
   expect(invalid.status).toBe(422);
   expect((await jsonOf(invalid)).error?.reason).toBe('WO_OPERATION_NOT_IN_ROUTE');
 });
+
+test('非法计划数量 400，响应里的 message 是中文规则说明而非英文原话', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const response = await admin.fetch('/work-orders', write({
+    productId: randomUUID(),
+    planQty: 0,
+  }));
+  expect(response.status).toBe(400);
+  const body = await jsonOf(response);
+  expect(body.error?.reason).toBe('WO_INVALID_INPUT');
+  const message = String(body.error?.localizedMessage?.message ?? '');
+  expect(message).toContain('计划数量');
+  expect(message).not.toContain('Production rule violated');
+});

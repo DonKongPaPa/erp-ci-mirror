@@ -263,6 +263,36 @@ describe('R-017 审批页面', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('撤回要点原因对话框，原因透传给端点', async () => {
+    const user = userEvent.setup();
+    answer = (call) => {
+      if (call.path === 'approvals/a1' && call.method === 'GET')
+        return { data: detail({ available: ['withdraw', 'abort'] }) };
+      if (call.path === 'approvals/a1/withdraw')
+        return { data: detail({ status: 'draft', available: [] }) };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/approvals/a1', submitOnly);
+    await user.click(
+      await screen.findByRole(
+        'button', { name: enUS.approvals.actions.withdraw }, WAIT,
+      ),
+    );
+    const input = await screen.findByTestId('void-reason-input', {}, WAIT);
+    const confirm = screen.getByTestId('void-reason-confirm');
+    expect(confirm, '空原因时确认按钮禁用').toBeDisabled();
+    await user.type(input, '审批录错，撤回重提');
+    expect(confirm, '填了原因才能确认').toBeEnabled();
+    await user.click(confirm);
+    await waitFor(
+      () => expect(callsTo('approvals/a1/withdraw')).toHaveLength(1),
+      WAIT,
+    );
+    expect(callsTo('approvals/a1/withdraw')[0]?.json).toEqual({
+      reason: '审批录错，撤回重提',
+    });
+  });
+
   it('按钮显隐第二层：审批按钮按 available 给，不再靠地址栏的任务 id', async () => {
     answer = (call) =>
       call.path === 'approvals/a1'

@@ -12,6 +12,9 @@ import {
   ServiceProvider,
   type ServiceToken,
 } from '@nocobase/service-provider';
+import type { Knex } from 'knex';
+
+import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
 
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
 import { codeServiceToken, CODE_PREFIXES, type CodeService } from './codes.js';
@@ -153,6 +156,20 @@ type PartnerRawView = PartnerRecord & {
   readonly payeeBankCode: string | null;
 };
 
+/** 选项端点的窄行：只有标识、编码、名称，不含任何联系方式与人员列。 */
+export interface PartnerOption {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+}
+
+export interface PartnerOptionsQuery {
+  readonly kind?: 'customer' | 'supplier';
+  readonly q?: string;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
 export interface PartnerListQuery {
   readonly kind?: 'customer' | 'supplier';
   readonly q?: string;
@@ -235,6 +252,11 @@ export interface PartnerReader {
     readonly total: number;
   }>;
   detail(id: string, sides?: readonly PartnerSide[]): Promise<PartnerDetailView | undefined>;
+  /** 搜索下拉专用：只拼窄列，不碰联系人、电话、地址与人员姓名。 */
+  options(query: PartnerOptionsQuery): Promise<{
+    readonly items: readonly PartnerOption[];
+    readonly total: number;
+  }>;
 }
 
 export interface PartnerMutations {
@@ -243,31 +265,37 @@ export interface PartnerMutations {
     sides: readonly PartnerSide[],
     actorId?: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<PartnerView>;
   update(
     id: string,
     input: UpdatePartnerInput,
     sides: readonly PartnerSide[],
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<PartnerView>;
   createContact(
     partnerId: string,
     input: CreateContactInput,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<ContactRecord>;
   updateContact(
     partnerId: string,
     contactId: string,
     input: UpdateContactInput,
+    op?: OperationContext,
   ): Promise<ContactRecord>;
   createAddress(
     partnerId: string,
     input: CreateAddressInput,
+    op?: OperationContext,
   ): Promise<AddressRecord>;
   updateAddress(
     partnerId: string,
     addressId: string,
     input: UpdateAddressInput,
+    op?: OperationContext,
   ): Promise<AddressRecord>;
 }
 
@@ -385,6 +413,53 @@ const UPDATABLE_KEYS = [
   'note',
 ] as const;
 
+
+/** R-079 接入：路由传来的会话操作人，与业务写入同事务追加一行。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+}
+
+const PARTNER_WHITELIST: readonly string[] = ['name', 'status', 'note'];
+const PARTNER_SENSITIVE: readonly string[] = [
+  'contactName', 'phone', 'email', 'address', 'taxId',
+  'payeeAccountNo', 'payeeBankName', 'payeeBankCode',
+  'salespersonUserId', 'buyerUserId',
+];
+const CONTACT_WHITELIST: readonly string[] = ['title', 'isPrimary'];
+const CONTACT_SENSITIVE: readonly string[] = ['name', 'phone', 'email'];
+const ADDRESS_WHITELIST: readonly string[] = ['isDefault', 'status'];
+const ADDRESS_SENSITIVE: readonly string[] = ['address'];
+
+function changesOf(
+  before: Record<string, unknown>,
+  values: Record<string, unknown>,
+): { field: string; before?: unknown; after?: unknown }[] {
+  return Object.entries(values)
+    .filter(([field]) => field !== 'updatedAt')
+    .map(([field, after]) => ({
+      field,
+      ...(before[field] === undefined ? {} : { before: before[field] }),
+      after,
+    }));
+}
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+  whitelist: readonly string[],
+  sensitiveFields: readonly string[],
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    whitelist,
+    sensitiveFields,
+  });
+}
+
 export class DatabasePartnerReader implements PartnerReader {
   public constructor(
     private readonly database: DatabaseManager,
@@ -446,6 +521,39 @@ export class DatabasePartnerReader implements PartnerReader {
     ]);
     return {
       items: page.map((row) => project(view(row), sides, names)),
+      total: rows.length,
+    };
+  }
+
+  public async options(query: PartnerOptionsQuery): Promise<{
+    readonly items: readonly PartnerOption[];
+    readonly total: number;
+  }> {
+    let rows = (await this.database.repository<PartnerRow>('partners').findMany())
+      .filter((row) => row.status === 'active');
+    if (query.kind === 'customer') {
+      rows = rows.filter((row) => row.isCustomer);
+    } else if (query.kind === 'supplier') {
+      rows = rows.filter((row) => row.isSupplier);
+    }
+    if (query.q !== undefined && query.q !== '') {
+      const term = query.q.toLowerCase();
+      rows = rows.filter(
+        (row) =>
+          row.name.toLowerCase().includes(term) ||
+          row.code.toLowerCase().includes(term),
+      );
+    }
+    rows.sort((left, right) =>
+      left.code < right.code ? -1 : left.code > right.code ? 1 : 0,
+    );
+    const start = (query.page - 1) * query.pageSize;
+    return {
+      items: rows.slice(start, start + query.pageSize).map((row) => ({
+        id: row.id,
+        code: row.code,
+        name: row.name,
+      })),
       total: rows.length,
     };
   }
@@ -538,11 +646,16 @@ export class DatabasePartnerMutations implements PartnerMutations {
     return await this.database.transaction(work);
   }
 
+  private async knex(tx?: DatabaseConnection): Promise<Knex> {
+    return await (tx ?? this.database.connection()).client<Knex>();
+  }
+
   public async create(
     input: CreatePartnerInput,
     sides: readonly PartnerSide[],
     actorId?: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<PartnerView> {
     return await this.inTransaction(transaction, async (tx) => {
       if (!input.isCustomer && !input.isSupplier) {
@@ -579,11 +692,12 @@ export class DatabasePartnerMutations implements PartnerMutations {
         input.isCustomer ? CODE_PREFIXES.customer : CODE_PREFIXES.supplier,
       );
       const now = new Date();
+      const id = randomId();
       const row = await tx
         .repository<PartnerRow>('partners')
         .createOne({
           values: {
-            id: randomId(),
+            id,
             code,
             name,
             isCustomer: input.isCustomer,
@@ -613,6 +727,19 @@ export class DatabasePartnerMutations implements PartnerMutations {
           }
           throw error;
         });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'partners', docId: id, action: 'create', changeSummary: { changed: [
+          { field: 'name', after: name },
+          { field: 'isCustomer', after: input.isCustomer },
+          { field: 'isSupplier', after: input.isSupplier },
+          { field: 'status', after: 'active' },
+          ...(['contactName', 'phone', 'email', 'address', 'taxId', 'note'] as const)
+            .filter((field) => input[field] !== undefined)
+            .map((field) => ({ field, after: input[field] })),
+        ] } },
+        PARTNER_WHITELIST, PARTNER_SENSITIVE,
+      );
       // 建行回显也按侧裁：sales 建的供应商不该从响应里读到收款列。
       return project(
         view(row.record),
@@ -627,6 +754,7 @@ export class DatabasePartnerMutations implements PartnerMutations {
     input: UpdatePartnerInput,
     sides: readonly PartnerSide[],
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<PartnerView> {
     const work = async (tx: DatabaseConnection): Promise<PartnerView> => {
       const row = await this.require(tx, id);
@@ -683,6 +811,15 @@ export class DatabasePartnerMutations implements PartnerMutations {
       const { record } = await tx
         .repository<PartnerRow>('partners')
         .updateOne({ filter: { id }, values });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'partners', docId: id, action: 'update',
+          changeSummary: { changed: changesOf(
+            row as unknown as Record<string, unknown>,
+            values,
+          ) } },
+        PARTNER_WHITELIST, PARTNER_SENSITIVE,
+      );
       return project(view(record), sides, await names(record));
     };
     return await this.inTransaction(transaction, work);
@@ -692,6 +829,7 @@ export class DatabasePartnerMutations implements PartnerMutations {
     partnerId: string,
     input: CreateContactInput,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<ContactRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       await this.requireActive(tx, partnerId);
@@ -711,6 +849,17 @@ export class DatabasePartnerMutations implements PartnerMutations {
             isPrimary: input.isPrimary ?? false,
           },
         });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'partners', docId: partnerId, action: 'add_contact', changeSummary: { changed: [
+          { field: 'name', after: input.name.trim() },
+          { field: 'title', after: input.title ?? null },
+          { field: 'phone', after: input.phone ?? null },
+          { field: 'email', after: input.email ?? null },
+          { field: 'isPrimary', after: input.isPrimary ?? false },
+        ] } },
+        CONTACT_WHITELIST, CONTACT_SENSITIVE,
+      );
       return viewContact(record);
     });
   }
@@ -719,6 +868,7 @@ export class DatabasePartnerMutations implements PartnerMutations {
     partnerId: string,
     contactId: string,
     input: UpdateContactInput,
+    op?: OperationContext,
   ): Promise<ContactRecord> {
     return await this.database.transaction(async (tx) => {
       await this.requireActive(tx, partnerId);
@@ -743,6 +893,15 @@ export class DatabasePartnerMutations implements PartnerMutations {
       const { record } = await tx
         .repository<ContactRecord>('partnerContacts')
         .updateOne({ filter: { id: contactId, partnerId }, values });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'partners', docId: partnerId, action: 'update_contact',
+          changeSummary: { changed: changesOf(
+            contact as unknown as Record<string, unknown>,
+            values,
+          ) } },
+        CONTACT_WHITELIST, CONTACT_SENSITIVE,
+      );
       return viewContact(record);
     });
   }
@@ -750,6 +909,7 @@ export class DatabasePartnerMutations implements PartnerMutations {
   public async createAddress(
     partnerId: string,
     input: CreateAddressInput,
+    op?: OperationContext,
   ): Promise<AddressRecord> {
     return await this.database.transaction(async (tx) => {
       await this.requireActive(tx, partnerId);
@@ -770,6 +930,15 @@ export class DatabasePartnerMutations implements PartnerMutations {
             updatedAt: now,
           },
         });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'partners', docId: partnerId, action: 'add_address', changeSummary: { changed: [
+          { field: 'address', after: input.address.trim() },
+          { field: 'isDefault', after: input.isDefault ?? false },
+          { field: 'status', after: 'active' },
+        ] } },
+        ADDRESS_WHITELIST, ADDRESS_SENSITIVE,
+      );
       return viewAddress(record);
     });
   }
@@ -778,6 +947,7 @@ export class DatabasePartnerMutations implements PartnerMutations {
     partnerId: string,
     addressId: string,
     input: UpdateAddressInput,
+    op?: OperationContext,
   ): Promise<AddressRecord> {
     return await this.database.transaction(async (tx) => {
       await this.requireActive(tx, partnerId);
@@ -803,6 +973,15 @@ export class DatabasePartnerMutations implements PartnerMutations {
       const { record } = await tx
         .repository<AddressRecord>('partnerAddresses')
         .updateOne({ filter: { id: addressId, partnerId }, values });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'partners', docId: partnerId, action: 'update_address',
+          changeSummary: { changed: changesOf(
+            address as unknown as Record<string, unknown>,
+            values,
+          ) } },
+        ADDRESS_WHITELIST, ADDRESS_SENSITIVE,
+      );
       return viewAddress(record);
     });
   }

@@ -32,6 +32,7 @@ import {
 } from '#components/erp/options';
 import { FeedbackForm } from '#components/feedback-form';
 import { LinesTable } from '#components/erp/document';
+import { NumberField } from '#components/erp/number-field';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { PendingButton } from '#components/pending-button';
@@ -39,6 +40,7 @@ import { RouteChildPage } from '#components/route-child-page';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { FieldGroup } from '#components/ui/field';
+import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
 import {
   Select,
@@ -59,7 +61,7 @@ import {
 } from '../orders/reference.js';
 import { INVENTORY_RESOURCE } from '../warehouses/page-id.js';
 import { StocktakingClient, type Stocktaking } from './client.js';
-import { CellField, Dash, NumberInput, PageField, SelectField } from './fields.js';
+import { CellField, Dash, PageField, SelectField } from './fields.js';
 import {
   emptyStocktakingForm,
   newStocktakingLine,
@@ -435,12 +437,11 @@ function StockForm({
           <DetailSection title={t('stocktaking.form.header')}>
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>
               <PageField id={`${formId}-docDate`} label={t('stocktaking.fields.docDate')} hint={t('stocktaking.form.docDateHint')}>
-                {/* ui-component-exception: 沿用库存页的原生日期输入；盘点日期由服务端填，这里禁用回显 */}
-                <Input
+                <DateField
                   id={`${formId}-docDate`}
-                  type='date'
                   disabled
                   value={values.docDate}
+                  onChange={() => undefined}
                 />
               </PageField>
               <SelectField
@@ -510,9 +511,10 @@ function StockForm({
                         <Select
                           items={itemOpts}
                           value={line.itemId || undefined}
-                          onValueChange={(value) =>
-                            setLine(line.key, { itemId: value ?? '' })
-                          }
+                          onValueChange={(value) => {
+                            const chosen = items?.find((item) => item.id === value);
+                            setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '' });
+                          }}
                           disabled={busy}
                         >
                           <SelectTrigger aria-label={label}>
@@ -556,13 +558,16 @@ function StockForm({
                         invalid={Boolean(errors[`actual-${line.key}`])}
                         error={errors[`actual-${line.key}`]}
                       >
-                        <NumberInput
+                        <NumberField
                           id={`${formId}-actual-${line.key}`}
                           label={label}
                           value={line.actualQty}
                           onChange={(value) =>
                             setLine(line.key, { actualQty: value })
                           }
+                          min={0}
+                          step={1}
+                          unit={line.unitCode || undefined}
                           disabled={busy}
                         />
                       </CellField>

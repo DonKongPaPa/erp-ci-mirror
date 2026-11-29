@@ -10,7 +10,7 @@ import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useParams, useResolvedPath } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -19,6 +19,7 @@ import {
   LinesTable,
 } from '#components/erp/document';
 import type { DetailField } from '#components/erp/detail';
+import { OperationLogPanel } from '#components/erp/operation-log-panel';
 import { errorText } from '#components/erp/messages';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
@@ -30,7 +31,12 @@ import {
   InspectionsClient,
   type InspectionLine,
 } from './client.js';
-import { Dash, InspectionStatusBadge } from './fields.js';
+import {
+  Dash,
+  InspectionSceneBadge,
+  InspectionStatusBadge,
+  InspectionVerdictText,
+} from './fields.js';
 import {
   INSPECTIONS_LIST_KEYS,
   INSPECTIONS_RESOURCE,
@@ -83,12 +89,13 @@ export default function InspectionDetailPage(): ReactElement {
   const [confirming, setConfirming] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  const act = async (kind: 'complete' | 'void'): Promise<void> => {
+  const act = async (kind: 'complete' | 'void', reason?: string): Promise<void> => {
     if (!inspection) return;
     setBusy(true);
     setActionError(undefined);
     try {
-      await client[kind](inspection.id);
+      if (kind === 'void') await client.void(inspection.id, reason ?? '');
+      else await client.complete(inspection.id);
       toaster.show({
         type: 'success',
         title: t(
@@ -137,6 +144,11 @@ export default function InspectionDetailPage(): ReactElement {
         id: 'unit',
         header: t('inspections.fields.unit'),
         cell: ({ row }) => row.original.item.unitCode || <Dash />,
+      },
+      {
+        id: 'workOrderOperation',
+        header: t('inspections.fields.workOrderOperation'),
+        cell: ({ row }) => row.original.workOrderOperationId || <Dash />,
       },
       { id: 'purchaseQty', header: t('inspections.fields.purchaseQty'), cell: ({ row }) => number(row.original.purchaseQty, locale) },
       { id: 'receivedQty', header: t('inspections.fields.receivedQty'), cell: ({ row }) => number(row.original.receivedQty, locale) },
@@ -192,10 +204,32 @@ export default function InspectionDetailPage(): ReactElement {
     );
 
   const base = `/inspections/${encodeURIComponent(inspection?.id ?? id)}`;
+  const scene = inspection?.scene ?? 'iqc';
   const fields: (DetailField | false)[] = inspection
     ? [
+        { label: t('inspections.fields.scene'), value: <InspectionSceneBadge scene={scene} /> },
+        { label: t('inspections.fields.verdict'), value: <InspectionVerdictText verdict={inspection.verdict} /> },
         { label: t('inspections.fields.inspectionDate'), value: inspection.inspectionDate },
-        { label: t('inspections.fields.purchaseOrder'), value: inspection.purchaseOrder.orderNo },
+        { label: t('inspections.fields.purchaseOrder'), value: inspection.purchaseOrder?.orderNo ?? '—' },
+        // 挂点只按详情接口回的字段显示；IPQC 的工单号在 workOrder，FQC 的来源入库单在 stockDoc。
+        scene === 'ipqc'
+          ? { label: t('inspections.fields.workOrder'), value: inspection.workOrder?.docNo ?? '—' }
+          : false,
+        scene === 'ipqc'
+          ? {
+              label: t('inspections.fields.workOrderOperationSummary'),
+              value: inspection.workOrderOperation ? (
+                <span data-testid='inspection-operation-summary' className='wrap-anywhere'>
+                  {inspection.workOrderOperation.stepNo} {inspection.workOrderOperation.name}
+                </span>
+              ) : (
+                <Dash />
+              ),
+            }
+          : false,
+        scene === 'fqc'
+          ? { label: t('inspections.fields.stockDoc'), value: inspection.stockDoc?.docNo ?? '—' }
+          : false,
         { label: t('inspections.fields.supplier'), value: inspection.supplier?.name ?? '—' },
         { label: t('inspections.fields.inspector'), value: inspection.inspector?.name ?? '—' },
         { label: t('erp.fields.note'), value: inspection.remark, wide: true },
@@ -207,7 +241,14 @@ export default function InspectionDetailPage(): ReactElement {
     <>
       <DocumentPage
         title={inspection?.docNo ?? t('inspections.detailTitle')}
-        badge={inspection ? <InspectionStatusBadge status={inspection.status} /> : undefined}
+        badge={
+          inspection ? (
+            <>
+              <InspectionSceneBadge scene={scene} />
+              <InspectionStatusBadge status={inspection.status} />
+            </>
+          ) : undefined
+        }
         status={status}
         actions={
           inspection ? (
@@ -245,6 +286,23 @@ export default function InspectionDetailPage(): ReactElement {
             <DocumentSection title={t('inspections.form.header')}>
               <DocumentHeaderFields fields={fields} />
             </DocumentSection>
+            {scene === 'fqc' ? (
+              <DocumentSection title={t('inspections.fields.referencedBy')}>
+                {(inspection.referencedBy ?? []).length === 0 ? (
+                  <Dash />
+                ) : (
+                  <ul className='text-sm'>
+                    {(inspection.referencedBy ?? []).map((ref) => (
+                      <li key={ref.stockDocId} className='wrap-anywhere'>
+                        <Link to={`/inbound-orders/${encodeURIComponent(ref.stockDocId)}`}>
+                          {ref.docNo}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </DocumentSection>
+            ) : null}
             <DocumentSection title={t('inspections.fields.lines')}>
               <LinesTable<InspectionLine>
                 columns={columns}
@@ -275,18 +333,22 @@ export default function InspectionDetailPage(): ReactElement {
                 </ul>
               </DocumentSection>
             ) : null}
+            <DocumentSection title={t('operationLog.tab')}>
+              <OperationLogPanel
+                docType='inspectionOrders'
+                docId={inspection.id}
+              />
+            </DocumentSection>
           </>
         ) : null}
       </DocumentPage>
-      <ConfirmDialog
+      <VoidReasonDialog
         open={confirming}
-        title={t('inspections.voidTitle', { name: inspection?.docNo ?? '' })}
-        description={t('inspections.voidDescription')}
-        confirmLabel={t('inspections.actions.void')}
+        summary={inspection?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setConfirming(false)}
-        onConfirm={() => void act('void')}
+        onConfirm={(reason) => void act('void', reason)}
       />
       <Outlet />
     </>

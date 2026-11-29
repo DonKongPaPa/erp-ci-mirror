@@ -7,10 +7,17 @@ import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ChartNoAxesCombined } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import { useSearchParams } from 'react-router';
 
 import { DataTable } from '#components/data-table';
+import { DateField } from '#components/erp/date-field';
 import { ListPage } from '#components/erp/list-page';
 import { Card, CardContent } from '#components/ui/card';
 import { Input } from '#components/ui/input';
@@ -68,6 +75,12 @@ export default function ProductionStatsPage(): ReactElement {
   const api = useApiClient();
   const view = useCan(DASHBOARD);
   const [searchParams, setSearchParams] = useSearchParams();
+  // React Router 7 的 setSearchParams 就算传函数，也是在当次渲染的 searchParams 闭包上算的。
+  // 同一批里连着改两个条件时，后一次会盖掉前一次，所以这里自己留一份最新的条件整体写回。
+  const paramsRef = useRef(searchParams);
+  useEffect(() => {
+    paramsRef.current = searchParams;
+  }, [searchParams]);
 
   const dimension = searchParams.get('dimension') ?? '';
   const from = searchParams.get('from') ?? '';
@@ -120,11 +133,12 @@ export default function ProductionStatsPage(): ReactElement {
   }, [api, query, key, view.isPending, view.can, ready]);
 
   const update = (patch: Readonly<Record<string, string | number>>): void => {
-    const next = new URLSearchParams(searchParams);
+    const next = new URLSearchParams(paramsRef.current);
     for (const [key, value] of Object.entries(patch)) {
       if (value === '' || (key === 'page' && value === 1)) next.delete(key);
       else next.set(key, String(value));
     }
+    paramsRef.current = next;
     setSearchParams(next);
   };
 
@@ -243,24 +257,22 @@ export default function ProductionStatsPage(): ReactElement {
                   <span className='text-sm font-medium'>
                     {t('productionStats.from')}
                   </span>
-                  <Input
-                    data-testid='stats-from'
+                  <DateField
+                    testId='stats-from'
+                    ariaLabel={t('productionStats.from')}
                     value={from}
-                    onChange={(event) =>
-                      update({ from: event.currentTarget.value, page: 1 })
-                    }
+                    onChange={(next) => update({ from: next, page: 1 })}
                   />
                 </label>
                 <label className='flex min-w-0 flex-col gap-1.5'>
                   <span className='text-sm font-medium'>
                     {t('productionStats.to')}
                   </span>
-                  <Input
-                    data-testid='stats-to'
+                  <DateField
+                    testId='stats-to'
+                    ariaLabel={t('productionStats.to')}
                     value={to}
-                    onChange={(event) =>
-                      update({ to: event.currentTarget.value, page: 1 })
-                    }
+                    onChange={(next) => update({ to: next, page: 1 })}
                   />
                 </label>
                 <label className='flex min-w-0 flex-col gap-1.5'>

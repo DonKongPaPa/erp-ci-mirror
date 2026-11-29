@@ -37,6 +37,7 @@ export default function WarehouseNewPage(): ReactElement {
         initialValues={EMPTY_WAREHOUSE_FORM}
         validate={(values) => validateWarehouseForm(values, t, true)}
         fieldErrors={warehouseFieldErrors}
+        blockSubmitOn={['code']}
         save={(values) => client.create(inputOf(values))}
         onSuccess={(warehouse) =>
           toaster.show({

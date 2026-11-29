@@ -241,3 +241,27 @@ test('R-023 W3-1: 没有删除路由，DELETE 一律 404 或 405', async ({ test
     expect([404, 405], `DELETE ${path}`).toContain(response.status);
   }
 });
+
+test('字段校验修复: 工价 0 接受，负工价被 422 拒绝且不落库', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+
+  const zeroItem = randomUUID();
+  const zeroOperation = randomUUID();
+  const zero = await admin.fetch('/operation-prices', write({
+    itemId: zeroItem, operationId: zeroOperation, unitPrice: 0, note: '还没定价',
+  }));
+  expect(zero.status, `工价 0 应被接受：${await zero.clone().text()}`).toBe(201);
+  expect((await jsonOf(zero)).unitPrice).toBe(0);
+
+  const itemId = randomUUID();
+  const operationId = randomUUID();
+  const negative = await admin.fetch('/operation-prices', write({
+    itemId, operationId, unitPrice: -1, note: '负工价',
+  }));
+  expect(negative.status, '负工价不能落库').toBe(422);
+  expect((await jsonOf(negative)).error?.reason).toBe('MES_PRICE_INVALID');
+
+  const after = await admin.fetch(
+    `/operation-prices?itemId=${itemId}&operationId=${operationId}`, get());
+  expect((await jsonOf(after)).total).toBe(0);
+});

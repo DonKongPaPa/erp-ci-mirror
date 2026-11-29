@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -41,6 +41,21 @@ const viewer: AuthorizationSnapshot = {
   ],
 };
 const notFound = () => new Response(null, { status: 404 });
+
+/** 夹具里故意塞进这些字段；页面任何一层把它们渲染出来都应该红。 */
+const PERSON_TOKENS = [
+  'nobody@example.test',
+  '00000000000',
+  'not-an-account',
+  'u-000',
+  'E-000',
+];
+const expectNoPersonInfo = (): void => {
+  const text = document.body.textContent ?? '';
+  for (const token of PERSON_TOKENS) {
+    expect(text.includes(token), `${token} 不该出现在页面上`).toBe(false);
+  }
+};
 
 function shift(
   overrides: Record<string, unknown> = {},
@@ -349,6 +364,20 @@ describe('R-025 班次定义页', () => {
     ]);
   });
 
+  it('uses the shared number field for sort order', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'shifts/EARLY' ? shift() : notFound();
+    await renderAt('/shifts/EARLY/edit', manager);
+    const sort = await screen.findByRole('textbox', { name: 'Sort order' }, WAIT);
+    expect(sort).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(sort, { target: { value: '-2' } });
+    expect(sort).toHaveValue('2');
+    fireEvent.change(sort, { target: { value: '1.5' } });
+    expect(sort).toHaveValue('1');
+    fireEvent.keyDown(sort, { key: 'ArrowUp' });
+    expect(sort).toHaveValue('2');
+  });
+
   it('deactivating asks first; only the confirmation posts deactivate and the row leaves', async () => {
     let deactivated = false;
     answer = (call) => {
@@ -429,6 +458,181 @@ describe('R-025 班次定义页', () => {
       await screen.findByText(enUS.erp.form.noWrite, {}, WAIT),
     ).toBeVisible();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('R-025 验收22: 骨架态真的等到、表头在、行类与数据行一致，重取数不换成骨架', async () => {
+    const first = Promise.withResolvers<unknown>();
+    const second = Promise.withResolvers<unknown>();
+    let getCount = 0;
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.method === 'GET' && call.path === 'shifts') {
+        getCount += 1;
+        if (getCount === 1) return first.promise;
+        if (getCount === 2) return second.promise;
+        return { items: [shift()], total: 1, page: 1, pageSize: 20 };
+      }
+      return notFound();
+    };
+    await renderAt('/shifts', manager);
+
+    // 请求还扣着：真的等到骨架文本铺出来，后面的断言才有前置条件。
+    await waitFor(
+      () => expect(screen.queryAllByText(/Loading, row \d+/u)).toHaveLength(5),
+      WAIT,
+    );
+    // 异步等到之后重新取一次节点：React 可能在这中间替换了骨架行。
+    const skeletons = screen.queryAllByText(/Loading, row \d+/u);
+    expect(skeletons).toHaveLength(5);
+    const table = skeletons[0]!.closest('table')!;
+    expect(table.querySelector('thead tr'), '骨架态必须有表头行').not.toBeNull();
+    const skeletonClass = (skeletons[0]!.closest('tr') as HTMLElement).className;
+
+    await act(async () => {
+      first.resolve({ items: [shift()], total: 1, page: 1, pageSize: 20 });
+    });
+    const cell = await screen.findByText('Sample early shift', {}, WAIT);
+    const dataRow = cell.closest('tr') as HTMLElement;
+    expect(dataRow.className, '骨架行与数据行同高').toBe(skeletonClass);
+    expect(screen.queryAllByText(/Loading, row \d+/u)).toHaveLength(0);
+
+    // 切换「含已停用」会重新取数；第二个请求还扣着时已有的数据行不能被换成骨架。
+    await userEvent.click(
+      await screen.findByRole(
+        'checkbox',
+        { name: enUS.erp.list.includeInactive },
+        WAIT,
+      ),
+    );
+    await waitFor(() => expect(getCount).toBeGreaterThanOrEqual(2), WAIT);
+    expect(screen.getByText('Sample early shift')).toBeVisible();
+    expect(screen.queryAllByText(/Loading, row \d+/u)).toHaveLength(0);
+    await act(async () => {
+      second.resolve({ items: [shift()], total: 1, page: 1, pageSize: 20 });
+    });
+  });
+
+  it('R-025 验收23: 列表与停用确认框里没有人员信息', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'shifts'
+        ? {
+            items: [shift({
+              email: 'nobody@example.test',
+              phone: '00000000000',
+              username: 'not-an-account',
+              userId: 'u-000',
+              employeeNo: 'E-000',
+            })],
+            total: 1,
+            page: 1,
+            pageSize: 20,
+          }
+        : notFound();
+    await renderAt('/shifts', manager);
+    await screen.findByText('Sample early shift', {}, WAIT);
+    expectNoPersonInfo();
+
+    await userEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Actions for Sample early shift' },
+        WAIT,
+      ),
+    );
+    await userEvent.click(
+      await screen.findByRole(
+        'menuitem',
+        { name: enUS.erp.actions.deactivate },
+        WAIT,
+      ),
+    );
+    await screen.findByRole(
+      'alertdialog',
+      { name: 'Deactivate shift "Sample early shift"?' },
+      WAIT,
+    );
+    expectNoPersonInfo();
+  });
+
+  it('R-025 验收23: 编辑对话框里没有人员信息', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'shifts/EARLY'
+        ? shift({
+            email: 'nobody@example.test',
+            phone: '00000000000',
+            username: 'not-an-account',
+            userId: 'u-000',
+            employeeNo: 'E-000',
+          })
+        : notFound();
+    await renderAt('/shifts/EARLY/edit', manager);
+    const name = await screen.findByRole('textbox', { name: 'Name' }, WAIT);
+    expect(name).toHaveValue('Sample early shift');
+    expectNoPersonInfo();
+  });
+
+  it('D-050: 复制新建只发一个原子请求，成功提示不变', async () => {
+    let copied = false;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'shifts/EARLY') return shift();
+      if (call.method === 'POST' && call.path === 'shifts/EARLY/copy') {
+        copied = true;
+        return shift({ id: 'EARLY-2', title: 'Sample night shift' });
+      }
+      return notFound();
+    };
+    const view = await renderAt('/shifts/EARLY/copy', manager);
+    const code = await screen.findByRole(
+      'textbox',
+      { name: enUS.shifts.form.newCode },
+      WAIT,
+    );
+    expect(code).toHaveValue('EARLY-2');
+    await userEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: enUS.shifts.form.copySubmit },
+        WAIT,
+      ),
+    );
+    await waitFor(() => expect(copied).toBe(true), WAIT);
+    expect(posts().map((call) => call.path)).toEqual(['shifts/EARLY/copy']);
+    expect(view.toasts()).toEqual([
+      expect.objectContaining({ type: 'success' }),
+    ]);
+  });
+  it('班次编码失焦查重：占用时红字落在编码框下、保存不可用，改码再失焦恢复', async () => {
+    const taken = 'That code is already in use. Choose another one.';
+    const seen: string[] = [];
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('code-availability')) {
+        const code = String(call.query?.code ?? '');
+        seen.push(code);
+        return { available: code !== 'EARLY' };
+      }
+      return notFound();
+    };
+    await renderAt('/shifts/new', manager);
+    const code = await screen.findByRole('textbox', { name: 'Code' }, WAIT);
+    const create = screen.getByRole('button', { name: enUS.erp.actions.create });
+
+    await userEvent.type(code, 'EARLY');
+    await userEvent.tab();
+    const field = code.closest<HTMLElement>('[data-slot="field"]')!;
+    expect(await within(field).findByText(taken, {}, WAIT)).toBeVisible();
+    await waitFor(() => expect(create).toBeDisabled(), WAIT);
+    expect(seen).toEqual(['EARLY']);
+
+    await userEvent.clear(code);
+    await userEvent.type(code, 'LATE-9');
+    await userEvent.tab();
+    await waitFor(() => expect(seen).toEqual(['EARLY', 'LATE-9']), WAIT);
+    await waitFor(
+      () => expect(within(field).queryByText(taken)).not.toBeInTheDocument(),
+      WAIT,
+    );
+    await waitFor(() => expect(create).toBeEnabled(), WAIT);
     expect(posts()).toHaveLength(0);
   });
 });

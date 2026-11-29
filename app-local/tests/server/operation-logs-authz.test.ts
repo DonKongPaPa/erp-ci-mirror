@@ -137,7 +137,7 @@ it('单据详情：有价格动作读到前后值，没有的只读到「改过�
 
   const priced = summaryOf(await jsonOf(await withPrice.fetch(
     `/operation-logs/doc/purchaseOrders/${orderId}`, { method: 'GET' },
-  )));
+  )), logRequestId);
   expect(priced.price).toEqual({ field: 'price', before: 100, after: 120 });
   expect(priced.taxAmount).toEqual({ field: 'taxAmount', before: 13, after: 15.6 });
 });
@@ -145,7 +145,8 @@ it('单据详情：有价格动作读到前后值，没有的只读到「改过�
 it('单据详情反向：只持 items.view 的会话读采购订单记录 403，响应没有任何记录', async ({ testApp, connection }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const orderId = await makeOrder(admin, connection);
-  await addLog(admin, 'purchaseOrders', orderId, CHANGES, `r079-forbid-${randomUUID()}`);
+  const logRequestId = `r079-forbid-${randomUUID()}`;
+  await addLog(admin, 'purchaseOrders', orderId, CHANGES, logRequestId);
   const itemsOnly = await makeUser(admin, testApp,'r079items', [viewGrant('items', ['view'])]);
 
   const response = await itemsOnly.fetch(`/operation-logs/doc/purchaseOrders/${orderId}`, { method: 'GET' });
@@ -159,7 +160,11 @@ it('单据详情反向：只持 items.view 的会话读采购订单记录 403，
 
   const allowed = await admin.fetch(`/operation-logs/doc/purchaseOrders/${orderId}`, { method: 'GET' });
   expect(allowed.status).toBe(200);
-  expect((await jsonOf(allowed)).items).toHaveLength(1);
+  // 建单本身也会留一条 create_purchase_order；这里只针对夹具注入的那条断言。
+  const injected = ((await jsonOf(allowed)).items as Row[]).filter(
+    (entry) => entry.requestId === logRequestId,
+  );
+  expect(injected).toHaveLength(1);
 });
 
 it('单据详情范围：申请人的「仅本人」范围外回 404，形状与详情端点一致', async ({ testApp, connection }) => {

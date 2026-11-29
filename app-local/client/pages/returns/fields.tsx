@@ -8,7 +8,6 @@ import {
   FieldError,
   FieldLabel,
 } from '#components/ui/field';
-import { Input } from '#components/ui/input';
 import {
   Select,
   SelectContent,
@@ -147,31 +146,5 @@ export function CellField({
       {children}
       {error ? <FieldError>{error}</FieldError> : null}
     </Field>
-  );
-}
-
-export function NumberInput({
-  id,
-  label,
-  value,
-  onChange,
-  disabled,
-}: {
-  readonly id: string;
-  readonly label: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly disabled?: boolean;
-}): ReactElement {
-  return (
-    <Input
-      id={id}
-      inputMode='decimal'
-      autoComplete='off'
-      aria-label={label}
-      disabled={disabled}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    />
   );
 }

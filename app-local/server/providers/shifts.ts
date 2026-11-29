@@ -12,6 +12,8 @@ import {
 } from '@nocobase/service-provider';
 import type { Knex } from 'knex';
 
+import { appendHrOperation, type HrActorInput } from '../helpers/hr-operation.js';
+
 /**
  * R-025 S2：班次定义的读服务、内部服务与写服务。
  *
@@ -24,9 +26,14 @@ import type { Knex } from 'knex';
  *   并发停用同一条只有一个成功，另一个 already-inactive（端点 409）。
  * - 编码的主键唯一约束再兜一层。
  * - 起止与休息段不可改：update 的入参里根本没有它们，端点也会先拒掉这类键。
+ * - D-050 的 `copyAndDeactivate` 把「建新的 + 停用旧的」合成一条事务，第二步失败整体回滚。
  */
 const STRUCTURE_LOCK_KEY = 'hs-erp:shifts:structure';
 const CODE_PATTERN = /^[A-Z0-9][A-Z0-9_-]{0,31}$/u;
+
+/** R-079 人事批次：班次时间是排班事实（不是人员信息），按白名单存改前改后值。 */
+const TIME_FIELDS = ['id', 'title', 'startMinute', 'endMinute', 'breakStartMinute', 'breakEndMinute', 'sortOrder', 'active'] as const;
+const EDIT_FIELDS = ['title', 'sortOrder'] as const;
 
 export type ShiftRuleCode =
   | 'invalid-code'
@@ -105,21 +112,39 @@ export interface ShiftReader extends ShiftService {
   detail(id: string): Promise<ShiftRecord | undefined>;
 }
 
+/** 同一次请求动到多张单据时，逐条指定动作码与理由（R-079「每张单据一行」口径）。 */
+export interface ShiftOperationLog {
+  readonly action?: string;
+  readonly reason?: string;
+}
+
 export interface ShiftMutations {
   create(
     input: CreateShiftInput,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
+    log?: ShiftOperationLog,
   ): Promise<ShiftRecord>;
   update(
     id: string,
     input: UpdateShiftInput,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
   ): Promise<ShiftRecord>;
   setActive(
     id: string,
     active: boolean,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
+    log?: ShiftOperationLog,
   ): Promise<ShiftRecord>;
+  /** D-050：复制新建并停用旧的，两步在同一条事务里；第二步失败时整体回滚。 */
+  copyAndDeactivate(
+    id: string,
+    input: CreateShiftInput,
+    transaction?: DatabaseConnection,
+    operation?: HrActorInput,
+  ): Promise<{ readonly created: ShiftRecord; readonly previous: ShiftRecord }>;
 }
 
 const iso = (value: string | Date): string =>
@@ -263,6 +288,8 @@ export class DatabaseShiftMutations implements ShiftMutations {
   public async create(
     input: CreateShiftInput,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
+    log?: ShiftOperationLog,
   ): Promise<ShiftRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
@@ -295,6 +322,21 @@ export class DatabaseShiftMutations implements ShiftMutations {
           }
           throw error;
         });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'shifts', docId: id, action: log?.action ?? 'create',
+        reason: log?.reason,
+        whitelist: TIME_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'id', after: id },
+          { field: 'title', after: title },
+          { field: 'startMinute', after: input.startMinute },
+          { field: 'endMinute', after: input.endMinute },
+          { field: 'breakStartMinute', after: input.breakStartMinute ?? null },
+          { field: 'breakEndMinute', after: input.breakEndMinute ?? null },
+          { field: 'sortOrder', after: input.sortOrder ?? 0 },
+          { field: 'active', after: true },
+        ] },
+      });
       return view(row.record);
     });
   }
@@ -303,10 +345,11 @@ export class DatabaseShiftMutations implements ShiftMutations {
     id: string,
     input: UpdateShiftInput,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
   ): Promise<ShiftRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
-      await this.require(tx, id);
+      const current = await this.require(tx, id);
       if (input.title === undefined && input.sortOrder === undefined) {
         return fail('invalid-update');
       }
@@ -323,6 +366,14 @@ export class DatabaseShiftMutations implements ShiftMutations {
             updatedAt: new Date(),
           },
         });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'shifts', docId: id, action: 'update',
+        whitelist: EDIT_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          ...(input.title === undefined ? [] : [{ field: 'title', before: current.title, after: input.title.trim() }]),
+          ...(input.sortOrder === undefined ? [] : [{ field: 'sortOrder', before: current.sortOrder, after: input.sortOrder }]),
+        ] },
+      });
       return view(record);
     });
   }
@@ -331,6 +382,8 @@ export class DatabaseShiftMutations implements ShiftMutations {
     id: string,
     active: boolean,
     transaction?: DatabaseConnection,
+    operation?: HrActorInput,
+    log?: ShiftOperationLog,
   ): Promise<ShiftRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
@@ -341,7 +394,40 @@ export class DatabaseShiftMutations implements ShiftMutations {
       const { record } = await tx
         .repository<ShiftRecord>('shifts')
         .updateOne({ filter: { id }, values: { active, updatedAt: new Date() } });
+      await appendHrOperation(tx, operation ?? '', {
+        docType: 'shifts', docId: id,
+        action: log?.action ?? (active ? 'activate' : 'deactivate'),
+        reason: log?.reason,
+        whitelist: ['active'], sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'active', before: current.active, after: active },
+        ] },
+      });
       return view(record);
+    });
+  }
+
+  /**
+   * D-050：复制新建并停用旧的。页面原来分两次请求（POST /shifts、再
+   * POST /shifts/:id/deactivate），建成功而停用失败时会留下两条都在用的班次。
+   * 这里复用 create 与 setActive 的校验、咨询锁与操作记录，把两步放进同一条事务；
+   * 第二步抛错时第一步的写入一起回滚，不会留下半截数据。
+   * R-079：同一请求动两张单据各记一行 —— 新班次 action=copy（reason 写明来源），
+   * 旧班次 action=deactivate；两行都在同一事务里，失败时一起回滚。
+   */
+  public async copyAndDeactivate(
+    id: string,
+    input: CreateShiftInput,
+    transaction?: DatabaseConnection,
+    operation?: HrActorInput,
+  ): Promise<{ readonly created: ShiftRecord; readonly previous: ShiftRecord }> {
+    return await this.inTransaction(transaction, async (tx) => {
+      const created = await this.create(input, tx, operation, {
+        action: 'copy',
+        reason: `复制自 ${id}`,
+      });
+      const previous = await this.setActive(id, false, tx, operation);
+      return { created, previous };
     });
   }
 

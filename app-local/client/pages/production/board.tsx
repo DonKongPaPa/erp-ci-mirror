@@ -7,6 +7,7 @@ import { useSearchParams } from 'react-router';
 
 import { DataTable } from '#components/data-table';
 import { FilterRow, ListPage, SelectFilter } from '#components/erp/list-page';
+import { useOptionPage } from '#components/erp/options';
 import { StatusBadge } from '#components/status-badge';
 import { Card, CardContent, CardHeader, CardTitle } from '#components/ui/card';
 import { Input } from '#components/ui/input';
@@ -14,11 +15,11 @@ import { Input } from '#components/ui/input';
 import {
   qtyText,
   searchOf,
-  totalsOf,
   WORK_ORDER_STATUSES,
   percentText,
   type BoardList,
   type BoardRow,
+  type BoardTotals,
   type WorkOrderStatus,
 } from './model.js';
 
@@ -26,6 +27,11 @@ const DASHBOARD = {
   resource: { type: 'composite', id: 'productionDashboards' },
   action: 'view',
 } as const;
+
+/** 取数前的零占位；拿到结果后一律用服务端的全量 totals。 */
+const EMPTY_TOTALS: BoardTotals = {
+  planQty: 0, goodQty: 0, badQty: 0, orders: 0,
+};
 
 const toneOf = (status: string): 'info' | 'warning' | 'success' | 'neutral' => {
   if (status === 'issued') return 'info';
@@ -40,6 +46,17 @@ function pageOf(value: string | null, fallback: number): number {
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 100
     ? parsed
     : fallback;
+}
+
+interface WorkCenterOption {
+  readonly id: string;
+  readonly code?: string;
+  readonly name: string;
+}
+
+interface SalesOrderOption {
+  readonly id: string;
+  readonly orderNo?: string;
 }
 
 function FilterInput({
@@ -72,6 +89,9 @@ export default function ProductionBoardPage(): ReactElement {
   const api = useApiClient();
   const view = useCan(DASHBOARD);
   const [searchParams, setSearchParams] = useSearchParams();
+  // 两个下拉读现有窄清单端点（MES 工作中心、销售订单列表），不新增端点；无看板权限时不拉选项。
+  const workCenters = useOptionPage<WorkCenterOption>('work-centers', view.can);
+  const salesOrders = useOptionPage<SalesOrderOption>('sales-orders', view.can);
 
   const status = searchParams.get('status') ?? '';
   const workCenterId = searchParams.get('workCenterId') ?? '';
@@ -80,6 +100,22 @@ export default function ProductionBoardPage(): ReactElement {
   const to = searchParams.get('to') ?? '';
   const page = pageOf(searchParams.get('page'), 1);
   const pageSize = pageOf(searchParams.get('pageSize'), 20);
+  const workCenterOptions = useMemo(
+    () =>
+      (workCenters.items ?? []).map((one) => ({
+        value: one.id,
+        label: one.code ? `${one.code} ${one.name}` : one.name,
+      })),
+    [workCenters.items],
+  );
+  const salesOrderOptions = useMemo(
+    () =>
+      (salesOrders.items ?? []).map((one) => ({
+        value: one.id,
+        label: one.orderNo ?? one.id,
+      })),
+    [salesOrders.items],
+  );
 
   const query = useMemo(
     () =>
@@ -238,7 +274,7 @@ export default function ProductionBoardPage(): ReactElement {
     [t, locale],
   );
 
-  const totals = result?.totals ?? totalsOf(result?.items ?? []);
+  const totals = result?.totals ?? EMPTY_TOTALS;
   const tiles = [
     {
       key: 'plan',
@@ -278,16 +314,6 @@ export default function ProductionBoardPage(): ReactElement {
               aria-label={t('productionBoard.totals.title')}
               className='flex flex-col gap-2'
             >
-              <span
-                data-testid='board-total-scope'
-                className='text-xs text-muted-foreground'
-              >
-                {t(
-                  result.totals === undefined
-                    ? 'productionBoard.totals.pageScope'
-                    : 'productionBoard.totals.allScope',
-                )}
-              </span>
               <div className='grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'>
                 {tiles.map((tile) => (
                   <Card key={tile.key}>
@@ -350,16 +376,16 @@ export default function ProductionBoardPage(): ReactElement {
                   }))}
                   onChange={(value) => update({ status: value })}
                 />
-                <FilterInput
+                <SelectFilter
                   label={t('productionBoard.filters.workCenterId')}
                   value={workCenterId}
-                  testId='board-filter-work-center'
+                  options={workCenterOptions}
                   onChange={(value) => update({ workCenterId: value })}
                 />
-                <FilterInput
+                <SelectFilter
                   label={t('productionBoard.filters.salesOrderId')}
                   value={salesOrderId}
-                  testId='board-filter-sales-order'
+                  options={salesOrderOptions}
                   onChange={(value) => update({ salesOrderId: value })}
                 />
                 <FilterInput

@@ -24,15 +24,7 @@ import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
-import { Button } from '#components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '#components/ui/dialog';
-import { Textarea } from '#components/ui/textarea';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 
 import { formatDateTime } from '../stock/format.js';
 import {
@@ -95,7 +87,6 @@ export function ReturnsListPage({ def }: { readonly def: ReturnKindDef }): React
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [voidTarget, setVoidTarget] = useState<ReturnSummary>();
-  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
@@ -106,7 +97,6 @@ export function ReturnsListPage({ def }: { readonly def: ReturnKindDef }): React
       await client.voidDoc(doc.id, why.trim());
       toaster.show({ type: 'success', title: t('returns.toasts.voided', { docNo: doc.docNo }) });
       setVoidTarget(undefined);
-      setReason('');
       list.reload();
     } catch (cause) {
       setActionError(errorHint(cause, t));
@@ -159,10 +149,7 @@ export function ReturnsListPage({ def }: { readonly def: ReturnKindDef }): React
                 key: 'void',
                 label: t('returns.actions.void'),
                 disabled: busy,
-                onClick: () => {
-                  setReason('');
-                  setVoidTarget(doc);
-                },
+                onClick: () => setVoidTarget(doc),
               },
             ]}
           />
@@ -385,39 +372,16 @@ export function ReturnsListPage({ def }: { readonly def: ReturnKindDef }): React
         </p>
       ) : null}
       {actionError ? <p role='alert' className='text-sm text-destructive'>{actionError}</p> : null}
-      <Dialog
+      <VoidReasonDialog
         open={voidTarget !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setVoidTarget(undefined);
+        summary={voidTarget?.docNo ?? ''}
+        error={actionError ? <span role='alert'>{actionError}</span> : undefined}
+        busy={busy}
+        onCancel={() => setVoidTarget(undefined)}
+        onConfirm={(reason) => {
+          if (voidTarget) void runRef.current(voidTarget, reason);
         }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('returns.voidTitle', { docNo: voidTarget?.docNo ?? '' })}</DialogTitle>
-            <DialogDescription>{t('returns.voidDescription')}</DialogDescription>
-          </DialogHeader>
-          <Textarea
-            aria-label={t('returns.fields.voidReason')}
-            placeholder={t('returns.fields.voidReason')}
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-          {actionError ? <p role='alert' className='text-sm text-destructive'>{actionError}</p> : null}
-          <div className='flex justify-end gap-2'>
-            <Button variant='outline' onClick={() => setVoidTarget(undefined)}>{t('actions.cancel')}</Button>
-            <Button
-              variant='destructive'
-              disabled={busy || reason.trim() === ''}
-              data-testid='returns-confirm-void'
-              onClick={() => {
-                if (voidTarget && reason.trim()) void runRef.current(voidTarget, reason);
-              }}
-            >
-              {t('returns.actions.confirmVoid')}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      />
       <Outlet />
     </ListPage>
   );

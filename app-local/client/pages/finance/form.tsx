@@ -21,7 +21,9 @@ import {
   useResolvedPath,
 } from 'react-router';
 
+import { AmountField } from '#components/erp/amount-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
+import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { errorText } from '#components/erp/messages';
@@ -36,6 +38,7 @@ import {
   type DictEntry,
 } from '#components/erp/options';
 import { useRecord } from '#components/erp/record';
+import { ScanField } from '#components/erp/scan-field';
 import { FeedbackForm } from '#components/feedback-form';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -317,7 +320,7 @@ function FinanceForm({
       );
     } catch (cause) {
       setError(errorText(cause, t));
-      setErrors(fieldErrors(cause));
+      setErrors(fieldErrors(cause, values.lines, t));
       if (cause instanceof ApiClientError && cause.reason === 'FINANCE_NOT_DRAFT')
         void navigate({ pathname: '..', search: location.search }, { replace: true });
     } finally {
@@ -390,7 +393,12 @@ function FinanceForm({
           <DetailSection title={t('finance.header')}>
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>
               <FinanceField id={`${formId}-date`} label={t(kind.id === 'expense' ? 'finance.expenseDate' : 'finance.invoiceDate')} required error={errors.date}>
-                <Input id={`${formId}-date`} inputMode='numeric' value={values.date} onChange={(event) => set('date', event.target.value)} />
+                <DateField
+                  id={`${formId}-date`}
+                  invalid={Boolean(errors.date)}
+                  value={values.date}
+                  onChange={(next) => set('date', next)}
+                />
               </FinanceField>
               <FinanceField id={`${formId}-typeCode`} label={t(kind.id === 'expense' ? 'finance.expenseType' : 'finance.invoiceType')} error={errors.typeCode}>
                 <Select items={typeChoices} value={values.typeCode || null} onValueChange={(next) => set('typeCode', next ?? '')}>
@@ -412,7 +420,12 @@ function FinanceForm({
                     <Input id={`${formId}-issuerName`} value={values.issuerName} onChange={(event) => set('issuerName', event.target.value)} />
                   </FinanceField>
                   <FinanceField id={`${formId}-invoiceNo`} label={t('finance.invoiceNo')}>
-                    <Input id={`${formId}-invoiceNo`} value={values.invoiceNo} onChange={(event) => set('invoiceNo', event.target.value)} />
+                    <ScanField
+                      label={t('finance.invoiceNo')}
+                      placeholder={t('stockDocs.productUnits.placeholder')}
+                      actionLabel={t('erp.actions.add')}
+                      onCode={(code) => set('invoiceNo', code)}
+                    />
                   </FinanceField>
                 </>
               ) : null}
@@ -467,7 +480,7 @@ function FinanceForm({
                     </Select>
                   </FinanceField>
                   <FinanceField id={`${formId}-line.${index}.amount`} label={t(kind.id === 'expense' ? 'finance.expenseAmount' : 'finance.invoiceAmount')} required error={errors[`line.${index}.amount`]}>
-                    <Input id={`${formId}-line.${index}.amount`} inputMode='decimal' value={line.amount} onChange={(event) => setLine(line.key, { amount: event.target.value })} />
+                    <AmountField id={`${formId}-line.${index}.amount`} label={t(kind.id === 'expense' ? 'finance.expenseAmount' : 'finance.invoiceAmount')} value={line.amount} onChange={(value) => setLine(line.key, { amount: value })} min={0} disabled={busy} />
                   </FinanceField>
                   <FinanceField id={`${formId}-line.${index}.note`} label={t('erp.fields.note')}>
                     <Input id={`${formId}-line.${index}.note`} value={line.note} onChange={(event) => setLine(line.key, { note: event.target.value })} />
@@ -480,7 +493,7 @@ function FinanceForm({
           ) : (
             <DetailSection title={t('finance.lines')}>
               <FinanceField id={`${formId}-amount`} label={t('finance.totalAmount')} required error={errors.amount}>
-                <Input id={`${formId}-amount`} inputMode='decimal' value={values.amount} onChange={(event) => set('amount', event.target.value)} />
+                <AmountField id={`${formId}-amount`} label={t('finance.totalAmount')} value={values.amount} onChange={(value) => set('amount', value)} min={0} disabled={busy} />
               </FinanceField>
             </DetailSection>
           )}

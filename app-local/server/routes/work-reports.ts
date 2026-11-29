@@ -38,6 +38,7 @@ import {
   type WorkReportQuery,
   type WorkReportRuleCode,
 } from '../providers/work-reports.js';
+import { operationLogCallOf } from '../helpers/operation-log-call.js';
 
 type ContextOf = Context<AuthEnv & AuthorizationEnv>;
 type Decision = AuthorizationDecision<CompositeResourceConditions>;
@@ -278,7 +279,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       if (postNow) await authorize(context, 'post');
       const actor = await reportActorOf(context);
       const row = await withMappedErrors(context, () =>
-        reports.create(body as never, actor, postNow));
+        reports.create(body as never, actor, postNow, operationLogCallOf(context)));
       return context.json(row, 201);
     },
   );
@@ -301,7 +302,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       await authorize(context, 'create');
       const actor = await reportActorOf(context);
       const row = await withMappedErrors(context, () =>
-        reports.update(context.req.param('id'), context.req.valid('json') as never, actor));
+        reports.update(
+          context.req.param('id'), context.req.valid('json') as never, actor, operationLogCallOf(context)));
       return context.json(row);
     },
   );
@@ -322,7 +324,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'post');
       const row = await withMappedErrors(context, () =>
-        reports.post(String(context.req.param('id'))));
+        reports.post(String(context.req.param('id')), operationLogCallOf(context)));
       return context.json(row);
     },
   );

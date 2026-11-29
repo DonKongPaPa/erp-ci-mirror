@@ -93,6 +93,11 @@ const MAPPING = {
       derive: 'moduleTokens',
       searchRoots: ['tests/server', 'tests/client', 'tests/database', 'tests/cli', 'tests/project'],
     },
+    {
+      id: 'dependencyManifest',
+      paths: ['app-local/package.json', 'app-local/pnpm-lock.yaml'],
+      allTests: true,
+    },
   ],
 };
 
@@ -360,6 +365,46 @@ describe('R-084 快速档选测试', () => {
       'tests/server/order-review-api.test.ts',
       'tests/server/orders-authz.test.ts',
     ]);
+  });
+
+  it('R-084 补：依赖清单改动选全量，mapping 模式且没有未登记改动', () => {
+    const { root } = makeRepo();
+    // package.json 进了每个测试的依赖图；夹具放 45 个测试越过 preciseLimit，
+    // 才会真的回落到映射（真仓库的测试量级同样是这个数量级）。
+    const names = Array.from({ length: 45 }, (_, i) => `server/pkg-${i}.test.ts`);
+    for (const name of names) testFile(root, name);
+    const base = commitAll(root);
+    const all = names.map((name) => `tests/${name}`).sort();
+
+    write(root, 'app-local/package.json', '{"name":"fixture","dependencies":{}}\n');
+    const result = runSelector(root, ['--base', base]);
+    expect(result.status, `${result.output}`).toBe(0);
+    expect(result.output).not.toContain('GATE_UNMAPPED_CHANGE');
+    expect(result.selection.mode, `${result.output}`).toBe('mapping');
+    expect([...result.selection.tests].sort(), `${result.output}`).toEqual(all);
+    expect(result.selection.count, `${result.output}`).toBe(all.length);
+    for (const test of all) {
+      expect(result.selection.sources[test], `${result.output}`).toContain('all:dependencyManifest');
+    }
+  });
+
+  it('R-084 补：锁文件改动同样选全量', () => {
+    const { root } = makeRepo();
+    const names = ['server/delta.test.ts', 'client/epsilon.test.ts'];
+    for (const name of names) testFile(root, name);
+    const base = commitAll(root);
+    const all = names.map((name) => `tests/${name}`).sort();
+
+    write(root, 'app-local/pnpm-lock.yaml', 'lockfileVersion: 9\n');
+    const result = runSelector(root, ['--base', base]);
+    expect(result.status, `${result.output}`).toBe(0);
+    expect(result.output).not.toContain('GATE_UNMAPPED_CHANGE');
+    expect(result.selection.mode, `${result.output}`).toBe('mapping');
+    expect([...result.selection.tests].sort(), `${result.output}`).toEqual(all);
+    expect(result.selection.count, `${result.output}`).toBe(all.length);
+    for (const test of all) {
+      expect(result.selection.sources[test], `${result.output}`).toContain('all:dependencyManifest');
+    }
   });
 
   it('改动里有中文路径的文档时，不被当成没有规则认得的改动', () => {

@@ -43,6 +43,7 @@ import OrderLedgerProvider from './order-ledger.js';
 import OrderReviewsProvider from './order-reviews.js';
 import PartnersProvider from './partners.js';
 import QualityDraftingProvider from './quality-drafting.js';
+import QualityAskProvider from './quality-ask.js';
 import QualityModelGatewayProvider from './quality-model-gateway.js';
 import QualityScreeningProvider from './quality-screening.js';
 import ShiftsProvider from './shifts.js';
@@ -138,6 +139,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   // R-002：代填服务与它的模型网关。开关默认关着；关着的时候代填不碰网关。
   QualityModelGatewayProvider,
   QualityDraftingProvider,
+  // R-004：问答服务（两个内部聚合与两步模型环）。网关与 R-002 共用同一个令牌。
+  QualityAskProvider,
   // R-002：知识库的空间与访问解析器。知识库插件问它「这个读者在这个空间里能做什么」。
   KnowledgeAccessProvider,
   // R-003 S5：唯一的 lifecycle 运行时（R-017 未落地，由本片带上）。

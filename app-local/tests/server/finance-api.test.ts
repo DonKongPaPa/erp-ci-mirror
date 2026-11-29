@@ -105,7 +105,7 @@ test('支出：草稿绑两张订单，登记回写已支出，作废回退', as
     const adminDetail = await jsonOf(await admin.fetch(`/purchase-orders/${String(order.id)}`, get()));
     expect(adminDetail.paidAmount).toBe(amount);
   }
-  const voided = await finance.fetch(`/expenses/${String(record.id)}/void`, write());
+  const voided = await finance.fetch(`/expenses/${String(record.id)}/void`, write({ reason: 'R080 测试作废原因' }));
   expect(voided.status).toBe(200);
   for (const [order] of [[first], [second]] as const) {
     expect((await jsonOf(await admin.fetch(`/purchase-orders/${String(order.id)}`, get()))).paidAmount).toBe(0);
@@ -173,7 +173,7 @@ test('拒绝路径：订单状态、供应商混用、金额、草稿状态、�
   expect((await jsonOf(secondConfirm)).error?.reason).toBe('FINANCE_NOT_DRAFT');
   const edit = await finance.fetch(`/expenses/${String(record.id)}`, write({ remark: 'x' }, 'PATCH'));
   expect((await jsonOf(edit)).error?.reason).toBe('FINANCE_NOT_DRAFT');
-  const voided = await jsonOf(await finance.fetch(`/expenses/${String(record.id)}/void`, write()));
+  const voided = await jsonOf(await finance.fetch(`/expenses/${String(record.id)}/void`, write({ reason: 'R080 测试作废原因' })));
   expect(voided.status).toBe('void');
   const afterVoid = await finance.fetch(`/expenses/${String(record.id)}/confirm`, write());
   expect((await jsonOf(afterVoid)).error?.reason).toBe('FINANCE_VOIDED');
@@ -195,7 +195,7 @@ test('重算不变量：同一订单两张支出记录，已支出金额是两�
   expect((await jsonOf(await admin.fetch(`/purchase-orders/${String(order.id)}`, get()))).paidAmount).toBe(75);
   const list = await jsonOf(await finance.fetch('/expenses?status=confirmed', get()));
   const first = list.items!.find((item) => Number(item.totalAmount) === 30)!;
-  expect((await jsonOf(await finance.fetch(`/expenses/${String(first.id)}/void`, write()))).status).toBe('void');
+  expect((await jsonOf(await finance.fetch(`/expenses/${String(first.id)}/void`, write({ reason: 'R080 测试作废原因' })))).status).toBe('void');
   expect((await jsonOf(await admin.fetch(`/purchase-orders/${String(order.id)}`, get()))).paidAmount).toBe(45);
 }, TIMEOUT);
 

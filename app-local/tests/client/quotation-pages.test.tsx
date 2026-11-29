@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -279,9 +279,8 @@ describe('R-022 波 2 报价单页面', () => {
         expect(calls('GET', 'quotations').at(-1)?.query?.projectCode).toBe(PROJECT.code),
       WAIT,
     );
-    const from = await screen.findByRole('textbox', { name: L.filters.validFrom }, WAIT);
-    await user.type(from, '2026-11-01');
-    await user.tab();
+    const from = await screen.findByLabelText(L.filters.validFrom, {}, WAIT);
+    fireEvent.change(from, { target: { value: '2026-11-01' } });
     await waitFor(
       () =>
         expect(calls('GET', 'quotations').at(-1)?.query?.validFrom).toBe('2026-11-01'),
@@ -321,12 +320,12 @@ describe('R-022 波 2 报价单页面', () => {
     await renderAt('/quotations/new', seller);
 
     await choose(user, L.fields.customer, `${CUSTOMER.code} ${CUSTOMER.name}`);
-    const quoteDate = await screen.findByRole('textbox', { name: L.fields.quoteDate }, WAIT);
-    await user.clear(quoteDate);
-    await user.type(quoteDate, '2026-11-28');
-    await user.type(
-      await screen.findByRole('textbox', { name: L.fields.validUntil }, WAIT),
-      '2026-12-28',
+    // 必填标签带星号，按前缀匹配（可访问名忽略 aria-hidden 的星号）。
+    const quoteDate = await screen.findByLabelText(/Quote date/u, {}, WAIT);
+    fireEvent.change(quoteDate, { target: { value: '2026-11-28' } });
+    fireEvent.change(
+      await screen.findByLabelText(L.fields.validUntil, {}, WAIT),
+      { target: { value: '2026-12-28' } },
     );
     await choose(user, L.fields.warehouse, `${WAREHOUSE.code} ${WAREHOUSE.name}`);
     await choose(user, L.fields.settlement, SETTLEMENT.name);
@@ -350,7 +349,7 @@ describe('R-022 波 2 报价单页面', () => {
     );
     await user.type(
       await screen.findByRole('textbox', { name: L.fields.discountAmount }, WAIT),
-      '12',
+      '0.1235',
     );
     // LinesEditor 的按钮用的是 orderDocs 的文案，与销售订单明细同一构件。
     await user.click(
@@ -388,7 +387,7 @@ describe('R-022 波 2 报价单页面', () => {
       projectCode: PROJECT.code,
       customerOrderNo: 'CO-2',
       handlerUserId: PERSON.userId,
-      discountAmount: 12,
+      discountAmount: 0.1235,
       fileIds: [],
       lines: [{ itemId: ITEM.id, qty: 10, price: 226, taxRate: 13 }],
     });
@@ -398,7 +397,7 @@ describe('R-022 波 2 报价单页面', () => {
     expect(await screen.findByText('QT-20261128-0002', {}, WAIT)).toBeVisible();
     expect(screen.getByTestId('quotation-total-qty')).toHaveTextContent('10');
     expect(screen.getByTestId('quotation-tax-included-total')).toHaveTextContent('¥2,260.00');
-    expect(screen.getByTestId('quotation-discount-amount')).toHaveTextContent('¥12.00');
+    expect(screen.getByTestId('quotation-discount-amount')).toHaveTextContent('¥0.1235');
     expect(screen.getByTestId('quotation-payable-total')).toHaveTextContent('¥2,248.00');
     expect(screen.getByTestId('location')).toHaveTextContent('/quotations/r9');
   });
@@ -432,6 +431,46 @@ describe('R-022 波 2 报价单页面', () => {
     },
   );
 
+  it('uses shared number and amount fields in the quotation form', async () => {
+    await renderAt('/quotations/new', seller);
+    const discount = await screen.findByRole('textbox', { name: L.fields.discountAmount }, WAIT);
+    expect(discount).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(discount, { target: { value: '-5' } });
+    expect(discount).toHaveValue('5.0000');
+    fireEvent.change(discount, { target: { value: '0.1235' } });
+    expect(discount).toHaveValue('0.1235');
+    fireEvent.change(discount, { target: { value: '1234.5678' } });
+    expect(discount).toHaveValue('1,234.5678');
+
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', { name: enUS.orderDocs.actions.addLine }, WAIT),
+    );
+    await choose(
+      user,
+      enUS.orderDocs.fields.itemInLine.replace('{{row}}', '1'),
+      `${ITEM.code} ${ITEM.name}`,
+    );
+    const qtyName = enUS.orderDocs.fields.qtyInLine.replace('{{row}}', '1');
+    const qty = () => screen.getByRole('textbox', { name: qtyName });
+    await screen.findByRole('textbox', { name: qtyName }, WAIT);
+    expect(
+      within(qty().closest('[data-slot=input-group]')!).getByText(ITEM.unitCode),
+    ).toBeInTheDocument();
+    fireEvent.change(qty(), { target: { value: '-2' } });
+    expect(qty()).toHaveValue('2');
+    fireEvent.change(qty(), { target: { value: '1.23456' } });
+    expect(qty()).toHaveValue('1.2345');
+    const taxRate = await screen.findByRole(
+      'textbox',
+      { name: enUS.orderDocs.fields.taxRateInLine.replace('{{row}}', '1') },
+      WAIT,
+    );
+    expect(
+      await within(taxRate.closest('[data-slot=input-group]')!).findByText('%'),
+    ).toBeInTheDocument();
+  });
+
   it('已确定的报价单可转一次销售订单，跳到生成的草稿订单', async () => {
     const user = userEvent.setup();
     handlers = {
@@ -460,6 +499,36 @@ describe('R-022 波 2 报价单页面', () => {
     expect(view.toasts()).toEqual(
       expect.arrayContaining([expect.objectContaining({ type: 'success' })]),
     );
+  });
+
+  it('作废报价单要先填原因，并把原因透传给端点', async () => {
+    const user = userEvent.setup();
+    let current: Raw = rawQuotation();
+    handlers = {
+      ...handlers,
+      'GET quotations/r1': () => current,
+      'POST quotations/r1/void': () => {
+        current = rawQuotation({ status: 'void' });
+        return current;
+      },
+    };
+    await renderAt('/quotations/r1', seller);
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.void }, WAIT),
+    );
+    const input = await screen.findByTestId('void-reason-input', {}, WAIT);
+    const confirm = screen.getByTestId('void-reason-confirm');
+    expect(confirm, '空原因时确认按钮禁用').toBeDisabled();
+    await user.type(input, '重复报价，作废');
+    expect(confirm, '填了原因才能确认').toBeEnabled();
+    await user.click(confirm);
+    await waitFor(
+      () => expect(calls('POST', 'quotations/r1/void')).toHaveLength(1),
+      WAIT,
+    );
+    expect(calls('POST', 'quotations/r1/void')[0]?.json).toEqual({
+      reason: '重复报价，作废',
+    });
   });
 
   it('只读会话不画新建、编辑、确定、作废与转销售订单', async () => {

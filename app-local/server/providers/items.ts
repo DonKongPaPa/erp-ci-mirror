@@ -12,6 +12,8 @@ import {
 } from '@nocobase/service-provider';
 import type { Knex } from 'knex';
 
+import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 
 /**
@@ -130,6 +132,21 @@ export interface ItemQuery extends DictionaryQuery {
   readonly includeSubcategories?: boolean;
 }
 
+/** 选项端点的窄行：标识、编码、名称、规格与已解析的单位名，不含价格等任何其它列。 */
+export interface ItemOption {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly spec: string | null;
+  readonly unit: string;
+}
+
+export interface ItemOptionsQuery {
+  readonly q?: string;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
 interface Page<T> {
   readonly items: readonly T[];
   readonly total: number;
@@ -207,6 +224,8 @@ export interface UpdateCategoryInput {
 
 export interface ItemsReader {
   list(query: ItemQuery): Promise<Page<ItemRecord>>;
+  /** 搜索下拉专用：q 只匹配编码与名称，unit 是单位名（取不到时退回编码）。 */
+  options(query: ItemOptionsQuery): Promise<Page<ItemOption>>;
   detail(id: string): Promise<ItemRecord | undefined>;
   listUnits(query: DictionaryQuery): Promise<Page<UnitRecord>>;
   unitDetail(code: string): Promise<UnitRecord | undefined>;
@@ -219,16 +238,18 @@ export interface ItemsMutations {
     input: CreateItemInput,
     actorId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<ItemRecord>;
   update(
     id: string,
     input: UpdateItemInput,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<ItemRecord>;
-  createUnit(input: CreateUnitInput): Promise<UnitRecord>;
-  updateUnit(code: string, input: UpdateUnitInput): Promise<UnitRecord>;
-  createCategory(input: CreateCategoryInput): Promise<CategoryRecord>;
-  updateCategory(id: string, input: UpdateCategoryInput): Promise<CategoryRecord>;
+  createUnit(input: CreateUnitInput, op?: OperationContext): Promise<UnitRecord>;
+  updateUnit(code: string, input: UpdateUnitInput, op?: OperationContext): Promise<UnitRecord>;
+  createCategory(input: CreateCategoryInput, op?: OperationContext): Promise<CategoryRecord>;
+  updateCategory(id: string, input: UpdateCategoryInput, op?: OperationContext): Promise<CategoryRecord>;
 }
 
 const iso = (value: string | Date): string =>
@@ -478,6 +499,36 @@ export class DatabaseItemsReader implements ItemsReader {
     return { ...result, items: result.items.map(viewItem) };
   }
 
+  public async options(query: ItemOptionsQuery): Promise<Page<ItemOption>> {
+    const [rows, units] = await Promise.all([
+      this.database.repository<ItemRecord>('items').findMany(),
+      this.database.repository<UnitRecord>('units').findMany(),
+    ]);
+    const unitNames = new Map(units.map((unit) => [unit.code, unit.name] as const));
+    const term = query.q?.toLowerCase();
+    const selected = rows.filter(
+      (row) =>
+        row.status === 'active' &&
+        (term === undefined ||
+          row.code.toLowerCase().includes(term) ||
+          row.name.toLowerCase().includes(term)),
+    );
+    selected.sort((left, right) =>
+      left.code < right.code ? -1 : left.code > right.code ? 1 : 0,
+    );
+    const result = pageOf(selected, query);
+    return {
+      ...result,
+      items: result.items.map((row) => ({
+        id: row.id,
+        code: row.code,
+        name: row.name,
+        spec: row.spec,
+        unit: unitNames.get(row.unitCode) ?? row.unitCode,
+      })),
+    };
+  }
+
   public async detail(id: string): Promise<ItemRecord | undefined> {
     const row = await this.database
       .repository<ItemRecord>('items')
@@ -565,16 +616,66 @@ export class DatabaseItemsReader implements ItemsReader {
   }
 }
 
+
+/** R-079 接入：路由传来的会话操作人，与业务写入同事务追加一行。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+}
+
+const ITEM_WHITELIST: readonly string[] = [
+  'code', 'name', 'spec', 'itemType', 'categoryCode', 'unitCode', 'status',
+  'legacyCode', 'note', 'englishName', 'stockMin', 'stockMax', 'barcode',
+  'brand', 'manufacturerModel', 'auxUnitCode', 'unitRatio', 'purchaseLeadDays',
+];
+const ITEM_SENSITIVE: readonly string[] = ['basePurchasePrice', 'baseSalesPrice'];
+const CATEGORY_WHITELIST: readonly string[] = ['id', 'code', 'name', 'parentId', 'sort', 'status'];
+const UNIT_WHITELIST: readonly string[] = ['code', 'name', 'decimals', 'status'];
+
+function changesOf(
+  before: Record<string, unknown>,
+  values: Record<string, unknown>,
+): { field: string; before?: unknown; after?: unknown }[] {
+  return Object.entries(values)
+    .filter(([field]) => field !== 'updatedAt')
+    .map(([field, after]) => ({
+      field,
+      ...(before[field] === undefined ? {} : { before: before[field] }),
+      after,
+    }));
+}
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+  whitelist: readonly string[],
+  sensitiveFields: readonly string[],
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    whitelist,
+    sensitiveFields,
+  });
+}
+
 export class DatabaseItemsMutations implements ItemsMutations {
   public constructor(
     private readonly database: DatabaseManager,
     private readonly codes: CodeService,
   ) {}
 
+  private async knex(tx?: DatabaseConnection): Promise<Knex> {
+    return await (tx ?? this.database.connection()).client<Knex>();
+  }
+
   public async create(
     input: CreateItemInput,
     actorId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<ItemRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
@@ -643,6 +744,22 @@ export class DatabaseItemsMutations implements ItemsMutations {
           if (isUniqueConstraintViolation(error)) return fail('code-taken');
           throw error;
         });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'items', docId: row.record.id, action: 'create', changeSummary: { changed: [
+          { field: 'name', after: name },
+          { field: 'itemType', after: type },
+          { field: 'unitCode', after: basicUnit },
+          { field: 'status', after: 'active' },
+          { field: 'code', after: code },
+          { field: 'basePurchasePrice', after: basePurchasePrice },
+          { field: 'baseSalesPrice', after: baseSalesPrice },
+          ...(['spec', 'categoryCode', 'legacyCode', 'note', 'stockMin', 'stockMax'] as const)
+            .filter((field) => input[field] !== undefined)
+            .map((field) => ({ field, after: input[field] })),
+        ] } },
+        ITEM_WHITELIST, ITEM_SENSITIVE,
+      );
       return viewItem(row.record);
     });
   }
@@ -651,6 +768,7 @@ export class DatabaseItemsMutations implements ItemsMutations {
     id: string,
     input: UpdateItemInput,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<ItemRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
@@ -738,11 +856,26 @@ export class DatabaseItemsMutations implements ItemsMutations {
             updatedAt: new Date(),
           },
         });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'items', docId: id, action: 'update',
+          changeSummary: { changed: Object.keys(input).map((field) => {
+            const after = field === 'basePurchasePrice' ? purchasePrice
+              : field === 'baseSalesPrice' ? salesPrice
+              : field === 'status' ? nextStatus
+              : field === 'stockMin' ? limits.stockMin
+              : field === 'stockMax' ? limits.stockMax
+              : (input as unknown as Record<string, unknown>)[field];
+            const before = (current as unknown as Record<string, unknown>)[field];
+            return { field, ...(before === undefined ? {} : { before }), after };
+          }) } },
+        ITEM_WHITELIST, ITEM_SENSITIVE,
+      );
       return viewItem(record);
     });
   }
 
-  public async createUnit(input: CreateUnitInput): Promise<UnitRecord> {
+  public async createUnit(input: CreateUnitInput, op?: OperationContext): Promise<UnitRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       await this.lockStructure(tx);
       const code = text(input.code, 'code', 16, true)!;
@@ -761,6 +894,16 @@ export class DatabaseItemsMutations implements ItemsMutations {
           if (isUniqueConstraintViolation(error)) return fail('unit-code-taken');
           throw error;
         });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'units', docId: code, action: 'create', changeSummary: { changed: [
+          { field: 'code', after: code },
+          { field: 'name', after: name },
+          { field: 'decimals', after: decimals },
+          { field: 'status', after: 'active' },
+        ] } },
+        UNIT_WHITELIST, [],
+      );
       return viewUnit(row.record);
     });
   }
@@ -768,6 +911,7 @@ export class DatabaseItemsMutations implements ItemsMutations {
   public async updateUnit(
     code: string,
     input: UpdateUnitInput,
+    op?: OperationContext,
   ): Promise<UnitRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       await this.lockStructure(tx);
@@ -808,12 +952,22 @@ export class DatabaseItemsMutations implements ItemsMutations {
       if (nextStatus === 'inactive' && (await this.itemCountByUnit(tx, code)) > 0) {
         return fail('unit-in-use');
       }
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'units', docId: code, action: 'update',
+          changeSummary: { changed: changesOf(
+            { name: current.name, decimals: current.decimals, status: current.status },
+            { name: input.name, decimals: input.decimals, status: nextStatus },
+          ) } },
+        UNIT_WHITELIST, [],
+      );
       return viewUnit({ ...record, status: nextStatus ?? current.status });
     });
   }
 
   public async createCategory(
     input: CreateCategoryInput,
+    op?: OperationContext,
   ): Promise<CategoryRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       await this.lockStructure(tx);
@@ -839,6 +993,18 @@ export class DatabaseItemsMutations implements ItemsMutations {
       const all = await tx
         .repository<CategoryRecord>('itemCategories')
         .findMany();
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'itemCategories', docId: id, action: 'create', changeSummary: { changed: [
+          { field: 'id', after: id },
+          { field: 'code', after: code },
+          { field: 'name', after: name },
+          { field: 'parentId', after: parentId },
+          { field: 'sort', after: sort },
+          { field: 'status', after: 'active' },
+        ] } },
+        CATEGORY_WHITELIST, [],
+      );
       return viewCategory(row.record, all);
     });
   }
@@ -846,6 +1012,7 @@ export class DatabaseItemsMutations implements ItemsMutations {
   public async updateCategory(
     id: string,
     input: UpdateCategoryInput,
+    op?: OperationContext,
   ): Promise<CategoryRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       await this.lockStructure(tx);
@@ -883,6 +1050,15 @@ export class DatabaseItemsMutations implements ItemsMutations {
       const all = await tx
         .repository<CategoryRecord>('itemCategories')
         .findMany();
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'itemCategories', docId: id, action: 'update',
+          changeSummary: { changed: changesOf(
+            {},
+            Object.assign({}, { name: input.name, parentId, status: nextStatus, sort: input.sort }),
+          ) } },
+        CATEGORY_WHITELIST, [],
+      );
       return viewCategory(record, all);
     });
   }

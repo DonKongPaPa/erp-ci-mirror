@@ -14,9 +14,18 @@ import {
 import type { Knex } from 'knex';
 
 import {
+  recordOperation,
+  type ChangeSummary,
+  type OperationActor,
+} from '../helpers/record-operation.js';
+
+import {
+  REPORT_DEFINITION_BY_KEY,
   REPORT_DEFINITIONS,
   type ReportColumn,
+  type ReportColumnRef,
   type ReportDefinition,
+  type ReportFilterSpec,
 } from './report-definitions.js';
 import { financeReaderToken, type FinanceReader } from './finance.js';
 import { inspectionReaderToken, type InspectionReader } from './iqc.js';
@@ -48,7 +57,15 @@ export class ReportRuleError extends Error {
 /** `resource.action` → 是否放行；路由注入，判定复用授权上下文。 */
 export type ActionChecker = (specification: string) => Promise<boolean>;
 
-export type FilterValue = string | number | boolean | null;
+/** 日期区间：`from` / `to` 都是 `YYYY-MM-DD`，含端点。 */
+export interface DateRange {
+  readonly from: string;
+  readonly to: string;
+}
+export type FilterValue =
+  | string | number | boolean | null
+  | readonly string[]
+  | DateRange;
 export interface RunReportInput {
   readonly filters: Readonly<Record<string, FilterValue>>;
   readonly dimensions?: readonly string[];
@@ -130,6 +147,18 @@ const dateOf = (value: string | Date | null | undefined): string => {
 };
 
 function definitionOf(row: DefinitionRow): LoadedDefinition {
+  // 定义随种子入库，已执行的种子不改；类型与 ref 是代码常量这一份的追加元数据，
+  // 读定义时按 key 合进来。老库的行没有这两个字段，合入后行为与代码常量一致。
+  const authored = REPORT_DEFINITION_BY_KEY.get(row.key);
+  const stored = JSON.parse(row.columns) as ReportColumn[];
+  const columns = stored.map((column) => {
+    const source = authored?.columns.find((candidate) => candidate.key === column.key);
+    return {
+      ...column,
+      ...(source?.filter === undefined ? {} : { filter: source.filter }),
+      ...(source?.ref === undefined ? {} : { ref: source.ref }),
+    };
+  });
   return {
     id: row.id,
     key: row.key,
@@ -137,7 +166,7 @@ function definitionOf(row: DefinitionRow): LoadedDefinition {
     category: row.category as LoadedDefinition['category'],
     dimensions: JSON.parse(row.dimensions) as string[],
     measures: JSON.parse(row.measures) as string[],
-    columns: JSON.parse(row.columns) as ReportColumn[],
+    columns,
     baseActions: JSON.parse(row.base_actions) as string[],
     source: row.source,
     status: row.status as 'active' | 'inactive',
@@ -156,44 +185,196 @@ async function allPages<T>(
   return rows;
 }
 
-function matches(filters: Readonly<Record<string, FilterValue>>, row: SourceRow): boolean {
+const DAY = /^\d{4}-\d{2}-\d{2}$/u;
+const isDateRange = (value: unknown): value is DateRange =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) &&
+  typeof (value as DateRange).from === 'string' && DAY.test((value as DateRange).from) &&
+  typeof (value as DateRange).to === 'string' && DAY.test((value as DateRange).to);
+
+/** 定义里没写 filter 的维度按 text 精确匹配；空串/空数组是「全部」，不过滤。 */
+export function matchFilter(
+  spec: ReportFilterSpec | undefined,
+  expected: FilterValue | undefined,
+  actual: string | number | boolean | null,
+): boolean {
+  if (expected === undefined || expected === '' ||
+      (Array.isArray(expected) && expected.length === 0)) return true;
+  if (expected === null) return actual === '' || actual === null;
+  if (isDateRange(expected)) {
+    const day = String(actual).slice(0, 10);
+    return day >= expected.from && day <= expected.to;
+  }
+  if (spec?.type === 'date') {
+    return String(actual).slice(0, 10) === String(expected);
+  }
+  if (Array.isArray(expected)) {
+    return expected.some((one) => String(one) === String(actual));
+  }
+  return String(actual) === String(expected);
+}
+
+function matches(
+  definition: LoadedDefinition,
+  filters: Readonly<Record<string, FilterValue>>,
+  row: SourceRow,
+): boolean {
   return Object.entries(filters).every(([key, expected]) => {
-    const actual = row[key] ?? '';
-    if (expected === null) return actual === '' || actual === null;
-    return String(actual) === String(expected);
+    const spec = definition.columns.find((column) => column.key === key)?.filter;
+    return matchFilter(spec, expected, row[key] ?? '');
   });
 }
 
 /** 过滤器→底层读查询的映射只取白名单内的键，字段名是代码常量，不来自请求。 */
 const dayValue = (value: FilterValue | undefined): string | undefined =>
-  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value) ? value : undefined;
+  typeof value === 'string' && DAY.test(value) ? value : undefined;
+
+/** 日期下推：单日是 from=to，区间用 from/to；数组与其它类型留在内存里匹配。 */
+const dayRange = (value: FilterValue | undefined): { from: string; to: string } | undefined => {
+  if (isDateRange(value)) return { from: value.from, to: value.to };
+  const day = dayValue(value);
+  return day === undefined ? undefined : { from: day, to: day };
+};
+
+const single = (value: FilterValue | undefined): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+/**
+ * 第一批报表取数时 `itemCategory` 列取的是 `line.itemId`（物品标识）。
+ * 筛选项与列名称都按类目工作，所以取数时把物品标识解析成它所属类目标识：
+ * items.categoryCode → item_categories.code → item_categories.id。
+ * 物品没有类目或类目已不存在时返回空串，按类目筛不到它、列显示「—」，不回退成物品标识。
+ */
+async function categoryIdsByItem(knex: Knex): Promise<ReadonlyMap<string, string>> {
+  const [items, categories] = await Promise.all([
+    knex('items').select('id', 'category_code as categoryCode') as Promise<{
+      id: string; categoryCode: string | null;
+    }[]>,
+    knex('item_categories').select('id', 'code') as Promise<{ id: string; code: string }[]>,
+  ]);
+  const categoryIdByCode = new Map(categories.map((category) => [category.code, category.id]));
+  return new Map(items.map((item) => [
+    item.id,
+    item.categoryCode === null ? '' : (categoryIdByCode.get(item.categoryCode) ?? ''),
+  ]));
+}
 
 function purchaseOrderQuery(filters: Readonly<Record<string, FilterValue>>) {
+  const range = dayRange(filters.date);
   return {
     page: 1, pageSize: 1000,
-    ...(typeof filters.supplier === 'string' ? { partnerId: filters.supplier } : {}),
-    ...(typeof filters.project === 'string' ? { projectCode: filters.project } : {}),
-    ...(typeof filters.salesperson === 'string' ? { handlerUserId: filters.salesperson } : {}),
-    ...(dayValue(filters.date) === undefined ? {} : { from: dayValue(filters.date), to: dayValue(filters.date) }),
+    ...(single(filters.supplier) === undefined ? {} : { partnerId: single(filters.supplier) }),
+    ...(single(filters.project) === undefined ? {} : { projectCode: single(filters.project) }),
+    ...(single(filters.salesperson) === undefined ? {} : { handlerUserId: single(filters.salesperson) }),
+    ...(range === undefined ? {} : range),
   };
 }
 
 function stockDocQuery(filters: Readonly<Record<string, FilterValue>>) {
+  const range = dayRange(filters.date);
   return {
     page: 1, pageSize: 1000,
-    ...(typeof filters.partner === 'string' ? { partnerId: filters.partner } : {}),
-    ...(typeof filters.project === 'string' ? { projectCode: filters.project } : {}),
-    ...(dayValue(filters.date) === undefined ? {} : { from: dayValue(filters.date), to: dayValue(filters.date), dateField: 'docDate' as const }),
+    ...(single(filters.partner) === undefined ? {} : { partnerId: single(filters.partner) }),
+    ...(single(filters.project) === undefined ? {} : { projectCode: single(filters.project) }),
+    ...(range === undefined ? {} : { ...range, dateField: 'docDate' as const }),
   };
 }
 
 function financeQuery(filters: Readonly<Record<string, FilterValue>>) {
+  const range = dayRange(filters.date);
   return {
     page: 1, pageSize: 1000,
-    ...(typeof filters.project === 'string' ? { projectCode: filters.project } : {}),
-    ...(dayValue(filters.date) === undefined ? {} : { from: dayValue(filters.date), to: dayValue(filters.date) }),
+    ...(single(filters.project) === undefined ? {} : { projectCode: single(filters.project) }),
+    ...(range === undefined ? {} : range),
   };
 }
+
+  /** 档案类筛选沿用调用方自己的读权限；先判权限再取数，403 的响应不带内容。 */
+  const FILTER_READ_ACTION: Readonly<Record<string, string>> = {
+    item: 'items.view',
+    itemCategory: 'items.view',
+    warehouse: 'inventory.warehouseView',
+    user: 'bizOptions.view',
+    project: 'bizDict.view',
+  };
+
+  /** 往来单位按 R-014 分成 suppliers / customers 两个资源，不是 partners.view。 */
+  const partnerActions = (kind: 'customer' | 'supplier' | undefined): readonly string[] =>
+    kind === 'customer' ? ['customers.view']
+      : kind === 'supplier' ? ['suppliers.view']
+        : ['customers.view', 'suppliers.view'];
+
+  export async function assertFilterRead(
+    definition: LoadedDefinition,
+    filters: Readonly<Record<string, FilterValue>>,
+    allows: ActionChecker,
+  ): Promise<void> {
+    const groups: string[][] = [];
+    for (const key of Object.keys(filters)) {
+      const spec = definition.columns.find((column) => column.key === key)?.filter;
+      if (spec === undefined) continue;
+      if (spec.type === 'partner') groups.push([...partnerActions(spec.kind)]);
+      else {
+        const action = FILTER_READ_ACTION[spec.type];
+        if (action !== undefined) groups.push([action]);
+      }
+    }
+    const decisions = await Promise.all(groups.map(async (group) => {
+      const results = await Promise.all(group.map(async (action) => await allows(action)));
+      return results.some(Boolean);
+    }));
+    if (decisions.some((allowed) => !allowed)) throw new ReportRuleError('report-forbidden');
+  }
+
+  const REF_LOOKUP: Readonly<Record<string, { table: string; key: string; name: string }>> = {
+    item: { table: 'items', key: 'id', name: 'name' },
+    itemCategory: { table: 'item_categories', key: 'id', name: 'name' },
+    partner: { table: 'partners', key: 'id', name: 'name' },
+    warehouse: { table: 'warehouses', key: 'id', name: 'name' },
+    user: { table: 'user', key: 'id', name: 'name' },
+  };
+
+  /**
+   * 出结果前把 ref 列的标识换成名称；解析不到显示「—」，绝不回退成标识。
+   * 原始标识另给 `${key}Raw`，供下钻这类需要标识的场合取用（不出现在列定义里，页面不画它）。
+   * 定义没写 ref 的列一个字节都不动。
+   */
+  export async function resolveRefCells(
+    knex: Knex,
+    columns: readonly ReportColumn[],
+    rows: readonly Record<string, string | number | null>[],
+  ): Promise<readonly Record<string, string | number | null>[]> {
+    const refs = columns.filter((column) => column.ref !== undefined);
+    if (refs.length === 0 || rows.length === 0) return rows.map((row) => ({ ...row }));
+    const result = rows.map((row) => ({ ...row }));
+    for (const column of refs) {
+      const ref = column.ref as ReportColumnRef;
+      const ids = [...new Set(result.map((row) => String(row[column.key] ?? '')).filter(Boolean))];
+      let names = new Map<string, string>();
+      if (ids.length > 0 && (ref.type === 'dict' || ref.type === 'project')) {
+        const dictType = ref.dictType ?? (ref.type === 'project' ? 'project' : '');
+        const found = await knex('biz_dict_entries')
+          .select('code', 'name').where({ dict_type: dictType }).whereIn('code', ids) as
+          | { code: string; name: string }[];
+        names = new Map(found.map((row) => [String(row.code), String(row.name)]));
+      } else if (ids.length > 0) {
+        const lookup = REF_LOOKUP[ref.type];
+        if (lookup !== undefined) {
+          const found = await knex(lookup.table)
+            .select(lookup.key, lookup.name).whereIn(lookup.key, ids) as
+            | Record<string, string | null>[];
+          names = new Map(found.map((row) =>
+            [String(row[lookup.key]), String(row[lookup.name] ?? '')]));
+        }
+      }
+      for (const row of result) {
+        const id = String(row[column.key] ?? '');
+        row[`${column.key}Raw`] = id;
+        row[column.key] = id === '' ? '—' : (names.get(id) ?? '—');
+      }
+    }
+    return result;
+  }
+
 
 export interface ReportEngineServices {
   readonly database: DatabaseManager;
@@ -207,13 +388,22 @@ export interface ReportEngineServices {
   readonly quotationReader: QuotationReader;
 }
 
+export interface ReportLogCall {
+  readonly actor: OperationActor;
+  readonly requestId: string;
+}
+const REPORT_WHITELIST = ['reportKey', 'favorite', 'rowCount'] as const;
+
 export class DatabaseReportEngine {
   private readonly sources: Readonly<Record<string, ReportSource>>;
 
   public constructor(private readonly services: ReportEngineServices) {
     const { orderReader, stockReader, financeReader, reconciliationReader, orderLedger, returnsReader, inspectionReader, quotationReader } = services;
+    const loadCategoryIds = async (): Promise<ReadonlyMap<string, string>> =>
+      await categoryIdsByItem(await this.services.database.connection().client<Knex>());
     const purchaseLines: ReportSource = async ({ filters, allows }) => {
       const withPrice = await allows('purchaseOrders.viewPrice');
+      const categoryById = await loadCategoryIds();
       const orders = await allPages((page) => orderReader.list('purchase', {
         ...purchaseOrderQuery(filters), page,
       }, withPrice));
@@ -225,7 +415,7 @@ export class DatabaseReportEngine {
           const received = num(line.receivedQty);
           rows.push({
             date: order.orderDate, warehouse: order.warehouseId ?? '',
-            itemCategory: line.itemId, item: line.itemId,
+            itemCategory: categoryById.get(String(line.itemId)) ?? '', item: line.itemId,
             supplier: order.supplierId ?? '', project: order.projectCode ?? '',
             qty: totalQty, purchaseQty: totalQty, salesQty: totalQty,
             taxExcludedPrice: line.taxExcludedPrice ?? null,
@@ -247,6 +437,7 @@ export class DatabaseReportEngine {
     };
     const salesLines: ReportSource = async ({ filters, allows }) => {
       const withPrice = await allows('salesOrders.viewPrice');
+      const categoryById = await loadCategoryIds();
       const orders = await allPages((page) => orderReader.list('sales', {
         ...purchaseOrderQuery(filters), page,
       }, withPrice));
@@ -258,7 +449,7 @@ export class DatabaseReportEngine {
           const shipped = num(line.shippedQty);
           rows.push({
             date: order.orderDate, warehouse: order.warehouseId ?? '',
-            itemCategory: line.itemId, item: line.itemId,
+            itemCategory: categoryById.get(String(line.itemId)) ?? '', item: line.itemId,
             customer: order.customerId ?? '', salesperson: order.handlerUserId ?? '',
             project: order.projectCode ?? '',
             qty: totalQty, salesQty: totalQty,
@@ -333,9 +524,10 @@ export class DatabaseReportEngine {
       return rows;
     };
     const inspection: ReportSource = async ({ filters }) => {
+      const dateRange = dayRange(filters.date);
       const summaries = await allPages((page) => inspectionReader.list({
         page, pageSize: 1000,
-        ...(dayValue(filters.date) === undefined ? {} : { from: dayValue(filters.date), to: dayValue(filters.date) }),
+        ...(dateRange === undefined ? {} : dateRange),
       }));
       const rows: SourceRow[] = [];
       for (const summary of summaries) {
@@ -355,6 +547,7 @@ export class DatabaseReportEngine {
     };
     const stockDocs: ReportSource = async ({ filters, allows, definition }) => {
       const withPrice = await allows('inventory.stockPriceView');
+      const categoryById = await loadCategoryIds();
       const docs = await allPages((page) => stockReader.listDocs({
         ...stockDocQuery(filters), page,
       }, withPrice));
@@ -368,7 +561,7 @@ export class DatabaseReportEngine {
           const outQty = doc.docType === 'out' ? qty : 0;
           rows.push({
             date: dateOf(doc.docDate), item: line.itemId,
-            itemCategory: line.itemId,
+            itemCategory: categoryById.get(String(line.itemId)) ?? '',
             partner: doc.partnerId ?? '', docType: doc.docType,
             warehouse: line.warehouseId, project: doc.projectCode ?? '',
             customer: doc.partnerId ?? '', supplier: doc.partnerId ?? '',
@@ -386,9 +579,10 @@ export class DatabaseReportEngine {
         }
       }
       if (definition.key === 'stock_summary') {
+        const dateRange = dayRange(filters.date);
         const transactions = await allPages((page) => stockReader.listTransactions({
           page, pageSize: 1000,
-          ...(dayValue(filters.date) === undefined ? {} : { from: dayValue(filters.date), to: dayValue(filters.date) }),
+          ...(dateRange === undefined ? {} : dateRange),
         }));
         const movement = new Map<string, number>();
         for (const transaction of transactions) {
@@ -497,12 +691,13 @@ export class DatabaseReportEngine {
       }
       return rows;
     };
-    const ledger: ReportSource = async ({ filters }) => {
+    const ledger: ReportSource = async ({ filters, allows }) => {
+      const withPrice = await allows('salesOrders.viewPrice');
       const rows = await allPages((page) => orderLedger.list({
         page, pageSize: 1000, days: 30,
         ...(typeof filters.customer === 'string' ? { customerId: filters.customer } : {}),
         ...(typeof filters.project === 'string' ? { projectCode: filters.project } : {}),
-      }));
+      }, withPrice));
       return rows.map((row) => ({
         date: row.orderDate, salesOrder: row.orderNo, project: row.projectCode ?? '',
         item: row.orderNo, deliveryStatus: row.shipping.status ?? 'none',
@@ -567,9 +762,9 @@ export class DatabaseReportEngine {
     ];
     if (invalid.length > 0) throw new ReportRuleError('field-invalid', invalid.join(','));
     for (const value of Object.values(input.filters)) {
-      if (value !== null && !['string', 'number', 'boolean'].includes(typeof value)) {
-        throw new ReportRuleError('field-invalid');
-      }
+      const primitive = value === null || ['string', 'number', 'boolean'].includes(typeof value);
+      const array = Array.isArray(value) && value.every((one) => typeof one === 'string');
+      if (!primitive && !array && !isDateRange(value)) throw new ReportRuleError('field-invalid');
     }
     if (!Number.isInteger(input.page) || input.page < 1 ||
         !Number.isInteger(input.pageSize) || input.pageSize < 1 || input.pageSize > 100) {
@@ -596,20 +791,21 @@ export class DatabaseReportEngine {
     return kept;
   }
 
-  /** run 与 export 共用的取数与裁列代码；items 的键与 columns 完全一致。 */
+  /** run 与 export 共用的取数与裁列代码；ref 列另给 `${key}Raw`，不出现在 columns 里。 */
   async table(
     definition: LoadedDefinition,
     input: RunReportInput,
     allows: ActionChecker,
   ): Promise<{ columns: readonly ReportColumn[]; rows: readonly Record<string, string | number | null>[] }> {
     this.validate(definition, input);
+    await assertFilterRead(definition, input.filters, allows);
     const dimensions = input.dimensions ?? definition.dimensions;
     const measures = input.measures ?? definition.measures;
     const columns = await this.columnsFor(definition, dimensions, measures, allows);
     const source = this.sources[definition.source];
     if (source === undefined) throw new ReportRuleError('export-failed', `unknown source ${definition.source}`);
     const sourceRows = (await source({ definition, filters: input.filters, allows }))
-      .filter((row) => matches(input.filters, row));
+      .filter((row) => matches(definition, input.filters, row));
     const grouped = new Map<string, SourceRow>();
     for (const row of sourceRows) {
       const key = dimensions.map((dimension) => String(row[dimension] ?? '')).join('\u0000');
@@ -623,11 +819,12 @@ export class DatabaseReportEngine {
       }
     }
     const keptKeys = columns.map((column) => column.key);
-    const rows = [...grouped.values()].map((row) =>
+    const projected = [...grouped.values()].map((row) =>
       Object.fromEntries(keptKeys.map((key): [string, string | number | null] => {
         const value = row[key] ?? null;
         return [key, typeof value === 'boolean' ? String(value) : value];
       })));
+    const rows = await resolveRefCells(await this.knex(), columns, projected);
     return { columns, rows };
   }
 
@@ -635,8 +832,14 @@ export class DatabaseReportEngine {
     definition: LoadedDefinition,
     input: RunReportInput,
     allows: ActionChecker,
+    log?: ReportLogCall,
   ): Promise<ReportResult> {
     const { columns, rows } = await this.table(definition, input, allows);
+    if (log !== undefined) {
+      await this.recordActivity(log, 'run', definition.key, {
+        changed: [{ field: 'reportKey', after: definition.key }],
+      });
+    }
     const start = (input.page - 1) * input.pageSize;
     return {
       columns,
@@ -645,6 +848,29 @@ export class DatabaseReportEngine {
       page: input.page,
       pageSize: input.pageSize,
     };
+  }
+
+  private async writeLog(
+    knex: Knex, call: ReportLogCall, action: string, docId: string,
+    changeSummary: ChangeSummary | null,
+  ): Promise<void> {
+    await recordOperation(knex, call.actor, {
+      docType: 'reports', docId, docNo: null,
+      action, changeSummary,
+      requestId: call.requestId,
+      whitelist: REPORT_WHITELIST,
+      sensitiveFields: [],
+    });
+  }
+
+  /** 运行本身不写业务表，单独用一个事务把留痕落下去。 */
+  async recordActivity(
+    call: ReportLogCall, action: string, docId: string, changeSummary: ChangeSummary,
+  ): Promise<void> {
+    await this.services.database.transaction(async (tx) => {
+      const knex = await tx.client<Knex>();
+      await this.writeLog(knex, call, action, docId, changeSummary);
+    });
   }
 
   async favorites(userId: string): Promise<readonly ReportBrief[]> {
@@ -659,27 +885,49 @@ export class DatabaseReportEngine {
     }));
   }
 
-  async favorite(userId: string, key: string): Promise<void> {
+  async favorite(userId: string, key: string, log?: ReportLogCall): Promise<void> {
     const definition = await this.definition(key);
     if (definition === undefined) throw new ReportRuleError('report-not-found');
-    const knex = await this.knex();
-    await knex('report_favorites').insert({
-      id: randomUUID(), user_id: userId, report_key: key, created_at: new Date(),
-    }).onConflict(['user_id', 'report_key']).ignore();
+    await this.services.database.transaction(async (tx) => {
+      const knex = await tx.client<Knex>();
+      await knex('report_favorites').insert({
+        id: randomUUID(), user_id: userId, report_key: key, created_at: new Date(),
+      }).onConflict(['user_id', 'report_key']).ignore();
+      if (log !== undefined) {
+        await this.writeLog(knex, log, 'favorite', key, {
+          changed: [{ field: 'favorite', after: true }],
+        });
+      }
+    });
   }
 
-  async unfavorite(userId: string, key: string): Promise<void> {
-    const knex = await this.knex();
-    await knex('report_favorites').where({ user_id: userId, report_key: key }).delete();
+  async unfavorite(userId: string, key: string, log?: ReportLogCall): Promise<void> {
+    await this.services.database.transaction(async (tx) => {
+      const knex = await tx.client<Knex>();
+      await knex('report_favorites').where({ user_id: userId, report_key: key }).delete();
+      if (log !== undefined) {
+        await this.writeLog(knex, log, 'unfavorite', key, {
+          changed: [{ field: 'favorite', after: false }],
+        });
+      }
+    });
   }
 
   /** 只追加：筛选值不入库，只留摘要与行数；事务由调用方包住 CSV 生成。 */
-  async insertTrace(transaction: DatabaseConnection, trace: ExportTraceInput): Promise<void> {
+  async insertTrace(
+    transaction: DatabaseConnection, trace: ExportTraceInput, log?: ReportLogCall,
+  ): Promise<void> {
     const knex = await transaction.client<Knex>();
     await knex('report_export_traces').insert({
       id: randomUUID(), user_id: trace.userId, report_key: trace.reportKey,
       at: trace.at, format: 'csv', filters_hash: trace.filtersHash, row_count: trace.rowCount,
     });
+    if (log !== undefined) {
+      // 与 R-078 留痕同一事务：两张表都记，不合并。
+      await this.writeLog(knex, log, 'export', trace.reportKey, {
+        changed: [{ field: 'rowCount', after: trace.rowCount }],
+      });
+    }
   }
 
   async traces(query: {

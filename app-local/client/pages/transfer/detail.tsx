@@ -11,6 +11,7 @@ import { Link, Outlet, useLocation, useParams, useResolvedPath } from 'react-rou
 
 import { ActionGlyph } from '#components/action-glyph';
 import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -56,6 +57,7 @@ export default function TransferDetailPage(): ReactElement {
   const transfer = record.data;
   const [docs, setDocs] = useState<readonly GeneratedDocSummary[]>([]);
   const [posting, setPosting] = useState(false);
+  const [voidOpen, setVoidOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
@@ -110,15 +112,16 @@ export default function TransferDetailPage(): ReactElement {
     }
   };
 
-  const runVoid = async (): Promise<void> => {
+  const runVoid = async (reason: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.void(id);
+      await client.void(id, reason);
       toaster.show({
         type: 'success',
         title: t('transfer.toasts.voided', { docNo: transfer?.docNo ?? '' }),
       });
+      setVoidOpen(false);
     } catch (error) {
       setActionError(errorText(error, t));
     } finally {
@@ -247,7 +250,7 @@ export default function TransferDetailPage(): ReactElement {
                 </Button>
               ) : null}
               {transfer.status === 'draft' && voiding.can ? (
-                <Button variant='outline' disabled={busy} onClick={() => void runVoid()}>
+                <Button variant='outline' disabled={busy} onClick={() => setVoidOpen(true)}>
                   <ActionGlyph action='void' />
                   {t('transfer.actions.void')}
                 </Button>
@@ -333,6 +336,14 @@ export default function TransferDetailPage(): ReactElement {
         busy={busy}
         onCancel={() => setPosting(false)}
         onConfirm={() => void runPost()}
+      />
+      <VoidReasonDialog
+        open={voidOpen}
+        summary={transfer?.docNo ?? ''}
+        error={actionError ? <span role='alert'>{actionError}</span> : undefined}
+        busy={busy}
+        onCancel={() => setVoidOpen(false)}
+        onConfirm={(reason) => void runVoid(reason)}
       />
       <Outlet />
     </>

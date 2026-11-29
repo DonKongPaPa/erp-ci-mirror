@@ -61,6 +61,12 @@ export const AddSignBody = z.object({
   position: z.enum(['before', 'after']).default('before'),
 });
 
+/** R-017 指派：被指派人必填；原因必填且不能是纯空白，400 由端点校验给出。 */
+export const AssignBody = z.strictObject({
+  toUserId: id,
+  reason: z.string().trim().min(1).max(2000),
+});
+
 export const CandidatesQuery = z.object({
   type: z.enum(['delegate', 'add']),
   q: z.string().max(200).default(''),

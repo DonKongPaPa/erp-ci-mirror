@@ -8,7 +8,14 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
+import {
+  recordOperation,
+  type ChangeEntry,
+  type OperationActor,
+} from '../helpers/record-operation.js';
+
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
+import type { LineViolation } from './line-violations.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { roundAmount } from './doc-amounts.js';
@@ -48,6 +55,7 @@ export class ReconciliationRuleError extends Error {
   public constructor(
     readonly code: ReconciliationRuleCode,
     readonly detail?: string,
+    readonly violations?: readonly LineViolation[],
   ) {
     super(detail === undefined
       ? `Reconciliation rule violated: ${code}`
@@ -56,8 +64,8 @@ export class ReconciliationRuleError extends Error {
   }
 }
 
-function fail(code: ReconciliationRuleCode, detail?: string): never {
-  throw new ReconciliationRuleError(code, detail);
+function fail(code: ReconciliationRuleCode, detail?: string, violations?: readonly LineViolation[]): never {
+  throw new ReconciliationRuleError(code, detail, violations);
 }
 
 const REASON: Readonly<Record<ReconciliationRuleCode, string>> = {
@@ -81,6 +89,52 @@ const REASON: Readonly<Record<ReconciliationRuleCode, string>> = {
 };
 
 export const reasonOf = (code: ReconciliationRuleCode): string => REASON[code];
+
+/** 本批端点从会话取到的操作人与请求标识；别的调用方不传，就不记操作记录。 */
+export interface ReconciliationLogCall {
+  readonly actor: OperationActor;
+  readonly requestId: string;
+}
+
+const OPLOG_DOC_TYPE: Readonly<Record<DocKind, string>> = {
+  income: 'incomeRecords',
+  saleInvoice: 'saleInvoiceRecords',
+};
+const OPLOG_RECON_TYPE: Readonly<Record<ReconKind, string>> = {
+  receivable: 'receivableRecons',
+  payable: 'payableRecons',
+};
+const DOC_WHITELIST = [
+  'incomeDate', 'invoiceDate', 'amount', 'totalAmount', 'typeCode',
+  'fundAccountCode', 'projectCode', 'remark', 'status', 'bindMode',
+] as const;
+const DOC_SENSITIVE = ['payerName', 'invoiceToName', 'invoiceNo', 'handlerUserId'] as const;
+const RECON_WHITELIST = [
+  'reconDate', 'expectedPayDate', 'periodAmount', 'remark', 'status', 'projectCode',
+] as const;
+const RECON_SENSITIVE = ['contactName', 'phone', 'handlerUserId'] as const;
+/** 白名单字段存改前改后值；其余字段（含敏感字段）只记「改过」，宁可少报值。 */
+function changesOf(
+  values: Readonly<Record<string, unknown>>,
+  before: Readonly<Record<string, unknown>> | null,
+  whitelist: readonly string[],
+  sensitive: readonly string[],
+): ChangeEntry[] {
+  const changed: ChangeEntry[] = [];
+  for (const [field, value] of Object.entries(values)) {
+    if (value === undefined) continue;
+    if (sensitive.includes(field) || !whitelist.includes(field)) {
+      changed.push({ field, changed: true });
+    } else {
+      changed.push({
+        field,
+        ...(before !== null && before[field] !== undefined ? { before: before[field] } : {}),
+        after: value,
+      });
+    }
+  }
+  return changed;
+}
 
 export interface PersonRef { readonly userId: string; readonly name: string; }
 export interface PartnerRef { readonly id: string; readonly code: string; readonly name: string; }
@@ -841,33 +895,56 @@ export class DatabaseReconciliationMutations {
     if (lines.length === 0) return fail('line-invalid', 'empty');
     const seen = new Set<string>();
     const customers = new Set<string>();
-    for (const line of lines) {
+    const violations: LineViolation[] = [];
+    let firstCode: ReconciliationRuleCode | undefined;
+    let firstDetail: string | undefined;
+    const mark = (row: number, field: string, code: ReconciliationRuleCode, why?: string): void => {
+      firstCode ??= code;
+      firstDetail ??= why;
+      violations.push({ line: row, field });
+    };
+    for (const [index, line] of lines.entries()) {
+      const row = index + 1;
       if (typeof line.amount !== 'number' || !Number.isFinite(line.amount) ||
           line.amount <= 0 || roundAmount(line.amount, 2) !== line.amount ||
           (line.note ?? '').length > 500) {
-        return fail('line-invalid', 'amount');
+        mark(row, 'amount', 'line-invalid', 'amount');
+        continue;
       }
       const ref = bindMode === 'sales_order' ? line.salesOrderId : line.receivableReconId;
-      if (ref === null || ref === undefined || ref === '') return fail('bind-mixed', 'missing reference');
+      if (ref === null || ref === undefined || ref === '') {
+        mark(row, 'id', 'bind-mixed', 'missing reference');
+        continue;
+      }
       const other = bindMode === 'sales_order' ? line.receivableReconId : line.salesOrderId;
-      if (other !== null && other !== undefined) return fail('bind-mixed', ref);
-      if (seen.has(ref)) return fail('line-duplicated', ref);
+      if (other !== null && other !== undefined) {
+        mark(row, 'id', 'bind-mixed', ref);
+        continue;
+      }
+      if (seen.has(ref)) {
+        mark(row, 'id', 'line-duplicated', ref);
+        continue;
+      }
       seen.add(ref);
       if (bindMode === 'sales_order') {
         const order = await knex<{ id: string; customer_id: string | null; status: string }>('sales_orders')
           .select('id', 'customer_id', 'status').where({ id: ref }).first();
         if (order === undefined || order.status === 'draft' || order.status === 'cancelled') {
-          return fail('source-invalid', ref);
+          mark(row, 'id', 'source-invalid', ref);
+          continue;
         }
         customers.add(order.customer_id ?? '');
       } else {
         const recon = await knex<{ id: string; customer_id: string; status: string }>('receivable_recons')
           .select('id', 'customer_id', 'status').where({ id: ref }).first();
-        if (recon === undefined || recon.status === 'void') return fail('recon-not-open', ref);
-        if (recon.status !== 'confirmed') return fail('recon-not-open', ref);
+        if (recon === undefined || recon.status === 'void' || recon.status !== 'confirmed') {
+          mark(row, 'id', 'recon-not-open', ref);
+          continue;
+        }
         customers.add(recon.customer_id);
       }
     }
+    if (violations.length > 0) fail(firstCode ?? 'line-invalid', firstDetail, violations);
     if (customers.size > 1) return fail('customer-mixed');
     return {
       lines,
@@ -971,7 +1048,8 @@ export class DatabaseReconciliationMutations {
   }
 
   public async createDoc(
-    kind: DocKind, input: CreateDocInput, byUserId: string, transaction?: DatabaseConnection,
+    kind: DocKind, input: CreateDocInput, byUserId: string,
+    transaction?: DatabaseConnection, log?: ReconciliationLogCall,
   ): Promise<DocRecord> {
     const config = DOC_CONFIG[kind];
     return await this.inTransaction(transaction, async (tx) => {
@@ -1007,6 +1085,23 @@ export class DatabaseReconciliationMutations {
         updated_at: now,
       });
       await this.insertLines(knex, kind, id, { bindMode: input.bindMode, lines });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_DOC_TYPE[kind], docId: id, docNo,
+          action: 'create',
+          changeSummary: { changed: changesOf({
+            totalAmount: total,
+            [config.date === 'income_date' ? 'incomeDate' : 'invoiceDate']: input.date,
+            remark: input.remark, typeCode: input.typeCode,
+            fundAccountCode: input.fundAccountCode, projectCode: input.projectCode,
+            payerName: input.payerName, invoiceToName: input.invoiceToName,
+            invoiceNo: input.invoiceNo, handlerUserId: input.handlerUserId,
+          }, null, DOC_WHITELIST, DOC_SENSITIVE) },
+          requestId: log.requestId,
+          whitelist: DOC_WHITELIST,
+          sensitiveFields: DOC_SENSITIVE,
+        });
+      }
       await this.docFiles.bind(knex, config.ownerType, id, input.fileIds, byUserId);
       if (input.confirm === true) await this.confirmIn(knex, kind, id);
       const reader = new DatabaseReconciliationReader(this.database, this.docFiles);
@@ -1016,7 +1111,10 @@ export class DatabaseReconciliationMutations {
     });
   }
 
-  public async updateDoc(kind: DocKind, id: string, input: UpdateDocInput, byUserId: string): Promise<DocRecord> {
+  public async updateDoc(
+    kind: DocKind, id: string, input: UpdateDocInput, byUserId: string,
+    log?: ReconciliationLogCall,
+  ): Promise<DocRecord> {
     const config = DOC_CONFIG[kind];
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
@@ -1057,6 +1155,32 @@ export class DatabaseReconciliationMutations {
         await this.insertLines(knex, kind, id, { bindMode: next.bindMode, lines: prepared.lines });
       }
       await knex(config.headerTable).where({ id }).update(patch);
+      if (log !== undefined) {
+        const raw = header as unknown as Record<string, unknown>;
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_DOC_TYPE[kind], docId: id, docNo: String(header.doc_no),
+          action: 'update',
+          changeSummary: { changed: changesOf({
+            totalAmount: prepared.total,
+            ...(input.date === undefined ? {} : {
+              [config.date === 'income_date' ? 'incomeDate' : 'invoiceDate']: input.date,
+            }),
+            remark: input.remark, typeCode: input.typeCode,
+            fundAccountCode: input.fundAccountCode, projectCode: input.projectCode,
+            payerName: input.payerName, invoiceToName: input.invoiceToName,
+            invoiceNo: input.invoiceNo, handlerUserId: input.handlerUserId,
+          }, {
+            totalAmount: num(raw.total_amount),
+            [config.date === 'income_date' ? 'incomeDate' : 'invoiceDate']: day(raw[config.date] as string | Date),
+            remark: raw.remark,
+            typeCode: kind === 'income' ? raw.income_type_code : raw.invoice_type_code,
+            fundAccountCode: raw.fund_account_code, projectCode: raw.project_code,
+          }, DOC_WHITELIST, DOC_SENSITIVE) },
+          requestId: log.requestId,
+          whitelist: DOC_WHITELIST,
+          sensitiveFields: DOC_SENSITIVE,
+        });
+      }
       await this.docFiles.bind(knex, config.ownerType, id, input.fileIds, byUserId);
       const reader = new DatabaseReconciliationReader(this.database, this.docFiles);
       const record = await reader.detailDoc(kind, id, knex);
@@ -1079,10 +1203,23 @@ export class DatabaseReconciliationMutations {
     await this.writeBack(knex, kind, orderIds, reconIds);
   }
 
-  public async confirmDoc(kind: DocKind, id: string, transaction?: DatabaseConnection): Promise<DocRecord> {
+  public async confirmDoc(
+    kind: DocKind, id: string,
+    transaction?: DatabaseConnection, log?: ReconciliationLogCall,
+  ): Promise<DocRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
       await this.confirmIn(knex, kind, id);
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_DOC_TYPE[kind], docId: id, docNo: null,
+          action: 'confirm',
+          changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'confirmed' }] },
+          requestId: log.requestId,
+          whitelist: DOC_WHITELIST,
+          sensitiveFields: DOC_SENSITIVE,
+        });
+      }
       const reader = new DatabaseReconciliationReader(this.database, this.docFiles);
       const record = await reader.detailDoc(kind, id, knex);
       if (record === undefined) return fail('finance-not-found', id);
@@ -1090,7 +1227,9 @@ export class DatabaseReconciliationMutations {
     });
   }
 
-  public async voidDoc(kind: DocKind, id: string): Promise<DocRecord> {
+  public async voidDoc(
+    kind: DocKind, id: string, log?: ReconciliationLogCall, reason?: string,
+  ): Promise<DocRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireDoc(knex, kind, id);
@@ -1100,6 +1239,16 @@ export class DatabaseReconciliationMutations {
       await knex(DOC_CONFIG[kind].headerTable).where({ id }).update({
         status: 'void', voided_at: at, updated_at: at,
       });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_DOC_TYPE[kind], docId: id, docNo: null,
+          action: 'void', reason,
+          changeSummary: { changed: [{ field: 'status', before: String(header.status), after: 'void' }] },
+          requestId: log.requestId,
+          whitelist: DOC_WHITELIST,
+          sensitiveFields: DOC_SENSITIVE,
+        });
+      }
       const orderIds = lines.map((line) => line.salesOrderId).filter((id): id is string => id !== null && id !== undefined);
       const reconIds = lines.map((line) => line.receivableReconId).filter((id): id is string => id !== null && id !== undefined);
       await this.writeBack(knex, kind, orderIds, reconIds);
@@ -1171,7 +1320,10 @@ export class DatabaseReconciliationMutations {
     }
   }
 
-  public async createRecon(kind: ReconKind, input: CreateReconInput, byUserId: string): Promise<ReconRecord> {
+  public async createRecon(
+    kind: ReconKind, input: CreateReconInput, byUserId: string,
+    log?: ReconciliationLogCall,
+  ): Promise<ReconRecord> {
     const config = RECON_CONFIG[kind];
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
@@ -1212,6 +1364,21 @@ export class DatabaseReconciliationMutations {
         updated_at: now,
       });
       await this.buildSnapshot(knex, kind, id, input);
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_RECON_TYPE[kind], docId: id, docNo,
+          action: 'create',
+          changeSummary: { changed: changesOf({
+            periodAmount: input.periodAmount, reconDate: input.reconDate,
+            expectedPayDate: input.expectedPayDate, remark: input.remark,
+            projectCode: input.projectCode, contactName: input.contactName,
+            phone: input.phone, handlerUserId: input.handlerUserId,
+          }, null, RECON_WHITELIST, RECON_SENSITIVE) },
+          requestId: log.requestId,
+          whitelist: RECON_WHITELIST,
+          sensitiveFields: RECON_SENSITIVE,
+        });
+      }
       await this.docFiles.bind(knex, config.collection, id, input.fileIds, byUserId);
       const reader = new DatabaseReconciliationReader(this.database, this.docFiles);
       const record = await reader.detailRecon(kind, id, knex);
@@ -1220,7 +1387,10 @@ export class DatabaseReconciliationMutations {
     });
   }
 
-  public async updateRecon(kind: ReconKind, id: string, input: UpdateReconInput, byUserId: string): Promise<ReconRecord> {
+  public async updateRecon(
+    kind: ReconKind, id: string, input: UpdateReconInput, byUserId: string,
+    log?: ReconciliationLogCall,
+  ): Promise<ReconRecord> {
     const config = RECON_CONFIG[kind];
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
@@ -1254,6 +1424,26 @@ export class DatabaseReconciliationMutations {
       }
       patch.updated_at = new Date();
       await knex(config.table).where({ id }).update(patch);
+      if (log !== undefined) {
+        const raw = header as unknown as Record<string, unknown>;
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_RECON_TYPE[kind], docId: id, docNo: String(header.doc_no),
+          action: 'update',
+          changeSummary: { changed: changesOf({
+            periodAmount: input.periodAmount, reconDate: input.reconDate,
+            expectedPayDate: input.expectedPayDate, remark: input.remark,
+            projectCode: input.projectCode, contactName: input.contactName,
+            phone: input.phone, handlerUserId: input.handlerUserId,
+          }, {
+            periodAmount: num(raw.period_amount), reconDate: day(raw.recon_date as string | Date),
+            expectedPayDate: iso(raw.expected_pay_date as string | Date | null),
+            remark: raw.remark, projectCode: raw.project_code,
+          }, RECON_WHITELIST, RECON_SENSITIVE) },
+          requestId: log.requestId,
+          whitelist: RECON_WHITELIST,
+          sensitiveFields: RECON_SENSITIVE,
+        });
+      }
       await this.docFiles.bind(knex, config.collection, id, input.fileIds, byUserId);
       const reader = new DatabaseReconciliationReader(this.database, this.docFiles);
       const record = await reader.detailRecon(kind, id, knex);
@@ -1262,7 +1452,7 @@ export class DatabaseReconciliationMutations {
     });
   }
 
-  public async confirmRecon(kind: ReconKind, id: string): Promise<ReconRecord> {
+  public async confirmRecon(kind: ReconKind, id: string, log?: ReconciliationLogCall): Promise<ReconRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireRecon(knex, kind, id);
@@ -1276,6 +1466,16 @@ export class DatabaseReconciliationMutations {
       await knex(RECON_CONFIG[kind].table).where({ id }).update({
         status: 'confirmed', confirmed_at: at, updated_at: at,
       });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_RECON_TYPE[kind], docId: id, docNo: null,
+          action: 'confirm',
+          changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'confirmed' }] },
+          requestId: log.requestId,
+          whitelist: RECON_WHITELIST,
+          sensitiveFields: RECON_SENSITIVE,
+        });
+      }
       const reader = new DatabaseReconciliationReader(this.database, this.docFiles);
       const record = await reader.detailRecon(kind, id, knex);
       if (record === undefined) return fail('recon-not-found', id);
@@ -1283,7 +1483,9 @@ export class DatabaseReconciliationMutations {
     });
   }
 
-  public async voidRecon(kind: ReconKind, id: string): Promise<ReconRecord> {
+  public async voidRecon(
+    kind: ReconKind, id: string, log?: ReconciliationLogCall, reason?: string,
+  ): Promise<ReconRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireRecon(knex, kind, id);
@@ -1292,6 +1494,16 @@ export class DatabaseReconciliationMutations {
       await knex(RECON_CONFIG[kind].table).where({ id }).update({
         status: 'void', voided_at: at, updated_at: at,
       });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: OPLOG_RECON_TYPE[kind], docId: id, docNo: null,
+          action: 'void', reason,
+          changeSummary: { changed: [{ field: 'status', before: String(header.status), after: 'void' }] },
+          requestId: log.requestId,
+          whitelist: RECON_WHITELIST,
+          sensitiveFields: RECON_SENSITIVE,
+        });
+      }
       const reader = new DatabaseReconciliationReader(this.database, this.docFiles);
       const record = await reader.detailRecon(kind, id, knex);
       if (record === undefined) return fail('recon-not-found', id);

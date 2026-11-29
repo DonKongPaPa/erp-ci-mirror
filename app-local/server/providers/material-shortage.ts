@@ -12,6 +12,9 @@ import {
   ServiceProvider,
   type ServiceToken,
 } from '@nocobase/service-provider';
+
+import { type OperationLogCall } from '../helpers/operation-log-call.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import type { Knex } from 'knex';
 
 import { BomRuleError } from './boms.js';
@@ -32,6 +35,9 @@ import {
  * 缺口为负回 0，不夸大缺口。金额不进本片，两个基准价不回。
  * 转请购复用 R-021 的服务层写请购单，并在同一事务回链与置 converted。
  */
+/** R-079 接入批次⑥b：缺料查询只记日期/状态/套数；转请购另记一行请购单。 */
+const OPLOG_FIELDS = ['queryDate', 'status', 'sets'] as const;
+
 export type ShortageStatus = 'draft' | 'converted' | 'void';
 
 export type ShortageRuleCode =
@@ -284,7 +290,9 @@ export class MaterialShortageService {
     };
   }
 
-  public async create(input: CreateShortageInput, actor: { readonly id: string }): Promise<ShortageView> {
+  public async create(
+    input: CreateShortageInput, actor: { readonly id: string }, log?: OperationLogCall,
+  ): Promise<ShortageView> {
     if (input.products === undefined || input.products.length > MAX_PRODUCTS) {
       return fail('too-many-products');
     }
@@ -338,6 +346,20 @@ export class MaterialShortageService {
           });
         }
       }
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'materialShortages', docId: queryId, docNo,
+          action: 'create',
+          changeSummary: { changed: [
+            { field: 'queryDate', after: asOf },
+            { field: 'status', after: 'draft' },
+            { field: 'sets', after: products.map((row) => row.sets).join(',') },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: [],
+        });
+      }
       return queryId;
     });
     return this.requireView(await this.detail(id));
@@ -347,6 +369,7 @@ export class MaterialShortageService {
     id: string,
     input: UpdateShortageInput,
     policy?: RepositoryPolicy,
+    log?: OperationLogCall,
   ): Promise<ShortageView> {
     await this.database.transaction(async (tx) => {
       const current = this.requireRow(await this.findRow(tx, id, policy));
@@ -410,6 +433,23 @@ export class MaterialShortageService {
       }
       await knex('material_shortage_queries').where('id', id)
         .update({ updated_at: new Date() });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'materialShortages', docId: id,
+          docNo: current.docNo === undefined ? null : String(current.docNo),
+          action: 'update',
+          changeSummary: { changed: [
+            ...(input.products === undefined ? [] : [{
+              field: 'sets',
+              before: products.map((row) => String(setsOf.get(String(row.id ?? '')) ?? num(row.sets))).join(','),
+              after: input.products.map((row) => String(row.sets)).join(','),
+            }]),
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: [],
+        });
+      }
     });
     return this.requireView(await this.detail(id, policy));
   }
@@ -419,6 +459,7 @@ export class MaterialShortageService {
     departmentId: string,
     actor: { readonly id: string },
     policy?: RepositoryPolicy,
+    log?: OperationLogCall,
   ): Promise<ConvertResult> {
     return await this.database.transaction(async (tx) => {
       const current = this.requireRow(await this.findRow(tx, id, policy));
@@ -466,16 +507,60 @@ export class MaterialShortageService {
       }
       await knex('material_shortage_queries').where('id', id)
         .update({ status: 'converted', updated_at: new Date() });
+      if (log !== undefined) {
+        const requestRow = await knex('purchase_requests')
+          .select('doc_no as docNo').where({ id: purchaseRequestId }).first<{ docNo?: string }>();
+        await recordOperation(knex, log.actor, {
+          docType: 'materialShortages', docId: id,
+          docNo: current.docNo === undefined ? null : String(current.docNo),
+          action: 'convert',
+          changeSummary: { changed: [
+            { field: 'status', before: String(current.status), after: 'converted' },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: [],
+        });
+        // 代建的请购单自己一行；操作人就是触发转请购的人，requestId 与父单据相同。
+        await recordOperation(knex, log.actor, {
+          docType: 'purchaseRequests', docId: purchaseRequestId,
+          docNo: requestRow?.docNo ?? null,
+          action: 'create',
+          reason: `缺料查询 ${String(current.docNo ?? id)} 转请购生成`,
+          changeSummary: { changed: [
+            { field: 'status', after: 'draft' },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: [],
+        });
+      }
       return { shortageQueryId: id, purchaseRequestIds: [purchaseRequestId] };
     });
   }
 
-  public async void(id: string, policy?: RepositoryPolicy): Promise<ShortageView> {
+  public async void(
+    id: string, policy?: RepositoryPolicy, log?: OperationLogCall, reason?: string,
+  ): Promise<ShortageView> {
     await this.database.transaction(async (tx) => {
       const current = this.requireRow(await this.findRow(tx, id, policy));
       if (current.status === 'void') return;
-      await (await this.knex(tx))('material_shortage_queries').where('id', id)
+      const knex = await this.knex(tx);
+      await knex('material_shortage_queries').where('id', id)
         .update({ status: 'void', updated_at: new Date() });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'materialShortages', docId: id,
+          docNo: current.docNo === undefined ? null : String(current.docNo),
+          action: 'void', reason,
+          changeSummary: { changed: [
+            { field: 'status', before: String(current.status), after: 'void' },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: [],
+        });
+      }
     });
     return this.requireView(await this.detail(id, policy));
   }

@@ -94,6 +94,8 @@ export interface OperationLogService {
     page: number,
     pageSize: number,
   ): Promise<OperationLogPage | undefined>;
+  /** 专门映射已判过可见性时，只按 docType + docId 取日志。 */
+  logsOf(docType: string, docId: string, page: number, pageSize: number): Promise<OperationLogPage>;
   query(query: OperationLogQuery, page: number, pageSize: number): Promise<OperationLogPage>;
 }
 
@@ -119,13 +121,29 @@ export class DatabaseOperationLogService implements OperationLogService {
       exists = typeof row?.id === 'string';
     } else {
       // 没有记录范围键的单据：详情端点就是按 id 直查，这里同样直查，范围外不存在。
-      const row = await knex<{ id: string }>(config.table).where({ id: docId }).first();
-      exists = typeof row?.id === 'string';
+      // 一类单据横跨多张表时逐张查，命中任意一张算存在。
+      exists = false;
+      for (const table of config.tables ?? [config.table]) {
+        const row = await knex<{ id: string }>(table).where({ id: docId }).first();
+        if (typeof row?.id === 'string') {
+          exists = true;
+          break;
+        }
+      }
     }
     if (!exists) return undefined;
+    return await this.logsOf(config.docType, docId, page, pageSize);
+  }
 
+  public async logsOf(
+    docType: string,
+    docId: string,
+    page: number,
+    pageSize: number,
+  ): Promise<OperationLogPage> {
+    const knex = await this.database.connection().client<Knex>();
     const base = knex<LogRow>('operation_logs')
-      .where({ doc_type: config.docType, doc_id: docId });
+      .where({ doc_type: docType, doc_id: docId });
     return await this.pageOf(base, page, pageSize);
   }
 

@@ -581,6 +581,7 @@ const zhCN: AppServerResource = {
       'step-no-gap': '步骤号必须从 1 开始连续，不能跳号。',
       'operation-not-active': '每一步的工序都必须在用。',
       'step-operation-duplicate': '同一张工艺路线里同一道工序不能出现两次。',
+      'price-invalid': '工价不能是负数。',
     },
   },
   productionMaterials: {
@@ -597,6 +598,17 @@ const zhCN: AppServerResource = {
       bomFailed: '工单锁定的 BOM 版本无法展开。',
       receiptNoGood: '末道工序没有可入库的累计良品。',
       receiptExceedGood: '入库数量超过末道工序尚可入库的良品数。',
+    },
+  },
+  // 工单规则码文案：routes/work-orders.ts 按 workOrders.errors.<ProductionRuleCode> 取词条。
+  workOrders: {
+    errors: {
+      'not-found': '这张工单不存在。',
+      'state-invalid': '工单当前状态不允许这个操作。',
+      'bom-not-effective': '需求日期当天没有生效的 BOM 版本。',
+      'not-editable': '工单已下达，不能修改锁定的 BOM。',
+      'operation-not-in-route': '这道工序不属于该工单的工艺流程。',
+      'invalid-input': '工单填写的内容不合法，请检查成品、计划数量与工序后重试。',
     },
   },
 };

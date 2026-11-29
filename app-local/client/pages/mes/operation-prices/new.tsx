@@ -4,6 +4,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useMemo, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router';
 
+import { AmountField } from '#components/erp/amount-field';
 import { FormDialog, FormField, FormGrid } from '#components/erp/form-dialog';
 import { FormRoute } from '#components/erp/form-route';
 import { Input } from '#components/ui/input';
@@ -86,13 +87,11 @@ export default function MesOperationPricesNewPage(): ReactElement {
               label={t('mesSettings.fields.unitPrice')}
             >
               {(id) => (
-                <Input
+                <AmountField
                   id={id}
-                  type='number'
+                  label={t('mesSettings.fields.unitPrice')}
                   value={form.values.unitPrice}
-                  onChange={(event) =>
-                    form.set('unitPrice', event.target.value)
-                  }
+                  onChange={(value) => form.set('unitPrice', value)}
                 />
               )}
             </FormField>

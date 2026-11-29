@@ -19,6 +19,7 @@ import {
   defineApiRoutes,
   describeRoute,
   resolver,
+  getRequestId,
   type ApiErrorStatus,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
@@ -53,6 +54,7 @@ import {
   ReviewListSchema,
   UpdateReviewBody,
 } from './order-review-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 
 /**
  * R-064 的九条端点：评审七条、总台账一条、首页交付提醒一条。
@@ -172,6 +174,15 @@ async function authorizeLedger(context: ReviewContext): Promise<ReviewDecision> 
   return decision;
 }
 
+/** 金额属价格信息：台账照旧要 ledgerView，收款段的金额另看 viewPrice，没有就裁掉。 */
+async function hasSalesPrice(context: ReviewContext): Promise<boolean> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: 'salesOrders' },
+    action: 'viewPrice',
+  });
+  return decision.effect !== 'deny';
+}
+
 /** auth.required() 已挡过未登录；这里是类型收窄的兜底。 */
 function actorOf(context: ReviewContext): string {
   const session = context.get('auth');
@@ -184,6 +195,11 @@ function actorOf(context: ReviewContext): string {
     });
   }
   return session.user.id;
+}
+
+/** R-079：同一次请求的所有操作记录共用一个 requestId；幂等键优先，缺失取框架标识。 */
+function requestIdOf(context: ReviewContext): string {
+  return context.req.header('Idempotency-Key') ?? getRequestId(context);
 }
 
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
@@ -278,7 +294,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeReview(context, 'create');
         const body = context.req.valid('json');
         const row = await withMappedErrors(context, () =>
-          mutations.create(body, actorOf(context)),
+          mutations.create(body, actorOf(context), requestIdOf(context)),
         );
         return context.json(row, 201);
       },
@@ -305,7 +321,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeReview(context, 'update');
         const body = context.req.valid('json');
         const row = await withMappedErrors(context, () =>
-          mutations.update(context.req.param('id'), body),
+          mutations.update(context.req.param('id'), body, actorOf(context), requestIdOf(context)),
         );
         return context.json(row);
       },
@@ -329,7 +345,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeReview(context, 'submit');
         const row = await withMappedErrors(context, () =>
-          mutations.submit(context.req.param('id')),
+          mutations.submit(context.req.param('id'), actorOf(context), requestIdOf(context)),
         );
         return context.json(row);
       },
@@ -357,7 +373,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeReview(context, 'confirm');
         const body = context.req.valid('json');
         const row = await withMappedErrors(context, () =>
-          mutations.confirm(context.req.param('id'), body.confirmedDeliveryDate),
+          mutations.confirm(context.req.param('id'), body.confirmedDeliveryDate, undefined, actorOf(context), requestIdOf(context)),
         );
         return context.json(row);
       },
@@ -371,16 +387,21 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         operationId: 'voidOrderReview',
         responses: {
           '200': objectResponse(OrderReviewSchema, 'The voided review'),
+          '400': apiErrorResponse(400),
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '404': apiErrorResponse(404),
           '500': apiErrorResponse(500),
         },
       }),
+      apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeReview(context, 'void');
         const row = await withMappedErrors(context, () =>
-          mutations.void(context.req.param('id')),
+          mutations.void(
+            context.req.param('id'), actorOf(context), requestIdOf(context),
+            context.req.valid('json').reason,
+          ),
         );
         return context.json(row);
       },
@@ -391,7 +412,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       describeRoute({
         tags: ['Order ledger'],
         summary: 'Read the narrow sales order progress ledger',
-        description: 'Requires salesOrders.ledgerView. Never returns prices, amounts or contact details; segments without a data source are null.',
+        description: 'Requires salesOrders.ledgerView. Payment amount additionally requires salesOrders.viewPrice; never returns contact details; segments without a data source are null.',
         operationId: 'listSalesOrderLedger',
         responses: {
           '200': objectResponse(LedgerListSchema, 'One page of ledger rows'),
@@ -404,8 +425,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       apiValidator('query', LedgerListQuery),
       async (context) => {
         await authorizeLedger(context);
+        const withPrice = await hasSalesPrice(context);
         const query = context.req.valid('query') as LedgerQuery;
-        const result = await ledger.list(query);
+        const result = await ledger.list(query, withPrice);
         return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },
     );

@@ -13,9 +13,9 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
@@ -78,11 +78,14 @@ const BOARD_SECOND = {
   progressPct: 0.9,
   workCenterName: null,
 };
+// totals 是全量口径，故意与页内两行的合计（150/100/15/2）不同。
+const BOARD_TOTALS = { planQty: 300, goodQty: 200, badQty: 30, orders: 7 };
 const BOARD = {
   items: [BOARD_ITEM, BOARD_SECOND],
   total: 2,
   page: 1,
   pageSize: 20,
+  totals: BOARD_TOTALS,
 };
 const STAT_ITEM = {
   key: 'wc1',
@@ -94,6 +97,14 @@ const STAT_ITEM = {
   hours: 12.5,
 };
 const STATS = { items: [STAT_ITEM], total: 1, page: 1, pageSize: 20 };
+const WORK_CENTER_OPTIONS = {
+  items: [{ id: 'wc1', code: 'WC-01', name: 'Assembly line' }],
+  total: 1, page: 1, pageSize: 100,
+};
+const SALES_ORDER_OPTIONS = {
+  items: [{ id: 'so1', orderNo: 'SO-0001' }],
+  total: 1, page: 1, pageSize: 100,
+};
 
 let permissions: AuthorizationSnapshot;
 let calls: ApiCall[];
@@ -107,6 +118,8 @@ function answer(call: ApiCall): unknown {
     return boardResponse;
   if (call.path === 'production/stats' && call.method === 'GET')
     return statsResponse;
+  if (call.path === 'work-centers' && call.method === 'GET') return WORK_CENTER_OPTIONS;
+  if (call.path === 'sales-orders' && call.method === 'GET') return SALES_ORDER_OPTIONS;
   return new Response(null, { status: 404 });
 }
 
@@ -140,6 +153,40 @@ async function renderBoard(
   );
 }
 
+/** 地址栏探针：把内存路由的 query 显示出来，验证连续两次更新都留在 URL 上。 */
+function LocationProbe({ testId = 'stats-location' }: { readonly testId?: string }) {
+  const { search } = useLocation();
+  return <output data-testid={testId}>{search}</output>;
+}
+
+async function renderBoardWithLocation(
+  snapshot: AuthorizationSnapshot,
+  route = '/production/board',
+): Promise<void> {
+  permissions = snapshot;
+  calls = [];
+  await renderWithApp(
+    <Routes>
+      <Route
+        path='/production/board'
+        element={
+          <>
+            <LocationProbe testId='board-location' />
+            <ProductionBoardPage />
+          </>
+        }
+      />
+    </Routes>,
+    {
+      route,
+      namespace: packageMetadata.name,
+      namespaces: { [packageMetadata.name]: enUS },
+      fetch: answerApi(answer),
+      services,
+    },
+  );
+}
+
 async function renderStats(
   snapshot: AuthorizationSnapshot,
   route = '/production/stats',
@@ -149,7 +196,15 @@ async function renderStats(
   calls = [];
   await renderWithApp(
     <Routes>
-      <Route path='/production/stats' element={<ProductionStatsPage />} />
+      <Route
+        path='/production/stats'
+        element={
+          <>
+            <LocationProbe />
+            <ProductionStatsPage />
+          </>
+        }
+      />
     </Routes>,
     {
       route,
@@ -206,7 +261,7 @@ beforeEach(() => {
 });
 
 describe('工单进度板（R-091 页面片）', () => {
-  it('按 URL 的筛选条件发请求，并用列表行汇总统计磁贴', async () => {
+  it('按 URL 的筛选条件发请求，磁贴用服务端全量 totals，不再标注当前页合计', async () => {
     await renderBoard(
       VIEW,
       '/production/board?status=online&workCenterId=wc1&salesOrderId=so1&from=2026-11-01&to=2026-11-30',
@@ -230,35 +285,83 @@ describe('工单进度板（R-091 页面片）', () => {
 
     const tiles = screen.getByTestId('board-totals');
     expect(within(tiles).getByTestId('board-total-plan')).toHaveTextContent(
-      '150',
+      '300',
     );
     expect(within(tiles).getByTestId('board-total-good')).toHaveTextContent(
-      '100',
+      '200',
     );
-    expect(within(tiles).getByTestId('board-total-bad')).toHaveTextContent(
-      '15',
-    );
+    expect(within(tiles).getByTestId('board-total-bad')).toHaveTextContent('30');
     expect(within(tiles).getByTestId('board-total-orders')).toHaveTextContent(
-      '2',
+      '7',
     );
-    expect(within(tiles).getByTestId('board-total-scope')).toHaveTextContent(
-      'Current page',
-    );
+    expect(screen.queryByText(/Current page/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('board-total-scope')).not.toBeInTheDocument();
   });
 
-  it('服务端给了 totals 时磁贴用服务端的全量口径，不用本页行', async () => {
-    boardResponse = {
-      ...BOARD,
-      totals: { planQty: 999, goodQty: 888, badQty: 777, orders: 666 },
-    };
-    await renderBoard(VIEW);
+  it('工作中心与销售订单筛选是下拉：选中写进地址栏与请求，清空回「全部」', async () => {
+    const user = userEvent.setup();
+    await renderBoardWithLocation(VIEW);
 
-    expect(await screen.findByText(DOC_NO, {}, WAIT)).toBeVisible();
-    expect(screen.getByTestId('board-total-plan')).toHaveTextContent('999');
-    expect(screen.getByTestId('board-total-orders')).toHaveTextContent('666');
-    expect(screen.getByTestId('board-total-scope')).toHaveTextContent(
-      'All work orders',
+    // 先真的等到两个下拉渲染出来，再操作；只有骨架时这条会红。
+    expect(
+      await screen.findByRole('combobox', { name: 'Work center ID' }, WAIT),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole('combobox', { name: 'Sales order ID' }, WAIT),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole('combobox', { name: 'Work center ID' }));
+    await user.click(
+      await screen.findByRole('option', { name: /WC-01 Assembly line/ }, WAIT),
     );
+    await user.click(screen.getByRole('combobox', { name: 'Sales order ID' }));
+    await user.click(
+      await screen.findByRole('option', { name: 'SO-0001' }, WAIT),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('board-location')).toHaveTextContent(
+        'workCenterId=wc1',
+      );
+      expect(screen.getByTestId('board-location')).toHaveTextContent(
+        'salesOrderId=so1',
+      );
+    }, WAIT);
+    await waitFor(() => {
+      const call = calls.filter((item) => item.path === 'production/board').at(-1);
+      expect(call?.query).toMatchObject({
+        workCenterId: 'wc1',
+        salesOrderId: 'so1',
+      });
+    }, WAIT);
+
+    // 清空回「全部」：该筛选从地址栏与请求里消失，另一个筛选不受影响。
+    await user.click(screen.getByRole('combobox', { name: 'Work center ID' }));
+    await user.click(await screen.findByRole('option', { name: 'All' }, WAIT));
+    await waitFor(() => {
+      expect(screen.getByTestId('board-location')).not.toHaveTextContent(
+        'workCenterId',
+      );
+      const call = calls.filter((item) => item.path === 'production/board').at(-1);
+      expect(call?.query.workCenterId).toBeUndefined();
+      expect(call?.query.salesOrderId).toBe('so1');
+    }, WAIT);
+  });
+
+  it('翻到第 2 页磁贴仍是全量合计，不退化成页内合计', async () => {
+    boardResponse = {
+      items: [BOARD_SECOND],
+      total: 7,
+      page: 2,
+      pageSize: 1,
+      totals: BOARD_TOTALS,
+    };
+    await renderBoard(VIEW, '/production/board?page=2&pageSize=1');
+
+    expect(await screen.findByText('WO-0002', {}, WAIT)).toBeVisible();
+    expect(screen.getByTestId('board-total-plan')).toHaveTextContent('300');
+    expect(screen.getByTestId('board-total-orders')).toHaveTextContent('7');
+    expect(screen.queryByText(/Current page/i)).not.toBeInTheDocument();
   });
 
   it('没有只读动作的会话不发请求，也不渲染数据', async () => {
@@ -324,6 +427,75 @@ describe('生产统计看板（R-091 页面片）', () => {
     expect(within(row as HTMLElement).getByText('120')).toBeVisible();
     expect(within(row as HTMLElement).getByText('83.3%')).toBeVisible();
     expect(within(row as HTMLElement).getByText('12.50')).toBeVisible();
+  });
+
+  it('连续快速选维度再填起止日期：两个条件都留在 URL 上，表格还有行', async () => {
+    const user = userEvent.setup();
+    await renderStats(VIEW);
+
+    // 先选维度（缺日期、不发请求），再把两个日期放进同一次 React 批处理改，
+    // 重现界面检查里「操作间隔太短、前一次更新被旧闭包盖掉」的竞态。
+    await user.click(
+      await screen.findByRole('combobox', { name: 'Dimension' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('option', { name: 'Operation' }, WAIT),
+    );
+
+    act(() => {
+      fireEvent.change(screen.getByTestId('stats-from'), {
+        target: { value: '2026-11-01' },
+      });
+      fireEvent.change(screen.getByTestId('stats-to'), {
+        target: { value: '2026-11-30' },
+      });
+    });
+
+    expect(
+      await screen.findByText('Sample work center', {}, WAIT),
+    ).toBeVisible();
+    const location = screen.getByTestId('stats-location');
+    expect(location).toHaveTextContent('dimension=operation');
+    expect(location).toHaveTextContent('from=2026-11-01');
+    expect(location).toHaveTextContent('to=2026-11-30');
+    const call = calls.filter((item) => item.path === 'production/stats').at(-1);
+    expect(call?.query).toMatchObject({
+      dimension: 'operation',
+      from: '2026-11-01',
+      to: '2026-11-30',
+    });
+  });
+
+  it('起止日期是日期输入，改完两个条件后都留在 URL 上、表格还有行', async () => {
+    await renderStats(
+      VIEW,
+      '/production/stats?dimension=operation&from=2026-11-01&to=2026-11-30',
+    );
+
+    const from = await screen.findByTestId('stats-from', {}, WAIT);
+    const to = await screen.findByTestId('stats-to', {}, WAIT);
+    expect(from).toHaveAttribute('type', 'text');
+    expect(to).toHaveAttribute('type', 'text');
+
+    fireEvent.change(from, { target: { value: '2026-11-05' } });
+    fireEvent.change(to, { target: { value: '2026-12-05' } });
+
+    // 等新条件的请求落地并稳定下来再断言行；否则 findByText 会捉到上一次请求的行，
+    // 表格重画后那个节点已被摘掉，toBeVisible 就成了「不在文档里」。
+    await waitFor(
+      () =>
+        expect(
+          calls.filter((item) => item.path === 'production/stats').at(-1)?.query,
+        ).toMatchObject({ from: '2026-11-05', to: '2026-12-05' }),
+      WAIT,
+    );
+    await waitFor(
+      () => expect(screen.getByText('Sample work center')).toBeVisible(),
+      WAIT,
+    );
+    const location = screen.getByTestId('stats-location');
+    expect(location).toHaveTextContent('from=2026-11-05');
+    expect(location).toHaveTextContent('to=2026-12-05');
   });
 
   it.each([

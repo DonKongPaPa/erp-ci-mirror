@@ -42,6 +42,8 @@ import AuthzUpgradeR092ProductUnits from '../../cli/authz/upgrade-r092-product-u
 import AuthzUpgradeR020WorkOrderMaterials from '../../cli/authz/upgrade-r020-work-order-materials.js';
 import AuthzUpgradeR070IpqcFqc from '../../cli/authz/upgrade-r070-ipqc-fqc.js';
 import AuthzUpgradeR091Dashboard from '../../cli/authz/upgrade-r091-dashboard.js';
+import AuthzUpgradeR077PlanningGap from '../../cli/authz/upgrade-r077-planning-gap.js';
+import AuthzUpgradeR077ItemView from '../../cli/authz/upgrade-r077-item-view.js';
 import AuthzUpgradeR064 from '../../cli/authz/upgrade-r064.js';
 import AuthzUpgradeR072 from '../../cli/authz/upgrade-r072.js';
 import AuthzUpgradeR079OperationLog from '../../cli/authz/upgrade-r079-operation-log.js';
@@ -70,6 +72,7 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r003',
     'upgrade-r014',
     'upgrade-r014-page',
+    'upgrade-r017-assign',
     'upgrade-r019-bom',
     'upgrade-r019-bom-pages',
     'upgrade-r019-page',
@@ -104,6 +107,9 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r070-iqc-pages',
     'upgrade-r072',
     'upgrade-r076',
+    // R-077 P-3：给 planning 补采购台账窄读与盘点只读。
+    'upgrade-r077-item-view',
+    'upgrade-r077-planning-gap',
     'upgrade-r078-pages',
     'upgrade-r078-reports',
     'upgrade-r079-operation-log',
@@ -135,6 +141,10 @@ test('R-013: the authz commands are registered under their own topic', () => {
   // R-091 的升级步骤：给七个岗位补看板只读动作，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r091-dashboard']).toBe(AuthzUpgradeR091Dashboard);
   expect(AuthzUpgradeR091Dashboard.description).toContain('productionDashboards.view');
+  // 本片的升级步骤：只给仓管与车间补 items.view，可单独跑、可重跑。
+  expect(plugin!.commands['upgrade-r077-item-view']).toBe(AuthzUpgradeR077ItemView);
+  expect(AuthzUpgradeR077ItemView.description).toContain('items.view');
+  expect(AuthzUpgradeR077ItemView.description).toContain('viewPurchasePrice');
   expect(AuthzUpgradeR076.description).toContain('printPrice');
   // R-070 的升级步骤：给四个现成角色补检验动作，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r070-iqc']).toBe(AuthzUpgradeR070Iqc);
@@ -214,6 +224,11 @@ test('R-013: the authz commands are registered under their own topic', () => {
   expect(plugin!.commands['upgrade-r064']).toBe(AuthzUpgradeR064);
   expect(AuthzUpgradeR064.description).toContain('orderReviews.view');
   expect(AuthzUpgradeR064.description).toContain('salesOrders.ledgerView');
+  // R-077 P-3：只登记一条命令，描述点名两项与「别的角色不动」。
+  expect(plugin!.commands['upgrade-r077-planning-gap']).toBe(AuthzUpgradeR077PlanningGap);
+  expect(AuthzUpgradeR077PlanningGap.description).toContain('purchaseOrders.ledgerView');
+  expect(AuthzUpgradeR077PlanningGap.description).toContain('stocktakings.view');
+  expect(AuthzUpgradeR077PlanningGap.description).toContain('Other roles are untouched');
   expect(plugin!.commands['upgrade-r065']).toBe(AuthzUpgradeR065);
   // R-065 第二片页面片：给已有环境的 finance 补四张财务页面授权，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r065-pages']).toBe(AuthzUpgradeR065Pages);

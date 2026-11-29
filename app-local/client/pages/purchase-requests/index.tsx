@@ -6,7 +6,7 @@ import { useMemo, useRef, useState, useEffect, type ReactElement } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { DataTable } from '#components/data-table';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   departmentChoices,
   useDepartmentOptions,
@@ -85,6 +85,7 @@ export default function PurchaseRequestsPage(): ReactElement {
   const act = async (
     kind: 'submit' | 'void' | 'convert',
     row: RequestSummary,
+    reason?: string,
   ): Promise<void> => {
     setBusyId(row.id);
     setActionError(undefined);
@@ -100,7 +101,8 @@ export default function PurchaseRequestsPage(): ReactElement {
         await navigate(`/purchase-orders/${result.purchaseOrderId}`);
         return;
       }
-      await client[kind](row.id);
+      if (kind === 'void') await client.void(row.id, reason ?? '');
+      else await client[kind](row.id);
       toaster.show({
         type: 'success',
         title: t(`purchaseRequests.toasts.${kind === 'void' ? 'voided' : 'submitted'}`, {
@@ -355,18 +357,16 @@ export default function PurchaseRequestsPage(): ReactElement {
           {actionError}
         </p>
       ) : null}
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidRow !== undefined}
-        title={t('purchaseRequests.voidTitle', { name: voidRow?.docNo ?? '' })}
-        description={t('purchaseRequests.voidDescription')}
-        confirmLabel={t('purchaseRequests.actions.void')}
+        summary={voidRow?.docNo ?? ''}
         error={
           actionError ? <span role='alert'>{actionError}</span> : undefined
         }
         busy={busyId !== undefined}
         onCancel={() => setVoidRow(undefined)}
-        onConfirm={() => {
-          if (voidRow) void act('void', voidRow);
+        onConfirm={(reason) => {
+          if (voidRow) void actRef.current('void', voidRow, reason);
         }}
       />
       <Outlet />

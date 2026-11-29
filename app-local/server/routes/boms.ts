@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -38,6 +39,7 @@ import {
   ExplodeQuery,
   ExplodeResultSchema,
   UpdateBomBody,
+  VoidReasonBody,
 } from './schemas.js';
 import {
   bomExploderToken,
@@ -190,6 +192,20 @@ function parseLevels(context: BomContext, raw: string | undefined): number {
  * 建、改、停用只给 `boms.create` / `update` / `void`。没有删除端点。
  * 每个 handler 第一行先鉴权，之后才碰请求内容。
  */
+
+/** R-079：操作人来自会话；requestId 优先幂等键，缺失取框架请求标识，同一次请求共用。 */
+function operationOf(context: BomContext): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const session = context.get('auth');
+  const actorId = String(session?.user?.id ?? '');
+  return {
+    actor: { actorId, actorName: String(session?.user?.name ?? actorId) },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
   (app) => {
     const router = new Hono<AuthEnv & AuthorizationEnv>();
@@ -338,7 +354,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         }
         const row = await withBomErrors(context, async () =>
           await mutations.create(
-            context.req.valid('json'), String(session.user.id),
+            context.req.valid('json'), String(session.user.id), operationOf(context),
           ));
         return context.json(row, 201);
       },
@@ -365,7 +381,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeBoms(context, 'update');
         const row = await withBomErrors(context, async () =>
-          await mutations.update(context.req.param('id'), context.req.valid('json')));
+          await mutations.update(context.req.param('id'), context.req.valid('json'), operationOf(context)));
         return context.json(row);
       },
     );
@@ -384,10 +400,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeBoms(context, 'void');
         const row = await withBomErrors(context, async () =>
-          await mutations.void(context.req.param('id')));
+          await mutations.void(context.req.param('id'), operationOf(context), context.req.valid('json').reason));
         return context.json(row);
       },
     );

@@ -65,13 +65,13 @@ export function RoutingRulesCard({
         setError(undefined);
       },
       (next: unknown) => {
-        if (active) setError(next instanceof Error ? next.message : String(next));
+        if (active) setError(ticketErrorText(next, t));
       },
     );
     return () => {
       active = false;
     };
-  }, [client, reloadToken]);
+  }, [client, reloadToken, t]);
 
   return (
     <Card data-testid='routing-rules-card'>

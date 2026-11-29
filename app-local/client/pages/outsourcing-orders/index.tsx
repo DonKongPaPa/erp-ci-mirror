@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   FilterRow,
   FilterToggle,
@@ -24,7 +24,7 @@ import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
-import { Input } from '#components/ui/input';
+import { DateField } from '#components/erp/date-field';
 
 import { useReferencePage, type PartnerOption } from '../orders/reference.js';
 import { dateInputValue, endOfDay, formatDateTime, startOfDay } from '../stock/format.js';
@@ -60,11 +60,11 @@ export default function OutsourcingListPage(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  const runVoid = async (order: OutsourcingSummary): Promise<void> => {
+  const runVoid = async (order: OutsourcingSummary, reason: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.void(order.id);
+      await client.void(order.id, reason);
       toaster.show({
         type: 'success',
         title: t('outsourcing.toasts.voided', { docNo: order.docNo }),
@@ -258,16 +258,14 @@ export default function OutsourcingListPage(): ReactElement {
         }
         summary={<ResultCount count={list.total} />}
       />
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidTarget !== undefined}
-        title={t('outsourcing.voidTitle', { docNo: voidTarget?.docNo ?? '' })}
-        description={t('outsourcing.voidDescription')}
-        confirmLabel={t('outsourcing.actions.void')}
+        summary={voidTarget?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setVoidTarget(undefined)}
-        onConfirm={() => {
-          if (voidTarget) void runRef.current(voidTarget);
+        onConfirm={(reason) => {
+          if (voidTarget) void runRef.current(voidTarget, reason);
         }}
       />
       <Outlet />
@@ -287,12 +285,10 @@ function DateFilter({
   return (
     <div className='flex w-44 flex-col gap-1.5'>
       <span className='text-sm font-medium'>{label}</span>
-      {/* ui-component-exception: 沿用库存与盘点列表的原生日期输入，项目尚无日历组件依赖 */}
-      <Input
-        type='date'
-        aria-label={label}
+      <DateField
+        ariaLabel={label}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange}
       />
     </div>
   );

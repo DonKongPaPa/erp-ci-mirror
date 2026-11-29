@@ -1,6 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement } from 'react';
 
+import { useCodeAvailabilityBlur } from '#components/erp/code-availability';
 import { FormApi, FormField, ReadonlyField } from '#components/erp/form-dialog';
 import { Input } from '#components/ui/input';
 
@@ -22,6 +23,10 @@ export function UnitFields({
 }): ReactElement {
   const { t } = useTranslation();
   const values = form.values;
+  const checkCode = useCodeAvailabilityBlur(form, 'code', (code) => ({
+    type: 'unit',
+    code,
+  }));
   return (
     <FormRows>
       {unit ? (
@@ -43,6 +48,7 @@ export function UnitFields({
               onChange={(event) =>
                 form.set('code', event.target.value.toUpperCase())
               }
+              onBlur={(event) => checkCode(event.target.value)}
             />
           )}
         </FormField>

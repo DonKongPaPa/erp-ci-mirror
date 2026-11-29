@@ -38,7 +38,7 @@ import { Textarea } from '#components/ui/textarea';
  * R-087 测试反馈表：开发区里的反馈列表与功能登记表（R-073，不进部署产物）。
  *
  * 数据来自 `GET /dev/feedback`，每次打开现算；反馈状态由主会话用脚本写，页面不改历史。
- * 「看过，没意见」是本机的确认，记在 localStorage；未反馈的行按进入测试版的时刻算天数。
+ * 「看过，没意见」记在服务端状态文件里（POST /dev/feedback/seen，端点返回的是真相）；未反馈的行按进入测试版的时刻算天数。
  */
 
 import {

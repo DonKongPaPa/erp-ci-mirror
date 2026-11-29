@@ -21,6 +21,21 @@ export interface WorkReportRow {
   readonly reportedAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** 详情回包的窄摘要；列表端点没有这几个键，故为可选。 */
+  readonly workOrder?: { readonly id: string; readonly docNo: string } | null;
+  readonly operation?: {
+    readonly id: string;
+    readonly stepNo: number;
+    readonly name: string;
+  } | null;
+  readonly shift?: { readonly id: string; readonly title: string } | null;
+  readonly defectItems?: readonly {
+    readonly defectItem: {
+      readonly id: string;
+      readonly code: string;
+      readonly name: string;
+    };
+  }[];
 }
 
 /** 工单列表只取 status=online：服务端的 `assertReportable` 只放行在线工单。 */
@@ -82,6 +97,8 @@ export interface WorkReportBody {
   readonly defectItemId: string | null;
   readonly simultaneousComplete: boolean;
   readonly status: 'draft' | 'posted';
+  /** R-092：扫（或手输）码定位工单时带上；没有 lookup 动作的前端不带这个键。 */
+  readonly productUnitCode?: string;
 }
 
 /** 与服务端 `UpdateWorkReportBody` 一致：没有工单工序与 status。 */

@@ -67,6 +67,11 @@ export interface StockDoc {
   readonly sourceId: string | null;
   /** R-070：采购入库单来自哪张检验单；老单据没有这个键。 */
   readonly inspectionId?: string | null;
+  /** R-070 加片二：完工入库单来自哪张 FQC 检验单。 */
+  readonly fqcInspectionId?: string | null;
+  /** R-092：编辑时回显已绑定的单台码；老单据没有这个键。 */
+  readonly productUnitCodes?: readonly string[] | null;
+  readonly workOrderId?: string | null;
   readonly createdById: string;
   readonly postedAt: string | null;
   readonly postedById: string | null;
@@ -106,6 +111,8 @@ export interface StockLineInput {
   readonly qty: number;
   /** R-070：带检验单建采购入库时指到检验明细行；普通入库不传。 */
   readonly inspectionLineId?: string;
+  /** R-070 加片二：带 FQC 建完工入库时指到检验明细行；普通入库不传。 */
+  readonly fqcInspectionLineId?: string;
   readonly taxIncludedPrice?: number | null;
   readonly taxExcludedPrice?: number | null;
   readonly taxRate?: number | null;
@@ -138,6 +145,11 @@ export interface CreateStockDocInput extends StockWriteFields {
   readonly sourceId?: string | null;
   /** R-070：只对 reason=purchase_receipt 生效；不带这个键的请求逐字节照旧。 */
   readonly inspectionId?: string;
+  /** R-070 加片二：只对 reason=production_receipt 生效。服务端要求与 workOrderId 同现。 */
+  readonly fqcInspectionId?: string;
+  readonly workOrderId?: string;
+  /** R-092：完工入库逐个扫码/手输的码；与工作单一同出现，码数由服务端核对明细合计。 */
+  readonly productUnitCodes?: readonly string[];
   readonly lines: readonly StockLineInput[];
 }
 
@@ -147,6 +159,8 @@ export interface UpdateStockDocInput extends StockWriteFields {
   readonly remark?: string;
   readonly sourceType?: SourceType | null;
   readonly sourceId?: string | null;
+  readonly fqcInspectionId?: string;
+  readonly workOrderId?: string;
   readonly lines: readonly StockLineInput[];
 }
 
@@ -199,6 +213,9 @@ function lineFields(line: StockLineInput): Record<string, unknown> {
     qty: line.qty,
     // 只有选了检验单的行才带；普通入库的请求体没有这个键。
     ...(line.inspectionLineId ? { inspectionLineId: line.inspectionLineId } : {}),
+    ...(line.fqcInspectionLineId
+      ? { fqcInspectionLineId: line.fqcInspectionLineId }
+      : {}),
     ...optional({
       taxIncludedPrice: line.taxIncludedPrice,
       taxExcludedPrice: line.taxExcludedPrice,
@@ -247,6 +264,12 @@ export class StockDocsClient {
           : {}),
         // 不带检验单时不出现这个键，老请求逐字节不变。
         ...(input.inspectionId ? { inspectionId: input.inspectionId } : {}),
+        ...(input.fqcInspectionId ? { fqcInspectionId: input.fqcInspectionId } : {}),
+        ...(input.workOrderId ? { workOrderId: input.workOrderId } : {}),
+        // R-092：只有录了单台码才带，空数组不夹带新键。
+        ...(input.productUnitCodes && input.productUnitCodes.length > 0
+          ? { productUnitCodes: input.productUnitCodes }
+          : {}),
         ...writeFields(input),
         lines: input.lines.map(lineFields),
       },
@@ -278,11 +301,12 @@ export class StockDocsClient {
     });
   }
 
-  /** 作废：只对草稿有效，不写流水。 */
-  voidDoc(id: string): Promise<StockDoc> {
+  /** 作废：只对草稿有效，不写流水；R-080 必带原因。 */
+  voidDoc(id: string, reason: string): Promise<StockDoc> {
     return this.api.request<StockDoc>({
       path: `stock-docs/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 }

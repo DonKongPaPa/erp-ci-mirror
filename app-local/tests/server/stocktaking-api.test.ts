@@ -430,3 +430,22 @@ test('经办人缺省：root 建盘点单留空，盘盈盘亏单经办人随源
   expect(staffDocs).toHaveLength(1);
   expect(staffDocs[0]).toMatchObject({ docType: 'in', status: 'posted', handlerUserId: keeper.id });
 }, 60_000);
+
+test('字段校验修复: 实盘数量填 0 被服务端接受', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const warehouseId = await createWarehouse(admin);
+  const itemId = await createItem(connection);
+
+  const created = await admin.fetch('/stocktakings', write({
+    warehouseId, lines: [{ itemId }],
+  }));
+  expect(created.status, `建盘点单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+
+  const staged = await admin.fetch(`/stocktakings/${id}`, write({
+    lines: [{ itemId, actualQty: 0 }],
+  }, 'PATCH'));
+  expect(staged.status, `实盘数 0 应被接受：${await staged.clone().text()}`).toBe(200);
+  const line = (await jsonOf(staged)).lines?.[0];
+  expect(Number(line?.actualQty)).toBe(0);
+});

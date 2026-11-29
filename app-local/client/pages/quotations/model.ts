@@ -2,6 +2,7 @@ import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { serverMessage, type Translate } from '#components/erp/messages';
+import { parseNumber } from '#lib/number-parse';
 
 import type { LineDraft } from '../orders/model.js';
 import type { CreateQuotationInput, Quotation } from './client.js';
@@ -124,26 +125,36 @@ export function validateQuotationForm(
       if (qty === undefined || qty <= 0)
         errors[`qty-${line.key}`] = t('quotations.errors.qtyInvalid');
     }
-    if (line.price.trim() && parseDecimal(line.price) === undefined)
+    if (
+      line.price.trim() &&
+      parseNumber(line.price, { min: 0, decimals: 4 }) === undefined
+    )
       errors[`price-${line.key}`] = t('quotations.errors.priceInvalid');
     if ((line.deliveryDate ?? '').trim() && !parseDate(line.deliveryDate ?? ''))
       errors[`deliveryDate-${line.key}`] = t('quotations.errors.dateInvalid');
     if ((line.taxRate ?? '').trim()) {
-      const rate = parseDecimal(line.taxRate ?? '');
-      if (rate === undefined || rate > 100)
+      const rate = parseNumber(line.taxRate ?? '', {
+        min: 0,
+        max: 100,
+        decimals: 2,
+      });
+      if (rate === undefined)
         errors[`taxRate-${line.key}`] = t('quotations.errors.taxRateInvalid');
     }
     if (
       (line.taxExcludedPrice ?? '').trim() &&
-      parseDecimal(line.taxExcludedPrice ?? '') === undefined
+      parseNumber(line.taxExcludedPrice ?? '', { min: 0, decimals: 4 }) === undefined
     )
       errors[`taxExcludedPrice-${line.key}`] = t('quotations.errors.priceInvalid');
     if ([...(line.note ?? '').trim()].length > 500)
       errors[`note-${line.key}`] = t('quotations.errors.noteTooLong');
   }
   if ((values.discountAmount ?? '').trim()) {
-    const discount = parseDecimal(values.discountAmount ?? '');
-    if (discount === undefined || discount < 0)
+    const discount = parseNumber(values.discountAmount ?? '', {
+      min: 0,
+      decimals: 4,
+    });
+    if (discount === undefined)
       errors.discountAmount = t('quotations.errors.priceInvalid');
   }
   return errors;

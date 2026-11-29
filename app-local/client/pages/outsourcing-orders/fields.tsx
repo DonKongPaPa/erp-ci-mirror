@@ -7,13 +7,12 @@ import { formatAmount } from '../orders/model.js';
 import {
   CellField,
   Dash,
-  NumberInput,
   PageField,
   SelectField,
 } from '../stocktaking/fields.js';
 import type { OutsourceStatus } from './client.js';
 
-export { CellField, Dash, NumberInput, PageField, SelectField };
+export { CellField, Dash, PageField, SelectField };
 
 const TONES: Readonly<Record<OutsourceStatus, 'info' | 'warning' | 'success' | 'neutral'>> = {
   draft: 'info',

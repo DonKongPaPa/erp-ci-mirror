@@ -1,16 +1,11 @@
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
-import { useId, useState, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 
+import { DateField } from '#components/erp/date-field';
 import { StatusBadge } from '#components/status-badge';
-import { Input } from '#components/ui/input';
-import {
-  Field,
-  FieldError,
-  FieldLabel,
-} from '#components/ui/field';
 
 import type { Quotation, QuotationStatus } from './client.js';
-import { formatAmount, formatNumber, parseDate } from './model.js';
+import { formatAmount, formatNumber } from './model.js';
 
 /** 共用的短横线：服务端还没算出来就是「—」，不当成 0。 */
 export function Dash(): ReactElement {
@@ -92,8 +87,8 @@ export function QuotationTotals({
 }
 
 /**
- * 有效期筛选填的是「年-月-日」（端点的 `validFrom` / `validTo` 收的就是日子，不是 ISO 时间串）：
- * 回车或离开输入框才生效，写得不合规标在下面、不发请求。
+ * 有效期筛选：共享日期字段给出 `YYYY-MM-DD`，端点的 `validFrom` / `validTo` 收的就是日子，
+ * 不是 ISO 时间串。
  */
 export function DayFilter({
   label,
@@ -104,48 +99,15 @@ export function DayFilter({
   readonly value: string;
   readonly onChange: (day: string) => void;
 }): ReactElement {
-  const { t } = useTranslation();
-  const id = useId();
-  const [text, setText] = useState(value);
-  const [invalid, setInvalid] = useState(false);
-  const commit = (): void => {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      setInvalid(false);
-      if (value) onChange('');
-      return;
-    }
-    if (!parseDate(trimmed)) {
-      setInvalid(true);
-      return;
-    }
-    setInvalid(false);
-    if (trimmed !== value) onChange(trimmed);
-  };
   return (
-    <Field className='w-44' data-invalid={invalid ? true : undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input
-        key={value}
-        id={id}
-        inputMode='numeric'
-        autoComplete='off'
-        placeholder={t('quotations.filters.datePlaceholder')}
-        aria-invalid={invalid ? true : undefined}
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          setInvalid(false);
-        }}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            commit();
-          }
-        }}
-      />
-      {invalid ? <FieldError>{t('quotations.errors.dateInvalid')}</FieldError> : null}
-    </Field>
+    <DateField
+      key={value}
+      className='w-44'
+      label={label}
+      value={value}
+      onChange={(next) => {
+        if (next !== value) onChange(next);
+      }}
+    />
   );
 }

@@ -203,10 +203,11 @@ export class QuotationsClient {
     });
   }
 
-  void(id: string): Promise<Quotation> {
+  void(id: string, reason?: string): Promise<Quotation> {
     return this.api.request<Quotation>({
       path: `quotations/${enc(id)}/void`,
       method: 'POST',
+      ...(reason === undefined ? {} : { json: { reason } }),
     });
   }
 }

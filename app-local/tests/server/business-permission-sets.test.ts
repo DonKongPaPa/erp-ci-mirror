@@ -121,6 +121,11 @@ import dashboardGrantsSeed, {
   DASHBOARD_ROLES,
   persistDashboardGrants,
 } from '../../database/main/seeds/202611280040_seed_production_dashboard_grants.js';
+import { planningGapGrants } from '../../database/main/seeds/202611280041_seed_planning_gap_grants.js';
+import itemViewGrantsSeed, {
+  itemViewGrantsFor,
+  ITEM_VIEW_ROLES,
+} from '../../database/main/seeds/202611280043_seed_item_view_for_warehouse_production_grants.js';
 import purchaseRequestGrantsSeed, {
   planningPurchaseRequestGrant,
   purchasePurchaseRequestGrant,
@@ -132,6 +137,7 @@ import purchaseRequestPageGrantsSeed, {
   purchaseRequestPageGrant,
   purchaseRequestPagePermissionSets,
 } from '../../database/main/seeds/202611280012_seed_purchase_request_page_grants.js';
+import { qualityAskPageGrant } from '../../database/main/seeds/202611290001_seed_quality_ask_page.js';
 import stocktakingTransferSeed, {
   financeStocktakingGrant,
   persistStocktakingTransferGrants,
@@ -811,6 +817,14 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202611280039_seed_process_document_grants': expectedProcessDocAdditions,
   '202611280040_seed_production_dashboard_grants': Object.fromEntries(
     DASHBOARD_ROLES.map((role) => [role, dashboardGrantsFor(role)]),
+  ),
+  '202611280041_seed_planning_gap_grants': {
+    planning: planningGapGrants,
+  },
+  // R-004：新种子只给质量主管补这一条页面授权；其余角色原样。
+  '202611290001_seed_quality_ask_page': { quality_manager: [qualityAskPageGrant] },
+  '202611280043_seed_item_view_for_warehouse_production_grants': Object.fromEntries(
+    ITEM_VIEW_ROLES.map((role) => [role, itemViewGrantsFor(role)]),
   ),
 };
 
@@ -3300,4 +3314,76 @@ test('R-091: the dashboard seed fills only its own grant and re-runs write nothi
   const absent = makeQuery(new Map());
   expect((await persistDashboardGrants(absent.query)).missing).toEqual([...DASHBOARD_ROLES]);
   expect(absent.writes, '不建角色').toHaveLength(0);
+});
+
+/** R-004：页面授权只由新种子声明，且只给质量主管；重跑不写、不覆盖管理员改过的角色。 */
+test('R-004: the qualityAsk page grant is seeded only for quality_manager, idempotently', async () => {
+  const { QUALITY_ASK_PAGE_TARGETS, persistQualityAskPageGrants } =
+    await import('../../database/main/seeds/202611290001_seed_quality_ask_page.js');
+  expect(QUALITY_ASK_PAGE_TARGETS).toEqual(['quality_manager']);
+  expect(qualityAskPageGrant).toEqual({
+    resource: { type: 'page', id: 'qualityAsk' },
+    actions: [{ action: 'access' }],
+  });
+  const stored = new Map<string, string>([
+    ['quality_manager', JSON.stringify([])],
+    ['quality_inspector', JSON.stringify([])],
+  ]);
+  const writes: string[] = [];
+  const query = {
+    selectFrom: () => ({
+      select: () => ({
+        where: (_column: string, _op: string, key: string) => ({
+          executeTakeFirst: async () => {
+            const value = stored.get(key);
+            return value === undefined ? undefined : { key, grants: value };
+          },
+        }),
+      }),
+    }),
+    updateTable: () => ({
+      set: (value: { grants: string }) => ({
+        where: (_column: string, _op: string, key: string) => ({
+          execute: async () => {
+            writes.push(key);
+            stored.set(key, value.grants);
+          },
+        }),
+      }),
+    }),
+  } as unknown as QueryAdapter;
+  expect(await persistQualityAskPageGrants(query)).toEqual({
+    granted: ['quality_manager'],
+    skipped: [],
+  });
+  expect(JSON.parse(stored.get('quality_manager') ?? '[]')).toEqual([qualityAskPageGrant]);
+  expect(writes).toEqual(['quality_manager']);
+  expect(await persistQualityAskPageGrants(query)).toEqual({
+    granted: [],
+    skipped: ['quality_manager'],
+  });
+  expect(writes, '重跑不写').toHaveLength(1);
+  expect(stored.has('dept_manager'), '不为不存在的角色建权限集').toBe(false);
+});
+/** 本片：043 只给仓管与车间补 items.view 一个动作，不带价格、也不带写。 */
+test('本片: the new seed declares only items.view for warehouse and production', () => {
+  expect(itemViewGrantsSeed.name).toBe(
+    '202611280043_seed_item_view_for_warehouse_production_grants',
+  );
+  expect(typeof itemViewGrantsSeed.run).toBe('function');
+  expect(ITEM_VIEW_ROLES).toEqual(['warehouse', 'production']);
+  for (const role of ITEM_VIEW_ROLES) {
+    expect(itemViewGrantsFor(role)).toEqual([{
+      resource: { type: 'composite', id: 'items' },
+      actions: [{ action: 'view' }],
+    }]);
+  }
+  for (const set of businessPermissionSets) {
+    const hasItemView = set.grants.some((grant) =>
+      grant.resource.type === 'composite' && grant.resource.id === 'items' &&
+      grant.actions.some((entry) => entry.action === 'view'));
+    expect(hasItemView, `${set.key} 的 items.view 只该由采购/销售原种子自带`).toBe(
+      set.key === 'purchase' || set.key === 'sales',
+    );
+  }
 });

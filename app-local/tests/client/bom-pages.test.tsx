@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -233,10 +233,19 @@ describe('R-019 波 2 BOM 页面', () => {
       await screen.findByRole('textbox', { name: L.fields.version }, WAIT),
       'A',
     );
-    await user.type(
-      await screen.findByRole('textbox', { name: L.fields.effectiveFrom }, WAIT),
-      '2026-01-01',
+    const effectiveFrom = await screen.findByLabelText(
+      L.fields.effectiveFrom, {}, WAIT,
     );
+    expect(effectiveFrom).toHaveAttribute('type', 'text');
+    expect(
+      screen.getByRole('textbox', { name: L.fields.effectiveFrom }),
+    ).toBeVisible();
+    fireEvent.change(effectiveFrom, { target: { value: '2026-01-01' } });
+    const effectiveTo = await screen.findByLabelText(
+      L.fields.effectiveTo, {}, WAIT,
+    );
+    expect(effectiveTo).toHaveAttribute('type', 'text');
+    fireEvent.change(effectiveTo, { target: { value: '2026-12-31' } });
     await user.click(
       await screen.findByRole('button', { name: L.actions.addLine }, WAIT),
     );
@@ -256,12 +265,60 @@ describe('R-019 波 2 BOM 页面', () => {
       version: 'A',
       productId: PRODUCT.id,
       effectiveFrom: '2026-01-01',
+      effectiveTo: '2026-12-31',
       lines: [{ itemId: STEEL.id, qty: 2, lossRate: 0, note: null }],
     });
     for (const key of ['docNo', 'status', 'id', 'createdAt', 'createdById'])
       expect(stored.created, `${key} 不该由页面提交`).not.toHaveProperty(key);
     expect(await screen.findByText('BOM-20261128-0002', {}, WAIT)).toBeVisible();
     expect(screen.getByTestId('location')).toHaveTextContent('/boms/b9');
+  });
+
+  it('uses shared number fields for daily output, line quantity and loss rate', async () => {
+    const user = userEvent.setup();
+    await renderAt('/boms/new', admin);
+    const dailyOutput = () => screen.getByRole('textbox', { name: L.fields.dailyOutput });
+    await screen.findByRole('textbox', { name: L.fields.dailyOutput }, WAIT);
+    expect(dailyOutput()).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(dailyOutput(), { target: { value: '-2' } });
+    expect(dailyOutput()).toHaveValue('2');
+    fireEvent.change(dailyOutput(), { target: { value: '1.23456' } });
+    expect(dailyOutput()).toHaveValue('1.2345');
+    fireEvent.keyDown(dailyOutput(), { key: 'ArrowUp' });
+    expect(dailyOutput()).toHaveValue('2.2345');
+
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.addLine }, WAIT),
+    );
+    await choose(
+      user,
+      L.fields.itemInLine.replace('{{row}}', '1'),
+      `${STEEL.code} ${STEEL.name}`,
+    );
+    const qtyName = L.fields.qtyInLine.replace('{{row}}', '1');
+    const qty = () => screen.getByRole('textbox', { name: qtyName });
+    await screen.findByRole('textbox', { name: qtyName }, WAIT);
+    fireEvent.change(qty(), { target: { value: '-1' } });
+    expect(qty()).toHaveValue('1');
+    const lossRateName = L.fields.lossRateInLine.replace('{{row}}', '1');
+    const lossRate = async () =>
+      screen.findByRole('textbox', { name: lossRateName }, WAIT);
+    expect(
+      await within((await lossRate()).closest('[data-slot=input-group]')!).findByText('%'),
+    ).toBeInTheDocument();
+    fireEvent.change(await lossRate(), { target: { value: '1.1234567' } });
+    expect(await lossRate()).toHaveValue('1.123456');
+
+  });
+  it('BOM 生效起止是日期输入；起始日为空时保存保持禁用', async () => {
+    await renderAt('/boms/new', admin);
+    const from = await screen.findByLabelText(L.fields.effectiveFrom, {}, WAIT);
+    const to = await screen.findByLabelText(L.fields.effectiveTo, {}, WAIT);
+    expect(from).toHaveAttribute('type', 'text');
+    expect(to).toHaveAttribute('type', 'text');
+    fireEvent.change(from, { target: { value: '' } });
+    expect(await screen.findByRole('button', { name: L.actions.save }, WAIT))
+      .toBeDisabled();
   });
 
   it('编辑提交 PATCH，带整单替换的行', async () => {
@@ -337,9 +394,10 @@ describe('R-019 波 2 BOM 页面', () => {
 
     await user.click(await screen.findByRole('button', { name: L.actions.explode }, WAIT));
     const dialog = await screen.findByRole('dialog', { name: L.explode.title }, WAIT);
-    const date = await screen.findByRole('textbox', { name: L.explode.asOf }, WAIT);
-    await user.clear(date);
-    await user.type(date, '2026-06-01');
+    const date = await screen.findByLabelText(L.explode.asOf, {}, WAIT);
+    expect(date).toHaveAttribute('type', 'text');
+    expect(screen.getByRole('textbox', { name: L.explode.asOf })).toBeVisible();
+    fireEvent.change(date, { target: { value: '2026-06-01' } });
     await waitFor(
       () => expect(calls('GET', 'boms/explode').at(-1)?.query?.levels).toBe('1'),
       WAIT,
@@ -413,13 +471,14 @@ describe('R-019 波 2 BOM 页面', () => {
     await renderAt('/boms/b1', admin);
 
     await user.click(await screen.findByRole('button', { name: L.actions.void }, WAIT));
-    const confirm = await screen.findByRole('alertdialog', {}, WAIT);
-    expect(confirm).toBeInTheDocument();
-    await user.click(
-      await screen.findByRole('button', { name: L.actions.void }, WAIT),
-    );
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(dialog).toBeInTheDocument();
+    await user.click(within(dialog).getByTestId('void-reason-quick-typo'));
+    await user.click(within(dialog).getByTestId('void-reason-confirm'));
     await waitFor(() => expect(stored.voided).toBe(true), WAIT);
-    expect(confirm).toBeDefined();
+    expect(calls('POST', 'boms/b1/void')[0]?.json).toEqual({
+      reason: enUS.voidReason.quick.typo,
+    });
   });
 });
 

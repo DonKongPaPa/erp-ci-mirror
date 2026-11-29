@@ -13,17 +13,19 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import zhCN from '../../client/locales/zh-CN.js';
+import { ACTION_ICONS } from '../../client/lib/action-icons.js';
 import WorkOrderDetailPage from '../../client/pages/work-orders/detail.js';
 import WorkOrdersPage from '../../client/pages/work-orders/index.js';
 import WorkOrderNewPage from '../../client/pages/work-orders/new.js';
 import { ruleMessage, workOrderErrorText } from '../../client/pages/work-orders/model.js';
 
+import { expectActionIcon } from './action-icon-assert.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
 /**
@@ -271,7 +273,7 @@ describe('从销售订单建单', () => {
 
     // 选销售订单后带出成品与数量：产品是只读摘要，计划数量可编辑且默认取订单余量。
     await screen.findByText(/ITEM-1/u, {}, WAIT);
-    const qty = await screen.findByRole('spinbutton', { name: '计划数量' }, WAIT);
+    const qty = await screen.findByRole('textbox', { name: '计划数量' }, WAIT);
     await waitFor(() => expect((qty as HTMLInputElement).value).toBe('100'), WAIT);
 
     const route = screen.getByRole('combobox', { name: '工艺流程' });
@@ -280,6 +282,8 @@ describe('从销售订单建单', () => {
     const stepQty = await screen.findByRole('spinbutton', { name: /编造工序计划数量/u }, WAIT);
     await user.clear(stepQty);
     await user.type(stepQty, '80');
+    const save = await screen.findByRole('button', { name: '保存' }, WAIT);
+    expectActionIcon(save, ACTION_ICONS.save, '新建工单保存');
     await user.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(writeCalls.length).toBeGreaterThan(0), WAIT);
@@ -292,6 +296,23 @@ describe('从销售订单建单', () => {
       processRouteId: 'pr1',
       operations: [{ operationId: 'op1', planQty: 80 }],
     });
+  });
+
+  it('uses the shared number field for the plan quantity', async () => {
+    const user = userEvent.setup();
+    await renderAt('/work-orders/new', unrestricted);
+    const sales = await screen.findByRole('combobox', { name: '销售订单' }, WAIT);
+    await user.click(sales);
+    await user.click(await screen.findByRole('option', { name: /SO-0001/u }, WAIT));
+    const qty = await screen.findByRole('textbox', { name: '计划数量' }, WAIT);
+    await waitFor(() => expect((qty as HTMLInputElement).value).toBe('100'), WAIT);
+    expect(qty).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(qty, { target: { value: '-2' } });
+    expect(qty).toHaveValue('2');
+    fireEvent.change(qty, { target: { value: '1.23456' } });
+    expect(qty).toHaveValue('1.2345');
+    fireEvent.keyDown(qty, { key: 'ArrowUp' });
+    expect(qty).toHaveValue('2.2345');
   });
 });
 
@@ -314,6 +335,20 @@ describe('详情操作按钮按状态与权限显隐', () => {
     for (const label of absent)
       expect(screen.queryByRole('button', { name: label }), `${status} 不该有 ${label}`).toBeNull();
     expect(screen.queryByRole('button', { name: '删除' })).toBeNull();
+  });
+
+  it('完成按钮取映射表的过账图标，不是自绘 svg', async () => {
+    detail = workOrder({
+      status: 'online',
+      operations: [workOrder().operations![0] as Row].map((op) => ({
+        ...op,
+        status: 'completed',
+      })),
+    });
+    await renderAt('/work-orders/wo1', unrestricted);
+    await screen.findAllByText('GD-0001', {}, WAIT);
+    const complete = await screen.findByRole('button', { name: '完成' }, WAIT);
+    expectActionIcon(complete, ACTION_ICONS.post, '工单详情完成');
   });
 
   it('没有 operate 动作的会话看不到任何操作按钮', async () => {
@@ -482,5 +517,87 @@ describe('详情页规则码全部落中文', () => {
     const shown = workOrderErrorText(error, zhText);
     expect(shown).toBe(expected);
     expect(shown).not.toContain('Production rule violated');
+  });
+});
+
+describe('新建工单的错误出口', () => {
+  /** 先等到表单真的可用（销售订单带出成品与计划数），再点保存，避免空断言。 */
+  const fillValid = async (user: ReturnType<typeof userEvent.setup>): Promise<void> => {
+    await renderAt('/work-orders/new', unrestricted);
+    await user.click(await screen.findByRole('combobox', { name: '销售订单' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: /SO-0001/u }, WAIT));
+    const qty = await screen.findByRole('textbox', { name: '计划数量' }, WAIT);
+    await waitFor(() => expect((qty as HTMLInputElement).value).toBe('100'), WAIT);
+  };
+
+  it('规则码错误显示这条规则的中文说明，不是网络连接不上', async () => {
+    const user = userEvent.setup();
+    const answerBefore = answer;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'work-orders')
+        return Response.json(
+          {
+            error: {
+              reason: 'WO_INVALID_INPUT',
+              message: 'Production rule violated: invalid-input',
+              localizedMessage: {
+                locale: 'zh-CN',
+                message: 'Production rule violated: invalid-input',
+              },
+            },
+          },
+          { status: 400 },
+        );
+      return answerBefore(call);
+    };
+    try {
+      await fillValid(user);
+      await user.click(screen.getByRole('button', { name: '保存' }));
+      await waitFor(
+        () =>
+          expect(
+            api.mock.calls.some(
+              ([call]) => call.path === 'work-orders' && call.method === 'POST',
+            ),
+          ).toBe(true),
+        WAIT,
+      );
+      expect(await screen.findByText('填写的内容不合法', {}, WAIT)).toBeVisible();
+      expect(screen.queryByText('网络连接不上，请重试。')).toBeNull();
+      expect(screen.queryByText(/Production rule violated/u)).toBeNull();
+    } finally {
+      answer = answerBefore;
+    }
+  });
+
+  it('500 没有规则码，只回通用提示，不端出英文原话', async () => {
+    const user = userEvent.setup();
+    const answerBefore = answer;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'work-orders')
+        return Response.json(
+          { error: { message: 'Internal Server Error' } },
+          { status: 500 },
+        );
+      return answerBefore(call);
+    };
+    try {
+      await fillValid(user);
+      await user.click(screen.getByRole('button', { name: '保存' }));
+      await waitFor(
+        () =>
+          expect(
+            api.mock.calls.some(
+              ([call]) => call.path === 'work-orders' && call.method === 'POST',
+            ),
+          ).toBe(true),
+        WAIT,
+      );
+      expect(await screen.findByText(/操作失败/u, {}, WAIT)).toBeVisible();
+      expect(screen.queryByText('填写的内容不合法')).toBeNull();
+      expect(screen.queryByText('Internal Server Error')).toBeNull();
+    } finally {
+      answer = answerBefore;
+    }
   });
 });

@@ -13,13 +13,14 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
+import { ACTION_ICONS } from '../../client/lib/action-icons.js';
 import PurchaseOrderDetailPage from '../../client/pages/purchase-orders/detail/index.js';
 import PurchaseOrderEditPage from '../../client/pages/purchase-orders/edit.js';
 import PurchaseOrdersPage from '../../client/pages/purchase-orders/index.js';
@@ -32,6 +33,7 @@ import SalesOrderNewPage from '../../client/pages/sales-orders/new.js';
 import SalesOrderReceiptPage from '../../client/pages/sales-orders/receipt.js';
 import { today } from '../../client/pages/orders/model.js';
 
+import { expectActionIcon } from './action-icon-assert.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
 /**
@@ -338,6 +340,24 @@ beforeEach(() => {
 describe.each(KINDS)('$kind order pages', (kind: Kind) => {
   const text = say(kind);
   const makePath = `${kind.api}/o1/${kind.makeSegment}`;
+
+  it('draws the detail edit and cancel buttons from the action icon map', async () => {
+    await renderAt(`${kind.path}/o1`, writer(kind));
+
+    // 等详情的操作真的出来再断言，别拿骨架或空态凑一个永远绿的测试。
+    const edit = await screen.findByText('Edit', {}, WAIT);
+    expectActionIcon(
+      edit.closest<HTMLElement>('a, button') ?? edit,
+      ACTION_ICONS.edit,
+      `${kind.kind} detail edit`,
+    );
+    const cancel = await screen.findByRole(
+      'button',
+      { name: 'Cancel order' },
+      WAIT,
+    );
+    expectActionIcon(cancel, ACTION_ICONS.cancel, `${kind.kind} detail cancel`);
+  });
 
   it('lists orders with a link to each one and sends only the list parameters of the contract', async () => {
     const user = userEvent.setup();
@@ -705,6 +725,40 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
     ).not.toBeInTheDocument();
   });
 
+  it('asks for a reason before cancelling a submitted order', async () => {
+    const user = userEvent.setup();
+    let current: Raw = rawOrder(kind, { status: 'ordered' });
+    handlers = {
+      ...handlers,
+      [`GET ${kind.api}/o1`]: () => current,
+      [`POST ${kind.api}/o1/cancel`]: () => {
+        current = rawOrder(kind, { status: 'cancelled' });
+        return current;
+      },
+    };
+    const view = await renderAt(`${kind.path}/o1`, writer(kind));
+    await user.click(
+      await screen.findByRole('button', { name: 'Cancel order' }, WAIT),
+    );
+    const input = await screen.findByTestId('void-reason-input', {}, WAIT);
+    const confirm = screen.getByTestId('void-reason-confirm');
+    expect(confirm, '空原因时确认按钮禁用').toBeDisabled();
+    await user.type(input, '已提交录错，取消重开');
+    expect(confirm, '填了原因才能确认').toBeEnabled();
+    await user.click(confirm);
+    await waitFor(
+      () => expect(calls('POST', `${kind.api}/o1/cancel`)).toHaveLength(1),
+      WAIT,
+    );
+    expect(calls('POST', `${kind.api}/o1/cancel`)[0]?.json).toEqual({
+      reason: '已提交录错，取消重开',
+    });
+    expect(await screen.findByText(text.cancelled, {}, WAIT)).toBeVisible();
+    expect(view.toasts()).toEqual([
+      expect.objectContaining({ type: 'success', title: text.cancelledToast }),
+    ]);
+  });
+
   it('saves a draft with its whole document and returns to the order', async () => {
     const user = userEvent.setup();
     let patched: unknown;
@@ -874,7 +928,7 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
     await user.type(await screen.findByRole('textbox', { name: 'Contact' }, WAIT), 'Sam');
     await user.type(await screen.findByRole('textbox', { name: 'Phone' }, WAIT), '000-1234');
     await user.type(await screen.findByRole('textbox', { name: kind.kind === 'purchase' ? 'Delivery address' : 'Delivery address' }, WAIT), 'Sample Street 1');
-    await user.type(await screen.findByRole('textbox', { name: 'Discount amount' }, WAIT), '5');
+    await user.type(await screen.findByRole('textbox', { name: 'Discount amount' }, WAIT), '0.1235');
     await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
     await choose(user, 'Item, line 1', `${ITEM_A.code} ${ITEM_A.name}`);
     await user.type(await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT), '10');
@@ -891,7 +945,7 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
       settlementCode: 'CASH',
       projectCode: 'PRJ-1',
       handlerUserId: 'u1',
-      discountAmount: 5,
+      discountAmount: 0.1235,
       lines: [{
         itemId: ITEM_A.id,
         qty: 10,
@@ -906,6 +960,40 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
       expect(lines[0]).not.toHaveProperty(key);
     }
     expect(created).not.toHaveProperty('taxIncludedTotal');
+  });
+
+  it('uses shared number and amount fields in the order form', async () => {
+    await renderAt(`${kind.path}/new`, writer(kind));
+    const discount = await screen.findByRole('textbox', { name: 'Discount amount' }, WAIT);
+    expect(discount).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(discount, { target: { value: '-5' } });
+    expect(discount).toHaveValue('5.0000');
+    fireEvent.change(discount, { target: { value: '0.1235' } });
+    expect(discount).toHaveValue('0.1235');
+    fireEvent.change(discount, { target: { value: '1234.5678' } });
+    expect(discount).toHaveValue('1,234.5678');
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+    await choose(user, 'Item, line 1', `${ITEM_A.code} ${ITEM_A.name}`);
+    const qty = () => screen.getByRole('textbox', { name: 'Quantity, line 1' });
+    await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT);
+    expect(qty()).toHaveAttribute('inputmode', 'decimal');
+    expect(within(qty().closest('[data-slot=input-group]')!).getByText(ITEM_A.unitCode)).toBeInTheDocument();
+    fireEvent.change(qty(), { target: { value: '-2' } });
+    expect(qty()).toHaveValue('2');
+    fireEvent.change(qty(), { target: { value: '1.23456' } });
+    expect(qty()).toHaveValue('1.2345');
+    fireEvent.keyDown(qty(), { key: 'ArrowUp' });
+    expect(qty()).toHaveValue('2.2345');
+
+    const taxRate = async () =>
+      screen.findByRole('textbox', { name: 'Tax rate, line 1' }, WAIT);
+    expect(
+      await within((await taxRate()).closest('[data-slot=input-group]')!).findByText('%'),
+    ).toBeInTheDocument();
+    fireEvent.change(await taxRate(), { target: { value: '101' } });
+    expect(await screen.findByRole('alert', WAIT)).toHaveTextContent('tax rate');
   });
 
   it('draws price and amount columns only with viewPrice', async () => {

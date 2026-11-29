@@ -42,6 +42,7 @@ export default function BizDictNewPage(): ReactElement {
           initialValues={EMPTY_ENTRY_FORM}
           validate={(values) => validateEntry(values, dictType, t)}
           fieldErrors={entryFieldErrors}
+          blockSubmitOn={['code']}
           save={(values) => client.create(entryCreateInput(values, dictType))}
           onSuccess={(entry) =>
             toaster.show({

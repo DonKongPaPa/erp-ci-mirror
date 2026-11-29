@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import type { Knex } from 'knex';
 import type { Application } from '@nocobase/app-server/application';
 import { ApiError } from '@nocobase/app-server/router';
 import {
@@ -30,6 +31,7 @@ import {
 } from './lifecycles/approvals-engine.js';
 import { lifecycleRuntimeToken } from './providers/lifecycles.js';
 import { peopleQueryServiceToken, type PeopleQueryService } from './providers/departments.js';
+import { recordOperation } from './helpers/record-operation.js';
 
 /**
  * R-017 M3：审批端点的服务端业务层。
@@ -38,7 +40,21 @@ import { peopleQueryServiceToken, type PeopleQueryService } from './providers/de
  * 三张表的业务写入与 lifecycle 转移在同一个真事务里：先写轮次/任务行，再 fire，
  * 转移被拒就整体回滚。所有状态列都由 lifecycle 写，服务层不直接改它们。
  */
-export type ApprovalActor = { readonly id: string };
+/** R-079：姓名快照由端点从会话带来；老调用方只给 id 时回落到 id。 */
+export type ApprovalActor = { readonly id: string; readonly name?: string; readonly requestId?: string };
+const opActor = (actor: ApprovalActor) => ({
+  actorId: actor.id,
+  actorName: actor.name ?? actor.id,
+});
+const requestIdOf = (actor: ApprovalActor): string => actor.requestId ?? randomUUID();
+const STATUS_FIELDS = ['status'] as const;
+const DECISION_FIELDS = ['status', 'comment'] as const;
+const ACTION_CODE: Readonly<Record<
+  'approve' | 'reject' | 'return' | 'delegate' | 'addSign', string
+>> = {
+  approve: 'approve', reject: 'reject', return: 'return',
+  delegate: 'delegate', addSign: 'add_sign',
+};
 
 export interface ApprovalRow {
   readonly id: string;
@@ -209,6 +225,10 @@ export class ApprovalsService {
     return this.database.connection();
   }
 
+  private async knex(tx?: DatabaseConnection): Promise<Knex> {
+    return await (tx ?? this.connection()).client<Knex>();
+  }
+
   /**
    * 详情：审批记录只回姓名（由端点裁列），不带邮箱手机号。
    * `reviewerTasks` 是端点用 review 的「仅本人」范围取到的、属于这张单的任务；
@@ -277,6 +297,8 @@ export class ApprovalsService {
     policy: RepositoryPolicy,
     /** 业务单据片传入自己的事务，让审批单与业务状态在同一事务里落库。 */
     connection?: DatabaseConnection,
+    /** 由请购/请款提交触发时不另记一条：那次请求已经有提交动作的操作记录。 */
+    logOperation = true,
   ): Promise<ApprovalRow> {
     const workflow = workflowOf(input.workflowKey);
     if (!workflow) {
@@ -306,7 +328,16 @@ export class ApprovalsService {
         await this.openRound(tx, created.record as ApprovalRow, input.data, 1, workflow);
         await this.fire(tx, id, 'submit', actor, { data: input.data });
       }
-      return await this.readApproval(tx, id);
+      const result = await this.readApproval(tx, id);
+      if (logOperation) {
+        await recordOperation(await this.knex(tx), opActor(actor), {
+          docType: 'approval', docId: id, docNo: null,
+          action: 'create', requestId: requestIdOf(actor),
+          whitelist: STATUS_FIELDS, sensitiveFields: [],
+          changeSummary: { changed: [{ field: 'status', after: result.status }] },
+        });
+      }
+      return result;
     };
     try {
       return connection === undefined
@@ -348,7 +379,16 @@ export class ApprovalsService {
         await this.openRound(tx, approval, data, approval.currentRound + 1, workflow);
         await this.fire(tx, approval.id, 'submit', actor, { data });
       }
-      return await this.readApproval(tx, approval.id);
+      const result = await this.readApproval(tx, approval.id);
+      await recordOperation(await this.knex(tx), opActor(actor), {
+        docType: 'approval', docId: approval.id, docNo: null,
+        action: 'update', requestId: requestIdOf(actor),
+        whitelist: STATUS_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'status', before: approval.status, after: result.status },
+        ] },
+      });
+      return result;
     };
     try {
       return connection === undefined
@@ -360,7 +400,7 @@ export class ApprovalsService {
   }
 
   /** 撤回：当前轮还没有人处理过才允许；轮次与任务行随转移一起收场。 */
-  async withdraw(approval: ApprovalRow, actor: ApprovalActor): Promise<ApprovalRow> {
+  async withdraw(approval: ApprovalRow, actor: ApprovalActor, reason?: string): Promise<ApprovalRow> {
     if (approval.status !== 'submitted') {
       throw approvalError('FAILED_PRECONDITION', 'APPROVAL_NOT_WITHDRAWABLE', 'Only an unprocessed submitted approval can be withdrawn.', 422);
     }
@@ -376,14 +416,23 @@ export class ApprovalsService {
         await this.closeRound(tx, round, 'withdrawn');
         await this.markRecords(tx, records, 'withdrawn');
         await this.fire(tx, approval.id, 'withdraw', actor, {});
-        return await this.readApproval(tx, approval.id);
+        const result = await this.readApproval(tx, approval.id);
+        await recordOperation(await this.knex(tx), opActor(actor), {
+          docType: 'approval', docId: approval.id, docNo: null,
+          action: 'withdraw', reason, requestId: requestIdOf(actor),
+          whitelist: STATUS_FIELDS, sensitiveFields: [],
+          changeSummary: { changed: [
+            { field: 'status', before: approval.status, after: result.status },
+          ] },
+        });
+        return result;
       });
     } catch (error) {
       throw approvalLifecycleError(error);
     }
   }
 
-  async abort(approval: ApprovalRow, actor: ApprovalActor): Promise<ApprovalRow> {
+  async abort(approval: ApprovalRow, actor: ApprovalActor, reason?: string): Promise<ApprovalRow> {
     try {
       return await this.connection().transaction(async (tx) => {
         const round = await this.currentRoundOf(approval.id, approval.currentRound);
@@ -391,7 +440,65 @@ export class ApprovalsService {
         const records = round === undefined ? [] : await this.recordsOfRound(tx, round.id);
         await this.markRecords(tx, records, 'withdrawn');
         await this.fire(tx, approval.id, 'abort', actor, {});
-        return await this.readApproval(tx, approval.id);
+        const result = await this.readApproval(tx, approval.id);
+        await recordOperation(await this.knex(tx), opActor(actor), {
+          docType: 'approval', docId: approval.id, docNo: null,
+          action: 'abort', reason, requestId: requestIdOf(actor),
+          whitelist: STATUS_FIELDS, sensitiveFields: [],
+          changeSummary: { changed: [
+            { field: 'status', before: approval.status, after: result.status },
+          ] },
+        });
+        return result;
+      });
+    } catch (error) {
+      throw approvalLifecycleError(error);
+    }
+  }
+
+  /**
+   * R-017 管理员指派：只把当前轮未处理任务的 assigneeId 换成目标人，
+   * 不新增记录、不改轮次/状态/版本号 —— 状态机不变。原因由端点校验必填，
+   * 业务更新与操作记录在同一事务里，失败一起回滚。
+   */
+  async assign(
+    approval: ApprovalRow,
+    toUserId: string,
+    reason: string,
+    actor: ApprovalActor,
+  ): Promise<ApprovalRow> {
+    if (approval.status !== 'submitted' && approval.status !== 'processing') {
+      throw approvalError(
+        'FAILED_PRECONDITION', 'APPROVAL_NOT_ASSIGNABLE',
+        'Only an approval in progress can be assigned.', 422,
+      );
+    }
+    const round = await this.currentRoundOf(approval.id, approval.currentRound);
+    const records = round === undefined
+      ? []
+      : await this.recordsOfRound(this.connection(), round.id);
+    const open = records.filter(
+      (row) => row.status === 'pending' || row.status === 'assigned',
+    );
+    if (open.length === 0) {
+      throw approvalError('NOT_FOUND', 'TASK_NOT_FOUND', 'No open task in the current round.');
+    }
+    const from = open[0].assigneeId ?? null;
+    try {
+      return await this.connection().transaction(async (tx) => {
+        await tx.query
+          .updateTable('approvalRecords')
+          .set({ assigneeId: toUserId })
+          .where('id', 'in', open.map((row) => row.id))
+          .execute();
+        const result = await this.readApproval(tx, approval.id);
+        await recordOperation(await this.knex(tx), opActor(actor), {
+          docType: 'approval', docId: approval.id, docNo: null,
+          action: 'assign', reason, requestId: requestIdOf(actor),
+          whitelist: ['assigneeId'], sensitiveFields: [],
+          changeSummary: { changed: [{ field: 'assigneeId', before: from, after: toUserId }] },
+        });
+        return result;
       });
     } catch (error) {
       throw approvalLifecycleError(error);
@@ -439,7 +546,17 @@ export class ApprovalsService {
             toUserId: input.toUserId,
             userIds: [...(input.userIds ?? [])],
           });
-          return await this.readApproval(tx, approval.id);
+          const result = await this.readApproval(tx, approval.id);
+          await recordOperation(await this.knex(tx), opActor(actor), {
+            docType: 'approval', docId: approval.id, docNo: null,
+            action: ACTION_CODE[action], requestId: requestIdOf(actor),
+            whitelist: DECISION_FIELDS, sensitiveFields: [],
+            changeSummary: { changed: [
+              { field: 'status', before: approval.status, after: result.status },
+              ...(input.comment === undefined ? [] : [{ field: 'comment', after: input.comment }]),
+            ] },
+          });
+          return result;
         }
 
         const finalStatus = action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'returned';
@@ -472,7 +589,17 @@ export class ApprovalsService {
         } else if (approval.status === 'submitted') {
           await this.fire(tx, approval.id, 'process', actor, {});
         }
-        return await this.readApproval(tx, approval.id);
+        const result = await this.readApproval(tx, approval.id);
+        await recordOperation(await this.knex(tx), opActor(actor), {
+          docType: 'approval', docId: approval.id, docNo: null,
+          action: ACTION_CODE[action], requestId: requestIdOf(actor),
+          whitelist: DECISION_FIELDS, sensitiveFields: [],
+          changeSummary: { changed: [
+            { field: 'status', before: approval.status, after: result.status },
+            ...(input.comment === undefined ? [] : [{ field: 'comment', after: input.comment }]),
+          ] },
+        });
+        return result;
       });
     } catch (error) {
       throw approvalLifecycleError(error);
@@ -713,7 +840,8 @@ export class ApprovalsService {
   ): Promise<void> {
     const current = await this.readApproval(tx, id);
     await this.runtime.fire('approvals', id, transition, {
-      actor,
+      // lifecycle 只认 id；姓名快照只进 operation_logs，不给转移上下文添键。
+      actor: { id: actor.id },
       transaction: tx,
       expect: approvalExpectation(current),
       input: input as never,

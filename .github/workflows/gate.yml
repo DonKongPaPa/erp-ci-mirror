@@ -206,9 +206,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: verdict-unit-${{ github.sha }}
+          # 2026-11-29：带上 vitest 的 JSON 报告（逐文件、逐用例的耗时），欠账 D-095 要按它排序。
           path: |
             .ci/verdict.json
             .ci/verdict-summary.json
+            .ci/vitest.json
           if-no-files-found: warn
 
   beta:

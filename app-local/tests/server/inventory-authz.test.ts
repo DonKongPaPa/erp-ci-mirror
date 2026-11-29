@@ -108,7 +108,7 @@ test('仓管：单据读写、过账、作废、读现存量与流水都可用�
   }));
   expect(voidDoc.status).toBe(201);
   const voidId = String((await jsonOf(voidDoc)).id);
-  expect((await keeper.fetch(`/stock-docs/${voidId}/void`, write())).status).toBe(200);
+  expect((await keeper.fetch(`/stock-docs/${voidId}/void`, write({ reason: 'R080 录错了重复单' }))).status).toBe(200);
 });
 
 test('其余角色与无角色用户：这一片全 403，且先授权后读内容', async ({ testApp, connection }) => {

@@ -3,13 +3,31 @@ import { z } from 'zod';
 /** R-078：page/pageSize 的范围在引擎里判，失败回 REPORT_PAGE_INVALID，不交给 zod 兜。 */
 const page = z.coerce.number().int().optional();
 const pageSize = z.coerce.number().int().optional();
-const filterValue = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const dateRange = z.object({ from: z.string(), to: z.string() });
+const filterValue = z.union([
+  z.string(), z.number(), z.boolean(), z.null(), z.array(z.string()), dateRange,
+]);
 const brief = z.object({
   key: z.string(), titleKey: z.string(),
   category: z.enum(['purchase', 'sales', 'stock', 'finance']),
 });
+const filterSpec = z.object({
+  type: z.enum([
+    'text', 'date', 'enum', 'dict',
+    'partner', 'item', 'itemCategory', 'warehouse', 'user', 'project',
+  ]),
+  options: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+  dictType: z.string().optional(),
+  dateMode: z.enum(['day', 'range']).optional(),
+  kind: z.enum(['customer', 'supplier']).optional(),
+});
 const column = z.object({
   key: z.string(), labelKey: z.string(), type: z.enum(['text', 'number', 'date']),
+  filter: filterSpec.optional(),
+  ref: z.object({
+    type: z.enum(['item', 'itemCategory', 'partner', 'warehouse', 'user', 'project', 'dict']),
+    dictType: z.string().optional(),
+  }).optional(),
 });
 
 export const ReportListQuery = z.object({

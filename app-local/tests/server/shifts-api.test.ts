@@ -386,3 +386,67 @@ test('R-025 验收8 的前提: 缺 Origin 的写请求被 403 拒绝', async ({ 
   });
   expect(response.status).toBe(403);
 });
+
+/** D-050：复制新建并停用旧的走一个端点；响应的形状与 POST /shifts 一样是一条班次。 */
+test('D-050 原子端点：root 一次请求建新停用旧，返回建出来的那一条', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const oldId = unique('OLD');
+  const newId = unique('NEW');
+  await create(admin, oldId, { startMinute: 1320, endMinute: 360 });
+
+  const response = await admin.fetch(
+    `/shifts/${oldId}/copy`,
+    write({
+      id: newId,
+      title: '新夜班',
+      startMinute: 1380,
+      endMinute: 420,
+    }),
+  );
+  expect(response.status).toBe(201);
+  const created = await jsonOf(response);
+  expect(created).toMatchObject({
+    id: newId,
+    title: '新夜班',
+    active: true,
+    startMinute: 1380,
+    endMinute: 420,
+  });
+  expect(Object.keys(created).sort()).toEqual([
+    'active', 'breakEndMinute', 'breakStartMinute', 'createdAt',
+    'endMinute', 'id', 'sortOrder', 'startMinute', 'title', 'updatedAt',
+  ]);
+  expect(
+    (await connection.repository<Row>('shifts').findOne({ filter: { id: oldId } }))?.active,
+  ).toBe(false);
+});
+
+test('D-050 原子端点：无 manage 的人被授权挡住，第二步失败时新班次不留下', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const staff = await makeUser(admin, testApp, 'r025copy', ['staff']);
+  const oldId = unique('OLD');
+  await create(admin, oldId);
+  const newId = unique('NEW');
+  const body = { id: newId, title: '新班', startMinute: 540, endMinute: 900 };
+
+  // 先查授权再查内容：staff 收到 403，不是规则冲突。
+  expect((await staff.fetch(`/shifts/${oldId}/copy`, write(body))).status).toBe(403);
+  expect(
+    await connection.repository<Row>('shifts').count({ filter: { id: newId } }),
+  ).toBe(0);
+
+  // 旧班次已经停用：第二步在事务里被拒，第一步建的新班次必须一并回滚。
+  await admin.fetch(`/shifts/${oldId}/deactivate`, write({}));
+  const denied = await admin.fetch(`/shifts/${oldId}/copy`, write(body));
+  expect(denied.status).toBe(409);
+  expect((await jsonOf(denied)).error?.reason).toBe('SHIFT_ALREADY_INACTIVE');
+  expect(
+    await connection.repository<Row>('shifts').count({ filter: { id: newId } }),
+  ).toBe(0);
+});

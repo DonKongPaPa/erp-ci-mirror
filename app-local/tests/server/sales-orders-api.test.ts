@@ -98,7 +98,7 @@ test('草稿整单替换、提交写 submittedAt、取消与没有删除', async
   expect(refused.status).toBe(422);
   expect((await jsonOf(refused)).error?.reason).toBe('ORDER_NOT_DRAFT');
 
-  const cancelled = await admin.fetch(`${PATH}/${id}/cancel`, write());
+  const cancelled = await admin.fetch(`${PATH}/${id}/cancel`, write({ reason: '已提交录错，取消重开' }));
   expect(cancelled.status, `取消失败：${await cancelled.clone().text()}`).toBe(200);
   expect((await jsonOf(cancelled)).status).toBe('cancelled');
   const removed = await admin.fetch(`${PATH}/${id}`, { method: 'DELETE', headers: { origin: 'http://localhost' } });

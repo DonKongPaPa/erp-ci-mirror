@@ -22,6 +22,8 @@ export interface OutsourceLineDraft {
   readonly key: string;
   readonly itemId: string;
   readonly itemLabel: string;
+  /** 物料单位，给数量框做单位后缀；拿不到就是空串。 */
+  readonly unitCode: string;
   readonly batchNo: string;
   readonly productionDate: string;
   readonly expiryDate: string;
@@ -57,6 +59,7 @@ export function newOutsourceLine(key: string): OutsourceLineDraft {
     key,
     itemId: '',
     itemLabel: '',
+    unitCode: '',
     batchNo: '',
     productionDate: '',
     expiryDate: '',
@@ -71,6 +74,7 @@ export function outsourceFormOf(order: OutsourcingOrder): OutsourcingFormValues 
       key: `line-${index}-${line.id}`,
       itemId: line.itemId,
       itemLabel: `${line.item.code} ${line.item.name}`,
+      unitCode: line.item.unitCode ?? '',
       batchNo: line.batchNo ?? '',
       productionDate: line.productionDate ?? '',
       expiryDate: line.expiryDate ?? '',

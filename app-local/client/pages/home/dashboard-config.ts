@@ -1,4 +1,7 @@
 import type { AuthorizationCheck } from '@nocobase/app-plugin-authorization/client';
+
+import { ACTION_ICONS } from '#lib/action-icons';
+
 import {
   ArrowLeftRight,
   Boxes,
@@ -112,7 +115,7 @@ export const QUICK_ACTIONS: Readonly<Record<string, readonly QuickAction[]>> = {
     { id: 'newPurchaseRequest', titleKey: 'dashboard.quick.newPurchaseRequest', path: '/purchase-requests', icon: FileText, requirement: page('purchaseRequests') },
     { id: 'newSalesOrder', titleKey: 'dashboard.quick.newSalesOrder', path: '/sales-orders', icon: ReceiptText, requirement: page('salesOrders') },
     { id: 'orderReview', titleKey: 'dashboard.quick.orderReview', path: '/order-ledger', icon: ClipboardCheck, requirement: page('orderLedger') },
-    { id: 'inventoryInbound', titleKey: 'dashboard.quick.inventoryInbound', path: '/inbound-orders', icon: PackagePlus, requirement: page('inboundOrders') },
+    { id: 'inventoryInbound', titleKey: 'dashboard.quick.inventoryInbound', path: '/inbound-orders', icon: ACTION_ICONS.create, requirement: page('inboundOrders') },
   ],
   purchase: [
     { id: 'newPurchaseOrder', titleKey: 'dashboard.quick.newPurchaseOrder', path: '/purchase-orders', icon: ShoppingCart, requirement: page('purchaseOrders') },
@@ -124,7 +127,7 @@ export const QUICK_ACTIONS: Readonly<Record<string, readonly QuickAction[]>> = {
     { id: 'orderReview', titleKey: 'dashboard.quick.orderReview', path: '/order-ledger', icon: ClipboardCheck, requirement: page('orderLedger') },
   ],
   warehouse: [
-    { id: 'inventoryInbound', titleKey: 'dashboard.quick.inventoryInbound', path: '/inbound-orders', icon: PackagePlus, requirement: page('inboundOrders') },
+    { id: 'inventoryInbound', titleKey: 'dashboard.quick.inventoryInbound', path: '/inbound-orders', icon: ACTION_ICONS.create, requirement: page('inboundOrders') },
     { id: 'inventoryOutbound', titleKey: 'dashboard.quick.inventoryOutbound', path: '/outbound-orders', icon: Truck, requirement: page('outboundOrders') },
     { id: 'stocktaking', titleKey: 'dashboard.quick.stocktaking', path: '/stocktakings', icon: ClipboardList, requirement: page('stocktakings') },
   ],

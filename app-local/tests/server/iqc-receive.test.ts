@@ -312,7 +312,7 @@ test('IQC 作废入库草稿后占用放回，未作废的草稿继续占着', a
   ));
   expect(draft.status).toBe(201);
   const draftId = String((await jsonOf(draft)).id);
-  const voided = await keeper.session.fetch(`/stock-docs/${draftId}/void`, write());
+  const voided = await keeper.session.fetch(`/stock-docs/${draftId}/void`, write({ reason: 'R080 录错了重复单' }));
   expect(voided.status, '作废入库草稿').toBe(200);
 
   const afterVoid = await keeper.session.fetch('/stock-docs', write(

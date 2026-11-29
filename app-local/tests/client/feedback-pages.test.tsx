@@ -1123,14 +1123,20 @@ describe('R-026 失败提示按状态码给话', () => {
     expect(enUS.feedbacks.errors.feedbackConflict).not.toBe(enUS.feedbacks.errors.conflict);
   });
 
-  it('其余没认出的失败仍保留原因码，用户能据此报错', () => {
+  it('其余没认出的失败只说通用提示，原因码只进控制台日志', () => {
     const error = new ApiClientError('Something broke on the server.', {
       status: 500,
       payload: { error: { message: 'Something broke on the server.', reason: 'INTERNAL' } },
       reason: 'INTERNAL',
     });
-    expect(feedbackErrorText(error, translate)).toBe(
-      enUS.feedbacks.errors.generic.replace('{{reason}}', 'INTERNAL'),
-    );
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const text = feedbackErrorText(error, translate);
+      expect(text).toBe(enUS.feedbacks.errors.generic);
+      expect(text).not.toContain('INTERNAL');
+      expect(spy).toHaveBeenCalledWith(expect.stringContaining('INTERNAL'));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

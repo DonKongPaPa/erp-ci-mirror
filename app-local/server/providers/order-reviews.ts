@@ -14,6 +14,10 @@ import {
 import type { Knex } from 'knex';
 
 import {
+  recordOperation,
+  type OperationActor,
+} from '../helpers/record-operation.js';
+import {
   employeeServiceToken,
   type EmployeeService,
 } from './employee-service.js';
@@ -134,16 +138,31 @@ export interface OrderReviewReader {
   summary(id: string): Promise<OrderReviewSummary | undefined>;
 }
 
+/** R-079 接入批次①：字段口径与登记表逐行一致；评审人只记「改过」。 */
+const REVIEW_WHITELIST = ['status', 'confirmedDeliveryDate', 'note'] as const;
+const STATUS_WHITELIST = ['status'] as const;
+const CONFIRM_WHITELIST = ['status', 'confirmedDeliveryDate'] as const;
+const SENSITIVE_FIELDS = ['reviewerUserId'] as const;
+
+/** 操作人姓名按 actorId 在同一事务里查快照，不扩路由层的授权。 */
+async function operationActor(knex: Knex, userId: string): Promise<OperationActor> {
+  const row = await knex<{ name: string | null }>('user')
+    .select('name').where('id', userId).first();
+  return { actorId: userId, actorName: row?.name ?? userId };
+}
+
 export interface OrderReviewMutations {
-  create(input: CreateReviewInput, actorId: string): Promise<OrderReview>;
-  update(id: string, patch: UpdateReviewInput): Promise<OrderReview>;
-  submit(id: string): Promise<OrderReview>;
+  create(input: CreateReviewInput, actorId: string, requestId: string): Promise<OrderReview>;
+  update(id: string, patch: UpdateReviewInput, actorId: string, requestId: string): Promise<OrderReview>;
+  submit(id: string, actorId: string, requestId: string): Promise<OrderReview>;
   confirm(
     id: string,
     confirmedDeliveryDate: string,
     tx?: DatabaseConnection,
+    actorId?: string,
+    requestId?: string,
   ): Promise<OrderReview>;
-  void(id: string): Promise<OrderReview>;
+  void(id: string, actorId: string, requestId: string, reason?: string): Promise<OrderReview>;
 }
 
 interface ReviewRow {
@@ -424,6 +443,7 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
   public async create(
     input: CreateReviewInput,
     actorId: string,
+    requestId: string,
   ): Promise<OrderReview> {
     assertFactors(input.lines);
     await this.requireActivePerson(input.reviewerUserId);
@@ -445,6 +465,16 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
         updated_at: now,
       });
       await this.replaceLines(knex, id, input.lines);
+      await recordOperation(knex, await operationActor(knex, actorId), {
+        docType: 'orderReviews',
+        docId: id,
+        docNo: null,
+        action: 'create',
+        changeSummary: { changed: [{ field: 'status', after: 'draft' }] },
+        requestId,
+        whitelist: REVIEW_WHITELIST,
+        sensitiveFields: SENSITIVE_FIELDS,
+      });
       return await this.readBack(knex, id);
     });
   }
@@ -452,6 +482,8 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
   public async update(
     id: string,
     patch: UpdateReviewInput,
+    actorId: string,
+    requestId: string,
   ): Promise<OrderReview> {
     if (patch.reviewerUserId !== undefined) {
       await this.requireActivePerson(patch.reviewerUserId);
@@ -470,11 +502,28 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
       if (patch.lines !== undefined) {
         await this.replaceLines(knex, id, patch.lines);
       }
+      await recordOperation(knex, await operationActor(knex, actorId), {
+        docType: 'orderReviews',
+        docId: id,
+        docNo: null,
+        action: 'update',
+        changeSummary: {
+          changed: [
+            ...(patch.reviewerUserId === undefined
+              ? []
+              : [{ field: 'reviewerUserId', before: row.reviewer_user_id, after: patch.reviewerUserId }]),
+            ...(patch.lines === undefined ? [] : [{ field: 'note', changed: true as const }]),
+          ],
+        },
+        requestId,
+        whitelist: REVIEW_WHITELIST,
+        sensitiveFields: SENSITIVE_FIELDS,
+      });
       return await this.readBack(knex, id);
     });
   }
 
-  public async submit(id: string): Promise<OrderReview> {
+  public async submit(id: string, actorId: string, requestId: string): Promise<OrderReview> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const row = await this.requireReview(knex, id, true);
@@ -487,6 +536,16 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
       await knex('order_reviews').where({ id }).update({
         status: 'submitted', reviewed_at: now, updated_at: now,
       });
+      await recordOperation(knex, await operationActor(knex, actorId), {
+        docType: 'orderReviews',
+        docId: id,
+        docNo: null,
+        action: 'submit',
+        changeSummary: { changed: [{ field: 'status', before: row.status, after: 'submitted' }] },
+        requestId,
+        whitelist: STATUS_WHITELIST,
+        sensitiveFields: [],
+      });
       return await this.readBack(knex, id);
     });
   }
@@ -495,6 +554,8 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
     id: string,
     confirmedDeliveryDate: string,
     tx?: DatabaseConnection,
+    actorId?: string,
+    requestId?: string,
   ): Promise<OrderReview> {
     if (!validDay(confirmedDeliveryDate)) fail('delivery-invalid', confirmedDeliveryDate);
     return await this.inTransaction(tx, async (connection) => {
@@ -527,11 +588,31 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
         confirmed_at: now,
         updated_at: now,
       });
+      // system 只用于没有 HTTP 会话的服务直调（如并发测试里的事务调用）；
+      // 所有 HTTP 路径都由路由传 actorOf(context)，不会落到这个分支。
+      const actor = actorId === undefined
+        ? { actorId: 'system', actorName: 'system' }
+        : await operationActor(knex, actorId);
+      await recordOperation(knex, actor, {
+        docType: 'orderReviews',
+        docId: id,
+        docNo: null,
+        action: 'confirm',
+        changeSummary: {
+          changed: [
+            { field: 'status', before: fresh.status, after: 'confirmed' },
+            { field: 'confirmedDeliveryDate', after: confirmedDeliveryDate },
+          ],
+        },
+        requestId: requestId ?? randomUUID(),
+        whitelist: CONFIRM_WHITELIST,
+        sensitiveFields: [],
+      });
       return await this.readBack(knex, id);
     });
   }
 
-  public async void(id: string): Promise<OrderReview> {
+  public async void(id: string, actorId: string, requestId: string, reason?: string): Promise<OrderReview> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const row = await this.requireReview(knex, id, true);
@@ -540,6 +621,18 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
           status: 'void', updated_at: new Date().toISOString(),
         });
       }
+      // reason 由端点透传，recordOperation 强制必填；缺原因时状态写入随事务一起回滚。
+      await recordOperation(knex, await operationActor(knex, actorId), {
+        docType: 'orderReviews',
+        docId: id,
+        docNo: null,
+        action: 'void',
+        changeSummary: { changed: [{ field: 'status', before: row.status, after: 'void' }] },
+        reason,
+        requestId,
+        whitelist: STATUS_WHITELIST,
+        sensitiveFields: [],
+      });
       return await this.readBack(knex, id);
     });
   }

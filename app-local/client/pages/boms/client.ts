@@ -179,10 +179,11 @@ export class BomsClient {
     });
   }
 
-  void(id: string): Promise<Bom> {
+  void(id: string, reason: string): Promise<Bom> {
     return this.api.request<Bom>({
       path: `boms/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 

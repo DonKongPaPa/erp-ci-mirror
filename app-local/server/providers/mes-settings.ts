@@ -12,6 +12,14 @@ import {
   ServiceProvider,
   type ServiceToken,
 } from '@nocobase/service-provider';
+import type { Knex } from 'knex';
+
+import { type OperationLogCall } from '../helpers/operation-log-call.js';
+import {
+  recordOperation,
+  type ChangeEntry,
+  type OperationLogInput,
+} from '../helpers/record-operation.js';
 
 import { codeServiceToken, type CodeService } from './codes.js';
 
@@ -31,12 +39,18 @@ export const MES_SETTING_KINDS = [
 export type MesSettingKind = (typeof MES_SETTING_KINDS)[number];
 export type MesListKind = MesSettingKind | 'reportRules';
 
+/** R-079 接入批次⑥b：报表规则只记规则值（非敏感业务字段）。 */
+const OPLOG_FIELDS = ['value'] as const;
+const textOrNull = (value: unknown): string | null =>
+  typeof value === 'string' ? value : null;
+
 export type MesRuleCode =
   | 'not-found'
   | 'code-taken'
   | 'empty-patch'
   | 'in-use'
   | 'invalid-value'
+  | 'price-invalid'
   | 'step-no-duplicate'
   | 'step-no-gap'
   | 'operation-not-active'
@@ -95,22 +109,107 @@ export interface MesStepList {
   readonly total: number;
 }
 
+
+/** R-079 接入：路由传来的会话操作人，与业务写入同事务追加一行。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+}
+
+const DEFECT_WHITELIST: readonly string[] = ['code', 'name', 'active'];
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    whitelist: DEFECT_WHITELIST,
+    sensitiveFields: [],
+  });
+}
+
+/** ⑥a 接入的三类设置与步骤、工价：字段口径与登记表逐行一致。 */
+const LOGGED_KINDS: Readonly<Record<string, {
+  readonly verb: string; readonly whitelist: readonly string[]; readonly sensitiveFields: readonly string[];
+}>> = {
+  workCenters: {
+    verb: 'work_center',
+    whitelist: ['code', 'name', 'managerUserId', 'workerCount', 'active'],
+    sensitiveFields: ['managerUserId'],
+  },
+  operations: {
+    verb: 'operation',
+    whitelist: ['code', 'name', 'defaultWorkCenterId', 'sortOrder', 'unitHourlyCapacity',
+      'equipmentRequired', 'handoverConfirm', 'inspectionFree', 'autoComplete',
+      'currentReportLimit', 'previousReportLimit', 'displayStatus', 'active'],
+    sensitiveFields: ['unitHourlyCapacity'],
+  },
+  processRoutes: {
+    verb: 'process_route',
+    whitelist: ['docNo', 'name', 'productId', 'active'],
+    sensitiveFields: [],
+  },
+  processRouteSteps: {
+    verb: 'route_steps',
+    whitelist: ['stepCount', 'steps'],
+    sensitiveFields: [],
+  },
+  operationPrices: {
+    verb: 'operation_price',
+    whitelist: ['itemId', 'operationId', 'note'],
+    sensitiveFields: ['unitPrice'],
+  },
+};
+
+/** docType 按实体集合名区分，动作码只写动词（与全局查询页的动作词条一致）。 */
+const DOC_TYPE_OF: Readonly<Record<string, string>> = {
+  workCenters: 'workCenters',
+  operations: 'operations',
+  processRoutes: 'processRoutes',
+  processRouteSteps: 'processRouteSteps',
+  operationPrices: 'operationPrices',
+};
+
+async function logWired(
+  knex: Knex,
+  op: OperationContext | undefined,
+  kind: string,
+  docId: string,
+  action: string,
+  changed: readonly ChangeEntry[],
+  whitelist: readonly string[],
+  sensitiveFields: readonly string[],
+): Promise<void> {
+  if (op === undefined || LOGGED_KINDS[kind] === undefined) return;
+  await recordOperation(knex, op.actor, {
+    docType: DOC_TYPE_OF[kind] ?? kind, docId, action,
+    changeSummary: { changed },
+    requestId: op.requestId,
+    whitelist,
+    sensitiveFields,
+  });
+}
+
 export interface MesSettingsReader {
   list(kind: MesListKind, query: MesListQuery): Promise<{
     readonly items: readonly MesRow[];
     readonly total: number;
   }>;
-  create(kind: MesSettingKind, input: MesRow, actorId: string): Promise<MesRow>;
-  update(kind: MesSettingKind, id: string, patch: MesRow): Promise<MesRow>;
-  updateRule(code: string, value: string, actorId: string): Promise<MesRow>;
+  create(kind: MesSettingKind, input: MesRow, actorId: string, op?: OperationContext): Promise<MesRow>;
+  update(kind: MesSettingKind, id: string, patch: MesRow, op?: OperationContext): Promise<MesRow>;
+  updateRule(code: string, value: string, actorId: string, log?: OperationLogCall): Promise<MesRow>;
   listPrices(query: MesPriceQuery): Promise<{
     readonly items: readonly MesRow[];
     readonly total: number;
   }>;
-  upsertPrice(input: MesPriceInput, actorId: string): Promise<MesRow>;
+  upsertPrice(input: MesPriceInput, actorId: string, op?: OperationContext): Promise<MesRow>;
   /** 工艺路线步骤：整单替换，服务层守住「属于本路线、stepNo 唯一且连续、工序在用」。 */
   listSteps(routeId: string, query: MesStepQuery): Promise<MesStepList>;
-  saveSteps(routeId: string, steps: readonly MesStepInput[]): Promise<MesStepList>;
+  saveSteps(routeId: string, steps: readonly MesStepInput[], op?: OperationContext): Promise<MesStepList>;
   /** 停用前的引用判定入口：现在只看 processRouteSteps，W3-3 工单在这里追加。 */
   assertOperationDeactivatable(operationId: string): Promise<void>;
 }
@@ -214,6 +313,10 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
     private readonly codes: CodeService,
   ) {}
 
+  private async knex(tx: DatabaseConnection): Promise<Knex> {
+    return await tx.client<Knex>();
+  }
+
   public async list(kind: MesListKind, query: MesListQuery): Promise<{
     readonly items: readonly MesRow[];
     readonly total: number;
@@ -251,6 +354,7 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
     kind: MesSettingKind,
     input: MesRow,
     actorId: string,
+    op?: OperationContext,
   ): Promise<MesRow> {
     try {
       return await this.database.transaction(async (tx) => {
@@ -307,6 +411,38 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
           values.active = true;
         }
         const { record } = await tx.repository<MesRow>(kind).createOne({ values: values as never });
+        const logKind = LOGGED_KINDS[kind];
+        if (logKind !== undefined) {
+          const changed: ChangeEntry[] = [
+            { field: CODE_FIELD[kind], after: code },
+            { field: 'name', after: input.name },
+          ];
+          if (kind === 'processRoutes') {
+            changed.push({ field: 'productId', after: input.productId });
+          }
+          if (kind === 'workCenters' && input.workerCount !== undefined) {
+            changed.push({ field: 'workerCount', after: input.workerCount });
+          }
+          if (kind === 'operations') {
+            for (const field of ['sortOrder', 'unitHourlyCapacity', 'equipmentRequired',
+              'handoverConfirm', 'inspectionFree', 'autoComplete', 'currentReportLimit',
+              'previousReportLimit', 'displayStatus'] as const) {
+              if (input[field] !== undefined) changed.push({ field, after: input[field] });
+            }
+          }
+          await logWired(await this.knex(tx), op, kind, String(record.id),
+            'create', changed, logKind.whitelist, logKind.sensitiveFields);
+        }
+        if (kind === 'defectItems') {
+          await logOperation(await tx.client<Knex>(), op, {
+            docType: 'defectItems', docId: String(record.id), action: 'create',
+            changeSummary: { changed: [
+              { field: 'code', after: code },
+              { field: 'name', after: input.name.trim() },
+              { field: 'active', after: true },
+            ] },
+          });
+        }
         return view(kind, record);
       });
     } catch (error) {
@@ -321,6 +457,7 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
     kind: MesSettingKind,
     id: string,
     patch: MesRow,
+    op?: OperationContext,
   ): Promise<MesRow> {
     const keys = Object.keys(patch);
     if (keys.length === 0) fail('empty-patch');
@@ -341,6 +478,26 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
           ...(HAS_UPDATED_AT[kind] ? { updatedAt: new Date().toISOString() } : {}),
         } as never,
       });
+      if (kind === 'defectItems') {
+        await logOperation(await tx.client<Knex>(), op, {
+          docType: 'defectItems', docId: id, action: 'update', changeSummary: { changed: [
+            ...Object.entries(patch).map(([field, after]) => ({
+              field,
+              ...((row as unknown as Record<string, unknown>)[field] === undefined
+                ? {} : { before: (row as unknown as Record<string, unknown>)[field] }),
+              after,
+            })),
+          ] },
+        });
+      }
+      const logKind = LOGGED_KINDS[kind];
+      if (logKind !== undefined) {
+        const changed: ChangeEntry[] = Object.keys(patch).map((field) => ({
+          field, before: row[field], after: patch[field],
+        }));
+        await logWired(await this.knex(tx), op, kind, id,
+          'update', changed, logKind.whitelist, logKind.sensitiveFields);
+      }
       return view(kind, record);
     });
   }
@@ -349,15 +506,29 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
     code: string,
     value: string,
     actorId: string,
+    log?: OperationLogCall,
   ): Promise<MesRow> {
     return await this.database.transaction(async (tx) => {
       const repo = tx.repository<MesRow>('reportRules');
       const row = await repo.findOne({ filter: { code } as never });
       if (row === undefined) fail('not-found', code);
+      const before = textOrNull(row.value) ?? '';
       const { record } = await repo.updateOne({
         filter: { code } as never,
         values: { value, updatedById: actorId, updatedAt: new Date().toISOString() } as never,
       });
+      if (log !== undefined) {
+        await recordOperation(await tx.client<Knex>(), log.actor, {
+          docType: 'mesSettings', docId: textOrNull(record.id) ?? code, docNo: code,
+          action: 'update',
+          changeSummary: { changed: [
+            { field: 'value', before, after: value },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: [],
+        });
+      }
       return view('reportRules', record);
     });
   }
@@ -391,7 +562,12 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
     };
   }
 
-  public async upsertPrice(input: MesPriceInput, actorId: string): Promise<MesRow> {
+  public async upsertPrice(input: MesPriceInput, actorId: string, op?: OperationContext): Promise<MesRow> {
+    // 工价可空，但填了就不能是负数；null/undefined 表示还没定价。
+    if (input.unitPrice !== undefined && input.unitPrice !== null &&
+        (!Number.isFinite(input.unitPrice) || input.unitPrice < 0)) {
+      fail('price-invalid', 'unitPrice');
+    }
     try {
       return await this.database.transaction(async (tx) => {
         const repo = tx.repository<MesRow>('operationPrices');
@@ -404,8 +580,10 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
           updatedById: actorId,
           updatedAt: new Date().toISOString(),
         };
+        let record: MesRow;
+        let before: unknown;
         if (existing === undefined) {
-          const { record } = await repo.createOne({
+          const created = await repo.createOne({
             values: {
               id: randomUUID(),
               itemId: input.itemId,
@@ -413,12 +591,24 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
               ...values,
             } as never,
           });
-          return priceView(record);
+          record = created.record;
+        } else {
+          before = existing.unitPrice;
+          const updated = await repo.updateOne({
+            filter: { id: existing.id } as never,
+            values: values as never,
+          });
+          record = updated.record;
         }
-        const { record } = await repo.updateOne({
-          filter: { id: existing.id } as never,
-          values: values as never,
-        });
+        await logWired(await this.knex(tx), op, 'operationPrices', input.itemId,
+          'upsert', [
+            { field: 'itemId', after: input.itemId },
+            { field: 'operationId', after: input.operationId },
+            ...(input.unitPrice === undefined
+              ? [] : [{ field: 'unitPrice', before, after: input.unitPrice }]),
+            ...(input.note === undefined ? [] : [{ field: 'note', after: input.note }]),
+          ],
+          ['itemId', 'operationId', 'note'], ['unitPrice']);
         return priceView(record);
       });
     } catch (error) {
@@ -449,6 +639,7 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
   public async saveSteps(
     routeId: string,
     steps: readonly MesStepInput[],
+    op?: OperationContext,
   ): Promise<MesStepList> {
     try {
       return await this.database.transaction(async (tx) => {
@@ -500,6 +691,11 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
         const items = created
           .map(stepView)
           .sort((left, right) => Number(left.stepNo) - Number(right.stepNo));
+        await logWired(await this.knex(tx), op, 'processRouteSteps', routeId,
+          'replace', [
+            { field: 'stepCount', after: created.length },
+            { field: 'steps', after: created.map((step) => String(step.id)) },
+          ], ['stepCount', 'steps'], []);
         return { items, total: items.length };
       });
     } catch (error) {

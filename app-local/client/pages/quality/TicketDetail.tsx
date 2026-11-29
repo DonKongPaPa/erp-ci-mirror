@@ -91,13 +91,13 @@ export function TicketDetailDialog({
         }
       },
       (next: unknown) => {
-        if (active) setError(next instanceof Error ? next.message : String(next));
+        if (active) setError(ticketErrorText(next, t));
       },
     );
     return () => {
       active = false;
     };
-  }, [client, reloadToken, ticketId]);
+  }, [client, reloadToken, ticketId, t]);
 
   const onActionDone = (): void => {
     toaster.show({ type: 'success', title: t('quality.transitionsSaved') });

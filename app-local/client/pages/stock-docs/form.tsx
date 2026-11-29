@@ -1,10 +1,12 @@
 import { useApiClient, usePageBreadcrumb, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
-import { PlusIcon, XIcon } from 'lucide-react';
+import { ClipboardCheckIcon, PlusIcon, XIcon } from 'lucide-react';
 import {
+  useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactElement,
@@ -17,6 +19,9 @@ import {
   useParams,
 } from 'react-router';
 
+import { AmountField } from '#components/erp/amount-field';
+import { DateField } from '#components/erp/date-field';
+import { NumberField } from '#components/erp/number-field';
 import {
   DocumentPage,
   DocumentSection,
@@ -24,6 +29,8 @@ import {
 } from '#components/erp/document';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { errorText } from '#components/erp/messages';
+import { PartnerSearchSelect } from '#components/erp/partner-search-select';
+import { archiveSelectLabels } from '#components/erp/select-labels';
 import {
   defaultDictCode,
   departmentChoices,
@@ -83,9 +90,15 @@ import {
   PURCHASE,
   SALES,
 } from '../orders/kinds.js';
-import type { ReceivableInspection } from '../inspections/client.js';
+import type {
+  FqcReceivableInspection,
+  ReceivableInspection,
+} from '../inspections/client.js';
 import { INSPECTIONS_RESOURCE } from '../inspections/page-id.js';
+import { ScanField } from '#components/erp/scan-field';
+import { PRODUCT_UNITS_RESOURCE } from '../product-units/page-id.js';
 import { StockDocsClient, type StockDoc } from './client.js';
+import { FqcPickerDialog } from './fqc-picker.js';
 import { InspectionPickerDialog } from './inspection-picker.js';
 import { OrderPickerDialog } from './order-picker.js';
 import type { StockKind } from './kind.js';
@@ -96,6 +109,7 @@ import {
   emptyLine,
   formOf,
   inputOf,
+  parseQty,
   validateDocForm,
   type DocFormValues,
   type LineFormValues,
@@ -146,6 +160,16 @@ export function StockDocFormPage({
   const inspectionView = useCan({
     resource: INSPECTIONS_RESOURCE,
     action: 'receiveView',
+  });
+  // R-070 加片二：完工入库的 FQC 窄读是另一个动作，只给仓管与 root。
+  const fqcView = useCan({
+    resource: INSPECTIONS_RESOURCE,
+    action: 'fqcReceiveView',
+  });
+  // R-092：完工入库的窄读与 FQC 并列，互不覆盖；没有 lookup 就完全不画这一块。
+  const unitLookup = useCan({
+    resource: PRODUCT_UNITS_RESOURCE,
+    action: 'lookup',
   });
   const projects = useDictEntries('project', dictView.can);
   const taxRates = useDictEntries('tax_rate', dictView.can);
@@ -222,6 +246,8 @@ export function StockDocFormPage({
       priceView={priceView.can}
       canPickOrder={pickView.can}
       canPickInspection={inspectionView.can}
+      canPickFqc={fqcView.can}
+      canPickUnit={unitLookup.can}
       projects={projects.items}
       people={people.items}
       departments={departments.items}
@@ -240,6 +266,8 @@ interface StockDocFormProps {
   readonly priceView: boolean;
   readonly canPickOrder: boolean;
   readonly canPickInspection: boolean;
+  readonly canPickFqc: boolean;
+  readonly canPickUnit: boolean;
   readonly projects: readonly DictEntry[] | undefined;
   readonly people: readonly PersonOption[] | undefined;
   readonly departments: readonly DepartmentOption[] | undefined;
@@ -255,6 +283,8 @@ function StockDocForm({
   priceView,
   canPickOrder,
   canPickInspection,
+  canPickFqc,
+  canPickUnit,
   projects,
   people,
   departments,
@@ -305,6 +335,38 @@ function StockDocForm({
     setTouched(true);
     setValues((old) => ({ ...old, [key]: value }));
   };
+  // 选往来单位时带出它的默认联系人、电话与交货地址；带出的值仍可改。
+  // 只有用户主动选单位才带出：编辑旧单据或从订单带入时不覆盖已存的值。
+  const partnerFetchRef = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => partnerFetchRef.current?.abort(), []);
+  const choosePartner = (partnerId: string) => {
+    setHeader('partnerId', partnerId);
+    partnerFetchRef.current?.abort();
+    if (partnerId === '') return;
+    const controller = new AbortController();
+    partnerFetchRef.current = controller;
+    void (async () => {
+      try {
+        const detail = await api.request<{
+          readonly contactName?: string | null;
+          readonly phone?: string | null;
+          readonly address?: string | null;
+        }>({
+          path: `partners/${encodeURIComponent(partnerId)}`,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setValues((old) => old.partnerId === partnerId ? {
+          ...old,
+          contactName: detail.contactName ?? old.contactName,
+          contactPhone: detail.phone ?? old.contactPhone,
+          deliveryAddress: detail.address ?? old.deliveryAddress,
+        } : old);
+      } catch {
+        // 读不到默认联系方式不拦着选单位，用户仍可手填这三个字段。
+      }
+    })();
+  };
   const setLine = (index: number, key: keyof LineFormValues, value: string) => {
     setTouched(true);
     setValues((old) => ({
@@ -329,6 +391,7 @@ function StockDocForm({
   };
   const [picking, setPicking] = useState(false);
   const [pickingInspection, setPickingInspection] = useState(false);
+  const [pickingFqc, setPickingFqc] = useState(false);
   /** 从待收、待发的订单里选一张：带出仍有剩余的行、对方与联系方式，并记下来源。 */
   const applyOrder = (order: NarrowOrder): void => {
     setTouched(true);
@@ -378,6 +441,42 @@ function StockDocForm({
         })),
     }));
   };
+  /**
+   * R-070 加片二：选一张 FQC，把每行尚可入库数量带进数量；同时记下检验单、工单与行键。
+   * 数量在客户端按 remainQty 再核一次，服务端过账前仍会用库里最新占用重查。
+   */
+  const applyFqc = (
+    inspection: FqcReceivableInspection,
+    workOrderId: string,
+  ): void => {
+    setTouched(true);
+    setValues((old) => ({
+      ...old,
+      inspectionId: '',
+      fqcInspectionId: inspection.id,
+      workOrderId,
+      sourceType: null,
+      sourceId: null,
+      hasAddons: true,
+      lines: inspection.lines
+        .filter((line) => line.remainQty > 0)
+        .map((line) => ({
+          ...emptyLine(),
+          itemId: line.itemId,
+          warehouseId: line.warehouseId,
+          batchNo: line.batchNo,
+          qty: String(line.remainQty),
+          fqcInspectionLineId: line.inspectionLineId,
+          fqcRemainQty: String(line.remainQty),
+          taxRate: defaultTaxRate,
+        })),
+    }));
+    setErrors((old) =>
+      Object.fromEntries(
+        Object.entries(old).filter(([key]) => !key.startsWith('line.')),
+      ),
+    );
+  };
   /** 删的是没保存的这一行，不是删记录：保存时整单替换明细。 */
   const removeLine = (index: number) => {
     setTouched(true);
@@ -392,10 +491,48 @@ function StockDocForm({
     );
   };
 
+  /** R-092：一台一码；重复录入同一个码不累加，移除只改这一份未保存的表单。 */
+  const addUnitCode = (code: string): void => {
+    setTouched(true);
+    setValues((old) =>
+      old.productUnitCodes.includes(code)
+        ? old
+        : { ...old, productUnitCodes: [...old.productUnitCodes, code] },
+    );
+    setErrors((old) =>
+      old.productUnitCodes === undefined
+        ? old
+        : { ...old, productUnitCodes: undefined },
+    );
+  };
+  const removeUnitCode = (code: string): void => {
+    setTouched(true);
+    setValues((old) => ({
+      ...old,
+      productUnitCodes: old.productUnitCodes.filter((one) => one !== code),
+    }));
+  };
+
   const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy || !canPick) return;
-    const found = validateDocForm(values, t);
+    let found = validateDocForm(values, t);
+    // 码数必须等于本次入库明细数量合计：不等就不发请求，并在扫码块说明原因。
+    if (def.kind === 'in' && values.reason === 'production_receipt' && canPickUnit) {
+      const total = values.lines.reduce(
+        (sum, line) => sum + (parseQty(line.qty) ?? 0),
+        0,
+      );
+      if (values.productUnitCodes.length !== total) {
+        found = {
+          ...found,
+          productUnitCodes: t('stockDocs.errors.unitQtyMismatch', {
+            codes: values.productUnitCodes.length,
+            qty: total,
+          }),
+        };
+      }
+    }
     setErrors(() => found);
     const first = Object.entries(found).find(([, message]) => message)?.[0];
     if (first !== undefined) {
@@ -537,25 +674,25 @@ function StockDocForm({
               id={idOf('docDate')}
               label={t(`stockDocs.${def.words}.docDate`)}
             >
-              <Input
+              <DateField
                 id={idOf('docDate')}
-                inputMode='numeric'
-                autoComplete='off'
-                placeholder='YYYY-MM-DD'
                 value={values.docDate}
-                onChange={(event) => setHeader('docDate', event.target.value)}
+                onChange={(next) => setHeader('docDate', next)}
               />
             </DocField>
             <DocField
               id={idOf('partnerId')}
               label={t(`stockDocs.${def.words}.partner`)}
             >
-              <Input
+              <PartnerSearchSelect
                 id={idOf('partnerId')}
-                autoComplete='off'
-                placeholder={t('stockDocs.partnerHint')}
+                kind={def.kind === 'out' ? 'customer' : 'supplier'}
                 value={values.partnerId}
-                onChange={(event) => setHeader('partnerId', event.target.value)}
+                onChange={choosePartner}
+                labels={{
+                  ...archiveSelectLabels(t, t(`stockDocs.${def.words}.partner`)),
+                  placeholder: t('stockDocs.partnerHint'),
+                }}
               />
             </DocField>
             <DocField
@@ -714,13 +851,12 @@ function StockDocForm({
               label={t('orderDocs.fields.discountAmount')}
               error={errors.discountAmount}
             >
-              <Input
+              <AmountField
                 id={idOf('discountAmount')}
-                inputMode='decimal'
-                autoComplete='off'
-                aria-invalid={Boolean(errors.discountAmount)}
+                label={t('orderDocs.fields.discountAmount')}
+                min={0}
                 value={values.discountAmount}
-                onChange={(event) => setHeader('discountAmount', event.target.value)}
+                onChange={(value) => setHeader('discountAmount', value)}
               />
             </DocField>
             <Field>
@@ -781,6 +917,19 @@ function StockDocForm({
                   onClick={() => setPickingInspection(true)}
                 >
                   {t('stockDocs.pickInspection')}
+                </Button>
+              ) : null}
+              {def.kind === 'in' &&
+              values.reason === 'production_receipt' &&
+              canPickFqc ? (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() => setPickingFqc(true)}
+                >
+                  <ClipboardCheckIcon data-icon='inline-start' aria-hidden='true' />
+                  {t('stockDocs.pickWorkOrder')}
                 </Button>
               ) : null}
             </div>
@@ -893,30 +1042,26 @@ function StockDocForm({
                       {priceView ? (
                         <>
                           <TableCell>
-                            <Input
+                            <AmountField
                               id={idOf(`${prefix}taxIncludedPrice`)}
-                              inputMode='decimal'
+                              label={t('stockDocs.lineTaxIncludedPrice', { row })}
                               className={cn(NUMBER)}
-                              aria-label={t('stockDocs.lineTaxIncludedPrice', { row })}
-                              aria-invalid={Boolean(errors[`${prefix}taxIncludedPrice`])}
+                              min={0}
+                              precision={4}
                               value={line.taxIncludedPrice}
-                              onChange={(event) =>
-                                setLine(index, 'taxIncludedPrice', event.target.value)
-                              }
+                              onChange={(value) => setLine(index, 'taxIncludedPrice', value)}
                             />
                             <LineError message={errors[`${prefix}taxIncludedPrice`]} />
                           </TableCell>
                           <TableCell>
-                            <Input
+                            <AmountField
                               id={idOf(`${prefix}taxExcludedPrice`)}
-                              inputMode='decimal'
+                              label={t('stockDocs.lineTaxExcludedPrice', { row })}
                               className={cn(NUMBER)}
-                              aria-label={t('stockDocs.lineTaxExcludedPrice', { row })}
-                              aria-invalid={Boolean(errors[`${prefix}taxExcludedPrice`])}
+                              min={0}
+                              precision={4}
                               value={line.taxExcludedPrice}
-                              onChange={(event) =>
-                                setLine(index, 'taxExcludedPrice', event.target.value)
-                              }
+                              onChange={(value) => setLine(index, 'taxExcludedPrice', value)}
                             />
                             <LineError message={errors[`${prefix}taxExcludedPrice`]} />
                           </TableCell>
@@ -926,52 +1071,49 @@ function StockDocForm({
                         {item?.unitCode || DASH}
                       </TableCell>
                       <TableCell>
-                        <Input
+                        <NumberField
                           id={idOf(`${prefix}qty`)}
-                          inputMode='decimal'
+                          label={t('stockDocs.lineQty', { row })}
                           className={cn('w-28 text-right', NUMBER)}
-                          aria-label={t('stockDocs.lineQty', { row })}
-                          aria-invalid={Boolean(errors[`${prefix}qty`])}
+                          min={0}
+                          step={1}
+                          unit={item?.unitCode || undefined}
                           value={line.qty}
-                          onChange={(event) => setLine(index, 'qty', event.target.value)}
+                          onChange={(value) => setLine(index, 'qty', value)}
                         />
                         <LineError message={errors[`${prefix}qty`]} />
                       </TableCell>
                       <TableCell>
-                        <Input
+                        <NumberField
                           id={idOf(`${prefix}taxRate`)}
-                          inputMode='decimal'
+                          label={t('stockDocs.lineTaxRate', { row })}
                           className={cn(NUMBER)}
-                          aria-label={t('stockDocs.lineTaxRate', { row })}
-                          aria-invalid={Boolean(errors[`${prefix}taxRate`])}
+                          min={0}
+                          max={100}
+                          precision={2}
+                          step={0.01}
                           value={line.taxRate}
-                          onChange={(event) => setLine(index, 'taxRate', event.target.value)}
+                          onChange={(value) => setLine(index, 'taxRate', value)}
                         />
                         <LineError message={errors[`${prefix}taxRate`]} />
                       </TableCell>
                       <TableCell>
-                        <Input
+                        <DateField
                           id={idOf(`${prefix}productionDate`)}
-                          inputMode='numeric'
-                          placeholder='YYYY-MM-DD'
-                          aria-label={t('stockDocs.lineProductionDate', { row })}
-                          aria-invalid={Boolean(errors[`${prefix}productionDate`])}
+                          ariaLabel={t('stockDocs.lineProductionDate', { row })}
+                          invalid={Boolean(errors[`${prefix}productionDate`])}
                           value={line.productionDate}
-                          onChange={(event) =>
-                            setLine(index, 'productionDate', event.target.value)
-                          }
+                          onChange={(next) => setLine(index, 'productionDate', next)}
                         />
                         <LineError message={errors[`${prefix}productionDate`]} />
                       </TableCell>
                       <TableCell>
-                        <Input
+                        <DateField
                           id={idOf(`${prefix}expiryDate`)}
-                          inputMode='numeric'
-                          placeholder='YYYY-MM-DD'
-                          aria-label={t('stockDocs.lineExpiryDate', { row })}
-                          aria-invalid={Boolean(errors[`${prefix}expiryDate`])}
+                          ariaLabel={t('stockDocs.lineExpiryDate', { row })}
+                          invalid={Boolean(errors[`${prefix}expiryDate`])}
                           value={line.expiryDate}
-                          onChange={(event) => setLine(index, 'expiryDate', event.target.value)}
+                          onChange={(next) => setLine(index, 'expiryDate', next)}
                         />
                         <LineError message={errors[`${prefix}expiryDate`]} />
                       </TableCell>
@@ -1037,6 +1179,74 @@ function StockDocForm({
             </span>
           </div>
         </DocumentSection>
+        {def.kind === 'in' &&
+        values.reason === 'production_receipt' &&
+        canPickUnit ? (
+          <DocumentSection title={t('stockDocs.productUnits.title')}>
+            <div className='flex flex-col gap-3'>
+              <p className='text-sm text-muted-foreground'>
+                {t('stockDocs.productUnits.hint')}
+              </p>
+              {values.workOrderId === '' ? (
+                <p role='status' className='text-sm text-muted-foreground'>
+                  {t('stockDocs.productUnits.hint')}
+                </p>
+              ) : (
+                <div
+                  id={`${formId}-productUnitCodes`}
+                  tabIndex={-1}
+                  className='flex flex-col gap-2'
+                >
+                  <ScanField
+                    label={t('stockDocs.productUnits.scanLabel')}
+                    placeholder={t('stockDocs.productUnits.placeholder')}
+                    actionLabel={t('stockDocs.productUnits.action')}
+                    disabled={busy}
+                    onCode={addUnitCode}
+                  />
+                  {errors.productUnitCodes ? (
+                    <p role='alert' className='text-sm text-destructive'>
+                      {errors.productUnitCodes}
+                    </p>
+                  ) : null}
+                  {values.productUnitCodes.length === 0 ? (
+                    <p role='status' className='text-sm text-muted-foreground'>
+                      {t('stockDocs.productUnits.empty')}
+                    </p>
+                  ) : (
+                    <ul className='flex flex-wrap gap-2'>
+                      {values.productUnitCodes.map((code) => (
+                        <li
+                          key={code}
+                          className='flex items-center gap-2 rounded-lg border border-border px-3 py-1 text-sm'
+                        >
+                          <span className='tabular-nums'>{code}</span>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='sm'
+                            disabled={busy}
+                            aria-label={t('stockDocs.productUnits.remove', {
+                              code,
+                            })}
+                            onClick={() => removeUnitCode(code)}
+                          >
+                            <XIcon aria-hidden='true' />
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className='text-sm text-muted-foreground'>
+                    {t('stockDocs.productUnits.count', {
+                      count: values.productUnitCodes.length,
+                    })}
+                  </p>
+                </div>
+              )}
+            </div>
+          </DocumentSection>
+        ) : null}
         <DocumentSection title={t('erp.docFiles.title')}>
           <DocFilesPanel
             files={doc?.files ?? []}
@@ -1056,6 +1266,13 @@ function StockDocForm({
             open={pickingInspection}
             onOpenChange={setPickingInspection}
             onPick={applyInspection}
+          />
+        ) : null}
+        {def.kind === 'in' && canPickFqc ? (
+          <FqcPickerDialog
+            open={pickingFqc}
+            onOpenChange={setPickingFqc}
+            onPick={applyFqc}
           />
         ) : null}
         {leave.dialog}

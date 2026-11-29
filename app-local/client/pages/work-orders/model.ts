@@ -72,15 +72,25 @@ export interface CreateWorkOrderInput {
   operations?: readonly { readonly operationId: string; readonly planQty: number }[];
 }
 
-/** 设计规则码表里 W3-3 的六条，逐条翻成中文；服务端给的 localizedMessage 优先由 errorText 处理。 */
-const RULE_KEYS: Readonly<Record<string, string>> = {
-  WO_NOT_FOUND: 'workOrders.rules.WO_NOT_FOUND',
-  WO_STATE_INVALID: 'workOrders.rules.WO_STATE_INVALID',
-  WO_BOM_NOT_EFFECTIVE: 'workOrders.rules.WO_BOM_NOT_EFFECTIVE',
-  WO_NOT_EDITABLE: 'workOrders.rules.WO_NOT_EDITABLE',
-  WO_OPERATION_NOT_IN_ROUTE: 'workOrders.rules.WO_OPERATION_NOT_IN_ROUTE',
-  WO_INVALID_INPUT: 'workOrders.rules.WO_INVALID_INPUT',
-};
+/**
+ * 服务端 work-orders 路由 RULE_REASON 的六码全集（R-023 W3-3）。
+ * 报工页另有 WORK_REPORT_RULE_REASONS；这张清单给 FormDialog 的规则码入口与两语守门共用。
+ */
+export const WORK_ORDER_RULE_REASONS = [
+  'WO_NOT_FOUND',
+  'WO_STATE_INVALID',
+  'WO_BOM_NOT_EFFECTIVE',
+  'WO_NOT_EDITABLE',
+  'WO_OPERATION_NOT_IN_ROUTE',
+  'WO_INVALID_INPUT',
+] as const;
+
+export type WorkOrderRuleReason = (typeof WORK_ORDER_RULE_REASONS)[number];
+
+/** 设计规则码表里 W3-3 的六条，逐条翻成中文；服务端给的 localizedMessage 不在这里兜底。 */
+const RULE_KEYS: Readonly<Record<string, string>> = Object.fromEntries(
+  WORK_ORDER_RULE_REASONS.map((code) => [code, `workOrders.rules.${code}`]),
+);
 
 export function hasRuleMessage(code: string): boolean {
   return RULE_KEYS[code] !== undefined;

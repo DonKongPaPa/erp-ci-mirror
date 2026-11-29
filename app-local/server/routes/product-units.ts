@@ -36,6 +36,8 @@ import {
   type ProductUnitQuery,
   type ProductUnitRuleCode,
 } from '../providers/product-units.js';
+import { operationLogCallOf } from '../helpers/operation-log-call.js';
+import { VoidReasonBody } from './schemas.js';
 
 type ContextOf = Context<AuthEnv & AuthorizationEnv>;
 type Decision = AuthorizationDecision<CompositeResourceConditions>;
@@ -198,7 +200,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       await requireAction(context, 'productUnits', 'generate');
       const body = context.req.valid('json');
       const result = await withMappedErrors(context, () =>
-        units.generate(context.req.param('id'), body.qty, actorOf(context)));
+        units.generate(
+          context.req.param('id'), body.qty, actorOf(context), operationLogCallOf(context)));
       return context.json(result, 201);
     },
   );
@@ -237,10 +240,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    apiValidator('json', VoidReasonBody),
     async (context) => {
       await requireAction(context, 'productUnits', 'void');
       const row = await withMappedErrors(context, () =>
-        units.voidUnit(context.req.param('id')));
+        units.voidUnit(context.req.param('id'), operationLogCallOf(context), context.req.valid('json').reason));
       return context.json(row);
     },
   );

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import { TypeBadge } from '#components/erp/detail';
 import {
   FilterRow,
@@ -28,7 +28,7 @@ import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { StatusBadge } from '#components/status-badge';
 import { dateInputValue, endOfDay, formatDateTime, startOfDay } from '../stock/format.js';
-import { Input } from '#components/ui/input';
+import { DateField } from '#components/erp/date-field';
 
 import { StockDocsClient, type StockDocSummary } from './client.js';
 import type { StockKind } from './kind.js';
@@ -68,11 +68,11 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
   const [actionError, setActionError] = useState<string>();
 
   /** 行上的作废。先过下面的确认框。 */
-  const runVoid = async (doc: StockDocSummary) => {
+  const runVoid = async (doc: StockDocSummary, reason: string) => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.voidDoc(doc.id);
+      await client.voidDoc(doc.id, reason);
       toaster.show({
         type: 'success',
         title: t(`stockDocs.${def.words}.voidedToast`, { docNo: doc.docNo }),
@@ -285,20 +285,16 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
         }
         summary={<ResultCount count={list.total} />}
       />
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidTarget !== undefined}
-        title={t(`stockDocs.${def.words}.voidTitle`, {
-          docNo: voidTarget?.docNo ?? '',
-        })}
-        description={t('stockDocs.voidDescription')}
-        confirmLabel={t('stockDocs.void')}
+        summary={voidTarget?.docNo ?? ''}
         error={
           actionError ? <span role='alert'>{actionError}</span> : undefined
         }
         busy={busy}
         onCancel={() => setVoidTarget(undefined)}
-        onConfirm={() => {
-          if (voidTarget) void runRef.current(voidTarget);
+        onConfirm={(reason) => {
+          if (voidTarget) void runRef.current(voidTarget, reason);
         }}
       />
       {/* 新建、详情（及其上的编辑）从这里出来。 */}
@@ -320,12 +316,10 @@ function DateFilter({
   return (
     <div className='flex w-44 flex-col gap-1.5'>
       <span className='text-sm font-medium'>{label}</span>
-      {/* ui-component-exception: 项目尚无日期选择器与日历依赖，本片按设计偏差保留两个原生日期输入；补 DatePicker 要先引入依赖，超出本片范围 */}
-      <Input
-        type='date'
-        aria-label={label}
+      <DateField
+        ariaLabel={label}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange}
       />
     </div>
   );

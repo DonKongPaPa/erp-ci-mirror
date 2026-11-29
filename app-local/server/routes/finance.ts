@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -31,6 +32,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import { DocFileRuleError } from '../providers/doc-files.js';
+import { toLineFieldViolations } from '../providers/line-violations.js';
 import {
   FinanceRuleError,
   financeMutationsToken,
@@ -39,6 +41,7 @@ import {
   type FinanceKind,
   type FinanceRuleCode,
   type UpdateFinanceInput,
+  type FinanceLogCall,
 } from '../providers/finance.js';
 import {
   CreateExpenseBody, CreateInvoiceReceiptBody, ExpenseListQuery, ExpenseListSchema,
@@ -46,6 +49,7 @@ import {
   PayableListQuery, PayableListSchema, SupplierOptionsQuery, SupplierOptionsSchema,
   UpdateExpenseBody, UpdateInvoiceReceiptBody,
 } from './finance-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 
 type FinanceContext = Context<AuthEnv & AuthorizationEnv>;
 type Decision = AuthorizationDecision<CompositeResourceConditions>;
@@ -108,6 +112,7 @@ function apiError(error: unknown, translate: Translator, locale: string): never 
         defaultValue: error.message,
       }),
     },
+    fieldViolations: toLineFieldViolations(error.violations, error.message, RULE_REASON[error.code]),
     ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
     cause: error,
   });
@@ -132,6 +137,13 @@ async function may(context: FinanceContext, resource: string, action: string): P
   return decision.effect !== 'deny';
 }
 
+/** 先授权后读内容：校验器会解析请求体，必须排在它后面。 */
+const authorizeFirst = (resource: string, action: string) =>
+  async (context: FinanceContext, next: () => Promise<void>): Promise<void> => {
+    await authorize(context, resource, action);
+    await next();
+  };
+
 function actorOf(context: FinanceContext): string {
   const session = context.get('auth');
   if (session === null) {
@@ -141,6 +153,23 @@ function actorOf(context: FinanceContext): string {
     });
   }
   return String(session.user.id);
+}
+
+function logCallOf(context: FinanceContext): FinanceLogCall {
+  const session = context.get('auth');
+  if (session === null) {
+    throw new ApiError({
+      status: 'UNAUTHENTICATED', reason: 'AUTHENTICATION_REQUIRED',
+      domain: 'finance', message: 'An authenticated user is required.',
+    });
+  }
+  return {
+    actor: {
+      actorId: String(session.user.id),
+      actorName: String(session.user.name ?? session.user.id),
+    },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
 }
 
 const withErrors = async <T>(
@@ -347,6 +376,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         const body = context.req.valid('json') as Body;
         const row = await withErrors(context, () => mutations.create(
           config.kind, createInput(config.kind, body), actorOf(context),
+          undefined, logCallOf(context),
         ));
         return context.json(row, 201);
       },
@@ -370,35 +400,59 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         const body = context.req.valid('json') as Body;
         const row = await withErrors(context, () => mutations.update(
           config.kind, context.req.param('id'), updateInput(config.kind, body), actorOf(context),
+          logCallOf(context),
         ));
         return context.json(row);
       },
     );
 
-    for (const [suffix, action, op] of [
-      ['confirm', 'confirm', 'Confirm'], ['void', 'void', 'Void'],
-    ] as const) {
-      router.post(
-        `${config.base}/:id/${suffix}`,
-        describeRoute({
-          tags: [config.tag], summary: `${op} one ${config.tag.toLowerCase()}`,
-          operationId: `${op.toLowerCase()}${config.op}`,
-          responses: {
-            '200': objectResponse(config.schema, 'The record after the state change'),
-            '401': apiErrorResponse(401), '403': apiErrorResponse(403),
-            '404': apiErrorResponse(404), '422': apiErrorResponse(400),
-            '500': apiErrorResponse(500),
-          },
-        }),
-        async (context) => {
-          await authorize(context, config.resource, action);
-          const row = await withErrors(context, () => mutations[action](
-            config.kind, context.req.param('id'), actorOf(context),
-          ));
-          return context.json(row);
+    router.post(
+      `${config.base}/:id/confirm`,
+      describeRoute({
+        tags: [config.tag], summary: `Confirm one ${config.tag.toLowerCase()}`,
+        operationId: `confirm${config.op}`,
+        responses: {
+          '200': objectResponse(config.schema, 'The record after the state change'),
+          '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404), '422': apiErrorResponse(400),
+          '500': apiErrorResponse(500),
         },
-      );
-    }
+      }),
+      authorizeFirst(config.resource, 'confirm'),
+      async (context) => {
+        await authorize(context, config.resource, 'confirm');
+        const row = await withErrors(context, () => mutations.confirm(
+          config.kind, context.req.param('id'), actorOf(context),
+          undefined, logCallOf(context),
+        ));
+        return context.json(row);
+      },
+    );
+
+    router.post(
+      `${config.base}/:id/void`,
+      describeRoute({
+        tags: [config.tag], summary: `Void one ${config.tag.toLowerCase()}`,
+        operationId: `void${config.op}`,
+        responses: {
+          '200': objectResponse(config.schema, 'The record after the state change'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404), '422': apiErrorResponse(400),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      authorizeFirst(config.resource, 'void'),
+      apiValidator('json', VoidReasonBody),
+      async (context) => {
+        await authorize(context, config.resource, 'void');
+        const row = await withErrors(context, () => mutations.void(
+          config.kind, context.req.param('id'), actorOf(context), logCallOf(context),
+          context.req.valid('json').reason,
+        ));
+        return context.json(row);
+      },
+    );
   }
 
   /** 财务选采购订单：只有头上的金额与对方的收款信息，没有明细、价格、备注、经办人。 */

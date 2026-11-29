@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -197,6 +197,59 @@ describe('R-065 finance pages', () => {
     expect(JSON.stringify(created)).not.toContain('handler');
   });
 
+  it('uses the shared amount field for the finance line amount', async () => {
+    await renderAt('/expenses/new', finance());
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+    const amount = await screen.findByRole('textbox', { name: 'Expense amount' }, WAIT);
+    expect(amount).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(amount, { target: { value: '-5' } });
+    expect(amount).toHaveValue('5.00');
+    fireEvent.change(amount, { target: { value: '1234.5' } });
+    fireEvent.blur(amount);
+    expect(amount).toHaveValue('1,234.50');
+
+  });
+
+  it('uses the application DatePicker for the document date, blocks an empty date and submits YYYY-MM-DD', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'expenses') {
+        created = call.json;
+        return record();
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/new', finance());
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+
+    const dateInput = await screen.findByLabelText(/Expense date/u, {}, WAIT);
+    expect(dateInput).toHaveAttribute('type', 'text');
+    expect((dateInput as HTMLInputElement).value).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Select order CG-20261127-0001' }, WAIT),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Expense amount' }, WAIT),
+      '50',
+    );
+
+    // 清空必填日期：提示出现，且不发 POST。
+    fireEvent.change(dateInput, { target: { value: '' } });
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    expect(await screen.findByText(enUS.finance.errors.dateRequired, {}, WAIT)).toBeVisible();
+    expect(created).toBeUndefined();
+
+    fireEvent.change(dateInput, { target: { value: '2026-12-15' } });
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({ expenseDate: '2026-12-15' });
+  });
+
   it('shows the register button only with the confirm action', async () => {
     answer = (call) => {
       if (call.method === 'GET' && call.path === 'expenses/f1') return record();
@@ -255,7 +308,10 @@ describe('R-065 finance pages', () => {
     await user.click(await screen.findByRole('combobox', { name: 'Binding mode' }, WAIT));
     await user.click(await screen.findByRole('option', { name: 'No document' }, WAIT));
     await user.type(await screen.findByRole('textbox', { name: 'Issuer' }, WAIT), 'Sample Issuer');
-    await user.type(await screen.findByRole('textbox', { name: 'Invoice number' }, WAIT), 'INV-001');
+    const invoiceNo = await screen.findByRole('textbox', { name: 'Invoice number' }, WAIT);
+    await user.type(invoiceNo, 'INV-001');
+    // 扫码件手输后要点它自己的「添加」才进表单，和原来纯文本框逐字入表不同。
+    await user.click(within(invoiceNo.parentElement!).getByRole('button', { name: 'Add' }));
     await user.type(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT), '88');
     await user.click(await screen.findByRole('button', { name: 'Save and register' }, WAIT));
 
@@ -380,4 +436,131 @@ describe('finance option lookups and rule messages', () => {
     ).toBeVisible();
     expect(document.body.textContent).not.toContain('partner-invalid (s1)');
   });
+
+  it('voids a draft expense only after a reason is typed, and sends that reason', async () => {
+    let voidJson: unknown;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'expenses/f1') return record();
+      if (call.method === 'POST' && call.path === 'expenses/f1/void') {
+        voidJson = call.json;
+        return record({ status: 'void', voidedAt: at });
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/f1', finance());
+    await user.click(await screen.findByRole('button', { name: 'Void' }, WAIT));
+    const dialog = await screen.findByRole(
+      'dialog', { name: 'Void EXP-20261128-0001?' }, WAIT,
+    );
+    const confirmButton = await within(dialog).findByTestId('void-reason-confirm', {}, WAIT);
+    expect(confirmButton).toBeDisabled();
+    const reason = await within(dialog).findByRole(
+      'textbox', { name: enUS.voidReason.reasonLabel }, WAIT,
+    );
+    await user.type(reason, 'R080 重复单据');
+    expect(confirmButton).toBeEnabled();
+    await user.click(confirmButton);
+    await waitFor(() => expect(voidJson).toEqual({ reason: 'R080 重复单据' }), WAIT);
+  });
+});
+
+/** 临时替换扫码能力与摄像头，finally 里还原；传 undefined 表示浏览器不支持。 */
+async function withScanCapability(
+  code: string | undefined,
+  run: () => Promise<void>,
+): Promise<void> {
+  const detectorBefore = (globalThis as { BarcodeDetector?: unknown }).BarcodeDetector;
+  const playBefore = HTMLMediaElement.prototype.play;
+  const mediaBefore = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  class FakeBarcodeDetector {
+    static getSupportedFormats = async (): Promise<string[]> => ['qr_code'];
+    readonly detect = vi.fn(async (): Promise<Array<{ rawValue: string }>> =>
+      code === undefined ? [] : [{ rawValue: code }],
+    );
+    constructor(_options: unknown) {}
+  }
+  vi.stubGlobal('BarcodeDetector', code === undefined ? undefined : FakeBarcodeDetector);
+  if (code !== undefined) {
+    HTMLMediaElement.prototype.play = vi.fn(async (): Promise<void> => {});
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(async () => ({
+          getTracks: () => [{ stop: vi.fn() }],
+        })),
+      },
+    });
+  }
+  try {
+    await run();
+  } finally {
+    vi.stubGlobal('BarcodeDetector', detectorBefore);
+    HTMLMediaElement.prototype.play = playBefore;
+    if (mediaBefore)
+      Object.defineProperty(navigator, 'mediaDevices', mediaBefore);
+    else Reflect.deleteProperty(navigator, 'mediaDevices');
+  }
+}
+
+describe('到票发票号：扫码与手输都写进表单', () => {
+  let created: unknown;
+
+  function capture(): void {
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'invoice-receipts') {
+        created = call.json;
+        return record({ docNo: 'RCV-20261128-0002', invoiceDate: '2026-11-28' });
+      }
+      return lookups(call);
+    };
+  }
+
+  async function fillHeader(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('combobox', { name: 'Binding mode' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'No document' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Issuer' }, WAIT), 'Sample Issuer');
+    await user.type(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT), '88');
+  }
+
+  it('没有 BarcodeDetector 时出现手输框；手输提交后写请求带发票号', async () => {
+    capture();
+    await withScanCapability(undefined, async () => {
+      const user = userEvent.setup();
+      await renderAt('/invoice-receipts/new', finance());
+      await screen.findByRole('heading', { name: 'New invoice receipt record' }, WAIT);
+      const invoiceNo = await screen.findByRole('textbox', { name: 'Invoice number' }, WAIT);
+      expect(invoiceNo).toBeVisible();
+      expect(screen.queryByRole('button', { name: enUS.productUnits.scan.camera })).toBeNull();
+
+      await fillHeader(user);
+      await user.type(invoiceNo, 'INV-MANUAL-2');
+      await user.click(within(invoiceNo.parentElement!).getByRole('button', { name: 'Add' }));
+      await user.click(await screen.findByRole('button', { name: 'Save and register' }, WAIT));
+
+      await waitFor(() => expect(created).toBeDefined(), WAIT);
+      expect((created as Record<string, unknown>).invoiceNo).toBe('INV-MANUAL-2');
+    });
+  });
+
+  it('扫到码后发票号写进表单，提交体带扫到的码而不是手输占位值', async () => {
+    capture();
+    await withScanCapability('INV-SCANNED-2', async () => {
+      const user = userEvent.setup();
+      await renderAt('/invoice-receipts/new', finance());
+      await screen.findByRole('heading', { name: 'New invoice receipt record' }, WAIT);
+      await fillHeader(user);
+      const invoiceNo = await screen.findByRole('textbox', { name: 'Invoice number' }, WAIT);
+      await user.type(invoiceNo, 'PLACEHOLDER');
+
+      await user.click(
+        await screen.findByRole('button', { name: enUS.productUnits.scan.camera }, WAIT),
+      );
+      await waitFor(() => expect(invoiceNo).toHaveValue(''), { timeout: 10_000 });
+
+      await user.click(await screen.findByRole('button', { name: 'Save and register' }, WAIT));
+      await waitFor(() => expect(created).toBeDefined(), WAIT);
+      expect((created as Record<string, unknown>).invoiceNo).toBe('INV-SCANNED-2');
+    });
+  }, 20_000);
 });

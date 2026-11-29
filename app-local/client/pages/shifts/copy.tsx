@@ -20,14 +20,14 @@ import { SHIFTS_RESOURCE } from './page-id.js';
 
 interface CopyResult {
   readonly created: Shift;
-  /** 旧的没能停掉（例如它本来就已经停用）。 */
+  /** D-050 之后原子端点保证两步都成；保留这个形状，提示口径不变。 */
   readonly deactivated: boolean;
 }
 
 /**
  * 复制新建并停用旧的（`/shifts/:shiftId/copy`）：改时间的唯一办法。
- * 提交后先建新的、再停用旧的；后一步没成时提示「新班次已建好，旧班次没能停用」——
- * 这不算失败，对话框照样关，免得再提交一次建出两条。
+ * D-050：改走服务端的一条原子端点，建新的与停用旧的在同一事务里完成；任一步失败
+ * 两条都不留下，页面按整件事失败处理，不会再出现「新班次已建好，旧班次没能停用」。
  */
 export default function ShiftCopyPage(): ReactElement {
   const { shiftId = '' } = useParams();
@@ -56,14 +56,13 @@ export default function ShiftCopyPage(): ReactElement {
             initialValues={copyFormOf(old)}
             validate={(values) => validateShiftForm(values, t, true)}
             fieldErrors={shiftFieldErrors}
+            blockSubmitOn={['id']}
             save={async (values): Promise<CopyResult> => {
-              const created = await client.create(inputOf(values));
-              try {
-                await client.deactivate(old.id);
-                return { created, deactivated: true };
-              } catch {
-                return { created, deactivated: false };
-              }
+              const created = await client.copyAndDeactivate(
+                old.id,
+                inputOf(values),
+              );
+              return { created, deactivated: true };
             }}
             onSuccess={({ deactivated }) =>
               toaster.show(

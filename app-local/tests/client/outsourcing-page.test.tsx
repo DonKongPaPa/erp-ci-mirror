@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -241,6 +241,82 @@ beforeEach(() => {
 });
 
 describe('R-094 委外加工单页面', () => {
+  it('数量框带单位与步长、负号与超小数位被拦，加工费显示千分位', async () => {
+    const user = userEvent.setup();
+    await renderAt('/outsourcing-orders/new', admin);
+    expect(await screen.findByTestId('outsourcing-form', {}, WAIT)).toBeInTheDocument();
+
+    const recordDate = await screen.findByLabelText(L.fields.recordDate);
+    await user.clear(recordDate);
+    await user.type(recordDate, '2026-11-29');
+    await choose(user, L.fields.partner, PARTNER.name);
+    await choose(user, L.fields.sourceWarehouse, WAREHOUSE.name);
+    await choose(user, L.fields.targetWarehouse, 'Sample finished goods warehouse');
+
+    await user.click(
+      await screen.findByRole('button', { name: L.lines.addProduct }, WAIT),
+    );
+    const productItem = (
+      await screen.findAllByRole('combobox', { name: L.fields.item }, WAIT)
+    )[0];
+    await user.click(productItem);
+    await user.click(
+      await screen.findByRole('option', { name: `${ITEM.code} ${ITEM.name}` }, WAIT),
+    );
+
+    const qty = async () => (await screen.findAllByLabelText(L.fields.qty))[0];
+    await qty();
+    expect(await qty()).toHaveAttribute('inputmode', 'decimal');
+    expect(
+      await within((await qty()).parentElement as HTMLElement).findByText(ITEM.unitCode),
+    ).toBeVisible();
+
+    fireEvent.keyDown(await qty(), { key: 'ArrowUp' });
+    expect(await qty()).toHaveValue('1');
+    fireEvent.change(await qty(), { target: { value: '-3' } });
+    expect(await qty()).toHaveValue('3');
+    fireEvent.change(await qty(), { target: { value: '1.23456' } });
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.create }, WAIT),
+    );
+    expect(await screen.findByText(L.errors.qtyPositive, {}, WAIT)).toBeVisible();
+    expect(
+      api.mock.calls.some(([call]) => call.method === 'POST' && call.path === 'outsourcing-orders'),
+    ).toBe(false);
+
+    const fee = await screen.findByLabelText(L.fields.processingFee);
+    fireEvent.change(fee, { target: { value: '1234567.5' } });
+    fireEvent.blur(fee);
+    expect(fee).toHaveValue('1,234,567.50');
+
+    await user.click(
+      await screen.findByRole('button', { name: L.lines.addMaterial }, WAIT),
+    );
+    const materialItem = (
+      await screen.findAllByRole('combobox', { name: L.fields.item }, WAIT)
+    )[1];
+    await user.click(materialItem);
+    await user.click(
+      await screen.findByRole('option', { name: `${ITEM.code} ${ITEM.name}` }, WAIT),
+    );
+    fireEvent.change((await screen.findAllByLabelText(L.fields.qty))[1], {
+      target: { value: '8' },
+    });
+
+    fireEvent.change(await qty(), { target: { value: '12' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.create }));
+    await waitFor(() => {
+      expect(
+        api.mock.calls.some(([call]) => call.method === 'POST' && call.path === 'outsourcing-orders'),
+      ).toBe(true);
+    }, WAIT);
+    const submitted = api.mock.calls
+      .map(([call]) => call)
+      .find((call) => call.method === 'POST' && call.path === 'outsourcing-orders')!;
+    expect(submitted.json.productLines[0].qty).toBe(12);
+    expect(submitted.json.processingFee).toBe(1234567.5);
+  });
+
   it('列表显示四种状态的中文徽标，且不出现加工费', async () => {
     await renderAt('/outsourcing-orders', planner);
 

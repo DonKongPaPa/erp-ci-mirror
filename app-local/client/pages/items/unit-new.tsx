@@ -32,6 +32,7 @@ export default function UnitNewPage(): ReactElement {
         initialValues={EMPTY_UNIT_FORM}
         validate={(values) => validateUnit(values, t, true)}
         fieldErrors={unitFieldErrors}
+        blockSubmitOn={['code']}
         save={(values) => client.createUnit(unitCreateInput(values))}
         onSuccess={(unit) =>
           toaster.show({

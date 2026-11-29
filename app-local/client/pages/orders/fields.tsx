@@ -1,6 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
-import { useId, useState, type ReactElement, type ReactNode } from 'react';
+import { type ReactElement, type ReactNode } from 'react';
 
+import { DateField } from '#components/erp/date-field';
 import { StatusBadge } from '#components/status-badge';
 import {
   Field,
@@ -8,7 +9,6 @@ import {
   FieldError,
   FieldLabel,
 } from '#components/ui/field';
-import { Input } from '#components/ui/input';
 import {
   Select,
   SelectContent,
@@ -198,7 +198,7 @@ export function SelectField({
 }
 
 /**
- * 展开筛选里的一个日子：「年-月-日」填，回车或离开输入框时才生效；写得不合规就标在下面，不发请求。
+ * 展开筛选里的一个日子：共享日期字段给出 `YYYY-MM-DD`，换算成带时区的 ISO 串再写地址栏。
  * 地址栏里记的是带时区的 ISO 时间串（端点 `from` / `to` 的写法）。地址栏的值被别处改了
  * （「清空筛选」、浏览器后退）就按新值重画一个输入框。
  */
@@ -240,50 +240,22 @@ function DateInput({
   readonly end: boolean;
   readonly onChange: (iso: string) => void;
 }): ReactElement {
-  const { t } = useTranslation();
-  const id = useId();
-  const [text, setText] = useState(initial);
-  const [invalid, setInvalid] = useState(false);
-  const commit = (): void => {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      setInvalid(false);
+  const commit = (text: string): void => {
+    if (!text) {
       if (value) onChange('');
       return;
     }
-    const day = parseDate(trimmed);
-    if (!day) {
-      setInvalid(true);
-      return;
-    }
+    const day = parseDate(text);
+    if (!day) return;
     const iso = end ? dayEnd(day) : dayStart(day);
     if (iso !== value) onChange(iso);
   };
   return (
-    <Field className='w-44' data-invalid={invalid ? true : undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input
-        id={id}
-        inputMode='numeric'
-        autoComplete='off'
-        placeholder={t('orderDocs.filters.datePlaceholder')}
-        aria-invalid={invalid ? true : undefined}
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          setInvalid(false);
-        }}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            commit();
-          }
-        }}
-      />
-      {invalid ? (
-        <FieldError>{t('orderDocs.errors.dateInvalid')}</FieldError>
-      ) : null}
-    </Field>
+    <DateField
+      className='w-44'
+      label={label}
+      value={initial}
+      onChange={commit}
+    />
   );
 }

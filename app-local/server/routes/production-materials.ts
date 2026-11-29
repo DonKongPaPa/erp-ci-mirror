@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -47,6 +48,7 @@ import {
   ReceivableQuery as ReceivableQuerySchema,
   UpdateIssueBody,
 } from './production-material-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 
 type ContextOf = Context<AuthEnv & AuthorizationEnv>;
 type Decision = AuthorizationDecision<CompositeResourceConditions>;
@@ -140,6 +142,20 @@ function actorOf(context: ContextOf): string {
   return String(session.user.id);
 }
 
+/** R-079：操作人来自会话；请求标识优先用幂等键，缺失由服务层生成一个。 */
+function operationOf(context: ContextOf): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const actorId = actorOf(context);
+  const session = context.get('auth');
+  return {
+    actor: { actorId, actorName: String(session?.user.name ?? actorId) },
+    // 有幂等键就用它；否则用框架的 x-request-id / 生成标识，同一次请求共用。
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}
+
 const objectResponse = (schema: Parameters<typeof resolver>[0], description: string) => ({
   description,
   content: { 'application/json': { schema: resolver(schema) } },
@@ -227,7 +243,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'productionIssues', 'create');
       const row = await withMappedErrors(context, () =>
-        service.createIssue(context.req.valid('json') as CreateIssueInput, actorOf(context)));
+        service.createIssue(context.req.valid('json') as CreateIssueInput, actorOf(context), operationOf(context)));
       return context.json(row, 201);
     },
   );
@@ -248,7 +264,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'productionIssues', 'update');
       const row = await withMappedErrors(context, () =>
-        service.updateIssue(context.req.param('id'), context.req.valid('json') as UpdateIssueInput));
+        service.updateIssue(context.req.param('id'), context.req.valid('json') as UpdateIssueInput, operationOf(context)));
       return context.json(row);
     },
   );
@@ -267,7 +283,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'productionIssues', 'post');
       const row = await withMappedErrors(context, () =>
-        service.postIssue(context.req.param('id'), actorOf(context)));
+        service.postIssue(context.req.param('id'), actorOf(context), undefined, operationOf(context)));
       return context.json(row);
     },
   );
@@ -283,10 +299,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    apiValidator('json', VoidReasonBody),
     async (context) => {
       await authorize(context, 'productionIssues', 'void');
       const row = await withMappedErrors(context, () =>
-        service.voidIssue(context.req.param('id'), actorOf(context)));
+        service.voidIssue(context.req.param('id'), actorOf(context), operationOf(context), context.req.valid('json').reason));
       return context.json(row);
     },
   );
@@ -345,7 +362,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'materialReturns', 'create');
       const row = await withMappedErrors(context, () =>
-        service.createReturn(context.req.valid('json') as CreateReturnInput, actorOf(context)));
+        service.createReturn(context.req.valid('json') as CreateReturnInput, actorOf(context), operationOf(context)));
       return context.json(row, 201);
     },
   );
@@ -364,7 +381,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'materialReturns', 'post');
       const row = await withMappedErrors(context, () =>
-        service.postReturn(context.req.param('id'), actorOf(context)));
+        service.postReturn(context.req.param('id'), actorOf(context), undefined, operationOf(context)));
       return context.json(row);
     },
   );
@@ -380,10 +397,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    apiValidator('json', VoidReasonBody),
     async (context) => {
       await authorize(context, 'materialReturns', 'void');
       const row = await withMappedErrors(context, () =>
-        service.voidReturn(context.req.param('id'), actorOf(context)));
+        service.voidReturn(context.req.param('id'), actorOf(context), operationOf(context), context.req.valid('json').reason));
       return context.json(row);
     },
   );

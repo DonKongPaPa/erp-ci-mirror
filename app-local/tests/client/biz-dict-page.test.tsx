@@ -422,4 +422,42 @@ describe('R-072 业务字典页', () => {
       screen.queryByRole('button', { name: copy.bizDict.actions.new }),
     ).not.toBeInTheDocument();
   });
+
+  it('字典条目编码失焦查重：带字典类型查询，占用时红字落在编码框下且保存不可用', async () => {
+    const taken = 'That code is already in use. Choose another one.';
+    const seen: string[] = [];
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('code-availability')) {
+        seen.push(
+          `${String(call.query?.type ?? '')}:${String(call.query?.dictType ?? '')}:${String(call.query?.code ?? '')}`,
+        );
+        return { available: call.query?.code !== 'RATE-13' };
+      }
+      return notFound();
+    };
+    await renderAt('/biz-dict/new?type=tax_rate', manager);
+    const code = await screen.findByRole('textbox', { name: 'Code' }, WAIT);
+    const create = screen.getByRole('button', { name: 'Create' });
+
+    await userEvent.type(code, 'RATE-13');
+    await userEvent.tab();
+    const field = code.closest<HTMLElement>('[data-slot="field"]')!;
+    expect(await within(field).findByText(taken, {}, WAIT)).toBeVisible();
+    await waitFor(() => expect(create).toBeDisabled(), WAIT);
+    expect(seen).toEqual(['bizDictEntry:tax_rate:RATE-13']);
+
+    await userEvent.clear(code);
+    await userEvent.type(code, 'RATE-15');
+    await userEvent.tab();
+    await waitFor(
+      () => expect(seen).toEqual(['bizDictEntry:tax_rate:RATE-13', 'bizDictEntry:tax_rate:RATE-15']),
+      WAIT,
+    );
+    await waitFor(
+      () => expect(within(field).queryByText(taken)).not.toBeInTheDocument(),
+      WAIT,
+    );
+    await waitFor(() => expect(create).toBeEnabled(), WAIT);
+    expect(calls('POST')).toHaveLength(0);
+  });
 });

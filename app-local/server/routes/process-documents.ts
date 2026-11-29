@@ -11,6 +11,7 @@ import {
   ApiError,
   apiErrorResponse,
   apiValidator,
+  getRequestId,
   defineApiRoutes,
   describeRoute,
   executeIdempotentMutation,
@@ -170,7 +171,10 @@ async function visibleItemIds(
   return rows.map((row) => String(row.id));
 }
 
-function actorOf(context: DocContext): string {
+/** R-079 ⑥a：姓名快照与请求标识只从会话/请求头取，和参数一起交给服务层。 */
+function actorOf(context: DocContext): {
+  readonly id: string; readonly name: string; readonly requestId: string;
+} {
   const session = context.get('auth');
   if (session === null || session.user.id === undefined) {
     throw new ApiError({
@@ -180,7 +184,11 @@ function actorOf(context: DocContext): string {
       message: 'An authenticated user is required.',
     });
   }
-  return String(session.user.id);
+  return {
+    id: String(session.user.id),
+    name: String(session.user.name ?? session.user.id),
+    requestId: context.req.header('Idempotency-Key')?.trim() || getRequestId(context),
+  };
 }
 
 function ruleError(error: unknown): never {
@@ -377,7 +385,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       apiValidator('json', CreateProcessDocumentBody),
       async (context) => {
         const body = context.req.valid('json');
-        const actorId = actorOf(context);
+        const actor = actorOf(context);
         const connection = database.connection();
         const policy = await itemPolicy(context);
         await assertItemVisible(connection, policy, body.itemId);
@@ -397,7 +405,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             input: body,
             authorize: () => authorize(context, 'maintain'),
             authorizeReplay: () => undefined,
-            execute: (tx) => documents.create(tx, body, actorId),
+            execute: (tx) => documents.create(tx, body, actor),
           });
           context.header('Idempotency-Replayed', String(result.replayed));
           return context.json(result.data, 201);
@@ -429,7 +437,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const body = context.req.valid('json');
         const reason = body.reason ?? '';
         if (reason.trim().length === 0) ruleError(new ProcessDocumentRuleError('reason-required'));
-        const actorId = actorOf(context);
+        const actor = actorOf(context);
         const connection = database.connection();
         const knex = await connection.client<Knex>();
         const row = await documents.find(knex, context.req.param('id'));
@@ -454,7 +462,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             input: { id: context.req.param('id'), reason },
             authorize: () => authorize(context, 'maintain'),
             authorizeReplay: () => undefined,
-            execute: (tx) => documents.appendChange(tx, context.req.param('id'), reason, actorId),
+            execute: (tx) => documents.appendChange(tx, context.req.param('id'), reason, actor),
           });
           context.header('Idempotency-Replayed', String(result.replayed));
           return context.json(result.data, 201);
@@ -482,6 +490,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       idempotency,
       apiValidator('param', ProcessDocumentIdParam),
       async (context) => {
+        const actor = actorOf(context);
         const connection = database.connection();
         const knex = await connection.client<Knex>();
         const row = await documents.find(knex, context.req.param('id'));
@@ -504,7 +513,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             input: { id: context.req.param('id') },
             authorize: () => authorize(context, 'maintain'),
             authorizeReplay: () => undefined,
-            execute: (tx) => documents.disable(tx, context.req.param('id')),
+            execute: (tx) => documents.disable(tx, context.req.param('id'), actor),
           });
           context.header('Idempotency-Replayed', String(result.replayed));
           return context.json(result.data, 200);

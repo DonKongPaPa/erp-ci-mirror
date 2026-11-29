@@ -239,16 +239,20 @@ describe('缺料查询页面（R-019 W3-5）', () => {
       await screen.findByRole('button', { name: L.actionsFor.replace('{{name}}', DOC) }, WAIT),
     );
     await user.click(await screen.findByRole('menuitem', { name: L.actions.void }, WAIT));
-    const dialog = await screen.findByRole('alertdialog', {
-      name: L.voidTitle.replace('{{name}}', DOC),
+    const dialog = await screen.findByRole('dialog', {
+      name: `Void ${DOC}?`,
     }, WAIT);
     expect(dialog).toBeInTheDocument();
     expect(calls('POST', `material-shortages/q1/void`)).toHaveLength(0);
-    await user.click(within(dialog).getByRole('button', { name: L.actions.void }));
+    await user.click(within(dialog).getByTestId('void-reason-quick-typo'));
+    await user.click(within(dialog).getByTestId('void-reason-confirm'));
     await waitFor(
       () => expect(calls('POST', 'material-shortages/q1/void')).toHaveLength(1),
       WAIT,
     );
+    expect(calls('POST', 'material-shortages/q1/void')[0]?.json).toEqual({
+      reason: enUS.voidReason.quick.typo,
+    });
   });
 
   it('新建页加行减行，「重新计算」按成品与组数发建单请求', async () => {
@@ -278,6 +282,60 @@ describe('缺料查询页面（R-019 W3-5）', () => {
     expect(stored.created).toEqual({ products: [{ productId: PRODUCT.id, sets: 2 }] });
     expect(stored.created).not.toHaveProperty('status');
     expect(stored.created).not.toHaveProperty('docNo');
+  });
+
+  it('详情的成品下拉显示单据自带的名字，成品不在已加载选项里也不显示原始 ID', async () => {
+    // 选项端点只回另一页的成品；详情里的成品只能靠单据自带的物料摘要取名字。
+    handlers = {
+      ...handlers,
+      'GET items': () =>
+        page({ ...PRODUCT, id: 'p-other', code: 'P999', name: 'Other product' }),
+    };
+    await renderAt('/material-shortages/q1', planner);
+    const combo = await screen.findByRole(
+      'combobox',
+      { name: L.fields.product.replace('{{row}}', '1') },
+      WAIT,
+    );
+    expect(combo).toHaveTextContent('P001 Sample Product');
+    expect(combo).not.toHaveTextContent('p1');
+  });
+
+  it('草稿详情的「重新计算」只 PATCH 已有草稿，不另建单', async () => {
+    const user = userEvent.setup();
+    const patches: unknown[] = [];
+    handlers = {
+      ...handlers,
+      'PATCH material-shortages/q1': (call) => {
+        patches.push(call.json);
+        return detail();
+      },
+    };
+    await renderAt('/material-shortages/q1', planner);
+    expect(await screen.findByText(DOC, {}, WAIT)).toBeVisible();
+
+    const button = await screen.findByRole(
+      'button',
+      { name: L.actions.recalculate },
+      WAIT,
+    );
+    await user.click(button);
+    await waitFor(() => expect(patches).toHaveLength(1), WAIT);
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole('button', { name: L.actions.recalculate }),
+        ).toBeEnabled(),
+      WAIT,
+    );
+    await user.click(screen.getByRole('button', { name: L.actions.recalculate }));
+    await waitFor(() => expect(patches).toHaveLength(2), WAIT);
+
+    expect(patches[0]).toEqual({
+      products: [{ id: 'pr1', productId: PRODUCT.id, sets: 2 }],
+    });
+    expect(calls('POST', 'material-shortages')).toHaveLength(0);
+    expect(screen.getByText(DOC)).toBeVisible();
   });
 
   it('新建页：重算按钮未填完也可见禁用、无假加载；请求在途禁用可见并有说明，返回后出结果', async () => {

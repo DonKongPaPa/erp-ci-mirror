@@ -36,6 +36,7 @@ interface Fixture {
   readonly oldShiftId: string;
   readonly workOrderId: string;
   readonly otherWorkOrderId: string;
+  readonly salesOrderId: string;
   readonly salesOrderNo: string;
   readonly draftReportId: string;
 }
@@ -89,10 +90,17 @@ async function setup(connection: Connection, day: string): Promise<Fixture> {
   const workOrderId = randomUUID();
   const otherWorkOrderId = randomUUID();
   const createdAt = `${day}T01:00:00.000Z`;
+  const salesOrderId = randomUUID();
   const salesOrderNo = `SO-${prefix}`;
+  // sales_order_id 是 ID，单号存在 sales_orders.order_no；看板要回单号，不能回 ID。
+  await connection.query.insertInto('sales_orders').values({
+    id: salesOrderId, order_no: salesOrderNo, customer_id: prefix,
+    order_date: day, status: 'confirmed', remark: '',
+    created_by_id: prefix, created_at: now, updated_at: now,
+  }).execute();
   await connection.query.insertInto('work_orders').values([
     {
-      id: workOrderId, docNo: `WO-${prefix}`, salesOrderId: salesOrderNo,
+      id: workOrderId, docNo: `WO-${prefix}`, salesOrderId,
       internalProductionOrderId: null, productId, demandDate: null, planQty: 200,
       lockedBomId: `BOM-${prefix}`, lockedBomVersion: '1.0', priority: null,
       status: 'online', remark: '', createdById: prefix, createdAt, updatedAt: createdAt,
@@ -153,7 +161,8 @@ async function setup(connection: Connection, day: string): Promise<Fixture> {
 
   return {
     productId, workCenterId, operationId, noCapacityOperationId, zeroOperationId,
-    shiftId, oldShiftId, workOrderId, otherWorkOrderId, salesOrderNo, draftReportId,
+    shiftId, oldShiftId, workOrderId, otherWorkOrderId, salesOrderId, salesOrderNo,
+    draftReportId,
   };
 }
 
@@ -196,6 +205,8 @@ test('工单进度板逐行回计划/良品/不良/进度/状态，planQty=0 回
     spec: null, unitCode: 'ea',
   });
   expect(Object.keys(row!.product as Row)).toEqual(['id', 'code', 'name', 'spec', 'unitCode']);
+  expect(row!.salesOrderNo).toBe(f.salesOrderNo);
+  expect(row!.salesOrderNo).not.toBe(f.salesOrderId);
   expect(row!.workCenterName).toBe('编造的工作中心');
   const zero = findBoard(body, f.otherWorkOrderId);
   expect(zero).toMatchObject({
@@ -206,6 +217,43 @@ test('工单进度板逐行回计划/良品/不良/进度/状态，planQty=0 回
     'employee', 'email', 'phone', 'customer', 'customerName', 'amount',
     'unitPrice', 'basePurchasePrice', 'baseSalesPrice', 'salesOrderAmount',
   ]) {
+    expect(text, `${key} 不该出现在响应里`).not.toContain(`"${key}"`);
+  }
+});
+
+test('工单进度板 totals 按全部筛选结果合计，跨页不变；salesOrderNo 回单号不是 ID', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const day = '2026-02-08';
+  const f = await setup(connection, day);
+  const prefix = unique('R091');
+  const thirdId = randomUUID();
+  // 第三张工单排在后一页；页内合计 200 与全量合计 500 必须区分开。
+  await connection.query.insertInto('work_orders').values({
+    id: thirdId, docNo: `WO2-${prefix}`, salesOrderId: null,
+    internalProductionOrderId: null, productId: f.productId, demandDate: null,
+    planQty: 300, lockedBomId: `BOM2-${prefix}`, lockedBomVersion: '1.0',
+    priority: null, status: 'issued', remark: '', createdById: prefix,
+    createdAt: `${day}T02:00:00.000Z`, updatedAt: `${day}T02:00:00.000Z`,
+  }).execute();
+
+  const page1 = await jsonOf(await admin.fetch(
+    `/production/board${boardQuery(day, '&page=1&pageSize=2')}`, get(),
+  ));
+  expect(rowsOf(page1)).toHaveLength(2);
+  expect(page1.total).toBe(3);
+  expect(page1.totals).toEqual({ planQty: 500, goodQty: 107, badQty: 20, orders: 3 });
+  const page2 = await jsonOf(await admin.fetch(
+    `/production/board${boardQuery(day, '&page=2&pageSize=2')}`, get(),
+  ));
+  expect(rowsOf(page2)).toHaveLength(1);
+  expect(page2.totals).toEqual(page1.totals);
+  expect(findBoard(page1, f.workOrderId)?.salesOrderNo).toBe(f.salesOrderNo);
+  expect(findBoard(page1, f.workOrderId)?.salesOrderNo).not.toBe(f.salesOrderId);
+  // totals 只带数量，金额、客户、人员字段不进响应。
+  const text = JSON.stringify(page1);
+  for (const key of ['amount', 'customerName', 'employee', 'email', 'phone']) {
     expect(text, `${key} 不该出现在响应里`).not.toContain(`"${key}"`);
   }
 });
@@ -341,9 +389,10 @@ test('筛选收窄：工作中心、销售订单单号、状态与日期', async
   )}`, get()));
   expect(rowsOf(bySales)).toHaveLength(0);
   const matched = await jsonOf(await admin.fetch(`/production/board${boardQuery(
-    '2026-02-06', `&salesOrderId=${encodeURIComponent(f.salesOrderNo)}`,
+    '2026-02-06', `&salesOrderId=${encodeURIComponent(f.salesOrderId)}`,
   )}`, get()));
   expect(rowsOf(matched).map((row) => row.workOrderId)).toEqual([f.workOrderId]);
+  expect(rowsOf(matched)[0]?.salesOrderNo).toBe(f.salesOrderNo);
 
   const byStatus = await jsonOf(await admin.fetch(
     `/production/board${boardQuery('2026-02-06', '&status=issued')}`, get(),

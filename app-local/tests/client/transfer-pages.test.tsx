@@ -211,6 +211,46 @@ describe('R-020 调拨单页面', () => {
     );
   });
 
+  it('申请数量框带物料单位与步长，负号被拦、超小数位出红字且提交值仍是数字', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST transfers': (call) => {
+        stored.created = call.json;
+        return rawTransfer({ id: 't9', docNo: 'DB-20261127-0002' });
+      },
+      'GET transfers/t9': () => rawTransfer({ id: 't9', docNo: 'DB-20261127-0002' }),
+    };
+    await renderAt('/transfers/new', warehouse);
+    await choose(user, L.fields.warehouseIn, WAREHOUSE_IN.name);
+    await choose(user, L.fields.warehouseOut, WAREHOUSE_OUT.name);
+    await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM.code} ${ITEM.name}`);
+
+    const qtyName = L.fields.qtyLine.replace('{{n}}', '1');
+    const qty = () => screen.findByRole('textbox', { name: qtyName }, WAIT);
+    await qty();
+    expect(await qty()).toHaveAttribute('inputmode', 'decimal');
+    expect(
+      await within((await qty()).parentElement as HTMLElement).findByText(ITEM.unitCode),
+    ).toBeVisible();
+
+    fireEvent.keyDown(await qty(), { key: 'ArrowUp' });
+    expect(await qty()).toHaveValue('1');
+    fireEvent.change(await qty(), { target: { value: '-3' } });
+    expect(await qty()).toHaveValue('3');
+
+    fireEvent.change(await qty(), { target: { value: '1.23456' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT));
+    expect(await screen.findByText(L.errors.qtyInvalid, {}, WAIT)).toBeVisible();
+    expect(stored.created).toBeUndefined();
+
+    fireEvent.change(await qty(), { target: { value: '2.5' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }));
+    await waitFor(() => expect(stored.created).toBeDefined(), WAIT);
+    expect(stored.created.lines[0].qty).toBe(2.5);
+  });
+
   // 缺陷 4：慢请求下守卫不能把「保存草稿」后的导航挡住。
   it('a slow create still opens the detail without a discard prompt', async () => {
     const user = userEvent.setup();

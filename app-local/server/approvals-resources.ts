@@ -143,6 +143,16 @@ const REVIEW_RECORD_CREATE_FIELDS = [
   'dueAt',
 ] as const;
 const REVIEW_RECORD_UPDATE_FIELDS = ['status', 'comment', 'actedAt'] as const;
+/** R-017 指派片：管理员动作只读审批单几列；不给业务角色预置，不开放删行。 */
+const ASSIGN_APPROVAL_READ_FIELDS = [
+  'id', 'collectionName', 'dataKey', 'workflowKey', 'status', 'currentRound', 'lifecycleVersion',
+] as const;
+const assignedApprovals = defineDatabasePermission((permission) =>
+  permission
+    .collection('approvals')
+    .title(approvalsTitle)
+    .read(ASSIGN_APPROVAL_READ_FIELDS),
+);
 
 const submittedApprovals = defineDatabasePermission((permission) =>
   permission
@@ -179,6 +189,11 @@ export const APPROVAL_RESOURCE = defineCompositeResource('approval', (resource) 
       action
         .title({ key: 'authorization.approval.actions.review', ns: NAMESPACE })
         .grant('approvalRecords', reviewedRecords),
+    )
+    .action('assign', (action) =>
+      action
+        .title({ key: 'authorization.approval.actions.assign', ns: NAMESPACE })
+        .grant('approvals', assignedApprovals),
     ),
 );
 

@@ -12,6 +12,8 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
+import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFileView, type DocFiles } from './doc-files.js';
 import {
@@ -19,6 +21,56 @@ import {
   stockMutationsToken,
   type StockMutations,
 } from './inventory.js';
+
+/** R-079 接入：路由传来的会话操作人；requestId 缺失时由服务层生成一个。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+  readonly generatedReason?: string;
+}
+
+const OP_WHITELIST: readonly string[] = [
+  'itemId', 'qty', 'batchNo', 'warehouseId', 'remark', 'status',
+];
+const OP_SENSITIVE: readonly string[] = [
+  'handlerUserId', 'handlerName', 'partnerName', 'contactName', 'contactPhone',
+  'contactEmail', 'email', 'phone', 'mobile', 'address', 'password', 'token',
+  'apiKey', 'idNumber', 'departmentId', 'jobNo',
+];
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    ...(op.generatedReason === undefined ? {} : { reason: op.generatedReason }),
+    whitelist: OP_WHITELIST,
+    sensitiveFields: OP_SENSITIVE,
+  });
+}
+
+interface OpLine {
+  readonly itemId?: string;
+  readonly warehouseId?: string | null;
+  readonly batchNo?: string | null;
+  readonly qty?: string | number;
+  readonly returnQty?: string | number;
+}
+function lineChanges(lines: readonly OpLine[]): { field: string; after: unknown }[] {
+  return lines.flatMap((line) => [
+    ...(line.itemId === undefined ? [] : [{ field: 'itemId', after: line.itemId }]),
+    ...(line.qty === undefined ? [] : [{ field: 'qty', after: line.qty }]),
+    ...(line.returnQty === undefined ? [] : [{ field: 'qty', after: line.returnQty }]),
+    ...(line.warehouseId === undefined || line.warehouseId === null
+      ? [] : [{ field: 'warehouseId', after: line.warehouseId }]),
+    ...(line.batchNo === undefined || line.batchNo === null
+      ? [] : [{ field: 'batchNo', after: line.batchNo }]),
+  ]);
+}
 
 /**
  * R-020 复刻波 2 加片二：采购退货单与销售退货单的读写服务。
@@ -168,10 +220,33 @@ export interface ReturnsReader {
   financeOptions(query: FinanceOptionQuery): Promise<Page<FinanceOption>>;
 }
 export interface ReturnsMutations {
-  create(kind: ReturnKind, input: CreateReturnInput, byUserId: string): Promise<ReturnDocRecord>;
-  update(kind: ReturnKind, id: string, input: UpdateReturnInput, byUserId: string): Promise<ReturnDocRecord>;
-  post(kind: ReturnKind, id: string, byUserId: string, transaction?: DatabaseConnection): Promise<PostResult>;
-  void(kind: ReturnKind, id: string, byUserId: string, reason?: string): Promise<ReturnDocRecord>;
+  create(
+    kind: ReturnKind,
+    input: CreateReturnInput,
+    byUserId: string,
+    op?: OperationContext,
+  ): Promise<ReturnDocRecord>;
+  update(
+    kind: ReturnKind,
+    id: string,
+    input: UpdateReturnInput,
+    byUserId: string,
+    op?: OperationContext,
+  ): Promise<ReturnDocRecord>;
+  post(
+    kind: ReturnKind,
+    id: string,
+    byUserId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<PostResult>;
+  void(
+    kind: ReturnKind,
+    id: string,
+    byUserId: string,
+    reason?: string,
+    op?: OperationContext,
+  ): Promise<ReturnDocRecord>;
 }
 
 const num = (value: string | number | null | undefined): number =>
@@ -625,6 +700,7 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
     kind: ReturnKind,
     input: CreateReturnInput,
     byUserId: string,
+    op?: OperationContext,
   ): Promise<ReturnDocRecord> {
     if (input.remark !== undefined && input.remark.length > 1000) return fail('source-invalid', 'remark');
     return await this.inTransaction(undefined, async (tx) => {
@@ -650,6 +726,16 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
       });
       await this.insertLines(knex, id, lines);
       await this.docFiles.bind(knex, 'return_doc', id, input.fileIds, byUserId);
+      await logOperation(knex, op, {
+        docType: kind === 'purchase' ? 'purchaseReturns' : 'salesReturns', docId: id, docNo, action: 'create',
+        changeSummary: {
+          changed: [
+            ...lineChanges(lines),
+            ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+            { field: 'status', after: 'draft' },
+          ],
+        },
+      });
       return await this.detailIn(tx, kind, id);
     });
   }
@@ -659,6 +745,7 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
     id: string,
     input: UpdateReturnInput,
     byUserId: string,
+    op?: OperationContext,
   ): Promise<ReturnDocRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
@@ -683,6 +770,16 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
         updated_at: new Date(),
       });
       await this.docFiles.bind(knex, 'return_doc', id, input.fileIds, byUserId);
+      await logOperation(knex, op, {
+        docType: kind === 'purchase' ? 'purchaseReturns' : 'salesReturns', docId: id, docNo: String(header.doc_no), action: 'update',
+        changeSummary: {
+          changed: [
+            ...(input.remark === undefined ? []
+              : [{ field: 'remark', before: String(header.remark), after: input.remark }]),
+            ...lineChanges(input.lines ?? []),
+          ],
+        },
+      });
       return await this.detailIn(tx, kind, id);
     });
   }
@@ -692,6 +789,7 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
     id: string,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<PostResult> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
@@ -726,7 +824,9 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
           batchNo: line.batch_no,
           qty: num(line.return_qty),
         })),
-      }, byUserId, tx);
+      }, byUserId, tx, op === undefined ? undefined : {
+        ...op, generatedReason: `退货过账生成（退货单 ${id}）`,
+      });
       const stockDocId = String(generated.id);
       const link: Record<string, string> = { return_doc_id: id };
       if (sourceType === 'order') {
@@ -744,13 +844,19 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
       }
       await knex('stock_docs').where({ id: stockDocId }).update(link);
       try {
-        await this.stockMutations.post(stockDocId, byUserId, tx);
+        await this.stockMutations.post(stockDocId, byUserId, tx, op === undefined ? undefined : {
+          ...op, generatedReason: `退货过账生成（退货单 ${id}）`,
+        });
       } catch (error) {
         if (error instanceof StockRuleError && error.code === 'insufficient') return fail('insufficient');
         throw error;
       }
         await knex('return_docs').where({ id }).update({
         status: 'posted', posted_at: new Date(), posted_by_id: byUserId, updated_at: new Date(),
+      });
+      await logOperation(knex, op, {
+        docType: kind === 'purchase' ? 'purchaseReturns' : 'salesReturns', docId: id, docNo: String(header.doc_no), action: 'post',
+        changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
       });
       return { returnDoc: await this.detailIn(tx, kind, id), stockDocId };
     });
@@ -765,6 +871,7 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
     id: string,
     _byUserId: string,
     reason?: string,
+    op?: OperationContext,
   ): Promise<ReturnDocRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
@@ -775,6 +882,11 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
         : row.remark;
       await knex('return_docs').where({ id }).update({
         status: 'void', remark, updated_at: new Date(),
+      });
+      await logOperation(knex, op, {
+        docType: kind === 'purchase' ? 'purchaseReturns' : 'salesReturns', docId: id, docNo: String(row.doc_no), action: 'void',
+        reason,
+        changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'void' }] },
       });
       return await this.detailIn(tx, kind, id);
     });

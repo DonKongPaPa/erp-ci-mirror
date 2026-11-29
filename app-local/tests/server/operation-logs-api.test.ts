@@ -12,7 +12,8 @@ import { createVerifyServer } from './operation-logs-fixture.js';
 
 /**
  * R-079 验收第 4、5、6、7 条：助手与业务写入同事务、敏感字段只记「改过」、
- * 作废/撤回/更正缺原因 400 且回滚、记录不提供改删端点。真 Postgres 上跑。
+ * 终态六动作（作废/撤回/更正/取消/中止/丢弃）缺原因 400 且回滚、
+ * 草稿放弃与新建不要求原因、记录不提供改删端点。真 Postgres 上跑。
  */
 const it = createAppTest({
   createServer: createVerifyServer,
@@ -87,17 +88,18 @@ it('同事务：成功多一行且字段对应，业务在提交前抛错则一�
   expect(await countLogs(connection), '业务失败时日志一并回滚').toBe(before + 1);
 });
 
-it('原因必填：void / withdraw / correct 缺原因 400 且回滚，带原因可读回', async ({ testApp, connection }) => {
+it('原因必填：六个终态动作缺原因 400 且回滚，带原因可读回', async ({ testApp, connection }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const before = await countLogs(connection);
-  for (const action of ['void', 'withdraw', 'correct']) {
+  const terminal = ['void', 'withdraw', 'correct', 'cancel', 'abort', 'discard'] as const;
+  for (const action of terminal) {
     const denied = await admin.fetch('/oplog-verify/write', write({
       docType: 'purchaseOrders', docId: `po-${action}`, action,
     }));
     expect(denied.status, `${action} 缺原因`).toBe(400);
     expect((await jsonOf(denied)).error?.reason).toBe('OPLOG_REASON_REQUIRED');
   }
-  expect(await countLogs(connection), '三次失败一行都不写').toBe(before);
+  expect(await countLogs(connection), '六次失败一行都不写').toBe(before);
 
   const withReason = await admin.fetch('/oplog-verify/write', write({
     docType: 'purchaseOrders', docId: 'po-void', action: 'void', reason: '录错了重复单',
@@ -108,6 +110,18 @@ it('原因必填：void / withdraw / correct 缺原因 400 且回滚，带原因
   const row = rows.find((entry) =>
     String(entry.requestId ?? '').startsWith('r079-reason-'));
   expect(row?.reason).toBe('录错了重复单');
+});
+
+it('草稿放弃与新建不要求原因：abandonDraft / create 缺原因照常写入', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const before = await countLogs(connection);
+  for (const action of ['abandonDraft', 'create'] as const) {
+    const ok = await admin.fetch('/oplog-verify/write', write({
+      docType: 'purchaseOrders', docId: `po-${action}-no-reason`, action,
+    }));
+    expect(ok.status, `${action} 不该要求原因`).toBe(201);
+  }
+  expect(await countLogs(connection), '两次都成功').toBe(before + 2);
 });
 
 it('写入明细：价格、金额、备注存改前改后值；口令/令牌/密钥、完整联系方式、证件号、人员详细只记「改过」', async ({ testApp, connection }) => {

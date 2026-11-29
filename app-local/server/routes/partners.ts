@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -38,6 +39,8 @@ import {
   PartnerDetailSchema,
   PartnerListQuery,
   PartnerListSchema,
+  PartnerOptionsQuery,
+  PartnerOptionsSchema,
   PartnerSchema,
   UpdateAddressBody,
   UpdateContactBody,
@@ -222,6 +225,20 @@ function missingPartner(): ApiError {
  * `suppliers.*`，root 全部。没有删除端点（用停用代替）。授权在 handler 最前面完成，
  * 无授权的人即使内容非法也先拿到 403，不会从 409/422 里探出信息（同 routes/shifts.ts）。
  */
+
+/** R-079：操作人来自会话；requestId 优先幂等键，缺失取框架请求标识，同一次请求共用。 */
+function operationOf(context: PartnerContext): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const session = context.get('auth');
+  const actorId = String(session?.user?.id ?? '');
+  return {
+    actor: { actorId, actorName: String(session?.user?.name ?? actorId) },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
   (app) => {
     const router = new Hono<AuthEnv & AuthorizationEnv>();
@@ -288,6 +305,48 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         return context.json({
           items,
           total: query.kind === undefined ? items.length : result.total,
+          page: query.page,
+          pageSize: query.pageSize,
+        });
+      },
+    );
+
+    router.get(
+      '/partners/options',
+      describeRoute({
+        tags: ['Partners'],
+        summary: 'Narrow partner picker for searchable selects',
+        description:
+          'Requires customers.view or suppliers.view (kind narrows the resource). Returns only active partners as id, code and name. q matches code and name; no contacts, phone, email or address are ever read into the response.',
+        operationId: 'listPartnerOptions',
+        responses: {
+          '200': objectResponse(PartnerOptionsSchema, 'One page of narrow partners'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      apiValidator('query', PartnerOptionsQuery),
+      async (context) => {
+        // 先授权后读内容：只为了选资源而看 kind，不碰任何业务列。
+        const kind = context.req.valid('query').kind;
+        const candidates: readonly PartnerKindResource[] =
+          kind === undefined
+            ? ['customers', 'suppliers']
+            : [resourceOfKind(kind)];
+        const { allowed, firstDeny } = await allowedResources(
+          context,
+          candidates,
+          'view',
+        );
+        if (allowed.length === 0) {
+          throw new AuthorizationDeniedError(firstDeny!);
+        }
+        const query = context.req.valid('query');
+        const result = await reader.options(query);
+        return context.json({
+          ...result,
           page: query.page,
           pageSize: query.pageSize,
         });
@@ -364,7 +423,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         }
         const session = context.get('auth');
         const row = await withMappedErrors(context, async () =>
-          mutations.create(body, allowed, session?.user?.id),
+          mutations.create(body, allowed, session?.user?.id, undefined, operationOf(context)),
         );
         return context.json(row, 201);
       },
@@ -403,7 +462,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         }
         requireAnyAllowed(row, allowed, firstDeny);
         const updated = await withMappedErrors(context, async () =>
-          mutations.update(context.req.param('id'), context.req.valid('json'), allowed),
+          mutations.update(context.req.param('id'), context.req.valid('json'), allowed, undefined, operationOf(context)),
         );
         return context.json(updated);
       },
@@ -441,7 +500,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         }
         requireAnyAllowed(partner, allowed, firstDeny);
         const contact = await withMappedErrors(context, async () =>
-          mutations.createContact(context.req.param('id'), context.req.valid('json')),
+          mutations.createContact(context.req.param('id'), context.req.valid('json'), undefined, operationOf(context)),
         );
         return context.json(contact);
       },
@@ -483,6 +542,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             context.req.param('id'),
             context.req.param('contactId'),
             context.req.valid('json'),
+            operationOf(context),
           ),
         );
         return context.json(contact);
@@ -523,7 +583,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         }
         requireAnyAllowed(partner, allowed, firstDeny);
         const address = await withMappedErrors(context, async () =>
-          mutations.createAddress(context.req.param('id'), context.req.valid('json')),
+          mutations.createAddress(context.req.param('id'), context.req.valid('json'), operationOf(context)),
         );
         return context.json(address, 201);
       },
@@ -567,6 +627,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             context.req.param('id'),
             context.req.param('addressId'),
             context.req.valid('json'),
+            operationOf(context),
           ),
         );
         return context.json(address);

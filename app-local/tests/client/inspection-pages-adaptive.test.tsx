@@ -114,11 +114,12 @@ describe('来料检验页面的内容自适应', () => {
   it('新建表单一列限宽，并有标题与说明', async () => {
     await renderAt('/inspections/new', admin);
 
-    const field = await screen.findByRole(
-      'textbox',
-      { name: L.fields.inspectionDate },
+    const field = await screen.findByLabelText(
+      new RegExp(L.fields.inspectionDate, 'u'),
+      {},
       WAIT,
     );
+    expect(field).toHaveAttribute('type', 'text');
     expect(screen.getByRole('heading', { name: L.newTitle })).toBeVisible();
     expect(screen.getByText(L.newDescription)).toBeVisible();
     expect(field.closest('form')?.closest('.max-w-3xl')).not.toBeNull();
@@ -144,7 +145,7 @@ describe('来料检验页面的内容自适应', () => {
     expect(buttons[1]!.querySelector('svg')).not.toBeNull();
     await user.click(buttons[1]!);
 
-    await screen.findByRole('textbox', { name: L.fields.inspectionDate }, WAIT);
+    await screen.findByLabelText(new RegExp(L.fields.inspectionDate, 'u'), {}, WAIT);
     expect(screen.getByRole('heading', { name: L.newTitle })).toBeVisible();
     expect(screen.getByTestId('location')).toHaveTextContent('/inspections/new');
   });
@@ -163,7 +164,7 @@ describe('来料检验页面的内容自适应', () => {
     const user = userEvent.setup();
     await renderAt('/inspections/new', admin);
 
-    await screen.findByRole('textbox', { name: L.fields.inspectionDate }, WAIT);
+    await screen.findByLabelText(new RegExp(L.fields.inspectionDate, 'u'), {}, WAIT);
     await user.click(screen.getByRole('button', { name: enUS.actions.cancel }));
 
     await waitFor(

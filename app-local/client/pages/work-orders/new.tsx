@@ -1,4 +1,4 @@
-import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
@@ -11,6 +11,7 @@ import {
   ReadonlyField,
 } from '#components/erp/form-dialog';
 import { FormRoute } from '#components/erp/form-route';
+import { NumberField } from '#components/erp/number-field';
 import { useOptionPage } from '#components/erp/options';
 import { Input } from '#components/ui/input';
 import {
@@ -22,11 +23,7 @@ import {
 } from '#components/ui/select';
 
 import { WorkOrdersClient } from './client.js';
-import {
-  hasRuleMessage,
-  ruleMessage,
-  type CreateWorkOrderInput,
-} from './model.js';
+import type { CreateWorkOrderInput } from './model.js';
 
 interface SalesOrderRow {
   readonly id: string;
@@ -163,7 +160,7 @@ export default function WorkOrderNewPage(): ReactElement {
         title={title}
         description={t('workOrders.newDescription')}
         submitLabel={t('erp.actions.save')}
-        action='create'
+        action='save'
         size='wide'
         initialValues={EMPTY}
         validate={(values): FieldErrors => {
@@ -194,15 +191,8 @@ export default function WorkOrderNewPage(): ReactElement {
               ),
             }));
           }
-          try {
-            return await client.create(body);
-          } catch (error) {
-            const reason =
-              error instanceof ApiClientError ? (error.reason ?? '') : '';
-            if (hasRuleMessage(reason))
-              throw new Error(ruleMessage(reason, t), { cause: error });
-            throw error;
-          }
+          // 带规则码的错误原样交给 FormDialog，由它按码取词条；不能在这里包成普通 Error。
+          return client.create(body);
         }}
         onSuccess={() =>
           toaster.show({
@@ -354,12 +344,15 @@ export default function WorkOrderNewPage(): ReactElement {
                   required
                 >
                   {(id) => (
-                    <Input
+                    <NumberField
                       id={id}
-                      type='number'
-                      aria-label={t('workOrders.fields.planQty')}
+                      label={t('workOrders.fields.planQty')}
                       value={values.planQty}
-                      onChange={(event) => set('planQty', event.target.value)}
+                      onChange={(value) => set('planQty', value)}
+                      min={0}
+                      step={1}
+                      precision={4}
+                      required
                     />
                   )}
                 </FormField>

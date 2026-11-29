@@ -242,7 +242,7 @@ test('作废只改状态不写流水；草稿不许作废两次', async ({ testA
   const docId = String(doc.id);
   const beforeCount = await connection.repository<Row>('stockTransactions').count();
 
-  const voided = await admin.fetch(`/stock-docs/${docId}/void`, write());
+  const voided = await admin.fetch(`/stock-docs/${docId}/void`, write({ reason: 'R080 录错了重复单' }));
   expect(voided.status, `作废失败：${await voided.clone().text()}`).toBe(200);
   expect((await jsonOf(voided)).status).toBe('void');
   expect(await connection.repository<Row>('stockTransactions').count()).toBe(beforeCount);

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
 import { peopleQueryServiceToken, type PeopleQueryService } from './departments.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import {
   docFilesToken,
   DOC_FILE_MAX_BYTES,
@@ -133,23 +134,35 @@ function fail(code: ProcessDocumentRuleCode, detail?: string): never {
   throw new ProcessDocumentRuleError(code, detail);
 }
 
+/** R-079 ⑥a：操作人由端点从会话带来；姓名与请求标识缺省时回落。 */
+export interface ProcessDocumentActor {
+  readonly id: string;
+  readonly name?: string;
+  readonly requestId?: string;
+}
+const opActor = (actor: ProcessDocumentActor) => ({
+  actorId: actor.id, actorName: actor.name ?? actor.id,
+});
+const requestIdOf = (actor: ProcessDocumentActor): string => actor.requestId ?? randomUUID();
+
 export interface ProcessDocumentsService {
   find(knex: Knex, id: string): Promise<ProcessDocumentRow | undefined>;
   list(filter: ProcessDocumentListFilter): Promise<ProcessDocumentListResult>;
   create(
     connection: DatabaseConnection,
     input: CreateProcessDocumentInput,
-    actorId: string,
+    actor: ProcessDocumentActor,
   ): Promise<ProcessDocumentView>;
   disable(
     connection: DatabaseConnection,
     id: string,
+    actor: ProcessDocumentActor,
   ): Promise<{ id: string; status: 'disabled' }>;
   appendChange(
     connection: DatabaseConnection,
     id: string,
     reason: string,
-    actorId: string,
+    actor: ProcessDocumentActor,
   ): Promise<ProcessDocumentChangeView>;
 }
 
@@ -239,8 +252,9 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
   public async create(
     connection: DatabaseConnection,
     input: CreateProcessDocumentInput,
-    actorId: string,
+    actor: ProcessDocumentActor,
   ): Promise<ProcessDocumentView> {
+    const actorId = actor.id;
     if (!PROCESS_DOC_CATEGORIES.includes(input.category)) {
       fail('category-invalid', input.category);
     }
@@ -289,6 +303,21 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
         uploader_id: actorId,
         created_at: now,
       });
+      await recordOperation(knex, opActor(actor), {
+        docType: 'processDocuments', docId: id,
+        action: 'create',
+        changeSummary: { changed: [
+          { field: 'itemId', after: input.itemId },
+          { field: 'docKey', after: docKey },
+          { field: 'category', after: input.category },
+          { field: 'name', after: input.name },
+          { field: 'version', after: version },
+          ...(input.description === undefined ? [] : [{ field: 'description', after: input.description }]),
+        ] },
+        requestId: requestIdOf(actor),
+        whitelist: ['itemId', 'docKey', 'category', 'name', 'version', 'description'],
+        sensitiveFields: [],
+      });
       try {
         await this.docFiles.bind(knex, 'processDocument', id, [input.fileId], actorId);
       } catch (error) {
@@ -306,6 +335,7 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
   public async disable(
     connection: DatabaseConnection,
     id: string,
+    actor: ProcessDocumentActor,
   ): Promise<{ id: string; status: 'disabled' }> {
     return await connection.transaction(async (tx) => {
       const knex = await tx.client<Knex>();
@@ -315,6 +345,14 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
       await knex('process_documents')
         .where({ id })
         .update({ status: 'disabled' });
+      await recordOperation(knex, opActor(actor), {
+        docType: 'processDocuments', docId: id,
+        action: 'disable', reason: null,
+        changeSummary: { changed: [{ field: 'status', before: row.status, after: 'disabled' }] },
+        requestId: requestIdOf(actor),
+        whitelist: ['status'],
+        sensitiveFields: [],
+      });
       return { id, status: 'disabled' as const };
     });
   }
@@ -323,8 +361,9 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
     connection: DatabaseConnection,
     id: string,
     reason: string,
-    actorId: string,
+    actor: ProcessDocumentActor,
   ): Promise<ProcessDocumentChangeView> {
+    const actorId = actor.id;
     const trimmed = reason.trim();
     if (trimmed.length === 0) fail('reason-required');
     return await connection.transaction(async (tx) => {
@@ -351,6 +390,18 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
         actor_id: actorId,
         at,
         recipients: JSON.stringify(recipients),
+      });
+      await recordOperation(knex, opActor(actor), {
+        docType: 'processDocuments', docId: id, reason: trimmed,
+        action: 'append',
+        changeSummary: { changed: [
+          { field: 'reason', after: trimmed },
+          { field: 'fromVersion', after: fromVersion },
+          { field: 'toVersion', after: doc.version },
+        ] },
+        requestId: requestIdOf(actor),
+        whitelist: ['reason', 'fromVersion', 'toVersion'],
+        sensitiveFields: [],
       });
       const notificationsSent = await this.notifier.send(
         {

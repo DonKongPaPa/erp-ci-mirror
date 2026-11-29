@@ -79,6 +79,8 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       'outsourcingOrders',
       'productionIssueDocs',
       'materialReturnDocs',
+      // R-092：单台码（含追溯查询）收在生产分组最后。
+      'productUnits',
     ]);
   });
 
@@ -216,6 +218,8 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       'outsourcingOrders',
       'productionIssueDocs',
       'materialReturnDocs',
+      // R-092：单台码（含追溯查询）收在生产分组最后。
+      'productUnits',
     ]);
   });
 

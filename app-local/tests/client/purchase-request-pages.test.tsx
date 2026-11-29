@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -277,9 +277,8 @@ describe('R-021 请购单页面', () => {
         }),
       WAIT,
     );
-    const from = await screen.findByRole('textbox', { name: L.filters.from }, WAIT);
-    await user.type(from, '2026-11-01');
-    await user.tab();
+    const from = await screen.findByLabelText(L.filters.from, {}, WAIT);
+    fireEvent.change(from, { target: { value: '2026-11-01' } });
     await waitFor(
       () =>
         expect(
@@ -337,13 +336,8 @@ describe('R-021 请购单页面', () => {
     await choose(user, L.fields.department, DEPARTMENT.name);
     await choose(user, L.fields.requester, PERSON.name);
     await choose(user, L.fields.project, PROJECT.name);
-    const dateField = await screen.findByRole(
-      'textbox',
-      { name: L.fields.requestDate },
-      WAIT,
-    );
-    await user.clear(dateField);
-    await user.type(dateField, '2026-11-27');
+    const dateField = await screen.findByLabelText(/Request date/u, {}, WAIT);
+    fireEvent.change(dateField, { target: { value: '2026-11-27' } });
     await user.type(
       await screen.findByRole('textbox', { name: L.fields.customText1 }, WAIT),
       'C1',
@@ -415,6 +409,83 @@ describe('R-021 请购单页面', () => {
     );
   });
 
+  it('uses shared number fields in the purchase request lines', async () => {
+    const user = userEvent.setup();
+    await renderAt('/purchase-requests/new', writer);
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.addLine }, WAIT),
+    );
+    await choose(
+      user,
+      L.fields.itemLine.replace('{{n}}', '1'),
+      `${ITEM_A.code} ${ITEM_A.name}`,
+    );
+    const qtyName = L.fields.qtyLine.replace('{{n}}', '1');
+    const qty = () => screen.getByRole('textbox', { name: qtyName });
+    await screen.findByRole('textbox', { name: qtyName }, WAIT);
+    expect(qty()).toHaveAttribute('inputmode', 'decimal');
+    expect(
+      within(qty().closest('[data-slot=input-group]')!).getByText(ITEM_A.unitCode),
+    ).toBeInTheDocument();
+    fireEvent.change(qty(), { target: { value: '-2' } });
+    expect(qty()).toHaveValue('2');
+    fireEvent.change(qty(), { target: { value: '1.23456' } });
+    expect(qty()).toHaveValue('1.2345');
+    fireEvent.keyDown(qty(), { key: 'ArrowUp' });
+    expect(qty()).toHaveValue('2.2345');
+    const priceName = L.fields.expectedPriceLine.replace('{{n}}', '1');
+    const price = await screen.findByRole('textbox', { name: priceName }, WAIT);
+    fireEvent.change(price, { target: { value: '1.234' } });
+    expect(
+      await screen.findByRole('textbox', { name: priceName }, WAIT),
+    ).toHaveValue('1.23');
+
+  });
+
+  it('uses the application DatePicker for the request date, blocks an empty date and submits YYYY-MM-DD', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST purchase-requests': (call) => {
+        stored.created = call.json;
+        stored.request = rawRequest({
+          id: 'r9', docNo: 'QG-20261127-0009', ...(call.json as Raw),
+          department: DEPARTMENT,
+          requester: { userId: PERSON.userId, name: PERSON.name },
+          status: 'draft', totalQty: 10, estimatedTotal: 50, lines: [], files: [],
+        });
+        return stored.request;
+      },
+      'GET purchase-requests/r9': () => stored.request,
+      'POST purchase-requests/r9/lines': () => stored.request,
+    };
+
+    await renderAt('/purchase-requests/new', writer);
+    await choose(user, L.fields.department, DEPARTMENT.name);
+    await choose(user, L.fields.requester, PERSON.name);
+    await user.click(await screen.findByRole('button', { name: L.actions.addLine }, WAIT));
+    await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM_A.code} ${ITEM_A.name}`);
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.qtyLine.replace('{{n}}', '1') }, WAIT),
+      '10',
+    );
+    const dateInput = await screen.findByLabelText(/Request date/u, {}, WAIT);
+    expect(dateInput).toHaveAttribute('type', 'text');
+    expect((dateInput as HTMLInputElement).value).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+
+    // 清空必填日期：提示出现，且不发 POST。
+    fireEvent.change(dateInput, { target: { value: '' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT));
+    expect(await screen.findByText(L.errors.dateRequired, {}, WAIT)).toBeVisible();
+    expect(stored.created).toBeUndefined();
+
+    fireEvent.change(dateInput, { target: { value: '2026-12-17' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT));
+    await waitFor(() => expect(stored.created).toBeDefined(), WAIT);
+    expect(stored.created).toMatchObject({ requestDate: '2026-12-17' });
+  });
+
   // 缺陷 4：服务端慢一点时，FeedbackForm 的「保存中」先结束，离开守卫会把成功后的导航挡住。
   it('a slow save still navigates to the detail without a discard prompt', async () => {
     const user = userEvent.setup();
@@ -438,9 +509,8 @@ describe('R-021 请购单页面', () => {
     await renderAt('/purchase-requests/new', writer);
     await choose(user, L.fields.department, DEPARTMENT.name);
     await choose(user, L.fields.requester, PERSON.name);
-    const dateField = await screen.findByRole('textbox', { name: L.fields.requestDate }, WAIT);
-    await user.clear(dateField);
-    await user.type(dateField, '2026-11-27');
+    const dateField = await screen.findByLabelText(/Request date/u, {}, WAIT);
+    fireEvent.change(dateField, { target: { value: '2026-11-27' } });
     await user.click(await screen.findByRole('button', { name: L.actions.addLine }, WAIT));
     await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM_A.code} ${ITEM_A.name}`);
     await user.type(

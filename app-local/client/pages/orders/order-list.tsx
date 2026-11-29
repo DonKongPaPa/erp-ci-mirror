@@ -7,6 +7,7 @@ import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
 import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   FilterRow,
   FilterToggle,
@@ -92,12 +93,12 @@ export function OrderListPage({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  /** 行上的取消订单。先过下面的确认框；被拒时（例如已经生成过入库单）把服务端那句话写在框里。 */
-  const cancelOrder = async (order: Order): Promise<void> => {
+  /** 行上的取消订单。草稿直接确认；已提交必填原因。被拒时把服务端那句话写在框里。 */
+  const cancelOrder = async (order: Order, reason?: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.cancel(order.id);
+      await client.cancel(order.id, reason);
       toaster.show({
         type: 'success',
         title: t(`${def.l}.cancelledToast`, { name: order.orderNo }),
@@ -306,8 +307,9 @@ export function OrderListPage({
           ) : undefined
         }
       />
+      {/* 草稿放弃没有业务后果，直接确认；已提交订单取消走共享对话框，原因必填。 */}
       <ConfirmDialog
-        open={cancelling !== undefined}
+        open={cancelling?.status === 'draft'}
         title={t(`${def.l}.cancelTitle`, {
           name: cancelling?.orderNo ?? '',
         })}
@@ -320,6 +322,18 @@ export function OrderListPage({
         onCancel={() => setCancelling(undefined)}
         onConfirm={() => {
           if (cancelling) void cancelRef.current(cancelling);
+        }}
+      />
+      <VoidReasonDialog
+        open={cancelling !== undefined && cancelling.status !== 'draft'}
+        summary={cancelling?.orderNo ?? ''}
+        busy={busy}
+        error={
+          actionError ? <span role='alert'>{actionError}</span> : undefined
+        }
+        onCancel={() => setCancelling(undefined)}
+        onConfirm={(reason) => {
+          if (cancelling) void cancelRef.current(cancelling, reason);
         }}
       />
       {/* 新建与详情的子页、生成出入库单的对话框从这里出来。 */}

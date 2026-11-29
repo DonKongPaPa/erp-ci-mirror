@@ -17,6 +17,7 @@ import {
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
+import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { errorText } from '#components/erp/messages';
@@ -28,6 +29,7 @@ import {
   type DictEntry,
   type PersonOption,
 } from '#components/erp/options';
+import { AmountField } from '#components/erp/amount-field';
 import { FeedbackForm } from '#components/feedback-form';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -36,13 +38,11 @@ import { RouteChildPage } from '#components/route-child-page';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { FieldGroup } from '#components/ui/field';
-import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { FinanceRequestsClient, type FinanceRequest } from './client.js';
 import {
-  AmountInput,
   PageField,
   SelectField,
   type Choice,
@@ -347,13 +347,12 @@ function RequestForm({
                 disabled={busy}
               />
               <PageField id={`${formId}-requestDate`} label={t('financeRequestDocs.fields.requestDate')} required error={errors.requestDate}>
-                <Input
+                <DateField
                   id={`${formId}-requestDate`}
-                  inputMode='numeric'
-                  autoComplete='off'
+                  invalid={Boolean(errors.requestDate)}
                   disabled={busy}
                   value={values.requestDate}
-                  onChange={(event) => set('requestDate', event.target.value)}
+                  onChange={(next) => set('requestDate', next)}
                 />
               </PageField>
               <SelectField
@@ -367,10 +366,12 @@ function RequestForm({
                 disabled={busy}
               />
               <PageField id={`${formId}-amount`} label={t('financeRequestDocs.fields.amount')} required error={errors.amount}>
-                <AmountInput
+                <AmountField
                   id={`${formId}-amount`}
+                  label={t('financeRequestDocs.fields.amount')}
                   value={values.amount}
                   onChange={(value) => set('amount', value)}
+                  min={0}
                   disabled={busy}
                 />
               </PageField>

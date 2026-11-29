@@ -1,6 +1,7 @@
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { useState, type ReactElement } from 'react';
 
+import { DateField } from '#components/erp/date-field';
 import { errorText } from '#components/erp/messages';
 import { Button } from '#components/ui/button';
 import {
@@ -11,7 +12,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '#components/ui/dialog';
-import { Input } from '#components/ui/input';
 import { Label } from '#components/ui/label';
 import {
   Select,
@@ -75,13 +75,11 @@ export function ExplodeDialog({
         <div className='flex flex-wrap items-end gap-3'>
           <div className='flex w-48 flex-col gap-1.5'>
             <Label htmlFor='bom-explode-as-of'>{t('boms.explode.asOf')}</Label>
-            <Input
+            <DateField
               id='bom-explode-as-of'
-              inputMode='numeric'
-              autoComplete='off'
-              aria-label={t('boms.explode.asOf')}
+              ariaLabel={t('boms.explode.asOf')}
               value={asOf}
-              onChange={(event) => setAsOf(event.target.value)}
+              onChange={setAsOf}
             />
           </div>
           <div className='flex w-48 flex-col gap-1.5'>

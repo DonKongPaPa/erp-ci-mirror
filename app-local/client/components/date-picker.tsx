@@ -1,0 +1,258 @@
+'use client';
+
+import { useTranslation } from '@nocobase/i18n/client';
+import { format, isAfter, isBefore, isValid, parseISO } from 'date-fns';
+import { CalendarDaysIcon } from 'lucide-react';
+import {
+  useCallback,
+  useId,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+
+import { Calendar } from '#components/ui/calendar';
+import { Button } from '#components/ui/button';
+import { Field, FieldError, FieldLabel } from '#components/ui/field';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '#components/ui/input-group';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '#components/ui/popover';
+import { cn } from 'cn';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
+
+/** 严格按 YYYY-MM-DD 解析：既拒绝别的写法，也拒绝 2 月 30 日这种会被 Date 自动进位的日子。 */
+function parseFieldDate(text: string): Date | undefined {
+  if (!ISO_DATE.test(text)) return undefined;
+  const date = parseISO(text);
+  if (!isValid(date) || format(date, 'yyyy-MM-dd') !== text) return undefined;
+  return date;
+}
+
+/**
+ * 应用级日期选择器：可打字的文本框 + 日历弹层，两者都产出 `YYYY-MM-DD` 字符串。
+ * 值对外的形状与原来的原生日期输入一致，调用方（含共享的 DateField）不用改数据流。
+ */
+export function DatePicker({
+  id,
+  label,
+  value,
+  onChange,
+  required = false,
+  disabled = false,
+  min,
+  max,
+  error,
+  invalid = false,
+  ariaLabel,
+  className,
+  inputClassName,
+  testId,
+}: {
+  readonly id?: string;
+  readonly label?: ReactNode;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly required?: boolean;
+  readonly disabled?: boolean;
+  /** 可选的最早日期，`YYYY-MM-DD`。 */
+  readonly min?: string;
+  /** 可选的最晚日期，`YYYY-MM-DD`。 */
+  readonly max?: string;
+  readonly error?: string;
+  /** 外层表单已有错误提示时只标 aria-invalid，不在这里重复渲染错误文字。 */
+  readonly invalid?: boolean;
+  readonly ariaLabel?: string;
+  readonly className?: string;
+  readonly inputClassName?: string;
+  readonly testId?: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  const generatedId = useId();
+  const fieldId = id ?? generatedId;
+  const errorId = `${fieldId}-error`;
+  const [text, setText] = useState(value);
+  const [typingError, setTypingError] = useState<string | undefined>(undefined);
+  const [open, setOpen] = useState(false);
+  const [month, setMonth] = useState<Date | undefined>(undefined);
+  const [syncedValue, setSyncedValue] = useState(value);
+
+  // 地址栏清空筛选、表单重置等外部改动按新值重画；渲染期调整本地态，不留输入残留。
+  if (syncedValue !== value) {
+    setSyncedValue(value);
+    setText(value);
+    setTypingError(undefined);
+  }
+
+  const minDate = min ? parseFieldDate(min) : undefined;
+  const maxDate = max ? parseFieldDate(max) : undefined;
+  const inRange = useCallback(
+    (day: Date): boolean => {
+      const earliest = min ? parseFieldDate(min) : undefined;
+      const latest = max ? parseFieldDate(max) : undefined;
+      return (
+        !(earliest && isBefore(day, earliest)) &&
+        !(latest && isAfter(day, latest))
+      );
+    },
+    [min, max],
+  );
+
+  const shownError = error ?? typingError;
+  const commitText = useCallback(
+    (raw: string): void => {
+      const next = raw.trim();
+      if (!next) {
+        setTypingError(undefined);
+        if (value) onChange('');
+        return;
+      }
+      const day = parseFieldDate(next);
+      if (!day || !inRange(day)) {
+        setTypingError(t('datePicker.invalid'));
+        return;
+      }
+      setTypingError(undefined);
+      if (next !== value) onChange(next);
+    },
+    [inRange, onChange, t, value],
+  );
+
+  const handleChange = (raw: string): void => {
+    setText(raw);
+    // 打字时只在构成合法日期的那一刻回传；不合法留到失焦才报错，不打断输入。
+    const typed = parseFieldDate(raw.trim());
+    if (typed && inRange(typed)) {
+      setTypingError(undefined);
+      if (raw.trim() !== value) onChange(raw.trim());
+    } else if (!raw) {
+      setTypingError(undefined);
+      if (value) onChange('');
+    }
+  };
+
+  const chooseDay = (day: Date | undefined): void => {
+    if (!day || !inRange(day)) return;
+    const next = format(day, 'yyyy-MM-dd');
+    setText(next);
+    setTypingError(undefined);
+    onChange(next);
+    setOpen(false);
+  };
+
+  const disabledDays = [
+    ...(minDate ? [{ before: minDate }] : []),
+    ...(maxDate ? [{ after: maxDate }] : []),
+  ];
+
+  const control = (
+    <InputGroup className={cn(className)}>
+      <InputGroupInput
+        id={fieldId}
+        type='text'
+        data-testid={testId}
+        className={inputClassName}
+        value={text}
+        onChange={(event) => handleChange(event.currentTarget.value)}
+        onBlur={() => commitText(text)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commitText(event.currentTarget.value);
+          }
+        }}
+        placeholder={t('datePicker.placeholder')}
+        required={required}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-invalid={shownError !== undefined || invalid ? true : undefined}
+        aria-describedby={shownError !== undefined ? errorId : undefined}
+      />
+      <InputGroupAddon align='inline-end'>
+        <Popover
+          open={open}
+          onOpenChange={(next) => {
+            if (next) setMonth(parseFieldDate(text) ?? new Date());
+            setOpen(next);
+          }}
+        >
+          <PopoverTrigger
+            render={
+              <InputGroupButton
+                type='button'
+                size='icon-xs'
+                variant='ghost'
+                disabled={disabled}
+                aria-label={t('datePicker.openCalendar')}
+              />
+            }
+          >
+            <CalendarDaysIcon />
+          </PopoverTrigger>
+          <PopoverContent align='start' className='w-auto p-0'>
+            <Calendar
+              mode='single'
+              selected={parseFieldDate(text)}
+              defaultMonth={month}
+              onSelect={chooseDay}
+              disabled={disabledDays}
+            />
+            <div className='flex items-center justify-between gap-2 border-t border-border p-2'>
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                onClick={() => chooseDay(new Date())}
+              >
+                {t('datePicker.today')}
+              </Button>
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                onClick={() => {
+                  setText('');
+                  setTypingError(undefined);
+                  onChange('');
+                  setOpen(false);
+                }}
+              >
+                {t('datePicker.clear')}
+              </Button>
+            </div>
+          </PopoverContent>
+        </Popover>
+      </InputGroupAddon>
+    </InputGroup>
+  );
+
+  if (label === undefined && shownError === undefined) return control;
+  return (
+    <Field className={className} data-invalid={shownError ? true : undefined}>
+      {label !== undefined ? (
+        <FieldLabel htmlFor={fieldId}>
+          {label}
+          {required ? (
+            <span aria-hidden='true' className='text-destructive'>
+              *
+            </span>
+          ) : null}
+        </FieldLabel>
+      ) : null}
+      {control}
+      {shownError !== undefined ? (
+        <FieldError id={errorId} role='alert'>
+          {shownError}
+        </FieldError>
+      ) : null}
+    </Field>
+  );
+}

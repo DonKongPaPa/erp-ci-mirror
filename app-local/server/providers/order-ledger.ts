@@ -18,10 +18,13 @@ import {
 /**
  * R-064 订单总台账与首页交付提醒的只读投影：不建表、不落库、不改订单端点。
  *
- * 六段里只有评审与发货有数据源，其余四段三个键回 null（不是 0）—— 0 会让人
- * 误以为「一件没发」。超期判定在服务端算：优先用最新 confirmed 评审的确认交期，
+ * 六段里评审、发货与收款（R-065 并入后）有数据源，其余三段三个键回 null（不是 0）——
+ * 0 会让人误以为「一件没发」。收款只读 R-065 回写到订单的 receivedAmount：
+ * 只算已 confirm、直接绑本单的收入记录行；草稿、作废、不绑本单与经应收对账单核销的钱都不并。
+ * 金额属价格信息，会话没有 salesOrders.viewPrice 时收款段裁剪为全 null。
+ * 超期判定在服务端算：优先用最新 confirmed 评审的确认交期，
  * 没有时回落到订单的 latestDeliveryDate；自然日按 Asia/Shanghai 算。
- * 响应只回窄列：客户三列、人员两列，没有价格、金额、联系方式。
+ * 响应只回窄列：客户三列、人员两列，没有联系方式。
  */
 
 export interface LedgerSegment {
@@ -88,7 +91,8 @@ export interface ReminderQuery {
 }
 
 export interface OrderLedgerReader {
-  list(query: LedgerQuery): Promise<{
+  /** withPrice 为 false 时收款段的金额裁剪为 null，键结构不变。 */
+  list(query: LedgerQuery, withPrice: boolean): Promise<{
     readonly items: readonly LedgerRow[];
     readonly total: number;
   }>;
@@ -107,6 +111,7 @@ interface OrderRow {
   customer_id: string | null;
   project_code: string | null;
   handler_user_id: string | null;
+  received_amount: string | number;
 }
 interface LineRow {
   order_id: string;
@@ -175,6 +180,7 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
 
   private async project(
     query: LedgerQuery,
+    withPrice: boolean,
   ): Promise<{
     rows: readonly LedgerRow[];
     orders: readonly OrderRow[];
@@ -182,7 +188,7 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
     const knex = await this.knex();
     const base = knex<OrderRow>('sales_orders').select(
       'id', 'order_no', 'order_date', 'status', 'latest_delivery_date',
-      'customer_id', 'project_code', 'handler_user_id',
+      'customer_id', 'project_code', 'handler_user_id', 'received_amount',
     ).modify((builder) => {
       if (query.q !== undefined && query.q !== '') {
         void builder.whereILike('order_no', `%${query.q}%`);
@@ -278,6 +284,9 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
       const partner = order.customer_id === null
         ? undefined
         : partnersById.get(order.customer_id);
+      // 收款段读 R-065 回写列：只有已 confirm、直接绑本单的收入会落到这里。
+      // 没有 viewPrice 就把金额裁掉；0 与「没数据源」都回 null，不拿 0 冒充。
+      const received = withPrice ? num(order.received_amount ?? 0) : 0;
       return {
         salesOrderId: order.id,
         orderNo: order.order_no,
@@ -307,7 +316,9 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
         production: EMPTY_SEGMENT,
         receipt: EMPTY_SEGMENT,
         shipping: { status: shippingStatus, qty: shipped, total: totalQty },
-        payment: EMPTY_SEGMENT,
+        payment: received > 0
+          ? { status: null, qty: null, total: received }
+          : EMPTY_SEGMENT,
         overdue,
         overdueDays,
         upcoming,
@@ -316,11 +327,11 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
     return { rows, orders };
   }
 
-  public async list(query: LedgerQuery): Promise<{
+  public async list(query: LedgerQuery, withPrice: boolean): Promise<{
     readonly items: readonly LedgerRow[];
     readonly total: number;
   }> {
-    const { rows } = await this.project(query);
+    const { rows } = await this.project(query, withPrice);
     const filtered = rows.filter((row) => {
       if (query.reviewStatus !== undefined && row.review.status !== query.reviewStatus) return false;
       if (query.overdue !== undefined && row.overdue !== query.overdue) return false;
@@ -337,7 +348,7 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
     // 提醒只看有基准日的单：upcoming 用 days，overdue 只看未发齐的超期单。
     const { rows } = await this.project({
       days: query.days, page: 1, pageSize: 1_000_000,
-    });
+    }, false);
     const matching = rows
       .filter((row) => row.baselineDate !== null && (
         query.scope === 'overdue' ? row.overdue : row.upcoming

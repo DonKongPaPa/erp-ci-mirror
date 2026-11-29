@@ -153,10 +153,11 @@ export class OutsourcingClient {
     });
   }
 
-  void(id: string): Promise<OutsourcingOrder> {
+  void(id: string, reason: string): Promise<OutsourcingOrder> {
     return this.api.request<OutsourcingOrder>({
       path: `outsourcing-orders/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 

@@ -159,13 +159,13 @@ test('其余角色对十二个端点一律 403，且响应里没有单据内容'
       await session.fetch('/stocktakings', write({ warehouseId: 'no-such', lines: [] })),
       await session.fetch(`/stocktakings/${stocktakingId}`, write({ remark: 'x' }, 'PATCH')),
       await session.fetch(`/stocktakings/${stocktakingId}/finish`, write({ supervisorUserId: 'no-such' })),
-      await session.fetch(`/stocktakings/${stocktakingId}/void`, write()),
+      await session.fetch(`/stocktakings/${stocktakingId}/void`, write({ reason: 'R080 录错了重复单' })),
       await session.fetch('/transfers', get()),
       await session.fetch(`/transfers/${transferId}`, get()),
       await session.fetch('/transfers', write({ transferInWarehouseId: 'no-such', lines: [] })),
       await session.fetch(`/transfers/${transferId}`, write({ remark: 'x' }, 'PATCH')),
       await session.fetch(`/transfers/${transferId}/post`, write()),
-      await session.fetch(`/transfers/${transferId}/void`, write()),
+      await session.fetch(`/transfers/${transferId}/void`, write({ reason: 'R080 录错了重复单' })),
     ];
     for (const response of responses) {
       expect(response.status, '这十二个端点不该给别的角色').toBe(403);

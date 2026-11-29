@@ -364,4 +364,65 @@ describe('R-020 仓库页', () => {
     ).toBeVisible();
     expect(screen.queryByRole('textbox', { name: 'Code' })).not.toBeInTheDocument();
   });
+
+  it('越界查重：失焦后红字落在编码框下且保存不可用，改了编码再失焦恢复', async () => {
+    const taken = 'That code is already in use. Choose another one.';
+    const seen: string[] = [];
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('code-availability')) {
+        const code = String(call.query?.code ?? '');
+        seen.push(code);
+        return { available: code !== 'WH01' };
+      }
+      return notFound();
+    };
+    await renderAt('/warehouses/new', manager);
+    const dialog = await liveDialog('Code');
+    const code = await within(dialog).findByRole('textbox', { name: 'Code' }, WAIT);
+    const create = await within(dialog).findByRole('button', { name: 'Create' }, WAIT);
+
+    await userEvent.type(code, 'WH01');
+    await userEvent.tab();
+    const field = code.closest<HTMLElement>('[data-slot="field"]')!;
+    expect(await within(field).findByText(taken, {}, WAIT)).toBeVisible();
+    expect(code).toHaveAttribute('aria-invalid', 'true');
+    await waitFor(() => expect(create).toBeDisabled(), WAIT);
+    expect(seen).toEqual(['WH01']);
+
+    await userEvent.clear(code);
+    await userEvent.type(code, 'WHFREE');
+    await userEvent.tab();
+    await waitFor(() => expect(seen).toEqual(['WH01', 'WHFREE']), WAIT);
+    await waitFor(
+      () => expect(within(field).queryByText(taken)).not.toBeInTheDocument(),
+      WAIT,
+    );
+    await waitFor(() => expect(create).toBeEnabled(), WAIT);
+    expect(writes('POST')).toHaveLength(0);
+  });
+
+  it('查重请求失败不挡保存，退回提交后服务端的报错', async () => {
+    const attempted: string[] = [];
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('code-availability')) {
+        attempted.push(String(call.query?.code ?? ''));
+        return Response.json({ error: { message: 'unavailable' } }, { status: 503 });
+      }
+      return notFound();
+    };
+    await renderAt('/warehouses/new', manager);
+    const dialog = await liveDialog('Code');
+    const code = await within(dialog).findByRole('textbox', { name: 'Code' }, WAIT);
+    await userEvent.type(code, 'WH09');
+    await userEvent.tab();
+    // 请求真的发出且失败过，下面的「不挡保存」才不是空断言。
+    await waitFor(() => expect(attempted).toEqual(['WH09']), WAIT);
+    await waitFor(
+      () => expect(within(dialog).getByRole('button', { name: 'Create' })).toBeEnabled(),
+      WAIT,
+    );
+    expect(
+      within(dialog).queryByText('That code is already in use. Choose another one.'),
+    ).not.toBeInTheDocument();
+  });
 });

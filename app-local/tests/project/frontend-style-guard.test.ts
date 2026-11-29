@@ -30,7 +30,11 @@ const allowlistFile = path.join(
   'frontend-style-allowlist.json',
 );
 
-type Rule = 'color' | 'arbitrary-value' | 'space' | 'icon';
+type Rule = 'color' | 'arbitrary-value' | 'space' | 'icon' | 'text-date-input';
+
+/** 报给写页面的人的那句提示：把文本日期框换成共享组件。 */
+const DATE_FIELD_GUIDANCE =
+  'use #components/erp/date-field instead of a text date input';
 
 interface Finding {
   readonly file: string;
@@ -150,6 +154,98 @@ const literalLength =
 /** `space-y-4` 这类工具的写法本身，不把引号、反引号带进报告。 */
 const spaceUtility = /\bspace-[xy]-[^\s'"`]+/gu;
 
+/** `datePlaceholder`、`lineProductionDate`、`YYYY-MM-DD`、`日期` 都像日期；`update` 不算。 */
+const dateLikeText =
+  /YYYY|MM[-/]DD|日期|年月日|[年月日]|(?<![a-z])date(?![a-z])|Date(?![a-z])/u;
+
+/**
+ * JSX 开标签的起点与全文。用引号与花括号深度找收尾的 `>`，
+ * 这样 `onChange={(e) => ...}` 里的 `=>` 不会被当成标签结束。
+ */
+function inputTags(source: string, name: 'Input' | 'input'): { text: string; start: number }[] {
+  const tags: { text: string; start: number }[] = [];
+  const opener = new RegExp(`<${name}(?=[\\s/>])`, 'gu');
+  for (const match of source.matchAll(opener)) {
+    const start = match.index ?? 0;
+    let index = start + match[0].length;
+    let depth = 0;
+    let quote = '';
+    while (index < source.length) {
+      const char = source[index];
+      if (quote) {
+        if (char === quote && source[index - 1] !== '\\') quote = '';
+        index += 1;
+        continue;
+      }
+      if (char === "'" || char === '"' || char === '`') {
+        quote = char;
+        index += 1;
+        continue;
+      }
+      if (char === '{') depth += 1;
+      else if (char === '}') depth -= 1;
+      else if (char === '>' && depth === 0) {
+        tags.push({ text: source.slice(start, index + 1), start });
+        break;
+      }
+      index += 1;
+    }
+  }
+  return tags;
+}
+
+/** 取一个属性的原文：`'YYYY-MM-DD'`、`{t('…datePlaceholder')}` 或裸值。 */
+function attributeValue(
+  tag: string,
+  name: 'type' | 'placeholder' | 'aria-label',
+): string | undefined {
+  const pattern = new RegExp(`(?:^|\\s)${name}\\s*=\\s*`, 'gu');
+  for (const match of tag.matchAll(pattern)) {
+    const start = (match.index ?? 0) + match[0].length;
+    const first = tag[start];
+    if (first === '{') {
+      let index = start;
+      let depth = 0;
+      let quote = '';
+      while (index < tag.length) {
+        const char = tag[index];
+        if (quote) {
+          if (char === quote && tag[index - 1] !== '\\') quote = '';
+          index += 1;
+          continue;
+        }
+        if (char === "'" || char === '"' || char === '`') {
+          quote = char;
+          index += 1;
+          continue;
+        }
+        if (char === '{') depth += 1;
+        else if (char === '}') {
+          depth -= 1;
+          if (depth === 0) return tag.slice(start, index + 1);
+        }
+        index += 1;
+      }
+      return tag.slice(start);
+    }
+    if (first === "'" || first === '"') {
+      let index = start + 1;
+      while (index < tag.length && tag[index] !== first) index += 1;
+      return tag.slice(start, index + 1);
+    }
+    let index = start;
+    while (index < tag.length && !/[\s/>]/u.test(tag[index])) index += 1;
+    return tag.slice(start, index);
+  }
+  return undefined;
+}
+
+/** `date-input-exception: 理由` 写在元素正上方一行；理由不能为空。 */
+function hasDateException(original: string, line: number): boolean {
+  const above = original.split('\n')[line - 2] ?? '';
+  return /date-input-exception:\s*\S/u.test(above);
+}
+
 function applicationClientFiles(): string[] {
   const files: string[] = [];
   const visit = (directory: string): void => {
@@ -224,6 +320,27 @@ export function scanSource(source: string, file: string): Finding[] {
       });
     }
   }
+  for (const tag of [
+    ...inputTags(masked, 'Input'),
+    ...inputTags(masked, 'input'),
+  ]) {
+    const type = attributeValue(tag.text, 'type')?.trim();
+    // 原生日期输入与共享组件（它自己也是原生日期输入）都不是这条规则的对象。
+    if (type !== undefined && /^['"]?date['"]?$|^\{\s*['"]date['"]\s*\}$/u.test(type))
+      continue;
+    const line = lineAt(masked, tag.start);
+    if (hasDateException(source, line)) continue;
+    for (const name of ['placeholder', 'aria-label'] as const) {
+      const value = attributeValue(tag.text, name);
+      if (!dateLikeText.test(value ?? '')) continue;
+      findings.push({
+        file,
+        line,
+        rule: 'text-date-input',
+        token: `${name}=${value}`,
+      });
+    }
+  }
   return findings;
 }
 
@@ -256,7 +373,8 @@ function unallowed(findings: readonly Finding[]): Finding[] {
 }
 
 const describeFinding = (finding: Finding): string =>
-  `${finding.file}:${finding.line} ${finding.token}`;
+  `${finding.file}:${finding.line} ${finding.token}` +
+  (finding.rule === 'text-date-input' ? ` — ${DATE_FIELD_GUIDANCE}` : '');
 
 const findings = scanApplication();
 
@@ -345,6 +463,118 @@ describe('frontend style guard', () => {
       );
       expect(scanSource(readFileSync(file, 'utf8'), 'client/demo.tsx')).toEqual(
         [],
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('uses the shared date field wherever a date is entered', () => {
+    expect(
+      findings
+        .filter((finding) => finding.rule === 'text-date-input')
+        .map(describeFinding),
+    ).toEqual([]);
+  });
+
+  it('names a text date input and points to the shared field', () => {
+    // 变异证据：orders/fields.tsx 的旧写法就是下面这个占位提示。
+    const directory = mkdtempSync(path.join(tmpdir(), 'nb3-date-guard-'));
+    try {
+      const file = path.join(directory, 'demo.tsx');
+      writeFileSync(
+        file,
+        [
+          'export function Demo() {',
+          '  return (',
+          "    <Input placeholder={t('orderDocs.filters.datePlaceholder')} />",
+          '  );',
+          '}',
+        ].join('\n'),
+      );
+      expect(
+        scanSource(readFileSync(file, 'utf8'), 'client/demo.tsx').map(
+          describeFinding,
+        ),
+      ).toContain(
+        `client/demo.tsx:3 placeholder={t('orderDocs.filters.datePlaceholder')} — ${DATE_FIELD_GUIDANCE}`,
+      );
+
+      writeFileSync(
+        file,
+        [
+          'export function Demo() {',
+          '  return (',
+          "    <input aria-label='Created from (YYYY-MM-DD)' />",
+          '  );',
+          '}',
+        ].join('\n'),
+      );
+      expect(
+        scanSource(readFileSync(file, 'utf8'), 'client/demo.tsx').map(
+          describeFinding,
+        ),
+      ).toContain(
+        `client/demo.tsx:3 aria-label='Created from (YYYY-MM-DD)' — ${DATE_FIELD_GUIDANCE}`,
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('does not report native date inputs or the shared component', () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'nb3-date-guard-'));
+    try {
+      const file = path.join(directory, 'demo.tsx');
+      writeFileSync(
+        file,
+        [
+          'export function Demo() {',
+          '  return (',
+          "    <DateField placeholder='YYYY-MM-DD' value='' onChange={() => {}} />",
+          "    <Input type='date' placeholder='YYYY-MM-DD' />",
+          '    <input type="date" aria-label="From date" />',
+          '  );',
+          '}',
+        ].join('\n'),
+      );
+      expect(scanSource(readFileSync(file, 'utf8'), 'client/demo.tsx')).toEqual(
+        [],
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('honours a dated exception line above the element, but not an empty one', () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'nb3-date-guard-'));
+    try {
+      const file = path.join(directory, 'demo.tsx');
+      const line = "  <Input placeholder='YYYY-MM-DD' />";
+      writeFileSync(
+        file,
+        [
+          'export function Demo() {',
+          '  // date-input-exception: 兼容旧单据的纯文本日期，本片不改',
+          line,
+          '}',
+        ].join('\n'),
+      );
+      expect(scanSource(readFileSync(file, 'utf8'), 'client/demo.tsx')).toEqual(
+        [],
+      );
+      writeFileSync(
+        file,
+        ['export function Demo() {', '  // date-input-exception:', line, '}'].join(
+          '\n',
+        ),
+      );
+      expect(
+        scanSource(readFileSync(file, 'utf8'), 'client/demo.tsx').map(
+          describeFinding,
+        ),
+      ).toContain(
+        `client/demo.tsx:3 placeholder='YYYY-MM-DD' — ${DATE_FIELD_GUIDANCE}`,
       );
     } finally {
       rmSync(directory, { recursive: true, force: true });

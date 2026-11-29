@@ -16,6 +16,8 @@ import type {
 export interface LineDraft {
   readonly key: string;
   readonly itemId: string;
+  /** 物料单位，给数量框做单位后缀；选物料时写入，拿不到就是空串。 */
+  readonly unitCode: string;
   readonly actualQty: string;
   readonly note: string;
 }
@@ -45,6 +47,7 @@ export function newStocktakingLine(): LineDraft {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     itemId: '',
+    unitCode: '',
     actualQty: '',
     note: '',
   };
@@ -60,6 +63,7 @@ export function stocktakingFormOf(record: Stocktaking): StocktakingFormValues {
     lines: (record.lines ?? []).map((line, index) => ({
       key: `line-${index}-${line.id}`,
       itemId: line.itemId,
+      unitCode: line.item.unitCode ?? '',
       actualQty: line.actualQty === null ? '' : String(line.actualQty),
       note: line.note ?? '',
     })),

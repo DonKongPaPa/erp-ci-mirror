@@ -83,6 +83,8 @@ const expectedAccounts = [
   { username: 'demo.sales', name: '演示 · 销售', role: 'sales' },
   { username: 'demo.finance', name: '演示 · 财务', role: 'finance' },
   { username: 'demo.planning', name: '演示 · 计划', role: 'planning' },
+  { username: 'demo.craft', name: '演示 · 工艺', role: 'craft' },
+  { username: 'demo.production', name: '演示 · 生产', role: 'production' },
 ] as const;
 
 interface AccountReader {

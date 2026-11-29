@@ -149,9 +149,12 @@ test('新环境 seed：销售与采购各有物料页的页面授权与只读，
     // 写只给 root。
     expect(await can(authz, person, itemsResource, 'manage')).toBe(false);
   }
-  // 仓管没有页面授权，也没有 items.view（设计第六节第 1 条记着的缺口）。
+  // R-077 现状核对（wiki/项目决策/需求/需求设计/R-077.md「现状核对」第 144 行）记着仓管与车间
+  // 独缺 items.view、已派一片补窄读；提交 72842e9e 新增的 043 种子让仓管拿到 items.view 只读。
+  // 物料页的页面授权没有跟着补（原「设计第六节第 1 条」的缺口只剩这一半），写动作仍只给 root。
   expect(await can(authz, keeper, itemsPage, 'access')).toBe(false);
-  expect(await can(authz, keeper, itemsResource, 'view')).toBe(false);
+  expect(await can(authz, keeper, itemsResource, 'view')).toBe(true);
+  expect(await can(authz, keeper, itemsResource, 'manage')).toBe(false);
 });
 
 test('旧环境只补两个角色：原有授权不动、revision 更新，重跑不写', async ({

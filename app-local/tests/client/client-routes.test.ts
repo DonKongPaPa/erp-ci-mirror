@@ -315,6 +315,8 @@ describe('app client routes', () => {
       { name: 'payableRecon', authorizedAs: 'payableRecons' },
       { name: 'payableReconEdit', authorizedAs: 'payableRecons' },
       { name: 'quality', authorizedAs: 'quality' },
+      // R-004：独立问答页有自己的页面授权，不挂在质量页之下。
+      { name: 'qualityAsk', authorizedAs: 'qualityAsk' },
       { name: 'feedbacks', authorizedAs: 'feedback' },
       { name: 'feedbackNew', authorizedAs: 'feedback' },
       { name: 'feedbackDetail', authorizedAs: 'feedback' },
@@ -364,6 +366,8 @@ describe('app client routes', () => {
       { name: 'materialReturnDocs', authorizedAs: 'composite:materialReturns' },
       { name: 'materialReturnDocNew', authorizedAs: 'composite:materialReturns' },
       { name: 'materialReturnDoc', authorizedAs: 'composite:materialReturns' },
+      // R-092：单台码页直接用业务资源 productUnits 的 view，不写页面授权种子。
+      { name: 'productUnits', authorizedAs: 'composite:productUnits' },
       // R-078：报表中心按主会话决定留在侧栏顶层，审批之后、系统设置之前；页面授权 id 为 reports。
       { name: 'reports', authorizedAs: 'reports' },
       { name: 'apiKeysManagement', authorizedAs: null },
@@ -414,6 +418,8 @@ describe('app client routes', () => {
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },
       // A template's own address keeps the list page's grant.
       { name: 'notificationTemplate', authorizedAs: 'notification.templates' },
+      // R-079：全局操作记录查询页直接用业务资源 operationLogs.query，没有页面授权种子。
+      { name: 'operationLogs', authorizedAs: 'composite:operationLogs' },
       // R-068：导入工具只在系统设置露出，页面授权 `imports` 默认只有 root。
       { name: 'imports', authorizedAs: 'imports' },
       { name: 'databaseExplorer', authorizedAs: 'database-explorer' },
@@ -444,6 +450,7 @@ describe('app client routes', () => {
       '/settings/notifications/logs',
       '/settings/notifications/templates',
       '/settings/notifications/templates/:templateId',
+      '/settings/operation-logs',
       '/settings/imports',
       '/settings/database-explorer',
     ]);
@@ -584,6 +591,8 @@ describe('app client routes', () => {
       { name: 'payableRecon', authorizedAs: 'payableRecons' },
       { name: 'payableReconEdit', authorizedAs: 'payableRecons' },
       { name: 'quality', authorizedAs: 'quality' },
+      // R-004：独立问答页有自己的页面授权，不挂在质量页之下。
+      { name: 'qualityAsk', authorizedAs: 'qualityAsk' },
       { name: 'feedbacks', authorizedAs: 'feedback' },
       { name: 'feedbackNew', authorizedAs: 'feedback' },
       { name: 'feedbackDetail', authorizedAs: 'feedback' },
@@ -633,6 +642,8 @@ describe('app client routes', () => {
       { name: 'materialReturnDocs', authorizedAs: 'composite:materialReturns' },
       { name: 'materialReturnDocNew', authorizedAs: 'composite:materialReturns' },
       { name: 'materialReturnDoc', authorizedAs: 'composite:materialReturns' },
+      // R-092：单台码页直接用业务资源 productUnits 的 view，不写页面授权种子。
+      { name: 'productUnits', authorizedAs: 'composite:productUnits' },
       // R-078：报表中心按主会话决定留在侧栏顶层，审批之后、系统设置之前；页面授权 id 为 reports。
       { name: 'reports', authorizedAs: 'reports' },
       { name: 'apiKeysManagement', authorizedAs: null },
@@ -681,6 +692,8 @@ describe('app client routes', () => {
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },
       // A template's own address keeps the list page's grant.
       { name: 'notificationTemplate', authorizedAs: 'notification.templates' },
+      // R-079：全局操作记录查询页直接用业务资源 operationLogs.query，没有页面授权种子。
+      { name: 'operationLogs', authorizedAs: 'composite:operationLogs' },
       // R-068：导入工具只在系统设置露出，页面授权 `imports` 默认只有 root。
       { name: 'imports', authorizedAs: 'imports' },
       { name: 'databaseExplorer', authorizedAs: 'database-explorer' },
@@ -780,5 +793,29 @@ describe('MES settings route actions', () => {
       resource: { type: 'composite', id: 'mesSettings' },
       action: 'priceView',
     });
+  });
+});
+
+describe('R-079 operation log route', () => {
+  it('gates the global query page on operationLogs.query and places it in system settings', () => {
+    const walk = (routes: readonly any[]): any[] =>
+      routes.flatMap((route) => [route, ...walk(route.children ?? [])]);
+    const flattened = walk(resolveRoutes().routes);
+    const page = flattened.find((route) => route.name === 'operationLogs');
+    expect(page).toBeDefined();
+    expect(page?.authz).toEqual({
+      resource: { type: 'composite', id: 'operationLogs' },
+      action: 'query',
+    });
+    // 路由自己声明 /operation-logs，设置外壳补上 /settings 这一段。
+    expect(page?.path).toBe('/settings/operation-logs');
+    // 解析后 parent 已经被设置外壳收进树里，直接核对它在 settingsSystem 分类下。
+    const settings = flattened.find(
+      (route) => route.name === 'settingsSystem',
+    );
+    expect(settings?.children?.map((child: any) => child.name)).toContain(
+      'operationLogs',
+    );
+    expect(page?.navigation?.title).toBe('navigation.operationLogs');
   });
 });

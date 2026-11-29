@@ -69,7 +69,8 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
     // 第一个子页按路由顺序是「来料检验」(ShieldCheck)，不与组的 ShieldAlert 重复。
     icon: ShieldAlert,
     // 来料检验（R-070）是质量业务页：按 R-085 归进可收起的组，不占侧栏顶层。
-    pages: ['quality', 'inspections', 'feedbacks'],
+    // R-004：问答页紧跟质量页，仍收在质量组里，不占侧栏顶层。
+    pages: ['quality', 'qualityAsk', 'inspections', 'feedbacks'],
   },
   {
     name: 'businessProduction',
@@ -96,6 +97,8 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
       // R-020 W3-2：领料单与退料单接在 MES 设置页之后。
       'productionIssueDocs',
       'materialReturnDocs',
+      // R-092：单台码（含追溯查询）排在生产分组最后。
+      'productUnits',
     ],
   },
 ];

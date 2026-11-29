@@ -8,7 +8,6 @@ import {
   FieldError,
   FieldLabel,
 } from '#components/ui/field';
-import { Input } from '#components/ui/input';
 import {
   Select,
   SelectContent,
@@ -148,29 +147,5 @@ export function SelectField({
         </SelectContent>
       </Select>
     </PageField>
-  );
-}
-
-/** 金额输入：统一关掉浏览器自带的上下箭头。 */
-export function AmountInput({
-  id,
-  value,
-  onChange,
-  disabled,
-}: {
-  readonly id: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly disabled?: boolean;
-}): ReactElement {
-  return (
-    <Input
-      id={id}
-      inputMode='decimal'
-      autoComplete='off'
-      disabled={disabled}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    />
   );
 }

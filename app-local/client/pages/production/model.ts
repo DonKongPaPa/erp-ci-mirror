@@ -61,8 +61,8 @@ export interface BoardList {
   readonly total: number;
   readonly page: number;
   readonly pageSize: number;
-  /** 服务端目前还没给这个键；给了就优先用服务端的全量口径。 */
-  readonly totals?: BoardTotals;
+  /** 服务端按全部筛选结果汇总，与当前页无关。 */
+  readonly totals: BoardTotals;
 }
 
 export interface StatRow {
@@ -92,16 +92,6 @@ export function searchOf(
     search.set(key, String(value));
   }
   return search.toString();
-}
-
-/** 服务端没给 totals 时的回退：只按当前页的行汇总，并在界面上标明范围。 */
-export function totalsOf(items: readonly BoardRow[]): BoardTotals {
-  return {
-    planQty: items.reduce((sum, item) => sum + item.planQty, 0),
-    goodQty: items.reduce((sum, item) => sum + item.goodQty, 0),
-    badQty: items.reduce((sum, item) => sum + item.badQty, 0),
-    orders: items.length,
-  };
 }
 
 /** 数量沿用项目的整数/小数写法：不补零，最多保留服务端给的小数位。 */

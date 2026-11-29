@@ -33,6 +33,7 @@ export default function ShiftNewPage(): ReactElement {
         initialValues={EMPTY_SHIFT_FORM}
         validate={(values) => validateShiftForm(values, t, true)}
         fieldErrors={shiftFieldErrors}
+        blockSubmitOn={['id']}
         save={(values) => client.create(inputOf(values))}
         onSuccess={(shift) =>
           toaster.show({

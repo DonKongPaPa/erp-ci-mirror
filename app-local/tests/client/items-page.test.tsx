@@ -880,4 +880,201 @@ describe('R-019 物料页', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(posts()).toHaveLength(0);
   });
+
+  it('计量单位编码失焦查重：占用时红字落在编码框下、保存不可用，改码再失焦恢复', async () => {
+    const taken = 'That code is already in use. Choose another one.';
+    const seen: string[] = [];
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('code-availability')) {
+        const code = String(call.query?.code ?? '');
+        seen.push(`${String(call.query?.type ?? '')}:${code}`);
+        return { available: code !== 'KG' };
+      }
+      return notFound();
+    };
+    await renderAt('/items/units/new', manager);
+    const code = await screen.findByRole('textbox', { name: 'Code' }, WAIT);
+    const create = screen.getByRole('button', { name: enUS.erp.actions.create });
+
+    await userEvent.type(code, 'kg');
+    await userEvent.tab();
+    const field = code.closest<HTMLElement>('[data-slot="field"]')!;
+    expect(await within(field).findByText(taken, {}, WAIT)).toBeVisible();
+    await waitFor(() => expect(create).toBeDisabled(), WAIT);
+    expect(seen).toEqual(['unit:KG']);
+
+    await userEvent.clear(code);
+    await userEvent.type(code, 'BOX');
+    await userEvent.tab();
+    await waitFor(() => expect(seen).toEqual(['unit:KG', 'unit:BOX']), WAIT);
+    await waitFor(
+      () => expect(within(field).queryByText(taken)).not.toBeInTheDocument(),
+      WAIT,
+    );
+    await waitFor(() => expect(create).toBeEnabled(), WAIT);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('物料分类编码失焦查重：占用时红字落在编码框下、保存不可用，改码再失焦恢复', async () => {
+    const taken = 'That code is already in use. Choose another one.';
+    const seen: string[] = [];
+    answer = withDictionaries((call) => {
+      if (call.method === 'GET' && call.path.startsWith('code-availability')) {
+        const code = String(call.query?.code ?? '');
+        seen.push(`${String(call.query?.type ?? '')}:${code}`);
+        return { available: code !== 'RAW' };
+      }
+      return notFound();
+    });
+    await renderAt('/items/categories/new', manager);
+    const code = await screen.findByRole('textbox', { name: 'Code' }, WAIT);
+    const create = screen.getByRole('button', { name: enUS.erp.actions.create });
+
+    await userEvent.type(code, 'raw');
+    await userEvent.tab();
+    const field = code.closest<HTMLElement>('[data-slot="field"]')!;
+    expect(await within(field).findByText(taken, {}, WAIT)).toBeVisible();
+    await waitFor(() => expect(create).toBeDisabled(), WAIT);
+    expect(seen).toEqual(['category:RAW']);
+
+    await userEvent.clear(code);
+    await userEvent.type(code, 'METAL');
+    await userEvent.tab();
+    await waitFor(() => expect(seen).toEqual(['category:RAW', 'category:METAL']), WAIT);
+    await waitFor(
+      () => expect(within(field).queryByText(taken)).not.toBeInTheDocument(),
+      WAIT,
+    );
+    await waitFor(() => expect(create).toBeEnabled(), WAIT);
+    expect(posts()).toHaveLength(0);
+  });
+});
+
+/**
+ * 临时替换扫码能力与摄像头：传 undefined 模拟「浏览器不支持」，传码模拟扫到它。
+ * 全局与原型方法一律在 finally 里还原，断言失败也不留残留。
+ */
+async function withScanCapability(
+  code: string | undefined,
+  run: () => Promise<void>,
+): Promise<void> {
+  const detectorBefore = (globalThis as { BarcodeDetector?: unknown }).BarcodeDetector;
+  const playBefore = HTMLMediaElement.prototype.play;
+  const mediaBefore = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  class FakeBarcodeDetector {
+    static getSupportedFormats = async (): Promise<string[]> => ['qr_code'];
+    readonly detect = vi.fn(async (): Promise<Array<{ rawValue: string }>> =>
+      code === undefined ? [] : [{ rawValue: code }],
+    );
+    constructor(_options: unknown) {}
+  }
+  vi.stubGlobal('BarcodeDetector', code === undefined ? undefined : FakeBarcodeDetector);
+  if (code !== undefined) {
+    HTMLMediaElement.prototype.play = vi.fn(async (): Promise<void> => {});
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(async () => ({
+          getTracks: () => [{ stop: vi.fn() }],
+        })),
+      },
+    });
+  }
+  try {
+    await run();
+  } finally {
+    vi.stubGlobal('BarcodeDetector', detectorBefore);
+    HTMLMediaElement.prototype.play = playBefore;
+    if (mediaBefore)
+      Object.defineProperty(navigator, 'mediaDevices', mediaBefore);
+    else Reflect.deleteProperty(navigator, 'mediaDevices');
+  }
+}
+
+describe('物料条码：扫码与手输都写进表单', () => {
+  const created = withDictionaries((call: ApiCall) =>
+    call.method === 'POST' && call.path === 'items'
+      ? item({ id: 'i9', code: 'M2611270009', name: 'Sample copper rod' })
+      : notFound(),
+  );
+
+  async function fillRequired(
+    user: ReturnType<typeof userEvent.setup>,
+    dialog: HTMLElement,
+  ) {
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'Name' }),
+      'Sample copper rod',
+    );
+    await user.click(within(dialog).getByRole('combobox', { name: 'Base unit' }));
+    await user.click(
+      await screen.findByRole('option', { name: 'Sample kilogram (KG)' }, WAIT),
+    );
+  }
+
+  it('没有 BarcodeDetector 时出现手输框；手输提交后写请求带 barcode', async () => {
+    answer = created;
+    await withScanCapability(undefined, async () => {
+      const user = userEvent.setup();
+      await renderAt('/items/new', manager);
+      const dialog = await liveDialog('Name');
+      const barcode = await within(dialog).findByRole(
+        'textbox',
+        { name: enUS.items.columns.barcode },
+        WAIT,
+      );
+      expect(barcode).toBeVisible();
+      expect(
+        within(dialog).queryByRole('button', {
+          name: enUS.productUnits.scan.camera,
+        }),
+      ).toBeNull();
+
+      await fillRequired(user, dialog);
+      await user.type(barcode, 'BC-MANUAL-1');
+      await user.click(
+        within(barcode.parentElement!).getByRole('button', {
+          name: enUS.erp.actions.add,
+        }),
+      );
+      await user.click(
+        within(dialog).getByRole('button', { name: enUS.erp.actions.create }),
+      );
+
+      await waitFor(() => expect(posts()).toHaveLength(1), WAIT);
+      expect(posts()[0]?.json).toMatchObject({ barcode: 'BC-MANUAL-1' });
+    });
+  });
+
+  it('扫到码后条码写进表单，提交体带扫到的码而不是手输占位值', async () => {
+    answer = created;
+    await withScanCapability('BC-SCANNED-1', async () => {
+      const user = userEvent.setup();
+      await renderAt('/items/new', manager);
+      const dialog = await liveDialog('Name');
+      await fillRequired(user, dialog);
+      const barcode = await within(dialog).findByRole(
+        'textbox',
+        { name: enUS.items.columns.barcode },
+        WAIT,
+      );
+      // 先放一个占位值：扫到码后输入框被清空，这是「onCode 已经跑过」的真实信号。
+      await user.type(barcode, 'PLACEHOLDER');
+
+      await user.click(
+        await within(dialog).findByRole(
+          'button',
+          { name: enUS.productUnits.scan.camera },
+          WAIT,
+        ),
+      );
+      await waitFor(() => expect(barcode).toHaveValue(''), { timeout: 10_000 });
+
+      await user.click(
+        within(dialog).getByRole('button', { name: enUS.erp.actions.create }),
+      );
+      await waitFor(() => expect(posts()).toHaveLength(1), WAIT);
+      expect(posts()[0]?.json).toMatchObject({ barcode: 'BC-SCANNED-1' });
+    });
+  }, 20_000);
 });

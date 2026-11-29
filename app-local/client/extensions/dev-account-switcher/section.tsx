@@ -37,6 +37,8 @@ const ROLE_TITLES: Readonly<Record<string, { readonly title: string }>> = {
   warehouse: { title: 'permissionSets.business.warehouse' },
   purchase: { title: 'permissionSets.business.purchase' },
   sales: { title: 'permissionSets.business.sales' },
+  craft: { title: 'permissionSets.business.craft' },
+  production: { title: 'permissionSets.business.production' },
 };
 
 export function DevAccountSwitcher(): ReactElement | null {

@@ -10,6 +10,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactElement,
@@ -22,6 +23,8 @@ import {
   useResolvedPath,
 } from 'react-router';
 
+import { AmountField } from '#components/erp/amount-field';
+import { DateField } from '#components/erp/date-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
@@ -288,6 +291,51 @@ function OrderForm({
   // 做了没保存就想离开（取消、面包屑、浏览器后退）会先问一句。
   const leave = usePageLeave(touched && !saved, busy);
 
+  // 选往来单位后带出档案里本来就存在这张单据上的三列。只认「带出来且没被用户改过」的值，
+  // 用户填过的（含清空）都不动；换单位时只有带出的值跟着换。详情端点只读自身档案，够用。
+  const api = useApiClient();
+  const autofilledRef = useRef({
+    contactName: false,
+    contactPhone: false,
+    deliveryAddress: false,
+  });
+  const [autofillPartnerId, setAutofillPartnerId] = useState('');
+  useEffect(() => {
+    if (!autofillPartnerId) return;
+    const controller = new AbortController();
+    void api
+      .request<{
+        contactName: string | null;
+        phone: string | null;
+        address: string | null;
+      }>({
+        path: `partners/${encodeURIComponent(autofillPartnerId)}`,
+        signal: controller.signal,
+      })
+      .then((detail) => {
+        if (controller.signal.aborted) return;
+        setTouched(true);
+        setValues((old) => {
+          const defaults = {
+            contactName: detail.contactName ?? '',
+            contactPhone: detail.phone ?? '',
+            deliveryAddress: detail.address ?? '',
+          };
+          const next = { ...old };
+          for (const key of ['contactName', 'contactPhone', 'deliveryAddress'] as const) {
+            if (!defaults[key]) continue;
+            if (autofilledRef.current[key] || !old[key].trim()) {
+              next[key] = defaults[key];
+              autofilledRef.current[key] = true;
+            }
+          }
+          return next;
+        });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [api, autofillPartnerId]);
+
   const set = <K extends keyof OrderFormValues>(
     key: K,
     value: OrderFormValues[K],
@@ -372,7 +420,7 @@ function OrderForm({
       );
     } catch (next) {
       setError(errorText(next, t));
-      setErrors(orderFieldErrors(next));
+      setErrors(orderFieldErrors(next, values.lines, t));
       // 已经不是草稿了：重新读一遍，这一页换成一句说明。
       if (next instanceof ApiClientError && next.reason === 'ORDER_NOT_DRAFT')
         onNotDraft();
@@ -460,7 +508,10 @@ function OrderForm({
                 required
                 error={errors.partnerId}
                 value={values.partnerId}
-                onChange={(partnerId) => set('partnerId', partnerId)}
+                onChange={(partnerId) => {
+                  set('partnerId', partnerId);
+                  setAutofillPartnerId(partnerId);
+                }}
                 options={partnerChoices}
                 placeholder={t('orderDocs.form.choose')}
                 hint={
@@ -475,16 +526,13 @@ function OrderForm({
                 label={t('orderDocs.fields.orderDate')}
                 required
                 error={dateError}
-                hint={t('orderDocs.form.dateHint')}
               >
-                <Input
+                <DateField
                   id={`${formId}-orderDate`}
-                  inputMode='numeric'
-                  autoComplete='off'
-                  aria-invalid={dateError ? true : undefined}
+                  invalid={Boolean(dateError)}
                   disabled={busy}
                   value={values.orderDate}
-                  onChange={(event) => set('orderDate', event.target.value)}
+                  onChange={(next) => set('orderDate', next)}
                 />
               </PageField>
               <SelectField
@@ -537,7 +585,10 @@ function OrderForm({
                   maxLength={128}
                   disabled={busy}
                   value={values.contactName}
-                  onChange={(event) => set('contactName', event.target.value)}
+                  onChange={(event) => {
+                    autofilledRef.current.contactName = false;
+                    set('contactName', event.target.value);
+                  }}
                 />
               </PageField>
               <PageField
@@ -550,7 +601,10 @@ function OrderForm({
                   maxLength={64}
                   disabled={busy}
                   value={values.contactPhone}
-                  onChange={(event) => set('contactPhone', event.target.value)}
+                  onChange={(event) => {
+                    autofilledRef.current.contactPhone = false;
+                    set('contactPhone', event.target.value);
+                  }}
                 />
               </PageField>
               <PageField
@@ -564,7 +618,10 @@ function OrderForm({
                   maxLength={512}
                   disabled={busy}
                   value={values.deliveryAddress}
-                  onChange={(event) => set('deliveryAddress', event.target.value)}
+                  onChange={(event) => {
+                    autofilledRef.current.deliveryAddress = false;
+                    set('deliveryAddress', event.target.value);
+                  }}
                 />
               </PageField>
               {def.id === 'sales' ? (
@@ -587,14 +644,14 @@ function OrderForm({
                 label={t('orderDocs.fields.discountAmount')}
                 error={errors.discountAmount}
               >
-                <Input
+                <AmountField
                   id={`${formId}-discountAmount`}
-                  inputMode='decimal'
-                  autoComplete='off'
-                  aria-invalid={errors.discountAmount ? true : undefined}
-                  disabled={busy}
+                  label={t('orderDocs.fields.discountAmount')}
                   value={values.discountAmount}
-                  onChange={(event) => set('discountAmount', event.target.value)}
+                  onChange={(value) => set('discountAmount', value)}
+                  min={0}
+                  precision={4}
+                  disabled={busy}
                 />
               </PageField>
               <PageField

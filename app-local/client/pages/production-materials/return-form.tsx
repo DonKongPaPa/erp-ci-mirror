@@ -9,14 +9,15 @@ import { FeedbackForm } from '#components/feedback-form';
 import { useOptionPage } from '#components/erp/options';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
+import { NumberField } from '#components/erp/number-field';
 import { PendingButton } from '#components/pending-button';
 import { RouteChildPage } from '#components/route-child-page';
 import { Button } from '#components/ui/button';
-import { Input } from '#components/ui/input';
+import { DateField } from '#components/erp/date-field';
 import { Textarea } from '#components/ui/textarea';
 
 import { today } from '../orders/model.js';
-import { CellField, NumberInput, PageField } from '../returns/fields.js';
+import { CellField, PageField } from '../returns/fields.js';
 import { SelectField } from './fields.js';
 import {
   ProductionMaterialsClient,
@@ -221,13 +222,11 @@ export default function ReturnFormPage(): ReactElement {
             onChange={(value) => setValues((old) => ({ ...old, warehouseId: value }))}
           />
           <PageField id={`${formId}-return-date`} label={t('productionMaterials.fields.returnDate')}>
-            {/* ui-component-exception: 项目尚无日期选择器与日历依赖，沿用库存页与盘点页的原生日期输入。 */}
-            <Input
+            <DateField
               id={`${formId}-return-date`}
-              type='date'
-              aria-label={t('productionMaterials.fields.returnDate')}
+              ariaLabel={t('productionMaterials.fields.returnDate')}
               value={values.returnDate}
-              onChange={(event) => setValues((old) => ({ ...old, returnDate: event.target.value }))}
+              onChange={(value) => setValues((old) => ({ ...old, returnDate: value }))}
             />
           </PageField>
         </div>
@@ -247,9 +246,11 @@ export default function ReturnFormPage(): ReactElement {
                 </div>
                 <div className='grid gap-3 sm:grid-cols-3'>
                   <CellField invalid={over} error={errors[`return-${line.key}`]}>
-                    <NumberInput
+                    <NumberField
                       id={`${formId}-qty-${line.key}`}
                       label={t('productionMaterials.fields.returnQty')}
+                      min={0}
+                      step={1}
                       value={line.qty}
                       onChange={(value) => setLine(line.key, { qty: value })}
                     />

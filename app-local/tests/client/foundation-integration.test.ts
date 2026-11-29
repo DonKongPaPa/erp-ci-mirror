@@ -90,6 +90,7 @@ describe('default Foundation integration', () => {
         'settingsSystem',
         [
           ['notificationManagement', '/settings/notifications/logs'],
+          ['operationLogs', '/settings/operation-logs'],
           ['imports', '/settings/imports'],
           ['databaseExplorer', '/settings/database-explorer'],
           ['capabilityGuide', '/settings/capabilities'],

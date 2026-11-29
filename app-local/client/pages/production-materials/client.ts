@@ -173,17 +173,19 @@ export class ProductionMaterialsClient {
     return this.api.request<ReturnDoc>({ path: 'material-returns', method: 'POST', json: body });
   }
 
-  voidIssue(id: string): Promise<IssueDoc> {
+  voidIssue(id: string, reason: string): Promise<IssueDoc> {
     return this.api.request<IssueDoc>({
       path: `production-issues/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 
-  voidReturn(id: string): Promise<ReturnDoc> {
+  voidReturn(id: string, reason: string): Promise<ReturnDoc> {
     return this.api.request<ReturnDoc>({
       path: `material-returns/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 

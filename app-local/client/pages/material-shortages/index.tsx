@@ -7,7 +7,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   FilterRow,
   FilterToggle,
@@ -86,11 +86,11 @@ export default function ShortagesPage(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  const runVoid = async (row: ShortageSummary): Promise<void> => {
+  const runVoid = async (row: ShortageSummary, reason: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.void(row.id);
+      await client.void(row.id, reason);
       toaster.show({
         type: 'success',
         title: t('materialShortages.toasts.voided', { name: row.docNo }),
@@ -289,18 +289,14 @@ export default function ShortagesPage(): ReactElement {
           {actionError}
         </p>
       ) : null}
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidTarget !== undefined}
-        title={t('materialShortages.voidTitle', {
-          name: voidTarget?.docNo ?? '',
-        })}
-        description={t('materialShortages.voidDescription')}
-        confirmLabel={t('materialShortages.actions.void')}
+        summary={voidTarget?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setVoidTarget(undefined)}
-        onConfirm={() => {
-          if (voidTarget) void runVoid(voidTarget);
+        onConfirm={(reason) => {
+          if (voidTarget) void runVoid(voidTarget, reason);
         }}
       />
       <Outlet />

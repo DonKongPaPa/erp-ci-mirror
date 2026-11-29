@@ -6,6 +6,9 @@ import {
   ServiceProvider,
   type ServiceToken,
 } from '@nocobase/service-provider';
+
+import { type OperationLogCall } from '../helpers/operation-log-call.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { Knex } from 'knex';
@@ -25,6 +28,10 @@ export const DOC_FILE_TYPES: Readonly<Record<string, readonly string[]>> = {
   'application/pdf': ['pdf'],
 };
 export const DOC_FILE_MAX_COUNT = 10;
+
+/** R-079 接入批次⑥b：附件只记大小与类型，文件名可能带个人信息，只记「改过」。 */
+const OPLOG_FIELDS = ['size', 'contentType'] as const;
+const OPLOG_SENSITIVE = ['name'] as const;
 
 export type DocFileRuleCode = 'file-not-found' | 'file-unavailable' | 'file-too-many';
 
@@ -99,7 +106,7 @@ export function validMime(value: string): string {
 }
 
 export interface DocFiles {
-  upload(file: File, uploaderId: string): Promise<DocFileView>;
+  upload(file: File, uploaderId: string, log?: OperationLogCall): Promise<DocFileView>;
   find(knex: Knex, id: string): Promise<DocFileRecord | undefined>;
   filesOf(knex: Knex, ownerType: string, ownerId: string): Promise<readonly DocFileView[]>;
   /** 与单据保存同一事务：整组替换；没有 fileIds 时不碰绑定。 */
@@ -119,7 +126,9 @@ export class DatabaseDocFiles implements DocFiles {
     private readonly drive: DriveLike,
   ) {}
 
-  public async upload(file: File, uploaderId: string): Promise<DocFileView> {
+  public async upload(
+    file: File, uploaderId: string, log?: OperationLogCall,
+  ): Promise<DocFileView> {
     if (file.size > DOC_FILE_MAX_BYTES) return fail('file-too-many', 'file-too-large');
     const filename = (Buffer.from(file.name).toString('utf8').split(/[\\/]/u).pop() ?? '')
       .normalize('NFC')
@@ -139,17 +148,33 @@ export class DatabaseDocFiles implements DocFiles {
       contentType: declared,
       contentLength: file.size,
     });
-    const knex = await this.knex();
-    await knex('doc_files').insert({
-      id,
-      owner_type: '',
-      owner_id: null,
-      name: filename,
-      content_type: declared,
-      size: file.size,
-      storage_key: storageKey,
-      created_by_id: uploaderId,
-      created_at: new Date(),
+    await this.database.transaction(async (tx) => {
+      const knex = await tx.client<Knex>();
+      await knex('doc_files').insert({
+        id,
+        owner_type: '',
+        owner_id: null,
+        name: filename,
+        content_type: declared,
+        size: file.size,
+        storage_key: storageKey,
+        created_by_id: uploaderId,
+        created_at: new Date(),
+      });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'docFiles', docId: id, docNo: null,
+          action: 'upload',
+          changeSummary: { changed: [
+            { field: 'name', changed: true },
+            { field: 'size', after: file.size },
+            { field: 'contentType', after: declared },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
     });
     return { id, name: filename, contentType: declared, size: file.size };
   }
@@ -209,9 +234,6 @@ export class DatabaseDocFiles implements DocFiles {
     return await disk.getStream(row.storageKey);
   }
 
-  private async knex(): Promise<Knex> {
-    return await this.database.connection().client<Knex>();
-  }
 }
 
 /** 只描述本片用到的盘能力，避免把 any 带进业务代码。 */

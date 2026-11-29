@@ -236,7 +236,7 @@ test('IQC 作废只限 pending，完成后另一张单仍按余额校验收货',
   expect(first.status).toBe(201);
   const firstId = String((await jsonOf(first)).id);
   expect((await inspector.session.fetch(`/inspections/${firstId}/void`, write())).status).toBe(403);
-  expect((await manager.session.fetch(`/inspections/${firstId}/void`, write())).status).toBe(200);
+  expect((await manager.session.fetch(`/inspections/${firstId}/void`, write({ reason: 'R080 录错了重复单' }))).status).toBe(200);
 
   const second = await inspector.session.fetch('/inspections', write({
     purchaseOrderId: order.id,

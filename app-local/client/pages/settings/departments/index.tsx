@@ -12,6 +12,7 @@ import {
 } from 'react';
 
 import { DataTable } from '#components/data-table';
+import { NumberField } from '#components/erp/number-field';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { RowActions } from '#components/row-actions';
@@ -468,11 +469,14 @@ function DepartmentDetails({
               </div>
               <div className='flex flex-col gap-1.5'>
                 <Label htmlFor={sortId}>{t('departments.sortOrder')}</Label>
-                <Input
+                <NumberField
                   id={sortId}
-                  type='number'
+                  label={t('departments.sortOrder')}
                   value={sortOrder}
-                  onChange={(event) => setSortOrder(event.target.value)}
+                  onChange={setSortOrder}
+                  min={0}
+                  step={1}
+                  precision={0}
                 />
               </div>
               <div className='flex flex-col gap-1.5 sm:col-span-2'>

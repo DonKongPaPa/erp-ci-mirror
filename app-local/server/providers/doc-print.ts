@@ -5,6 +5,9 @@ import {
   ServiceProvider,
   type ServiceToken,
 } from '@nocobase/service-provider';
+
+import { type OperationLogCall } from '../helpers/operation-log-call.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import type { Knex } from 'knex';
 
 /**
@@ -14,6 +17,10 @@ import type { Knex } from 'knex';
  * 仓库在 stock_docs 头表上没有列，仓别取明细第一行的 warehouseId —— 与波 0 的表结构一致。
  * 单据日期、往来单位、人员、部门都只回名字与标识，不回邮箱、手机号、部门成员。
  */
+/** R-079 接入批次⑥b：打印痕迹沿用 R-076 的表，操作记录另记一行 printMark。 */
+const OPLOG_FIELDS = ['printCount', 'lastPrintedAt'] as const;
+const OPLOG_SENSITIVE = ['lastPrintedBy'] as const;
+
 export type PrintDocReason = 'internal_use' | 'sales_issue' | 'purchase_receipt';
 
 export class DocPrintRuleError extends Error {
@@ -94,7 +101,7 @@ export interface PrintMarkResult {
 
 export interface DocPrintService {
   read(docNo: string, reason: PrintDocReason, withPrice: boolean): Promise<PrintData>;
-  mark(docNo: string, reason: PrintDocReason, byUserId: string): Promise<PrintMarkResult>;
+  mark(docNo: string, reason: PrintDocReason, byUserId: string, log?: OperationLogCall, docType?: string): Promise<PrintMarkResult>;
 }
 
 interface DocRow {
@@ -353,6 +360,8 @@ export class DatabaseDocPrintService implements DocPrintService {
     docNo: string,
     reason: PrintDocReason,
     byUserId: string,
+    log?: OperationLogCall,
+    docType = 'docPrint',
   ): Promise<PrintMarkResult> {
     try {
       return await this.database.transaction(async (tx) => {
@@ -368,6 +377,20 @@ export class DatabaseDocPrintService implements DocPrintService {
         await knex('stock_docs')
           .where({ id: row.id })
           .update({ print_count: printCount, last_printed_at: lastPrintedAt, last_printed_by: byUserId });
+        if (log !== undefined) {
+          await recordOperation(knex, log.actor, {
+            docType, docId: String(row.id), docNo,
+            action: 'printMark',
+            changeSummary: { changed: [
+              { field: 'printCount', before: Number(row.print_count ?? 0), after: printCount },
+              { field: 'lastPrintedAt', after: lastPrintedAt },
+              { field: 'lastPrintedBy', changed: true },
+            ] },
+            requestId: log.requestId,
+            whitelist: OPLOG_FIELDS,
+            sensitiveFields: OPLOG_SENSITIVE,
+          });
+        }
         return { docNo, printCount, lastPrintedAt, lastPrintedBy: byUserId };
       });
     } catch (error) {

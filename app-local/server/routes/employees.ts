@@ -19,6 +19,7 @@ import {
   dataResponse,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   listResponse,
   type AppApiRouteContribution,
   type ApiErrorStatus,
@@ -57,6 +58,7 @@ import {
   employeeMutationsToken,
   type EmployeeRuleCode,
 } from '../providers/employees.js';
+import type { HrOperationActor } from '../helpers/hr-operation.js';
 import {
   employeeReaderToken,
   type DatabaseEmployeeReader,
@@ -209,7 +211,8 @@ async function requireDepartmentManage(context: EmployeeContext): Promise<void> 
   }
 }
 
-function actorOf(context: EmployeeContext): string {
+/** R-079：姓名快照由会话带来，请求标识取幂等键或框架请求 id；服务层只取 id / name 两个键。 */
+function actorOf(context: EmployeeContext): HrOperationActor {
   const session = context.get('auth');
   if (session === null) {
     throw new ApiError({
@@ -219,7 +222,12 @@ function actorOf(context: EmployeeContext): string {
       message: 'An authenticated user is required.',
     });
   }
-  return session.user.id;
+  const name = (session.user as { name?: unknown }).name;
+  return {
+    id: session.user.id,
+    name: typeof name === 'string' && name.length > 0 ? name : session.user.id,
+    requestId: context.req.header('Idempotency-Key')?.trim() || getRequestId(context),
+  };
 }
 
 function missingProfile(): ApiError {
@@ -582,7 +590,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeEmployees(context, 'manage');
         const record = await withMappedErrors(context, async () =>
-          mutations.createPosition(context.req.valid('json')),
+          mutations.createPosition(context.req.valid('json'), actorOf(context)),
         );
         return context.json({ data: record }, 201);
       },
@@ -608,7 +616,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeEmployees(context, 'manage');
         const record = await withMappedErrors(context, async () =>
-          mutations.updatePosition(context.req.param('id'), context.req.valid('json')),
+          mutations.updatePosition(context.req.param('id'), context.req.valid('json'), undefined, actorOf(context)),
         );
         return context.json({ data: record });
       },
@@ -652,7 +660,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeEmployees(context, 'manage');
         const record = await withMappedErrors(context, async () =>
-          mutations.createGrade(context.req.valid('json')),
+          mutations.createGrade(context.req.valid('json'), actorOf(context)),
         );
         return context.json({ data: record }, 201);
       },
@@ -678,7 +686,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeEmployees(context, 'manage');
         const record = await withMappedErrors(context, async () =>
-          mutations.updateGrade(context.req.param('id'), context.req.valid('json')),
+          mutations.updateGrade(context.req.param('id'), context.req.valid('json'), undefined, actorOf(context)),
         );
         return context.json({ data: record });
       },

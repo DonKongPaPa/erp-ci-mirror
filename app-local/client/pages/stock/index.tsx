@@ -24,7 +24,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
-import { Input } from '#components/ui/input';
+import { DateField } from '#components/erp/date-field';
 
 import type { Balance, Transaction } from './client.js';
 import { dateInputValue, endOfDay, formatDateTime, formatQty, startOfDay } from './format.js';
@@ -399,12 +399,10 @@ function DateInput({
   return (
     <div className='flex w-44 flex-col gap-1.5'>
       <span className='text-sm font-medium'>{label}</span>
-      {/* ui-component-exception: 项目尚无日期选择器与日历依赖，本片按设计偏差保留两个原生日期输入；补 DatePicker 要先引入依赖，超出本片范围 */}
-      <Input
-        type='date'
-        aria-label={label}
+      <DateField
+        ariaLabel={label}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange}
       />
     </div>
   );

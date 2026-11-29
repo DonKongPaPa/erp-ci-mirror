@@ -169,10 +169,11 @@ export class TransferClient {
     });
   }
 
-  void(id: string): Promise<Transfer> {
+  void(id: string, reason: string): Promise<Transfer> {
     return this.api.request<Transfer>({
       path: `transfers/${encodeURIComponent(id)}/void`,
       method: 'POST',
+      json: { reason },
     });
   }
 

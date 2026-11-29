@@ -12,6 +12,11 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
+import {
+  recordOperation,
+  type ChangeEntry,
+  type OperationActor,
+} from '../helpers/record-operation.js';
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
 import { businessPeriod, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
@@ -65,6 +70,23 @@ function fail(code: QuotationRuleCode, detail?: string): never {
 
 /** R-016 的表里报价占位前缀也叫 QT，但本片按设计不改发号器常量表，先在这里写死。 */
 const QUOTATION_PREFIX = 'QT';
+
+/** R-079 接入批次①：字段口径与登记表逐行一致；联系方式只记「改过」。 */
+const HEAD_WHITELIST = [
+  'quoteDate', 'validUntil', 'warehouseId', 'customerId', 'projectCode',
+  'settlementCode', 'customerOrderNo', 'discountAmount',
+] as const;
+const CREATE_WHITELIST = [...HEAD_WHITELIST, 'lineCount'] as const;
+const SENSITIVE_FIELDS = ['contactPhone', 'deliveryAddress', 'contactName', 'handlerUserId'] as const;
+const STATUS_WHITELIST = ['status'] as const;
+const CONVERT_WHITELIST = ['status', 'convertedOrderId'] as const;
+
+/** 操作人姓名按 byUserId 在同一事务里查快照，不扩路由层的授权。 */
+async function operationActor(knex: Knex, userId: string): Promise<OperationActor> {
+  const row = await knex<{ name: string | null }>('user')
+    .select('name').where('id', userId).first();
+  return { actorId: userId, actorName: row?.name ?? userId };
+}
 
 export interface ItemSummary {
   readonly id: string;
@@ -464,11 +486,11 @@ export interface QuotationReader {
 }
 
 export interface QuotationMutations {
-  create(input: CreateQuotationInput, byUserId: string): Promise<QuotationRecord>;
-  update(id: string, input: UpdateQuotationInput, byUserId: string): Promise<QuotationRecord>;
-  confirm(id: string): Promise<QuotationRecord>;
-  convert(id: string, byUserId: string): Promise<ConvertResult>;
-  void(id: string): Promise<QuotationRecord>;
+  create(input: CreateQuotationInput, byUserId: string, requestId: string): Promise<QuotationRecord>;
+  update(id: string, input: UpdateQuotationInput, byUserId: string, requestId: string): Promise<QuotationRecord>;
+  confirm(id: string, byUserId: string, requestId: string): Promise<QuotationRecord>;
+  convert(id: string, byUserId: string, requestId: string): Promise<ConvertResult>;
+  void(id: string, byUserId: string, requestId: string, reason?: string): Promise<QuotationRecord>;
 }
 
 export class DatabaseQuotationReader implements QuotationReader {
@@ -635,7 +657,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
     }));
   }
 
-  public async create(input: CreateQuotationInput, byUserId: string): Promise<QuotationRecord> {
+  public async create(input: CreateQuotationInput, byUserId: string, requestId: string): Promise<QuotationRecord> {
     validateLines(input.lines);
     const quoteDate = input.quoteDate ?? today();
     validateValidity(quoteDate, input.validUntil);
@@ -685,12 +707,36 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         updated_at: now,
       });
       await this.insertLines(knex, id, input.lines, amounts);
+      // 同事务追加操作记录；故意放在附件绑定之前，附件失败时这一行一起回滚。
+      const changed: ChangeEntry[] = [
+        { field: 'quoteDate', after: quoteDate },
+        ...(input.validUntil === undefined ? [] : [{ field: 'validUntil', after: input.validUntil }]),
+        ...(input.warehouseId === undefined ? [] : [{ field: 'warehouseId', after: input.warehouseId }]),
+        ...(input.customerId === undefined ? [] : [{ field: 'customerId', after: input.customerId }]),
+        ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', after: input.projectCode }]),
+        ...(input.settlementCode === undefined ? [] : [{ field: 'settlementCode', after: input.settlementCode }]),
+        ...(input.customerOrderNo === undefined ? [] : [{ field: 'customerOrderNo', after: input.customerOrderNo }]),
+        { field: 'discountAmount', after: totals.discountAmount },
+        { field: 'lineCount', after: input.lines.length },
+        // 完整联系方式进摘要也只记「改过」，值不入库。
+        ...(input.contactPhone === undefined ? [] : [{ field: 'contactPhone', after: input.contactPhone }]),
+      ];
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: 'quotations',
+        docId: id,
+        docNo: docNo,
+        action: 'create',
+        changeSummary: { changed },
+        requestId,
+        whitelist: CREATE_WHITELIST,
+        sensitiveFields: SENSITIVE_FIELDS,
+      });
       await this.docFiles.bind(knex, 'quotation', id, input.fileIds, byUserId);
       return await this.detailIn(knex, id);
     });
   }
 
-  public async update(id: string, input: UpdateQuotationInput, byUserId: string): Promise<QuotationRecord> {
+  public async update(id: string, input: UpdateQuotationInput, byUserId: string, requestId: string): Promise<QuotationRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, id);
@@ -758,12 +804,32 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         tax_total: totals.taxTotal,
         payable_total: totals.payableTotal,
       });
+      const changed: ChangeEntry[] = [
+        ...(input.quoteDate === undefined ? [] : [{ field: 'quoteDate', before: dayString(header.quote_date), after: input.quoteDate }]),
+        ...(input.validUntil === undefined ? [] : [{ field: 'validUntil', before: header.valid_until === null ? null : dayString(header.valid_until), after: input.validUntil }]),
+        ...(input.warehouseId === undefined ? [] : [{ field: 'warehouseId', before: header.warehouse_id, after: input.warehouseId }]),
+        ...(input.customerId === undefined ? [] : [{ field: 'customerId', before: header.customer_id, after: input.customerId }]),
+        ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', before: header.project_code, after: input.projectCode }]),
+        ...(input.settlementCode === undefined ? [] : [{ field: 'settlementCode', before: header.settlement_code, after: input.settlementCode }]),
+        ...(input.customerOrderNo === undefined ? [] : [{ field: 'customerOrderNo', before: header.customer_order_no, after: input.customerOrderNo }]),
+        ...(input.contactPhone === undefined ? [] : [{ field: 'contactPhone', before: header.contact_phone, after: input.contactPhone }]),
+      ];
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: 'quotations',
+        docId: id,
+        docNo: header.doc_no,
+        action: 'update',
+        changeSummary: { changed },
+        requestId,
+        whitelist: HEAD_WHITELIST,
+        sensitiveFields: SENSITIVE_FIELDS,
+      });
       await this.docFiles.bind(knex, 'quotation', id, input.fileIds, byUserId);
       return await this.detailIn(knex, id);
     });
   }
 
-  public async confirm(id: string): Promise<QuotationRecord> {
+  public async confirm(id: string, byUserId: string, requestId: string): Promise<QuotationRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, id);
@@ -771,6 +837,16 @@ export class DatabaseQuotationMutations implements QuotationMutations {
       const lines = await knex<{ id: string }>('quotation_lines').where('quotation_id', id);
       if (lines.length === 0) return fail('empty');
       await knex('quotations').where({ id }).update({ status: 'confirmed', updated_at: new Date() });
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: 'quotations',
+        docId: id,
+        docNo: header.doc_no,
+        action: 'confirm',
+        changeSummary: { changed: [{ field: 'status', before: header.status, after: 'confirmed' }] },
+        requestId,
+        whitelist: STATUS_WHITELIST,
+        sensitiveFields: [],
+      });
       return await this.detailIn(knex, id);
     });
   }
@@ -779,7 +855,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
    * 确认后手动全量转一次。整段在一个事务里，并先对报价单头加行锁：并发两次转单必然串行，
    * 后一次看到 converted 就被拒，库里带该 quotationId 的销售订单恰好一张。
    */
-  public async convert(id: string, byUserId: string): Promise<ConvertResult> {
+  public async convert(id: string, byUserId: string, requestId: string): Promise<ConvertResult> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, id);
@@ -815,18 +891,33 @@ export class DatabaseQuotationMutations implements QuotationMutations {
             deliveryDate: line.delivery_date === null ? null : dayString(line.delivery_date),
             note: line.note,
           })),
-        }, byUserId, tx);
+        }, byUserId, tx, requestId);
       } catch (error) {
         return fromOrder(error);
       }
       await knex('quotations').where({ id }).update({
         status: 'converted', converted_order_id: String(order.id), updated_at: new Date(),
       });
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: 'quotations',
+        docId: id,
+        docNo: header.doc_no,
+        action: 'convert',
+        changeSummary: {
+          changed: [
+            { field: 'status', before: header.status, after: 'converted' },
+            { field: 'convertedOrderId', after: String(order.id) },
+          ],
+        },
+        requestId,
+        whitelist: CONVERT_WHITELIST,
+        sensitiveFields: [],
+      });
       return { quotation: await this.detailIn(knex, id), salesOrderId: String(order.id) };
     });
   }
 
-  public async void(id: string): Promise<QuotationRecord> {
+  public async void(id: string, byUserId: string, requestId: string, reason?: string): Promise<QuotationRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, id);
@@ -834,6 +925,18 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         return fail('not-confirmed', `status:${header.status}`);
       }
       await knex('quotations').where({ id }).update({ status: 'void', updated_at: new Date() });
+      // reason 由端点透传，recordOperation 强制必填；缺原因时状态写入随事务一起回滚。
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: 'quotations',
+        docId: id,
+        docNo: header.doc_no,
+        action: 'void',
+        changeSummary: { changed: [{ field: 'status', before: header.status, after: 'void' }] },
+        reason,
+        requestId,
+        whitelist: STATUS_WHITELIST,
+        sensitiveFields: [],
+      });
       return await this.detailIn(knex, id);
     });
   }

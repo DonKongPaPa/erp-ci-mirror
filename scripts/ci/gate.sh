@@ -330,6 +330,10 @@ write_verdict() {
   if [ "$STAGE" = "unit" ] && [ "${GATE_UNIT_SUMMARY:-0}" = "1" ]; then
     summary_args=(--summary-out "$CI_DIR/verdict-summary.json")
   fi
+  # 同一个开关下把逐文件耗时打进作业日志（欠账 D-095 的量具）：只读报告、只打印，不影响判据。
+  if [ "$STAGE" = "unit" ] && [ "${GATE_UNIT_SUMMARY:-0}" = "1" ] && [ -f "$CI_DIR/vitest.json" ]; then
+    node "$ROOT/scripts/ci/slowest-tests.mjs" "$CI_DIR/vitest.json" 9>&- || true
+  fi
   # R-059：测试阶段结束后再读一次测试库启动时刻。只提示，不改退出码、不把红判成绿。
   # CI 上不做容器核对（TEST_DB_CHECKED=0），这条分支保持原样。
   if [ "$TEST_DB_CHECKED" -eq 1 ]; then

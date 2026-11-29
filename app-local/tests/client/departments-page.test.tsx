@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
@@ -252,6 +252,30 @@ it('creates a department tree, adds a member and makes them primary', async () =
   expect(
     await within(members).findByText('Primary', undefined, SLOW),
   ).toBeVisible();
+});
+
+it('uses the shared number field for the department sort order', async () => {
+  const suffix = unique();
+  const title = `Sort${suffix}`;
+  const code = `SORT${suffix}`;
+  await renderShared(<DepartmentsPage />, {
+    route: '/settings/departments',
+    prepare: async (_server, session) => {
+      await createDepartment(session, { title, code });
+    },
+  });
+  // 排序框在选中部门后的详情里，不在「新建部门」对话框里。
+  await userEvent.click(await treeRow(title));
+  const sort = () =>
+    document.querySelector('input[inputmode="decimal"]') as HTMLInputElement;
+  await waitFor(() => expect(sort()).not.toBeNull(), WAIT);
+  expect(sort()).toHaveAttribute('inputmode', 'decimal');
+  fireEvent.change(sort(), { target: { value: '-2' } });
+  expect(sort()).toHaveValue('2');
+  fireEvent.change(sort(), { target: { value: '1.5' } });
+  expect(sort()).toHaveValue('1');
+  fireEvent.keyDown(sort(), { key: 'ArrowUp' });
+  expect(sort()).toHaveValue('2');
 });
 
 it('makes a member of a department its manager', async () => {

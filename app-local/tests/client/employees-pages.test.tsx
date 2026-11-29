@@ -14,7 +14,7 @@ import {
 import { apiClientToken } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { answerApi, renderWithApp, type ApiCall } from '@nocobase/app-testing/client';
-import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import {
@@ -380,7 +380,7 @@ describe('R-011 入职与被拒', () => {
     await userEvent.click(screen.getByRole('button', { name: enUS.employees.hire }));
     const dialog = await screen.findByRole('dialog', { name: enUS.employees.hireTitle });
     await userEvent.type(within(dialog).getByRole('textbox', { name: enUS.employees.form.name }), 'New Hire');
-    await userEvent.type(within(dialog).getByLabelText(enUS.employees.form.hiredOn), '2026-11-20');
+    fireEvent.change(within(dialog).getByLabelText(enUS.employees.form.hiredOn), { target: { value: '2026-11-20' } });
     await userEvent.click(within(dialog).getByRole('button', { name: enUS.employees.form.submit }));
 
     await waitFor(() => expect(post).toBeDefined(), { timeout: 15_000 });
@@ -404,7 +404,7 @@ describe('R-011 入职与被拒', () => {
     await userEvent.click(screen.getByRole('button', { name: enUS.employees.hire }));
     const dialog = await screen.findByRole('dialog', { name: enUS.employees.hireTitle });
     await userEvent.type(within(dialog).getByRole('textbox', { name: enUS.employees.form.name }), 'Dup');
-    await userEvent.type(within(dialog).getByLabelText(enUS.employees.form.hiredOn), '2026-11-20');
+    fireEvent.change(within(dialog).getByLabelText(enUS.employees.form.hiredOn), { target: { value: '2026-11-20' } });
     await userEvent.click(within(dialog).getByRole('button', { name: enUS.employees.form.submit }));
 
     expect(await screen.findByText(enUS.employees.errors.profileExists)).toBeVisible();
@@ -473,7 +473,7 @@ describe('R-011 调岗、离职、复聘', () => {
     await screen.findByText('E000001');
     await clickRowAction(enUS.employees.leave);
     const dialog = await screen.findByRole('dialog', { name: enUS.employees.leaveTitle });
-    await userEvent.type(within(dialog).getByLabelText(enUS.employees.form.leftOn), '2026-11-25');
+    fireEvent.change(within(dialog).getByLabelText(enUS.employees.form.leftOn), { target: { value: '2026-11-25' } });
     await userEvent.click(within(dialog).getByRole('button', { name: enUS.employees.form.confirm }));
 
     const alert = await screen.findByRole('alert');
@@ -499,7 +499,7 @@ describe('R-011 调岗、离职、复聘', () => {
     await screen.findByText('E000001');
     await clickRowAction(enUS.employees.rehire);
     const dialog = await screen.findByRole('dialog', { name: enUS.employees.rehireTitle });
-    await userEvent.type(within(dialog).getByLabelText(enUS.employees.form.hiredOn), '2026-11-26');
+    fireEvent.change(within(dialog).getByLabelText(enUS.employees.form.hiredOn), { target: { value: '2026-11-26' } });
     await userEvent.click(within(dialog).getByRole('button', { name: enUS.employees.form.confirm }));
 
     await waitFor(() => expect(post).toBeDefined(), { timeout: 15_000 });

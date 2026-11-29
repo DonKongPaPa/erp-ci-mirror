@@ -9,6 +9,9 @@ import {
   ServiceProvider,
   type ServiceToken,
 } from '@nocobase/service-provider';
+
+import { type OperationLogCall } from '../helpers/operation-log-call.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
@@ -17,6 +20,7 @@ import {
   StockRuleError,
   stockMutationsToken,
   type CreateDocInput,
+  type OperationContext,
   type StockLineInput,
   type StockMutations,
 } from './inventory.js';
@@ -29,6 +33,10 @@ import { fail, OutsourceRuleError, type OutsourceRuleCode } from './outsourcing-
  * 两者都走 R-020 的出入库单写服务与过账算法，不另写库存流水。发料/回厂按行上限、状态流转
  * 由 outsourcing-progress 挂在过账事务里。加工费只存字段，窄读由路由按 feeView 裁键。
  */
+/** R-079 接入批次⑥b：委外单白名单只放日期/状态/仓库/备注，加工费与往来单位只记「改过」。 */
+const OPLOG_FIELDS = ['recordDate', 'status', 'remark', 'sourceWarehouseId', 'targetWarehouseId'] as const;
+const OPLOG_SENSITIVE = ['processingFee', 'partnerId'] as const;
+
 export type OutsourceStatus = 'draft' | 'issued' | 'completed' | 'void';
 
 export interface Ref { readonly id: string; readonly name: string; }
@@ -108,10 +116,10 @@ export interface OutsourcingReader {
 }
 
 export interface OutsourcingMutations {
-  create(input: CreateOutsourceInput, byUserId: string, transaction?: DatabaseConnection): Promise<OutsourcingOrderRecord>;
-  update(id: string, input: UpdateOutsourceInput, byUserId: string): Promise<OutsourcingOrderRecord>;
-  complete(id: string, byUserId: string): Promise<{ receiptDocId: string }>;
-  void(id: string, byUserId: string): Promise<OutsourcingOrderRecord>;
+  create(input: CreateOutsourceInput, byUserId: string, transaction?: DatabaseConnection, log?: OperationLogCall): Promise<OutsourcingOrderRecord>;
+  update(id: string, input: UpdateOutsourceInput, byUserId: string, log?: OperationLogCall): Promise<OutsourcingOrderRecord>;
+  complete(id: string, byUserId: string, log?: OperationLogCall): Promise<{ receiptDocId: string }>;
+  void(id: string, byUserId: string, log?: OperationLogCall, reason?: string): Promise<OutsourcingOrderRecord>;
 }
 
 interface OrderRow {
@@ -354,6 +362,7 @@ export class DatabaseOutsourcingMutations implements OutsourcingMutations {
     input: CreateOutsourceInput,
     byUserId: string,
     transaction?: DatabaseConnection,
+    log?: OperationLogCall,
   ): Promise<OutsourcingOrderRecord> {
     validateLines(input.productLines);
     validateLines(input.materialLines);
@@ -391,7 +400,29 @@ export class DatabaseOutsourcingMutations implements OutsourcingMutations {
           remark: '委外发料', lines: stockLines(input.materialLines, input.sourceWarehouseId),
         },
         byUserId, tx,
+        log === undefined ? undefined : {
+          actor: log.actor, requestId: log.requestId,
+          generatedReason: `委外加工单 ${docNo} 保存生成`,
+        },
       );
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'outsourcingOrders', docId: id, docNo,
+          action: 'create',
+          changeSummary: { changed: [
+            { field: 'recordDate', after: input.recordDate },
+            { field: 'status', after: 'draft' },
+            { field: 'remark', after: input.remark ?? '' },
+            { field: 'sourceWarehouseId', after: input.sourceWarehouseId },
+            { field: 'targetWarehouseId', after: input.targetWarehouseId },
+            { field: 'processingFee', changed: true },
+            { field: 'partnerId', changed: true },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
       const row = await this.lockOrder(knex, id);
       return await orderView(knex, row, true);
     });
@@ -401,6 +432,7 @@ export class DatabaseOutsourcingMutations implements OutsourcingMutations {
     id: string,
     input: UpdateOutsourceInput,
     byUserId: string,
+    log?: OperationLogCall,
   ): Promise<OutsourcingOrderRecord> {
     if (input.productLines !== undefined) validateLines(input.productLines);
     if (input.materialLines !== undefined) validateLines(input.materialLines);
@@ -453,11 +485,39 @@ export class DatabaseOutsourcingMutations implements OutsourcingMutations {
           mapStockError(error);
         }
       }
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'outsourcingOrders', docId: id,
+          docNo: current.doc_no === undefined ? null : String(current.doc_no),
+          action: 'update',
+          changeSummary: { changed: [
+            ...(input.recordDate === undefined ? [] : [{
+              field: 'recordDate', before: String(current.record_date), after: input.recordDate,
+            }]),
+            ...(input.remark === undefined ? [] : [{
+              field: 'remark', before: String(current.remark ?? ''), after: input.remark,
+            }]),
+            ...(input.sourceWarehouseId === undefined ? [] : [{
+              field: 'sourceWarehouseId', before: String(current.source_warehouse_id), after: input.sourceWarehouseId,
+            }]),
+            ...(input.targetWarehouseId === undefined ? [] : [{
+              field: 'targetWarehouseId', before: String(current.target_warehouse_id), after: input.targetWarehouseId,
+            }]),
+            ...(input.processingFee === undefined ? [] : [{ field: 'processingFee', changed: true as const }]),
+            ...(input.partnerId === undefined ? [] : [{ field: 'partnerId', changed: true as const }]),
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
       return await orderView(knex, await this.lockOrder(knex, id), true);
     });
   }
 
-  public async complete(id: string, byUserId: string): Promise<{ receiptDocId: string }> {
+  public async complete(
+    id: string, byUserId: string, log?: OperationLogCall,
+  ): Promise<{ receiptDocId: string }> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const current = await this.lockOrder(knex, id);
@@ -479,27 +539,65 @@ export class DatabaseOutsourcingMutations implements OutsourcingMutations {
             })), current.target_warehouse_id),
           },
           byUserId, tx,
+          log === undefined ? undefined : {
+            actor: log.actor, requestId: log.requestId,
+            generatedReason: `委外加工单 ${String(current.doc_no)} 完成生成`,
+          },
         );
       } catch (error) {
         if (error instanceof OutsourceRuleError && error.code === 'already-received') throw error;
         mapStockError(error);
       }
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'outsourcingOrders', docId: id,
+          docNo: String(current.doc_no),
+          action: 'complete',
+          changeSummary: { changed: [
+            { field: 'status', before: 'issued', after: 'completed' },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
       return { receiptDocId: doc.id };
     });
   }
 
-  public async void(id: string, byUserId: string): Promise<OutsourcingOrderRecord> {
+  public async void(
+    id: string, byUserId: string, log?: OperationLogCall, reason?: string,
+  ): Promise<OutsourcingOrderRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const current = await this.lockOrder(knex, id);
       if (current.status !== 'draft') return fail('state-invalid', id);
       const ids = await stockDocIds(knex, id);
       if (ids.issueDocId !== null) {
-        await this.stockMutations.void(ids.issueDocId, byUserId, tx);
+        // R-079「代建的对象各记一行」：联动作废的领料出库草稿也留一行，操作人/请求标识随父单据，
+        // 理由写明来源是这张委外单的作废（库存单本身没有作废理由入参）。
+        await this.stockMutations.void(ids.issueDocId, byUserId, tx,
+          log === undefined ? undefined : {
+            actor: log.actor, requestId: log.requestId,
+            generatedReason: `委外加工单 ${String(current.doc_no)} 作废联动`,
+          });
       }
       await knex('outsourcing_orders').where({ id }).update({
         status: 'void', updated_at: new Date(),
       });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'outsourcingOrders', docId: id,
+          docNo: String(current.doc_no),
+          action: 'void', reason,
+          changeSummary: { changed: [
+            { field: 'status', before: String(current.status), after: 'void' },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_FIELDS,
+          sensitiveFields: OPLOG_SENSITIVE,
+        });
+      }
       return await orderView(knex, await this.lockOrder(knex, id), true);
     });
   }
@@ -527,9 +625,10 @@ export class DatabaseOutsourcingMutations implements OutsourcingMutations {
     input: CreateDocInput,
     byUserId: string,
     tx: DatabaseConnection,
+    op?: OperationContext,
   ) {
     try {
-      return await this.stockMutations.createDoc(input, byUserId, tx);
+      return await this.stockMutations.createDoc(input, byUserId, tx, op);
     } catch (error) {
       // 唯一索引冲突：并发点完成只生成一张回厂单。
       if (error instanceof OutsourceRuleError) throw error;

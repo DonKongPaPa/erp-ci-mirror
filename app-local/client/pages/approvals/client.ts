@@ -143,10 +143,20 @@ export class ApprovalsClient {
     });
   }
 
-  applicant(id: string, action: ApplicantAction): Promise<unknown> {
+  applicant(id: string, action: ApplicantAction, reason?: string): Promise<unknown> {
     return this.api.request({
       path: `approvals/${encodeURIComponent(id)}/${action}`,
       method: 'POST',
+      ...(reason === undefined ? {} : { json: { reason } }),
+    });
+  }
+
+  /** R-017 指派：管理员把当前轮审批人换给目标人，原因必填。 */
+  assign(id: string, body: { readonly toUserId: string; readonly reason: string }): Promise<unknown> {
+    return this.api.request({
+      path: `approvals/${encodeURIComponent(id)}/assign`,
+      method: 'POST',
+      json: body,
     });
   }
 

@@ -13,6 +13,8 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
+import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+
 import { IqcRuleError, reserveFqcInspection, reserveInspection } from './iqc.js';
 import { productUnitsToken, type ProductUnitsMutations } from './product-units.js';
 
@@ -27,6 +29,55 @@ import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { syncOrderProgress } from './order-progress.js';
 import { syncOutsourcingProgress } from './outsourcing-progress.js';
+
+/** R-079 接入：路由传来的会话操作人；requestId 缺失时由服务层生成一个。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+  readonly generatedReason?: string;
+}
+
+const OP_WHITELIST: readonly string[] = [
+  'itemId', 'qty', 'batchNo', 'warehouseId', 'remark', 'status',
+];
+const OP_SENSITIVE: readonly string[] = [
+  'handlerUserId', 'takerUserId', 'takerDepartmentId', 'supervisorUserId',
+  'handlerName', 'takerName', 'contactName', 'contactPhone', 'contactEmail',
+  'email', 'phone', 'mobile', 'address', 'password', 'token', 'apiKey',
+  'idNumber', 'departmentId', 'jobNo',
+];
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    ...(op.generatedReason === undefined ? {} : { reason: op.generatedReason }),
+    whitelist: OP_WHITELIST,
+    sensitiveFields: OP_SENSITIVE,
+  });
+}
+
+interface OpLine {
+  readonly itemId: string;
+  readonly warehouseId?: string | null;
+  readonly batchNo?: string | null;
+  readonly qty: string | number;
+}
+function lineChanges(lines: readonly OpLine[]): { field: string; after: unknown }[] {
+  return lines.flatMap((line) => [
+    { field: 'itemId', after: line.itemId },
+    { field: 'qty', after: line.qty },
+    ...(line.warehouseId === undefined || line.warehouseId === null
+      ? [] : [{ field: 'warehouseId', after: line.warehouseId }]),
+    ...(line.batchNo === undefined || line.batchNo === null
+      ? [] : [{ field: 'batchNo', after: line.batchNo }]),
+  ]);
+}
 
 /**
  * R-020 MVP：仓库、单据、现存量与流水的读写服务。
@@ -337,29 +388,61 @@ export interface StockReader {
   listTransactions(query: TransactionListQuery): Promise<Page<TransactionRecord>>;
 }
 
+
+const WAREHOUSE_WHITELIST: readonly string[] = ['code', 'name', 'status', 'note'];
+
+async function logWarehouseOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    whitelist: WAREHOUSE_WHITELIST,
+    sensitiveFields: [],
+  });
+}
+
 export interface StockMutations {
   createWarehouse(
     input: CreateWarehouseInput,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<WarehouseRecord>;
   updateWarehouse(
     id: string,
     input: UpdateWarehouseInput,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<WarehouseRecord>;
   createDoc(
     input: CreateDocInput,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<StockDocRecord>;
   updateDoc(
     id: string,
     input: UpdateDocInput,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<StockDocRecord>;
-  post(id: string, byUserId: string, transaction?: DatabaseConnection): Promise<StockDocRecord>;
-  void(id: string, byUserId: string, transaction?: DatabaseConnection): Promise<StockDocRecord>;
+  post(
+    id: string,
+    byUserId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<StockDocRecord>;
+  void(
+    id: string,
+    byUserId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+    reason?: string,
+  ): Promise<StockDocRecord>;
 }
 
 const iso = (value: string | Date | null | undefined): string | null =>
@@ -1112,31 +1195,43 @@ export class DatabaseStockMutations implements StockMutations {
   public async createWarehouse(
     input: CreateWarehouseInput,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<WarehouseRecord> {
-    const code = validateWarehouseCode(input.code);
-    const name = validateWarehouseName(input.name);
-    const status = validateWarehouseStatus(input.status);
-    const note = validateNote(input.note);
-    const now = new Date();
-    const connection = transaction ?? this.database.connection();
-    try {
-      await connection.query
-        .insertInto('warehouses')
-        .values({ id: randomUUID(), code, name, status, note, createdAt: now, updatedAt: now })
-        .execute();
-    } catch (error) {
-      if (isUniqueConstraintViolation(error)) return fail('warehouse-code-exists');
-      throw error;
-    }
-    const knex = await this.knex(transaction);
-    const row = await knex<WarehouseRow>('warehouses').where({ code }).first();
-    return warehouseView(row!);
+    return await this.inTransaction(transaction, async (tx) => {
+      const code = validateWarehouseCode(input.code);
+      const name = validateWarehouseName(input.name);
+      const status = validateWarehouseStatus(input.status);
+      const note = validateNote(input.note);
+      const now = new Date();
+      const id = randomUUID();
+      try {
+        await tx.query
+          .insertInto('warehouses')
+          .values({ id, code, name, status, note, createdAt: now, updatedAt: now })
+          .execute();
+      } catch (error) {
+        if (isUniqueConstraintViolation(error)) return fail('warehouse-code-exists');
+        throw error;
+      }
+      const knex = await this.knex(tx);
+      await logWarehouseOperation(knex, op, {
+        docType: 'warehouses', docId: id, action: 'create', changeSummary: { changed: [
+          { field: 'code', after: code },
+          { field: 'name', after: name },
+          { field: 'status', after: status },
+          ...(note === null ? [] : [{ field: 'note', after: note }]),
+        ] },
+      });
+      const row = await knex<WarehouseRow>('warehouses').where({ code }).first();
+      return warehouseView(row!);
+    });
   }
 
   public async updateWarehouse(
     id: string,
     input: UpdateWarehouseInput,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<WarehouseRecord> {
     if (input.name === undefined && input.status === undefined && input.note === undefined) {
       return fail('empty-update');
@@ -1144,16 +1239,29 @@ export class DatabaseStockMutations implements StockMutations {
     if (input.name !== undefined) validateWarehouseName(input.name);
     if (input.status !== undefined) validateWarehouseStatus(input.status);
     if (input.note !== undefined) validateNote(input.note);
-    const knex = await this.knex(transaction);
-    const result = await knex<WarehouseRow>('warehouses').where({ id }).update({
-      ...(input.name === undefined ? {} : { name: input.name.trim() }),
-      ...(input.status === undefined ? {} : { status: input.status }),
-      ...(input.note === undefined ? {} : { note: input.note }),
-      updated_at: new Date(),
+    return await this.inTransaction(transaction, async (tx) => {
+      const knex = await this.knex(tx);
+      const before = await knex<WarehouseRow>('warehouses').where({ id }).first();
+      const result = await knex<WarehouseRow>('warehouses').where({ id }).update({
+        ...(input.name === undefined ? {} : { name: input.name.trim() }),
+        ...(input.status === undefined ? {} : { status: input.status }),
+        ...(input.note === undefined ? {} : { note: input.note }),
+        updated_at: new Date(),
+      });
+      if (result === 0) return fail('warehouse-not-found');
+      await logWarehouseOperation(knex, op, {
+        docType: 'warehouses', docId: id, action: 'update', changeSummary: { changed: [
+          ...(input.name === undefined ? []
+            : [{ field: 'name', before: before?.name, after: input.name.trim() }]),
+          ...(input.status === undefined ? []
+            : [{ field: 'status', before: before?.status, after: input.status }]),
+          ...(input.note === undefined ? []
+            : [{ field: 'note', before: before?.note ?? undefined, after: input.note }]),
+        ] },
+      });
+      const row = await knex<WarehouseRow>('warehouses').where({ id }).first();
+      return warehouseView(row!);
     });
-    if (result === 0) return fail('warehouse-not-found');
-    const row = await knex<WarehouseRow>('warehouses').where({ id }).first();
-    return warehouseView(row!);
   }
 
   private async requireWarehouses(knex: Knex, lines: readonly StockLineInput[]): Promise<void> {
@@ -1173,6 +1281,7 @@ export class DatabaseStockMutations implements StockMutations {
     input: CreateDocInput,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<StockDocRecord> {
     validateDoc(input, input.docType);
     return await this.inTransaction(transaction, async (tx) => {
@@ -1305,6 +1414,16 @@ export class DatabaseStockMutations implements StockMutations {
         });
       }
       await this.docFiles.bind(knex, 'stock_doc', id, input.fileIds, byUserId);
+      await logOperation(knex, op, {
+        docType: 'stockDocs', docId: id, docNo, action: 'create',
+        changeSummary: {
+          changed: [
+            ...lineChanges(input.lines),
+            ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+            { field: 'status', after: 'draft' },
+          ],
+        },
+      });
       return await this.detailIn(tx, id, true, this.docFiles);
     });
   }
@@ -1314,6 +1433,7 @@ export class DatabaseStockMutations implements StockMutations {
     input: UpdateDocInput,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<StockDocRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
@@ -1417,6 +1537,16 @@ export class DatabaseStockMutations implements StockMutations {
         payable_total: totals.payableTotal,
       });
       await this.docFiles.bind(knex, 'stock_doc', id, input.fileIds, byUserId);
+      await logOperation(knex, op, {
+        docType: 'stockDocs', docId: id, docNo: String(current.doc_no), action: 'update',
+        changeSummary: {
+          changed: [
+            ...(input.remark === undefined ? []
+              : [{ field: 'remark', before: String(current.remark), after: input.remark }]),
+            ...lineChanges(input.lines),
+          ],
+        },
+      });
       return await this.detailIn(tx, id, true, this.docFiles);
     });
   }
@@ -1425,6 +1555,7 @@ export class DatabaseStockMutations implements StockMutations {
     id: string,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<StockDocRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
@@ -1509,6 +1640,10 @@ export class DatabaseStockMutations implements StockMutations {
       await syncOrderProgress(knex, header);
       // R-094：委外来源单据过账时按行核对上限并推进委外单状态，同事务回滚。
       await syncOutsourcingProgress(knex, header, lines);
+      await logOperation(knex, op, {
+        docType: 'stockDocs', docId: id, docNo: String(header.doc_no), action: 'post',
+        changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
+      });
       return await this.detailIn(tx, id, true, this.docFiles);
     });
   }
@@ -1517,6 +1652,8 @@ export class DatabaseStockMutations implements StockMutations {
     id: string,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
+    reason?: string,
   ): Promise<StockDocRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
@@ -1530,12 +1667,21 @@ export class DatabaseStockMutations implements StockMutations {
           reason: 'other_out',
           remark: 'FQC 完工入库作废冲回',
           lines,
-        }, byUserId, tx);
-        await this.post(String(reverse.id), byUserId, tx);
+        }, byUserId, tx, op === undefined ? undefined : {
+          ...op, generatedReason: `FQC 完工入库作废冲回生成（${id}）`,
+        });
+        await this.post(String(reverse.id), byUserId, tx, op === undefined ? undefined : {
+          ...op, generatedReason: `FQC 完工入库作废冲回生成（${id}）`,
+        });
       }
       await knex('stock_docs').where({ id }).update({
         status: 'void',
         updated_at: new Date(),
+      });
+      await logOperation(knex, op, {
+        docType: 'stockDocs', docId: id, docNo: String(header.doc_no), action: 'void',
+        reason,
+        changeSummary: { changed: [{ field: 'status', before: header.status, after: 'void' }] },
       });
       return await this.detailIn(tx, id, true, this.docFiles);
     });
@@ -1545,11 +1691,15 @@ export class DatabaseStockMutations implements StockMutations {
   private async requireVoidable(
     knex: Knex,
     id: string,
-  ): Promise<{ status: string; reason: string; fqc_inspection_id: string | null }> {
+  ): Promise<{
+    doc_no: string; status: string; reason: string; fqc_inspection_id: string | null;
+  }> {
     const result = await knex.raw<{
-      rows?: readonly { status: string; reason: string; fqc_inspection_id: string | null }[];
+      rows?: readonly {
+        doc_no: string; status: string; reason: string; fqc_inspection_id: string | null;
+      }[];
     }>(
-      `select status, reason, fqc_inspection_id from stock_docs where id = ? for update`,
+      `select doc_no, status, reason, fqc_inspection_id from stock_docs where id = ? for update`,
       [id],
     );
     const row = result.rows?.[0];

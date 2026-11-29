@@ -13,9 +13,10 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 
 import {
   CreateUnitBody,
@@ -46,6 +47,22 @@ function emptyPatch(context: Parameters<typeof itemRuleError>[0]): ApiError {
  * R-019 计量单位的四个端点。授权与物料共用 `items` 资源，先授权后读内容；
  * 单位只停用不删除，被物料引用时停用返回 422 UNIT_IN_USE。
  */
+type OperationRouteContext = Context<AuthEnv & AuthorizationEnv>;
+
+
+/** R-079：操作人来自会话；requestId 优先幂等键，缺失取框架请求标识，同一次请求共用。 */
+function operationOf(context: OperationRouteContext): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const session = context.get('auth');
+  const actorId = String(session?.user?.id ?? '');
+  return {
+    actor: { actorId, actorName: String(session?.user?.name ?? actorId) },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
   (app) => {
     const router = new Hono<AuthEnv & AuthorizationEnv>();
@@ -132,7 +149,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeItems(context, 'manage');
         const row = await withItemErrors(context, async () =>
-          mutations.createUnit(context.req.valid('json')),
+          mutations.createUnit(context.req.valid('json'), operationOf(context)),
         );
         return context.json(row, 201);
       },
@@ -162,7 +179,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const body = context.req.valid('json');
         if (Object.keys(body).length === 0) throw emptyPatch(context);
         const row = await withItemErrors(context, async () =>
-          mutations.updateUnit(context.req.param('code'), body),
+          mutations.updateUnit(context.req.param('code'), body, operationOf(context)),
         );
         return context.json(row);
       },

@@ -1,12 +1,14 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement } from 'react';
 
+import { useCodeAvailabilityBlur } from '#components/erp/code-availability';
 import {
   FormApi,
   FormField,
   FormGrid,
   ReadonlyField,
 } from '#components/erp/form-dialog';
+import { NumberField } from '#components/erp/number-field';
 import { Input } from '#components/ui/input';
 import { cn } from 'cn';
 
@@ -55,6 +57,11 @@ export function ShiftFormFields({
 }): ReactElement {
   const { t } = useTranslation();
   const values = form.values;
+  // 班次的编码就是 id；编辑时编码只读，不触发查重。
+  const checkCode = useCodeAvailabilityBlur(form, 'id', (code) => ({
+    type: 'shift',
+    code,
+  }));
   if (mode === 'edit') {
     return (
       <FormGrid>
@@ -89,14 +96,15 @@ export function ShiftFormFields({
           label={t('erp.fields.sortOrder')}
           hint={t('shifts.form.sortHint')}
         >
-          {(id, invalid) => (
-            <Input
+          {(id) => (
+            <NumberField
               id={id}
-              inputMode='numeric'
-              aria-invalid={invalid}
-              className='w-28'
+              label={t('erp.fields.sortOrder')}
               value={values.sortOrder}
-              onChange={(event) => form.set('sortOrder', event.target.value)}
+              onChange={(value) => form.set('sortOrder', value)}
+              min={0}
+              step={1}
+              precision={0}
             />
           )}
         </FormField>
@@ -123,6 +131,7 @@ export function ShiftFormFields({
             onChange={(event) =>
               form.set('id', event.target.value.toUpperCase())
             }
+            onBlur={(event) => checkCode(event.target.value)}
           />
         )}
       </FormField>

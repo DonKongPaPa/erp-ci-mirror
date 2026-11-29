@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -263,6 +263,90 @@ describe('R-065 reconciliation pages', () => {
     expect(screen.queryByRole('button', { name: /remove line/i })).not.toBeInTheDocument();
   });
 
+  it('uses the application DatePicker on the income form, blocks an empty date and submits YYYY-MM-DD', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'income-records') {
+        created = call.json;
+        return income();
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/income-records/new', finance());
+    expect(await screen.findByRole('combobox', { name: 'Bind mode' }, WAIT)).toBeVisible();
+    await user.click(await screen.findByRole('combobox', { name: 'Bind mode' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Bind a receivable statement' }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: 'Select a receivable statement' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Select statement YS-20261128-0001' }, WAIT),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Income amount' }, WAIT),
+      '100',
+    );
+    const dateInput = await screen.findByLabelText(/Income date/u, {}, WAIT);
+    expect(dateInput).toHaveAttribute('type', 'text');
+    expect((dateInput as HTMLInputElement).value).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+
+    // 清空必填日期：提示出现，且不发 POST。
+    fireEvent.change(dateInput, { target: { value: '' } });
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    expect(await screen.findByText(enUS.reconciliation.errors.dateRequired, {}, WAIT)).toBeVisible();
+    expect(created).toBeUndefined();
+
+    fireEvent.change(dateInput, { target: { value: '2026-12-18' } });
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({ incomeDate: '2026-12-18' });
+  });
+
+  it('uses the application DatePicker inputs on the recon form, blocks an empty statement date and submits YYYY-MM-DD', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'receivable-recons') {
+        created = call.json;
+        return recon();
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/receivable-recons/new', finance());
+    expect(await screen.findByRole('button', { name: 'Select sales outbound documents' }, WAIT)).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Select sales outbound documents' }, WAIT));
+    await user.click(
+      await screen.findByRole('checkbox', { name: 'Select document CK-20261127-0001' }, WAIT),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Add selected documents' }, WAIT));
+    await user.click(await screen.findByRole('combobox', { name: 'Customer' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'CU1 Sample Customer' }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Current period amount' }, WAIT),
+      '500',
+    );
+
+    const reconDate = await screen.findByLabelText(/Statement date/u, {}, WAIT);
+    const expectedPay = await screen.findByLabelText(/Expected payment date/u, {}, WAIT);
+    expect(reconDate).toHaveAttribute('type', 'text');
+    expect(expectedPay).toHaveAttribute('type', 'text');
+
+    // 清空必填日期：提示出现，且不发 POST。
+    fireEvent.change(reconDate, { target: { value: '' } });
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    expect(await screen.findByText(enUS.reconciliation.errors.dateRequired, {}, WAIT)).toBeVisible();
+    expect(created).toBeUndefined();
+
+    fireEvent.change(reconDate, { target: { value: '2026-12-19' } });
+    fireEvent.change(expectedPay, { target: { value: '2027-01-19' } });
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({
+      reconDate: '2026-12-19', expectedPayDate: '2027-01-19',
+    });
+  });
+
   it('binds a confirmed statement when creating an income record', async () => {
     let created: unknown;
     answer = (call) => {
@@ -327,9 +411,22 @@ describe('R-065 reconciliation pages', () => {
 
     await renderAt('/income-records/in1', finance());
     await user.click(await screen.findByRole('button', { name: 'Void' }, WAIT));
-    const dialog = await screen.findByRole('alertdialog', { name: /Void INCM-20261128-0001/u }, WAIT);
-    await user.click(within(dialog).getByRole('button', { name: 'Void' }));
+    const dialog = await screen.findByRole(
+      'dialog', { name: /Void INCM-20261128-0001/u }, WAIT,
+    );
+    const confirmButton = await within(dialog).findByTestId('void-reason-confirm', {}, WAIT);
+    expect(confirmButton).toBeDisabled();
+    const reason = await within(dialog).findByRole(
+      'textbox', { name: enUS.voidReason.reasonLabel }, WAIT,
+    );
+    await user.type(reason, 'R080 重复单据');
+    expect(confirmButton).toBeEnabled();
+    await user.click(confirmButton);
     await waitFor(() => expect(voided).toBe(true), WAIT);
+    const voidCall = api.mock.calls
+      .map(([call]) => call as ApiCall)
+      .find((call) => call.method === 'POST' && call.path === 'income-records/in1/void');
+    expect(voidCall?.json).toEqual({ reason: 'R080 重复单据' });
 
     await renderAt('/receivable-recons/r1', finance());
     expect(await screen.findByText('Reconciled receipts', {}, WAIT)).toBeVisible();
@@ -413,6 +510,28 @@ describe('取消按钮与金额列', () => {
     const cancel = await screen.findByRole('button', { name: enUS.actions.cancel }, WAIT);
     expect(cancel.querySelector('svg')).not.toBeNull();
     expect(cancel.querySelector('[data-icon="inline-start"]')).not.toBeNull();
+  });
+
+  it('uses the shared amount field for the income line amount', async () => {
+    await renderAt('/income-records/new', finance());
+    const amount = await screen.findByRole('textbox', { name: 'Income amount' }, WAIT);
+    expect(amount).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(amount, { target: { value: '-5' } });
+    expect(amount).toHaveValue('5.00');
+    fireEvent.change(amount, { target: { value: '1234.5' } });
+    fireEvent.blur(amount);
+    expect(amount).toHaveValue('1,234.50');
+  });
+
+  it('uses the shared amount field for the reconciliation period amount', async () => {
+    await renderAt('/receivable-recons/new', finance());
+    const amount = await screen.findByRole('textbox', { name: enUS.reconciliation.periodAmount }, WAIT);
+    expect(amount).toHaveAttribute('inputmode', 'decimal');
+    fireEvent.change(amount, { target: { value: '-5' } });
+    expect(amount).toHaveValue('5.00');
+    fireEvent.change(amount, { target: { value: '1234.5' } });
+    fireEvent.blur(amount);
+    expect(amount).toHaveValue('1,234.50');
   });
 
   it('renders the cancel action with an icon on the sale invoice form', async () => {

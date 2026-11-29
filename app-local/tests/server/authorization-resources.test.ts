@@ -1500,7 +1500,7 @@ test('R-065: 采购与销售各有自己的窄 financeView，不是借同一份�
       ?.actions.map((action) => action.name)
       .sort() ?? [];
   expect(actionsOf('purchaseOrders')).toEqual([
-    'cancel', 'create', 'createReceipt', 'financeView', 'receive',
+    'cancel', 'create', 'createReceipt', 'financeView', 'ledgerView', 'receive',
     'submit', 'update', 'view', 'viewPrice',
   ]);
   expect(actionsOf('salesOrders')).toEqual([

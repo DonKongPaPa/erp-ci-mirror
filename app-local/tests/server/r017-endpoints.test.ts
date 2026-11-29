@@ -288,17 +288,17 @@ test('通过、拒绝、退回、撤回与作废都经状态转移；不是自�
 
   const pending = await createApproval(applicant.session, [approver.id]);
   const withdrawn = await expectStatus(
-    await applicant.session.fetch(`/approvals/${String(pending.id)}/withdraw`, init({})),
+    await applicant.session.fetch(`/approvals/${String(pending.id)}/withdraw`, init({ reason: '撤回原因' })),
     200,
   );
   expect((withdrawn.data as Row).status).toBe('draft');
   const aborted = await expectStatus(
-    await applicant.session.fetch(`/approvals/${String(pending.id)}/abort`, init({})),
+    await applicant.session.fetch(`/approvals/${String(pending.id)}/abort`, init({ reason: '中止原因' })),
     200,
   );
   expect((aborted.data as Row).status).toBe('aborted');
   const terminal = await expectStatus(
-    await applicant.session.fetch(`/approvals/${String(pending.id)}/withdraw`, init({})),
+    await applicant.session.fetch(`/approvals/${String(pending.id)}/withdraw`, init({ reason: '已终态仍撤回' })),
     422,
   );
   expect(terminal.error?.reason).toBeDefined();

@@ -24,6 +24,8 @@ export interface LineDraft {
   readonly key: string;
   readonly itemId: string;
   readonly itemLabel: string;
+  /** 物料单位，给数量框做单位后缀；拿不到就是空串。 */
+  readonly unitCode: string;
   readonly purchaseQty: string;
   readonly inspectionTypeCode: InspectionTypeCode;
   readonly receivedQty: string;
@@ -63,7 +65,7 @@ export function lineFromOrder(
   orderId: string,
   line: {
     readonly itemId: string;
-    readonly item: { readonly code: string; readonly name: string };
+    readonly item: { readonly code: string; readonly name: string; readonly unitCode: string };
     readonly purchaseQty: number;
     readonly receivedRemainQty: number;
   },
@@ -73,6 +75,7 @@ export function lineFromOrder(
     key: `${orderId}-${line.itemId}`,
     itemId: line.itemId,
     itemLabel: `${line.item.code} ${line.item.name}`,
+    unitCode: line.item.unitCode ?? '',
     purchaseQty: String(line.purchaseQty),
     inspectionTypeCode: 'full',
     receivedQty: remain,
@@ -91,8 +94,8 @@ export function inspectionFormOf(
 ): InspectionFormValues {
   return {
     inspectionDate: inspection.inspectionDate,
-    purchaseOrderId: inspection.purchaseOrder.id,
-    purchaseOrderLabel: inspection.purchaseOrder.orderNo,
+    purchaseOrderId: inspection.purchaseOrder?.id ?? '',
+    purchaseOrderLabel: inspection.purchaseOrder?.orderNo ?? '',
     inspectorUserId: inspection.inspector?.userId ?? '',
     remark: inspection.remark,
     fileIds: inspection.files.map((file) => file.id),
@@ -100,6 +103,7 @@ export function inspectionFormOf(
       key: `line-${index}-${line.id}`,
       itemId: line.itemId,
       itemLabel: `${line.item.code} ${line.item.name}`,
+      unitCode: line.item.unitCode ?? '',
       purchaseQty: String(line.purchaseQty),
       inspectionTypeCode: line.inspectionTypeCode,
       receivedQty: String(line.receivedQty),

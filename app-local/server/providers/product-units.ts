@@ -12,6 +12,9 @@ import {
   ServiceProvider,
   type ServiceToken,
 } from '@nocobase/service-provider';
+
+import { type OperationLogCall } from '../helpers/operation-log-call.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import type { Knex } from 'knex';
 
 import { codeServiceToken, type CodeService } from './codes.js';
@@ -25,6 +28,9 @@ import { employeeServiceToken, type EmployeeService } from './employee-service.j
  * 入库扫码锁工单与码行，扫过的码同事务写 received 与批次，失败整单回滚。
  * 人员只回 { userId, name }，没有邮箱、手机、工号、部门。
  */
+
+/** R-079 接入批次⑥b：单台码的更正不记价格，经办人只记「改过」。 */
+const OPLOG_UNIT_FIELDS = ['status', 'unitCode', 'workOrderId'] as const;
 
 export type ProductUnitRuleCode =
   | 'not-found'
@@ -81,12 +87,12 @@ export interface ProductUnitsMutations {
     knex: Knex,
     input: { workOrderId: string; codes: readonly string[] },
   ): Promise<void>;
-  generate(workOrderId: string, qty: number, actorId: string): Promise<{ codes: string[] }>;
-  voidUnit(id: string): Promise<Row>;
+  generate(workOrderId: string, qty: number, actorId: string, log?: OperationLogCall): Promise<{ codes: string[] }>;
+  voidUnit(id: string, log?: OperationLogCall, reason?: string): Promise<Row>;
   /** 报工草稿：只校验码归属和状态，不回写。 */
   assertReportCode(tx: DatabaseConnection, code: string, workOrderId: string): Promise<void>;
   /** 报工过账：回写四个报工列并把码置 reported。 */
-  markReported(tx: DatabaseConnection, reportId: string): Promise<void>;
+  markReported(tx: DatabaseConnection, reportId: string, log?: OperationLogCall): Promise<void>;
   /** 完工入库：校验数量与良品上限，逐码锁定并绑定入库单与批次。 */
   bindReceipt(
     tx: DatabaseConnection,
@@ -291,7 +297,9 @@ export class DatabaseProductUnitsService implements ProductUnitsReader, ProductU
     };
   }
 
-  public async generate(workOrderId: string, qty: number, actorId: string): Promise<{ codes: string[] }> {
+  public async generate(
+    workOrderId: string, qty: number, actorId: string, log?: OperationLogCall,
+  ): Promise<{ codes: string[] }> {
     // 一台一码：数量必须是正整数；小数按保守口径整单拒绝，不向下取整悄悄少发。
     if (!Number.isSafeInteger(qty) || qty <= 0) fail('invalid-input', 'qty');
     return await this.database.transaction(async (tx) => {
@@ -327,11 +335,25 @@ export class DatabaseProductUnitsService implements ProductUnitsReader, ProductU
         }
         codes.push(code);
       }
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'workOrders', docId: workOrderId,
+          docNo: null,
+          action: 'generate',
+          changeSummary: { changed: [
+            { field: 'qty', after: qty },
+            { field: 'unitCode', after: codes.join(',') },
+          ] },
+          requestId: log.requestId,
+          whitelist: ['qty', ...OPLOG_UNIT_FIELDS],
+          sensitiveFields: [],
+        });
+      }
       return { codes };
     });
   }
 
-  public async voidUnit(id: string): Promise<Row> {
+  public async voidUnit(id: string, log?: OperationLogCall, reason?: string): Promise<Row> {
     return await this.database.transaction(async (tx) => {
       const knex = await tx.client<Knex>();
       const row = await knex('product_units')
@@ -349,6 +371,19 @@ export class DatabaseProductUnitsService implements ProductUnitsReader, ProductU
       await knex('product_units').where({ id }).update({
         status: 'void', updated_at: new Date(),
       });
+      if (log !== undefined) {
+        await recordOperation(knex, log.actor, {
+          docType: 'productUnits', docId: id,
+          docNo: text(row.unitCode) ?? null,
+          action: 'void', reason,
+          changeSummary: { changed: [
+            { field: 'status', before: text(row.status), after: 'void' },
+          ] },
+          requestId: log.requestId,
+          whitelist: OPLOG_UNIT_FIELDS,
+          sensitiveFields: [],
+        });
+      }
       return await this.view({ ...row, status: 'void' });
     });
   }
@@ -370,12 +405,15 @@ export class DatabaseProductUnitsService implements ProductUnitsReader, ProductU
     }
   }
 
-  public async markReported(tx: DatabaseConnection, reportId: string): Promise<void> {
+  public async markReported(
+    tx: DatabaseConnection, reportId: string, log?: OperationLogCall,
+  ): Promise<void> {
     const knex = await tx.client<Knex>();
     const report = await knex('work_reports')
       .select([
-        'id', 'product_unit_code as productUnitCode', 'work_order_id as workOrderId',
-        'employee_user_id as employeeUserId', 'reported_at as reportedAt',
+        'id', 'doc_no as docNo', 'product_unit_code as productUnitCode',
+        'work_order_id as workOrderId', 'employee_user_id as employeeUserId',
+        'reported_at as reportedAt',
       ])
       .where({ id: reportId }).first<Row | undefined>();
     if (report === undefined) return;
@@ -384,7 +422,7 @@ export class DatabaseProductUnitsService implements ProductUnitsReader, ProductU
       : text(report.productUnitCode);
     if (code === null || code === '') return;
     const unit = await knex('product_units')
-      .select(['work_order_id as workOrderId', 'status'])
+      .select(['id', 'unit_code as unitCode', 'work_order_id as workOrderId', 'status'])
       .where({ unit_code: code }).forUpdate().first<Row | undefined>();
     if (unit === undefined) fail('not-found', code);
     if (text(unit.workOrderId) !== text(report.workOrderId)) fail('work-order-mismatch', code);
@@ -399,6 +437,20 @@ export class DatabaseProductUnitsService implements ProductUnitsReader, ProductU
       status: 'reported',
       updated_at: new Date(),
     });
+    if (log !== undefined) {
+      await recordOperation(knex, log.actor, {
+        docType: 'productUnits', docId: String(unit.id),
+        docNo: text(unit.unitCode) ?? null,
+        action: 'report',
+        reason: `报工 ${text(report.docNo) ?? reportId} 过账回写`,
+        changeSummary: { changed: [
+          { field: 'status', before: text(unit.status), after: 'reported' },
+        ] },
+        requestId: log.requestId,
+        whitelist: OPLOG_UNIT_FIELDS,
+        sensitiveFields: [],
+      });
+    }
   }
 
   /** 先把每个码的归属与状态判清楚，再算良品上限：已入过、作废、跨工单的码不能被「良品不够」盖掉原因。

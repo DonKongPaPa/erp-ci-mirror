@@ -128,7 +128,7 @@ test('R-020 加片三：车间能建申请不能过账，仓管能过账不能�
   expect((await shop.fetch(`/production-issues/${issueId}/post`, write())).status).toBe(403);
   const posted = await store.fetch(`/production-issues/${issueId}/post`, write());
   expect(posted.status, `仓管过账失败：${await posted.clone().text()}`).toBe(200);
-  expect((await store.fetch(`/production-issues/${issueId}/void`, write())).status).toBe(200);
+  expect((await store.fetch(`/production-issues/${issueId}/void`, write({ reason: 'R080 录错了重复单' }))).status).toBe(200);
   expect((await quality.fetch(`/production-issues/${issueId}`, get())).status).toBe(200);
 });
 

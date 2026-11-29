@@ -62,6 +62,12 @@ const ROW_OVERDUE = {
   overdue: true,
   overdueDays: 8,
 };
+const ROW_PAID = {
+  ...ROW_EMPTY,
+  salesOrderId: 'o3',
+  orderNo: 'XS-20261128-0003',
+  payment: { status: null, qty: null, total: 100 },
+};
 
 const reader: AuthorizationSnapshot = {
   unrestricted: false,
@@ -78,7 +84,18 @@ let permissions: AuthorizationSnapshot;
 const api = vi.fn((call: ApiCall) => {
   if (call.path === 'authorization/permissions') return { data: permissions };
   if (call.path === 'sales-orders/ledger' && call.method === 'GET') {
-    return { items: [ROW_EMPTY, ROW_OVERDUE], total: 2, page: 1, pageSize: 20 };
+    return { items: [ROW_EMPTY, ROW_OVERDUE, ROW_PAID], total: 3, page: 1, pageSize: 20 };
+  }
+  if (call.path.startsWith('biz-dict/entries') && call.method === 'GET') {
+    return {
+      items: [{
+        id: 'd1', dictType: 'project', code: 'P1', name: 'Sample Project',
+        rate: null, startDate: null, endDate: null, description: null,
+        isDefault: false, sort: 1, status: 'active',
+        createdAt: '2026-11-28T10:30:00.000Z', updatedAt: '2026-11-28T10:30:00.000Z',
+      }],
+      total: 1, page: 1, pageSize: 100,
+    };
   }
   return new Response(null, { status: 404 });
 });
@@ -142,10 +159,11 @@ describe('order ledger page (R-064)', () => {
       () => expect(ledgerCalls().at(-1)?.query?.reviewStatus).toBe('done'),
       WAIT,
     );
-    const project = await screen.findByRole('textbox', {
+    const project = await screen.findByRole('combobox', {
       name: enUS.orderLedger.filter.projectCode,
     }, WAIT);
-    await user.type(project, 'P1{Enter}');
+    await user.click(project);
+    await user.click(await screen.findByRole('option', { name: 'Sample Project' }, WAIT));
     await waitFor(() => expect(ledgerCalls().at(-1)?.query?.projectCode).toBe('P1'), WAIT);
     expect(ledgerCalls().at(-1)?.query).not.toHaveProperty('handlerUserId');
     expect(ledgerCalls().at(-1)?.query).not.toHaveProperty('deliveryFrom');
@@ -156,6 +174,17 @@ describe('order ledger page (R-064)', () => {
       'title',
       enUS.orderLedger.overdueDays.replace('{{days}}', '8'),
     );
+  });
+
+  it('shows the received amount in the payment column', async () => {
+    api.mockClear();
+    await renderLedger(reader);
+    const paidRow = await screen.findByText(ROW_PAID.orderNo, {}, WAIT).then(
+      (node) => node.closest('tr') as HTMLElement,
+    );
+    await waitFor(() => {
+      expect(within(paidRow).getByText('100')).toBeVisible();
+    }, WAIT);
   });
 
   it('fetches nothing without ledgerView', async () => {

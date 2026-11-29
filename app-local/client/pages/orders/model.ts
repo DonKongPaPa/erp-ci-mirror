@@ -1,7 +1,8 @@
 import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
-import { serverMessage, type Translate } from '#components/erp/messages';
+import { lineFieldErrors, serverMessage, type Translate } from '#components/erp/messages';
+import { parseNumber } from '#lib/number-parse';
 
 import type {
   CreateOrderInput,
@@ -73,13 +74,9 @@ export function dayEnd(day: YearMonthDay): string {
 
 // ---------- 数量与金额 ----------
 
-/** 端点的数量与单价都是 `decimal(18,4)`：最多四位小数，不收负数、千分位与科学记数。 */
-const DECIMAL = /^\d+(\.\d{1,4})?$/u;
-
-/** 合规的十进制数 → 数值；否则 `undefined`。 */
+/** 数量与单价下限 0、最多四位小数：服务端 validateLines 拒负价，列是 decimal(18,4)。 */
 export function parseDecimal(text: string): number | undefined {
-  const value = text.trim();
-  return DECIMAL.test(value) ? Number(value) : undefined;
+  return parseNumber(text, { min: 0, decimals: 4 });
 }
 
 /** 金额按四位小数取舍，页面上的行金额与合计才对得上。 */
@@ -269,7 +266,10 @@ export function validateOrderForm(
       if (qty === undefined || qty <= 0)
         errors[`qty-${line.key}`] = t('orderDocs.errors.qtyInvalid');
     }
-    if (line.price.trim() && parseDecimal(line.price) === undefined)
+    if (
+      line.price.trim() &&
+      parseNumber(line.price, { min: 0, decimals: 4 }) === undefined
+    )
       errors[`price-${line.key}`] = t('orderDocs.errors.priceInvalid');
     if ((line.deliveryDate ?? '').trim() && !parseDate(line.deliveryDate ?? ''))
       errors[`deliveryDate-${line.key}`] = t('orderDocs.errors.dateInvalid');
@@ -280,7 +280,7 @@ export function validateOrderForm(
     }
     if (
       (line.taxExcludedPrice ?? '').trim() &&
-      parseDecimal(line.taxExcludedPrice ?? '') === undefined
+      parseNumber(line.taxExcludedPrice ?? '', { min: 0, decimals: 4 }) === undefined
     )
       errors[`taxExcludedPrice-${line.key}`] = t('orderDocs.errors.priceInvalid');
     if ([...(line.note ?? '').trim()].length > 500)
@@ -339,9 +339,23 @@ export function orderInputOf(values: OrderFormValues): CreateOrderInput {
 }
 
 /** 服务端的规则码落到哪一项下面；提示用服务端翻好的那句话。 */
-export function orderFieldErrors(error: unknown): FieldErrors {
+export function orderFieldErrors(
+  error: unknown,
+  lines?: readonly { readonly key: string }[],
+  t?: Translate,
+): FieldErrors {
   if (!(error instanceof ApiClientError)) return {};
   const message = serverMessage(error);
+  const positioned = lineFieldErrors(
+    error,
+    message,
+    ({ line, field }) => {
+      const key = lines?.[line - 1]?.key;
+      return key === undefined ? undefined : `${field}-${key}`;
+    },
+    t,
+  );
+  if (positioned !== undefined) return positioned;
   switch (error.reason) {
     case 'PARTNER_NOT_FOUND':
     case 'PARTNER_NOT_SUPPLIER':
@@ -409,16 +423,19 @@ export function validateReceipt(
   );
   let any = false;
   for (const [lineId, text] of Object.entries(values.quantities)) {
-    const qty = parseDecimal(text);
-    if (qty === undefined)
+    // 留空的行不参与本次生成，也不该在它下面画红字；全空时只报「至少一行」。
+    if (!text.trim()) continue;
+    // min:0 让负数与超小数位都返回 undefined，红字落在这行的数量框下面。
+    const qty = parseNumber(text, { min: 0, decimals: 4 });
+    if (qty === undefined) {
       errors[`qty-${lineId}`] = t('orderDocs.errors.receiptInvalid');
-    else {
-      if (qty > (remaining.get(lineId) ?? 0))
-        errors[`qty-${lineId}`] = t('orderDocs.errors.receiptExceeds', {
-          done: doneWord,
-        });
-      if (qty > 0) any = true;
+      continue;
     }
+    if (qty > 0) any = true;
+    if (qty > (remaining.get(lineId) ?? 0))
+      errors[`qty-${lineId}`] = t('orderDocs.errors.receiptExceeds', {
+        done: doneWord,
+      });
   }
   if (!any) errors.receipt = t('orderDocs.errors.receiptRequired');
   return errors;

@@ -281,6 +281,10 @@ function mappedTests(root, changed, table, allTests) {
     }
     if (!contribution.tests.includes(test)) contribution.tests.push(test);
   };
+  // allTests 规则（依赖清单与锁文件）：影响面没法按文件名推断，整份测试清单都选上。
+  const addAll = (file, rule) => {
+    for (const test of allTests) add(test, file, rule.id, 'all');
+  };
   const addFixed = (file, rule) => {
     for (const test of table.fixedGroups?.[rule.group] ?? []) {
       add(test, file, rule.id, 'fixed');
@@ -302,6 +306,7 @@ function mappedTests(root, changed, table, allTests) {
       unmapped.push(file);
       continue;
     }
+    if (rule.allTests) addAll(file, rule);
     if (rule.group) addFixed(file, rule);
     if (rule.derive === 'testFile' && /\.(?:test|spec)\.(?:ts|tsx)$/u.test(relative)) {
       add(relative, file, rule.id, 'testFile');

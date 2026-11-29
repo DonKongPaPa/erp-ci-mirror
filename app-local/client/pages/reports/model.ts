@@ -9,10 +9,35 @@ export interface ReportBrief {
   readonly category: ReportCategory;
 }
 
+export type ReportFilterType =
+  | 'text' | 'date' | 'enum' | 'dict'
+  | 'partner' | 'item' | 'itemCategory' | 'warehouse' | 'user' | 'project';
+
+export interface ReportFilterOption {
+  readonly value: string;
+  /** 语言包 key，页面 t() 取词。 */
+  readonly label: string;
+}
+
+export interface ReportFilterSpec {
+  readonly type: ReportFilterType;
+  readonly options?: readonly ReportFilterOption[];
+  readonly dictType?: string;
+  readonly dateMode?: 'day' | 'range';
+  readonly kind?: 'customer' | 'supplier';
+}
+
+export interface ReportColumnRef {
+  readonly type: 'item' | 'itemCategory' | 'partner' | 'warehouse' | 'user' | 'project' | 'dict';
+  readonly dictType?: string;
+}
+
 export interface ReportColumn {
   readonly key: string;
   readonly labelKey: string;
   readonly type: 'text' | 'number' | 'date';
+  readonly filter?: ReportFilterSpec;
+  readonly ref?: ReportColumnRef;
 }
 
 export interface ReportSchema {
@@ -21,8 +46,12 @@ export interface ReportSchema {
   readonly columns: readonly ReportColumn[];
 }
 
+/** 单日、区间、枚举/字典/档案的单值或数组；空串与空数组是「全部」。 */
+export type ReportFilterValue =
+  | string | string[] | { from: string; to: string };
+
 export interface RunReportInput {
-  readonly filters: Readonly<Record<string, string | number | boolean | null>>;
+  readonly filters: Readonly<Record<string, ReportFilterValue>>;
   readonly dimensions: readonly string[];
   readonly measures: readonly string[];
   readonly page: number;

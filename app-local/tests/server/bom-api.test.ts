@@ -432,7 +432,7 @@ test('R-019 波2: 没有 DELETE，停用后不参与展开', async ({ testApp })
     headers: { origin: ORIGIN },
   });
   expect([404, 405]).toContain(removed.status);
-  const voided = await admin.fetch(`/boms/${String(bom.id)}/void`, write());
+  const voided = await admin.fetch(`/boms/${String(bom.id)}/void`, write({ reason: 'R080 录错了重复单' }));
   await expectStatus(voided, 200);
   expect((await jsonOf(voided)).status).toBe('inactive');
   const result = await explode(
@@ -558,7 +558,7 @@ test('BOM 页面片: 列表按 status 筛选，页面拿得到停用单', async 
   expect(found).toBeDefined();
   const voided = await admin.fetch(
     `/boms/${String(found!.id)}/void`,
-    write(),
+    write({ reason: 'R080 录错了重复单' }),
   );
   await expectStatus(voided, 200);
 

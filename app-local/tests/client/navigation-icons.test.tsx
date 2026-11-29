@@ -104,6 +104,18 @@ describe('侧栏导航图标齐全', () => {
     }
   });
 
+  it('maps the R-079 operation log page to its own sidebar icon', () => {
+    expect(PAGE_ICONS.operationLogs).toBe(Lucide.ScrollText);
+    // 空权限集合会把需要授权的页面过滤掉，所以从路由树而不是导航菜单取声明。
+    const walk = (list: readonly any[]): any[] =>
+      list.flatMap((route) => [route, ...walk(route.children ?? [])]);
+    const declared = walk(routes).find(
+      (route) => route.name === 'operationLogs',
+    );
+    expect(declared).toBeDefined();
+    expect(declared?.navigation?.icon).toBe(PAGE_ICONS.operationLogs);
+  });
+
   it('keeps the disambiguated page icons unique across the sidebar', () => {
     for (const name of [
       'partners',
@@ -158,6 +170,7 @@ describe('映射表只装 lucide-react 图标', () => {
       review: 'ClipboardCheck',
       save: 'Save',
       cancel: 'X',
+      edit: 'Pencil',
     } as const;
     expect(Object.keys(ACTION_ICONS).sort()).toEqual(
       Object.keys(expected).sort(),
@@ -325,6 +338,14 @@ describe('取消按钮图标', () => {
     );
     expect(source).toContain("<ActionGlyph action='cancel' />");
   });
+
+  it('uses one mapped icon for the same row-menu and detail action', () => {
+    for (const key of ['cancel', 'edit', 'post', 'void', 'save'] as const)
+      expect(
+        iconForRowAction(key),
+        `${key} 的行内菜单图标与详情动作图标不一致`,
+      ).toBe(ACTION_ICONS[key]);
+  });
 });
 
 describe('生产分组的导航图标', () => {
@@ -343,6 +364,8 @@ describe('生产分组的导航图标', () => {
       outsourcingOrders: 'Truck',
       productionIssueDocs: 'ClipboardPenLine',
       materialReturnDocs: 'PackageMinus',
+      // R-092：单台码在生产分组最后，图标不与组内其他页重复。
+      productUnits: 'ScanLine',
     } as const;
     for (const [name, iconName] of Object.entries(expected)) {
       const icon = PAGE_ICONS[name];
@@ -381,6 +404,7 @@ describe('生产分组的导航图标', () => {
       'outsourcingOrders',
       'productionIssueDocs',
       'materialReturnDocs',
+      'productUnits',
     ]);
     expect(group?.icon).not.toBe(PAGE_ICONS['mesWorkCenters']);
     expect(group?.icon).toBe(

@@ -16,7 +16,7 @@ import {
 import { Link, Outlet, useLocation, useParams, useResolvedPath } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
-import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -113,11 +113,11 @@ export default function OutsourcingDetailPage(): ReactElement {
     }
   };
 
-  const runVoid = async (): Promise<void> => {
+  const runVoid = async (reason: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.void(id);
+      await client.void(id, reason);
       toaster.show({
         type: 'success',
         title: t('outsourcing.toasts.voided', { docNo: order?.docNo ?? '' }),
@@ -307,15 +307,13 @@ export default function OutsourcingDetailPage(): ReactElement {
           </>
         ) : null}
       </DocumentPage>
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidOpen}
-        title={t('outsourcing.voidTitle', { docNo: order?.docNo ?? '' })}
-        description={t('outsourcing.voidDescription')}
-        confirmLabel={t('outsourcing.actions.void')}
+        summary={order?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setVoidOpen(false)}
-        onConfirm={() => void runVoid()}
+        onConfirm={(reason) => void runVoid(reason)}
       />
       <Outlet />
     </>

@@ -1,0 +1,359 @@
+import { apiClientToken } from '@nocobase/app-client';
+import { authenticationClientToken } from '@nocobase/app-plugin-authentication/client';
+import {
+  AuthorizationClient,
+  authorizationClientToken,
+  type AuthorizationSnapshot,
+} from '@nocobase/app-plugin-authorization/client';
+import { answerApi, renderWithApp, type ApiCall } from '@nocobase/app-testing/client';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { OperationLogPanel } from '../../client/components/erp/operation-log-panel.js';
+import enUS from '../../client/locales/en-US.js';
+import zhCN from '../../client/locales/zh-CN.js';
+import OperationLogsPage from '../../client/pages/settings/operation-logs.js';
+
+/** R-079 页面片：假接口逐键照 operation-logs-schemas.ts，不比真服务端宽松。 */
+const T = 15_000;
+const WAIT = { timeout: T };
+const NOW = '2026-11-28T08:00:00.000Z';
+const OLD = '2026-11-27T08:00:00.000Z';
+
+interface Log {
+  readonly id: string;
+  readonly at: string;
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly docType: string;
+  readonly docId: string | null;
+  readonly docNo: string | null;
+  readonly action: string;
+  readonly changeSummary: unknown;
+  readonly reason: string | null;
+  readonly requestId: string;
+}
+
+const log = (id: string, at: string, overrides: Partial<Log> = {}): Log => ({
+  id,
+  at,
+  actor: { actorId: 'u1', actorName: 'Sample Operator' },
+  docType: 'purchaseOrders',
+  docId: 'o1',
+  docNo: `PO-${id}`,
+  action: 'submit',
+  changeSummary: null,
+  reason: null,
+  requestId: `req-${id}`,
+  ...overrides,
+});
+
+const page = (
+  items: readonly Log[],
+  pageNumber = 1,
+  pageSize = 20,
+) => ({ items, total: items.length + 20, page: pageNumber, pageSize });
+
+const namespace = '@nocobase/operation-logs-test';
+const namespaces = {
+  [namespace]: {
+    'en-US': async () => ({ default: enUS }),
+    'zh-CN': async () => ({ default: zhCN }),
+  },
+};
+const options = { namespace, namespaces };
+
+let forcedStatus: number | undefined;
+let firstPage: ReturnType<typeof page>;
+let secondPage: ReturnType<typeof page>;
+let permissions: AuthorizationSnapshot;
+const api = vi.fn((call: ApiCall) => {
+  if (call.path === 'authorization/permissions') return { data: permissions };
+  if (call.path.startsWith('operation-logs/')) {
+    if (forcedStatus !== undefined)
+      return new Response(null, { status: forcedStatus });
+    return call.query?.page === '2' ? secondPage : firstPage;
+  }
+  if (call.path === 'person-options')
+    return {
+      items: [
+        {
+          userId: 'u1',
+          name: 'Sample Operator',
+          departmentId: null,
+          departmentName: null,
+        },
+      ],
+      total: 1,
+    };
+  return new Response(null, { status: 404 });
+});
+const getSession = vi.fn(async () => ({ data: null }));
+
+const base: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    {
+      resource: { type: 'composite', id: 'operationLogs' },
+      actions: ['query'],
+    },
+    {
+      resource: { type: 'composite', id: 'bizOptions' },
+      actions: ['view'],
+    },
+  ],
+};
+
+function callsOf(pathPart: string): ApiCall[] {
+  return api.mock.calls
+    .map(([call]) => call)
+    .filter((call) => call.path.includes(pathPart));
+}
+
+async function renderPanel() {
+  return renderWithApp(
+    <OperationLogPanel docType='purchaseOrders' docId='o1' />,
+    { ...options, fetch: answerApi(api) },
+  );
+}
+
+async function renderGlobal(locale: 'en-US' | 'zh-CN' = 'en-US') {
+  permissions = base;
+  return renderWithApp(<OperationLogsPage />, {
+    ...options,
+    locale,
+    route: '/settings/operation-logs',
+    fetch: answerApi(api),
+    services: (app) => {
+      app.container.instance(authenticationClientToken, { getSession });
+      app.container.singleton(
+        authorizationClientToken,
+        (resolver) =>
+          new AuthorizationClient(resolver.resolve(apiClientToken)),
+      );
+    },
+  });
+}
+
+describe('operation log panel (R-079)', () => {
+  beforeEach(() => {
+    api.mockClear();
+    forcedStatus = undefined;
+    firstPage = page([
+      log('new', NOW, {
+        action: 'submit',
+        changeSummary: {
+          changed: [
+            { field: 'remark', before: 'BeforeText', after: 'AfterText' },
+          ],
+        },
+        reason: 'BecauseText',
+      }),
+      log('old', OLD, {
+        action: 'update',
+        changeSummary: { changed: [{ field: 'password', changed: true }] },
+      }),
+    ]);
+    secondPage = page([log('older', OLD)]);
+  });
+
+  it('renders rows in the order the server returned (newest first)', async () => {
+    await renderPanel();
+    // 先等到真的有记录行，再查顺序；只等表格骨架会让断言落空。
+    await screen.findByText('PO-new', {}, WAIT);
+    const rows = screen.getAllByRole('row');
+    const texts = rows.map((row) => row.textContent ?? '');
+    const newest = texts.findIndex((text) => text.includes('PO-new'));
+    const oldest = texts.findIndex((text) => text.includes('PO-old'));
+    expect(newest).toBeGreaterThan(-1);
+    expect(oldest).toBeGreaterThan(newest);
+    expect(callsOf('operation-logs/doc/purchaseOrders/o1')).toHaveLength(1);
+    expect(callsOf('operation-logs/doc/purchaseOrders/o1')[0].query).toMatchObject({
+      page: '1',
+      pageSize: '20',
+    });
+  });
+
+  it('shows before/after values and only a changed marker for changed:true entries', async () => {
+    await renderPanel();
+    expect(await screen.findByText(/BeforeText.*AfterText/u, {}, WAIT)).toBeVisible();
+    expect(
+      screen.getByText(new RegExp(enUS.operationLog.changed, 'u')),
+    ).toBeVisible();
+    expect(screen.queryByText(/password: (BeforeText|AfterText)/u)).toBeNull();
+    expect(screen.getAllByText('Sample Operator').length).toBeGreaterThan(0);
+    expect(screen.queryByText('u1')).toBeNull();
+  });
+
+  it('requests the next page and shows its rows', async () => {
+    const user = userEvent.setup();
+    await renderPanel();
+    expect(await screen.findByText('PO-new', {}, WAIT)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(await screen.findByText('PO-older', {}, WAIT)).toBeVisible();
+    await waitFor(
+      () =>
+        expect(
+          callsOf('operation-logs/doc/purchaseOrders/o1').filter(
+            (call) => call.query?.page === '2',
+          ),
+        ).toHaveLength(1),
+      WAIT,
+    );
+    expect(screen.queryByText('PO-new')).toBeNull();
+  });
+
+  it.each([403, 404])(
+    'shows only one explanation on %i and never any record content',
+    async (status) => {
+      forcedStatus = status;
+      await renderPanel();
+      const expected =
+        status === 403
+          ? enUS.operationLog.forbidden
+          : enUS.operationLog.notFound;
+      expect(await screen.findByText(expected, {}, WAIT)).toBeVisible();
+      expect(screen.queryByText('PO-new')).toBeNull();
+      expect(screen.queryByText('PO-old')).toBeNull();
+      expect(screen.queryByText('Sample Operator')).toBeNull();
+      expect(screen.queryByText('BeforeText')).toBeNull();
+      expect(screen.queryByText('BecauseText')).toBeNull();
+      expect(screen.queryByRole('table')).toBeNull();
+    },
+  );
+});
+
+describe('global operation log query page (R-079)', () => {
+  beforeEach(() => {
+    api.mockClear();
+    forcedStatus = undefined;
+    firstPage = page([log('g1', NOW, { docType: 'purchaseOrders' })]);
+    secondPage = page([log('g2', OLD)]);
+  });
+
+  it('gates the request on operationLogs.query and lists only actor id and name', async () => {
+    await renderGlobal();
+    expect(await screen.findByText('PO-g1', {}, WAIT)).toBeVisible();
+    expect(screen.getByText('u1')).toBeVisible();
+    expect(screen.getByText('Sample Operator')).toBeVisible();
+    expect(screen.queryByText(/@/u)).toBeNull();
+    const queryCall = callsOf('operation-logs/query')[0];
+    expect(queryCall.query).toMatchObject({ page: '1', pageSize: '20' });
+  });
+
+  it('filters by the chosen actor with only id and name in the picker', async () => {
+    const user = userEvent.setup();
+    await renderGlobal();
+    await user.click(
+      await screen.findByRole('combobox', {
+        name: enUS.operationLog.fields.actor,
+      }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('option', { name: 'u1 Sample Operator' }, WAIT),
+    );
+    await waitFor(
+      () =>
+        expect(
+          callsOf('operation-logs/query').some(
+            (call) => call.query.actorId === 'u1',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(screen.queryByText(/@/u)).toBeNull();
+  });
+
+  it('filters by document type from a select whose labels are human names and whose values are codes', async () => {
+    const user = userEvent.setup();
+    await renderGlobal();
+    expect(await screen.findByText('PO-g1', {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByRole('textbox', {
+        name: enUS.operationLog.fields.docType,
+      }),
+    ).toBeNull();
+    const combo = screen.getByRole('combobox', {
+      name: enUS.operationLog.fields.docType,
+    });
+    await user.click(combo);
+    expect(
+      await screen.findByRole(
+        'option',
+        { name: enUS.operationLog.allDocTypes },
+        WAIT,
+      ),
+    ).toBeVisible();
+    await user.click(
+      await screen.findByRole(
+        'option',
+        { name: enUS.operationLog.docTypes.salesOrders },
+        WAIT,
+      ),
+    );
+    await waitFor(
+      () =>
+        expect(
+          callsOf('operation-logs/query').some(
+            (call) => call.query.docType === 'salesOrders',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(combo).toHaveTextContent(enUS.operationLog.docTypes.salesOrders);
+  });
+
+  it('filters by action from a select showing a Chinese action name and submitting the code', async () => {
+    const user = userEvent.setup();
+    await renderGlobal('zh-CN');
+    expect(await screen.findByText('PO-g1', {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByRole('textbox', { name: zhCN.operationLog.fields.action }),
+    ).toBeNull();
+    const combo = screen.getByRole('combobox', {
+      name: zhCN.operationLog.fields.action,
+    });
+    await user.click(combo);
+    expect(
+      await screen.findByRole(
+        'option',
+        { name: zhCN.operationLog.allActions },
+        WAIT,
+      ),
+    ).toBeVisible();
+    await user.click(
+      await screen.findByRole(
+        'option',
+        { name: zhCN.operationLog.actions.void },
+        WAIT,
+      ),
+    );
+    await waitFor(
+      () =>
+        expect(
+          callsOf('operation-logs/query').some(
+            (call) => call.query.action === 'void',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(combo).toHaveTextContent(zhCN.operationLog.actions.void);
+  });
+
+  it('shows only columns from the OperationLog keys', async () => {
+    await renderGlobal();
+    expect(await screen.findByText('PO-g1', {}, WAIT)).toBeVisible();
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent?.trim() ?? '');
+    expect(headers).toEqual([
+      enUS.operationLog.fields.at,
+      enUS.operationLog.fields.actor,
+      enUS.operationLog.fields.action,
+      enUS.operationLog.fields.docType,
+      enUS.operationLog.fields.docNo,
+      enUS.operationLog.fields.changeSummary,
+      enUS.operationLog.fields.reason,
+    ]);
+  });
+});

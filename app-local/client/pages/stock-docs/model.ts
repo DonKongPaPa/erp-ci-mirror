@@ -30,6 +30,10 @@ export interface LineFormValues {
   readonly qty: string;
   /** R-070：从检验单选行时记下检验明细 id，普通入库是空串。 */
   readonly inspectionLineId: string;
+  /** R-070 加片二：从 FQC 选行时记下检验明细 id，普通入库是空串。 */
+  readonly fqcInspectionLineId: string;
+  /** 只在本地作超量校验的可入库余额，不发给服务端。 */
+  readonly fqcRemainQty: string;
   readonly taxIncludedPrice: string;
   readonly taxExcludedPrice: string;
   readonly taxRate: string;
@@ -60,6 +64,11 @@ export interface DocFormValues {
   readonly sourceId: string | null;
   /** R-070：采购入库从检验单选单时记录检验单 id；空串不发送。 */
   readonly inspectionId: string;
+  /** R-070 加片二：完工入库从 FQC 选单时的检验单 id 与工单 id；空串不发送。 */
+  readonly fqcInspectionId: string;
+  readonly workOrderId: string;
+  /** R-092：完工入库录到的单台码，一台一码；只有非空才写进请求体。 */
+  readonly productUnitCodes: readonly string[];
   /** 端点回过加片的键才在编辑时送 null 清空；老单据不夹带新键。 */
   readonly hasAddons: boolean;
 }
@@ -73,6 +82,8 @@ export const emptyLine = (): LineFormValues => ({
   batchNo: '',
   qty: '',
   inspectionLineId: '',
+  fqcInspectionLineId: '',
+  fqcRemainQty: '',
   taxIncludedPrice: '',
   taxExcludedPrice: '',
   taxRate: '',
@@ -97,6 +108,9 @@ const blank = {
   sourceType: null,
   sourceId: null,
   inspectionId: '',
+  fqcInspectionId: '',
+  workOrderId: '',
+  productUnitCodes: [],
   hasAddons: false,
 } as const;
 
@@ -119,6 +133,8 @@ export const formOf = (doc: StockDoc): DocFormValues => ({
     batchNo: line.batchNo,
     qty: String(line.qty),
     inspectionLineId: '',
+    fqcInspectionLineId: '',
+    fqcRemainQty: '',
     taxIncludedPrice:
       line.taxIncludedPrice === null || line.taxIncludedPrice === undefined
         ? ''
@@ -150,6 +166,9 @@ export const formOf = (doc: StockDoc): DocFormValues => ({
   sourceType: doc.sourceType ?? null,
   sourceId: doc.sourceId ?? null,
   inspectionId: doc.inspectionId ?? '',
+  fqcInspectionId: doc.fqcInspectionId ?? '',
+  workOrderId: doc.workOrderId ?? '',
+  productUnitCodes: doc.productUnitCodes ?? [],
   hasAddons:
     doc.docDate !== undefined ||
     doc.partnerId !== undefined ||
@@ -184,6 +203,11 @@ export interface DocInput {
   readonly sourceId?: string | null;
   /** R-070：只有从检验单选单时才有；空串不带。 */
   readonly inspectionId?: string;
+  /** R-070 加片二：只有从 FQC 选单时才有；两个键一起出现。 */
+  readonly fqcInspectionId?: string;
+  readonly workOrderId?: string;
+  /** R-092：只有录了码才出现，空数组不带这个键。 */
+  readonly productUnitCodes?: readonly string[];
   readonly docDate?: string | null;
   readonly partnerId?: string | null;
   readonly contactName?: string | null;
@@ -234,6 +258,15 @@ export function inputOf(values: DocFormValues, selectable?: SelectableRefs): Doc
     ...((values.inspectionId ?? '').trim()
       ? { inspectionId: values.inspectionId.trim() }
       : {}),
+    ...((values.fqcInspectionId ?? '').trim() && (values.workOrderId ?? '').trim()
+      ? {
+          fqcInspectionId: values.fqcInspectionId.trim(),
+          workOrderId: values.workOrderId.trim(),
+        }
+      : {}),
+    ...(values.productUnitCodes.length > 0
+      ? { productUnitCodes: [...values.productUnitCodes] }
+      : {}),
     docDate: text(values.docDate, clear),
     partnerId: text(values.partnerId, clear),
     contactName: text(values.contactName, clear),
@@ -258,6 +291,9 @@ export function inputOf(values: DocFormValues, selectable?: SelectableRefs): Doc
         qty: parseQty(line.qty) ?? 0,
         ...((line.inspectionLineId ?? '').trim()
           ? { inspectionLineId: line.inspectionLineId.trim() }
+          : {}),
+        ...((line.fqcInspectionLineId ?? '').trim()
+          ? { fqcInspectionLineId: line.fqcInspectionLineId.trim() }
           : {}),
         ...((line.taxIncludedPrice ?? '').trim()
           ? { taxIncludedPrice: Number(line.taxIncludedPrice) }
@@ -313,6 +349,20 @@ export function validateDocForm(values: DocFormValues, t: Translate): FieldError
     if (!line.qty.trim()) errors[`${prefix}qty`] = required;
     else if (parseQty(line.qty) === undefined)
       errors[`${prefix}qty`] = t('stockDocs.errors.invalidQty');
+    // R-070 加片二：从 FQC 带出的行不许超过这一刻的可入库余额；服务端仍会再查一次。
+    if (
+      (line.fqcInspectionLineId ?? '').trim() &&
+      (line.fqcRemainQty ?? '').trim() !== ''
+    ) {
+      const remain = Number(line.fqcRemainQty);
+      const qty = parseQty(line.qty);
+      if (
+        qty !== undefined && Number.isFinite(remain) && qty > remain
+      )
+        errors[`${prefix}qty`] = t('stockDocs.errors.fqcExceed', {
+          qty: String(remain),
+        });
+    }
     if ([...line.batchNo.trim()].length > MAX.batchNo)
       errors[`${prefix}batchNo`] = t('stockDocs.errors.batchTooLong');
     if ((line.taxRate ?? '').trim()) {

@@ -393,3 +393,69 @@ test('R-023 W3-4: 报工员工取会话身份，不许代报；root 例外', asy
   expect(String(row.employeeUserId)).toBe(other.userId);
   expect(String(row.createdById)).not.toBe(other.userId);
 });
+
+test('R-023 W3-4: 详情回包补四个窄摘要，形状逐项钉住且不带金额/客户/邮箱手机', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await fixture(admin, testApp, connection, 100);
+  // 工序名来自 operations 基表；夹具只建了工序行，这里补一行带编造名字的基表记录。
+  // f.operationId 是工单工序行的 id，基表 id 要从行上的 operationId 取。
+  const line = await connection.query.selectFrom('work_order_operations').selectAll()
+    .where('id', '=', f.operationId).executeTakeFirstOrThrow();
+  await connection.query.insertInto('operations').values({
+    id: String(line.operationId),
+    code: `OP-${unique('R')}`,
+    name: '编造的工序',
+    sortOrder: 1,
+    displayStatus: 'active',
+    active: true,
+    createdById: f.employeeUserId,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }).execute();
+
+  const created = await f.shop.fetch('/work-reports', write(reportBody(f, 5, 1, {
+    defectItemId: f.defectItemId,
+  })));
+  expect(created.status, `建报工失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  const response = await f.shop.fetch(`/work-reports/${id}`, get());
+  expect(response.status).toBe(200);
+  const body = await jsonOf(response);
+
+  // 原有键原样保留。
+  for (const key of [
+    'id', 'docNo', 'workOrderId', 'workOrderOperationId', 'shiftId', 'employee',
+    'goodQty', 'badQty', 'goodRate', 'defectItemId', 'simultaneousComplete',
+    'status', 'reportedAt', 'createdAt', 'updatedAt',
+  ]) {
+    expect(body, `原有键 ${key} 丢失`).toHaveProperty(key);
+  }
+
+  // 四个摘要键的形状逐项钉住，不多带任何字段类别。
+  expect(body.workOrder).toEqual({ id: f.workOrderId, docNo: expect.any(String) });
+  expect(Object.keys(body.workOrder as Row).sort()).toEqual(['docNo', 'id']);
+  expect(body.operation).toEqual({ id: f.operationId, stepNo: 1, name: '编造的工序' });
+  expect(Object.keys(body.operation as Row).sort()).toEqual(['id', 'name', 'stepNo']);
+  expect(body.shift).toEqual({ id: f.shiftId, title: '编造的班次' });
+  expect(Object.keys(body.shift as Row).sort()).toEqual(['id', 'title']);
+  const defectItems = body.defectItems as Row[];
+  expect(defectItems).toHaveLength(1);
+  expect(defectItems[0]!.defectItem).toEqual({
+    id: f.defectItemId, code: expect.any(String), name: '编造的不良项',
+  });
+  expect(Object.keys(defectItems[0]!.defectItem as Row).sort()).toEqual([
+    'code', 'id', 'name',
+  ]);
+
+  // 回包全文不出现工价、销售订单与客户、邮箱手机。
+  const text = JSON.stringify(body);
+  expect(text).not.toContain('unitPrice');
+  expect(text).not.toContain('salesOrder');
+  expect(text).not.toContain('orderNo');
+  expect(text).not.toContain('customer');
+  expect(text).not.toContain('@example.test');
+  expect(text).not.toContain('email');
+  expect(text).not.toContain('phone');
+});

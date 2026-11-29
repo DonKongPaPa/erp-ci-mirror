@@ -2,6 +2,34 @@ import { ApiClientError } from '@nocobase/app-client';
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
+/**
+ * 服务端 `routes/quality.ts` 抛出的反馈组原因码全集。
+ * 与 `tests/client/quality-feedback-rule-codes.test.ts` 的权威清单逐条对照。
+ */
+export const FEEDBACK_RULE_REASONS = [
+  'CUSTOMER_REQUIRED',
+  'TOO_MANY_ATTACHMENTS',
+  'OPERATION_KEY_REQUIRED',
+  'OPERATION_CONFLICT',
+  'FEEDBACK_CONFLICT',
+  'EMPTY_UPDATE',
+  'ATTACHMENT_NOT_AVAILABLE',
+  'ATTACHMENT_NOT_FOUND',
+  'FEEDBACK_NOT_OPEN',
+  'FEEDBACK_DISPATCHED',
+  'FEEDBACK_ALREADY_RECORDED',
+  'FEEDBACK_NOT_FOUND',
+  'FILE_TOO_LARGE',
+  'FILE_TYPE_NOT_ALLOWED',
+  'FILE_REQUIRED',
+  'INVALID_MULTIPART',
+  'UNSUPPORTED_MEDIA_TYPE',
+  'PRINCIPAL_REQUIRED',
+  'AUTHORIZATION_DENIED',
+  'READ_FORBIDDEN',
+  'WRITE_FORBIDDEN',
+] as const;
+
 /** 服务端的原因码到用户能看懂的一句话。400 / 409 / 413 / 415 都走这里。 */
 const MESSAGES: Readonly<Record<string, string>> = {
   CUSTOMER_REQUIRED: 'feedbacks.errors.customerRequired',
@@ -49,8 +77,9 @@ function inputDetail(error: ApiClientError): string | undefined {
 }
 
 /**
- * 认得原因码就给对应的话；其次按状态码给话；都不是（含服务端以后新增的码）给通用提示并把原因码原样带上，
- * 用户能据此报错。请求根本没发出去（网络断开）时不是 `ApiClientError`，只说网络、不带英文原话。
+ * 认得原因码就给对应的话；其次按状态码给话；都不是（含服务端以后新增的码）只说通用提示，
+ * 原始原因码只进控制台日志，不上页面。请求根本没发出去（网络断开）时不是 `ApiClientError`，
+ * 只说网络、不带英文原话。
  */
 export function feedbackErrorText(error: unknown, t: Translate): string {
   if (error instanceof ApiClientError) {
@@ -62,9 +91,11 @@ export function feedbackErrorText(error: unknown, t: Translate): string {
       }
       return t(STATUS_MESSAGES[error.status]);
     }
-    return t('feedbacks.errors.generic', {
-      reason: error.reason ?? String(error.status),
-    });
+    console.error(
+      'Unmapped feedback reason: ' +
+        String(error.reason ?? error.status),
+    );
+    return t('feedbacks.errors.generic');
   }
   return t('feedbacks.errors.network');
 }

@@ -5,6 +5,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 
+import { ActionGlyph } from '#components/action-glyph';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -14,15 +15,8 @@ import {
 } from '#components/erp/document';
 import type { DetailField } from '#components/erp/detail';
 import { errorText } from '#components/erp/messages';
-import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '#components/ui/dialog';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 
 import { formatNumber } from '../orders/model.js';
 import { Dash, ProductionStatusBadge } from './fields.js';
@@ -59,11 +53,11 @@ export function IssueDetailPage(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  const runVoid = async (): Promise<void> => {
+  const runVoid = async (reason: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.voidIssue(id);
+      await client.voidIssue(id, reason);
       toaster.show({ type: 'success', title: t('productionMaterials.toasts.issueVoided') });
       setVoidOpen(false);
       record.reload();
@@ -139,6 +133,7 @@ export function IssueDetailPage(): ReactElement {
               data-testid='issue-detail-void'
               onClick={() => setVoidOpen(true)}
             >
+              <ActionGlyph action='void' />
               {t('productionMaterials.actions.void')}
             </Button>
           ) : undefined
@@ -156,26 +151,13 @@ export function IssueDetailPage(): ReactElement {
         </p>
         {actionError ? <p role='alert' className='text-sm text-destructive'>{actionError}</p> : null}
       </DocumentPage>
-      <Dialog open={voidOpen} onOpenChange={(open) => { if (!open) setVoidOpen(false); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('productionMaterials.voidTitle', { docNo: doc?.docNo ?? '' })}</DialogTitle>
-            <DialogDescription>{t('productionMaterials.voidDescription')}</DialogDescription>
-          </DialogHeader>
-          <div className='flex justify-end gap-2'>
-            <Button variant='outline' onClick={() => setVoidOpen(false)}>{t('actions.cancel')}</Button>
-            <PendingButton
-              variant='destructive'
-              busy={busy}
-              action='void'
-              data-testid='issue-detail-confirm-void'
-              onClick={() => void runVoid()}
-            >
-              {t('productionMaterials.actions.confirmVoid')}
-            </PendingButton>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <VoidReasonDialog
+        open={voidOpen}
+        summary={doc?.docNo ?? ''}
+        busy={busy}
+        onCancel={() => setVoidOpen(false)}
+        onConfirm={(reason) => void runVoid(reason)}
+      />
     </>
   );
 }
@@ -197,11 +179,11 @@ export function ReturnDetailPage(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  const runVoid = async (): Promise<void> => {
+  const runVoid = async (reason: string): Promise<void> => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await client.voidReturn(id);
+      await client.voidReturn(id, reason);
       toaster.show({ type: 'success', title: t('productionMaterials.toasts.returnVoided') });
       setVoidOpen(false);
       record.reload();
@@ -286,26 +268,13 @@ export function ReturnDetailPage(): ReactElement {
         </p>
         {actionError ? <p role='alert' className='text-sm text-destructive'>{actionError}</p> : null}
       </DocumentPage>
-      <Dialog open={voidOpen} onOpenChange={(open) => { if (!open) setVoidOpen(false); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('productionMaterials.voidTitle', { docNo: doc?.docNo ?? '' })}</DialogTitle>
-            <DialogDescription>{t('productionMaterials.voidDescription')}</DialogDescription>
-          </DialogHeader>
-          <div className='flex justify-end gap-2'>
-            <Button variant='outline' onClick={() => setVoidOpen(false)}>{t('actions.cancel')}</Button>
-            <PendingButton
-              variant='destructive'
-              busy={busy}
-              action='void'
-              data-testid='return-detail-confirm-void'
-              onClick={() => void runVoid()}
-            >
-              {t('productionMaterials.actions.confirmVoid')}
-            </PendingButton>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <VoidReasonDialog
+        open={voidOpen}
+        summary={doc?.docNo ?? ''}
+        busy={busy}
+        onCancel={() => setVoidOpen(false)}
+        onConfirm={(reason) => void runVoid(reason)}
+      />
     </>
   );
 }

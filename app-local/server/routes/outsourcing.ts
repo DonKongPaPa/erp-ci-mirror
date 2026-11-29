@@ -36,6 +36,7 @@ import {
   OutsourceSchema,
   UpdateOutsourceBody,
 } from './outsourcing-schemas.js';
+import { VoidReasonBody } from './schemas.js';
 import {
   OutsourceRuleError,
   type OutsourceRuleCode,
@@ -45,6 +46,7 @@ import {
   outsourcingReaderToken,
   type OutsourcingOrderRecord,
 } from '../providers/outsourcing.js';
+import { operationLogCallOf } from '../helpers/operation-log-call.js';
 
 type OutsourceAction = 'view' | 'create' | 'update' | 'complete' | 'void' | 'feeView';
 type OutsourceContext = Context<AuthEnv & AuthorizationEnv>;
@@ -267,7 +269,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeOutsource(context, 'create');
         const feeView = await hasFeeView(context);
         const record = await withMappedErrors(context, async () =>
-          await mutations.create(context.req.valid('json'), actorOf(context)));
+          await mutations.create(context.req.valid('json'), actorOf(context), undefined, operationLogCallOf(context)));
         return context.json(feeView ? record : trimFee(record), 201);
       },
     );
@@ -290,7 +292,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeOutsource(context, 'update');
         const feeView = await hasFeeView(context);
         const record = await withMappedErrors(context, async () =>
-          await mutations.update(context.req.param('id'), context.req.valid('json'), actorOf(context)));
+          await mutations.update(
+            context.req.param('id'), context.req.valid('json'), actorOf(context), operationLogCallOf(context)));
         return context.json(feeView ? record : trimFee(record));
       },
     );
@@ -311,7 +314,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeOutsource(context, 'complete');
         const result = await withMappedErrors(context, async () =>
-          await mutations.complete(context.req.param('id'), actorOf(context)));
+          await mutations.complete(context.req.param('id'), actorOf(context), operationLogCallOf(context)));
         return context.json(result);
       },
     );
@@ -329,11 +332,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
         },
       }),
+      apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeOutsource(context, 'void');
         const feeView = await hasFeeView(context);
         const record = await withMappedErrors(context, async () =>
-          await mutations.void(context.req.param('id'), actorOf(context)));
+          await mutations.void(context.req.param('id'), actorOf(context), operationLogCallOf(context), context.req.valid('json').reason));
         return context.json(feeView ? record : trimFee(record));
       },
     );

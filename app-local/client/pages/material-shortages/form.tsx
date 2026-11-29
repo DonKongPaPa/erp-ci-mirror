@@ -24,6 +24,7 @@ import {
   DocumentStatusBar,
 } from '#components/erp/document';
 import { ConfirmDialog } from '#components/erp/confirm';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   departmentChoices,
   useDepartmentOptions,
@@ -213,10 +214,24 @@ export default function ShortageFormPage({
     );
   };
 
-  const productOptions = useMemo(
-    () => itemChoices(products.items ?? [], t('orderDocs.form.inactiveItem')),
-    [products.items, t],
-  );
+  const productOptions = useMemo(() => {
+    const choices = itemChoices(
+      products.items ?? [],
+      t('orderDocs.form.inactiveItem'),
+    );
+    // 详情里的成品可能不在已加载的选项页里；单据自带物料摘要，照新建页「编码 名称」的
+    // 写法补成选项，下拉才不会退回显示原始 id。此处不另发请求。
+    const seen = new Set(choices.map((choice) => choice.value));
+    const fromDoc = (result?.products ?? [])
+      .filter((product) => !seen.has(product.productId))
+      .map((product) => ({
+        value: product.productId,
+        label: `${product.item.code} ${product.item.name}`,
+      }));
+    return [...choices, ...fromDoc];
+  }, [products.items, result?.products, t]);
+  const productLabelOf = (value: string): string =>
+    productOptions.find((option) => option.value === value)?.label ?? value;
   const inputOf = (row: DraftRow): ShortageProductInput => ({
     ...(row.id ? { id: row.id } : {}),
     productId: row.productId,
@@ -328,11 +343,11 @@ export default function ShortageFormPage({
     }
   };
 
-  const runVoid = async (): Promise<void> => {
+  const runVoid = async (reason: string): Promise<void> => {
     setBusy(true);
     setError(undefined);
     try {
-      const voided = await client.void(id);
+      const voided = await client.void(id, reason);
       setVoidOpen(false);
       apply(voided);
       toaster.show({
@@ -504,7 +519,11 @@ export default function ShortageFormPage({
                       >
                         <SelectValue
                           placeholder={t('materialShortages.form.choose')}
-                        />
+                        >
+                          {row.productId === ''
+                            ? undefined
+                            : productLabelOf(row.productId)}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         {productOptions.map((option) => (
@@ -754,17 +773,13 @@ export default function ShortageFormPage({
           void runConvert();
         }}
       />
-      <ConfirmDialog
+      <VoidReasonDialog
         open={voidOpen}
-        title={t('materialShortages.voidTitle', { name: result?.docNo ?? '' })}
-        description={t('materialShortages.voidDescription')}
-        confirmLabel={t('materialShortages.actions.void')}
+        summary={result?.docNo ?? ''}
         error={error ? <span role='alert'>{error}</span> : undefined}
         busy={busy}
         onCancel={() => setVoidOpen(false)}
-        onConfirm={() => {
-          void runVoid();
-        }}
+        onConfirm={(reason) => void runVoid(reason)}
       />
     </DocumentPage>
   );

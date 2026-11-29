@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
 import { codeServiceToken, type CodeService } from './codes.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 
 /**
@@ -110,6 +111,20 @@ export interface SourceRef {
   readonly status: string;
 }
 
+/** IPQC 挂的工单工序行摘要：序号与名称，不带数量、金额或经办人。 */
+export interface WorkOrderOperationRef {
+  readonly id: string;
+  readonly stepNo: number;
+  readonly name: string;
+}
+
+/** FQC 被完工入库单引用：只要单号与状态，不带数量、金额或经办人。 */
+export interface FqcReference {
+  readonly stockDocId: string;
+  readonly docNo: string;
+  readonly status: string;
+}
+
 export interface InspectionRecord {
   readonly id: string;
   readonly docNo: string;
@@ -121,6 +136,8 @@ export interface InspectionRecord {
   readonly purchaseOrder: OrderRef | null;
   readonly workOrder: SourceRef | null;
   readonly stockDoc: SourceRef | null;
+  readonly workOrderOperation: WorkOrderOperationRef | null;
+  readonly referencedBy: readonly FqcReference[];
   readonly supplier: SupplierRef | null;
   readonly inspector: PersonRef | null;
   readonly remark: string;
@@ -270,11 +287,22 @@ export interface InspectionReader {
   fqcReceivable(query: FqcReceivableQuery): Promise<Page<FqcReceivableInspection>>;
   orderOptions(query: OrderOptionsQuery): Promise<Page<InspectionOrderOption>>;
 }
+/** R-079 ⑥a：操作人由端点从会话带来；姓名与请求标识缺省时回落。 */
+export interface InspectionActor {
+  readonly id: string;
+  readonly name?: string;
+  readonly requestId?: string;
+}
+const opActor = (actor: InspectionActor) => ({
+  actorId: actor.id, actorName: actor.name ?? actor.id,
+});
+const requestIdOf = (actor: InspectionActor): string => actor.requestId ?? randomUUID();
+
 export interface InspectionMutations {
-  create(input: CreateInspectionInput, byUserId: string): Promise<InspectionRecord>;
-  update(id: string, input: UpdateInspectionInput, byUserId: string): Promise<InspectionRecord>;
-  complete(id: string, byUserId: string): Promise<InspectionRecord>;
-  void(id: string, byUserId: string): Promise<InspectionRecord>;
+  create(input: CreateInspectionInput, actor: InspectionActor): Promise<InspectionRecord>;
+  update(id: string, input: UpdateInspectionInput, actor: InspectionActor): Promise<InspectionRecord>;
+  complete(id: string, actor: InspectionActor): Promise<InspectionRecord>;
+  void(id: string, actor: InspectionActor, reason?: string): Promise<InspectionRecord>;
 }
 
 interface HeaderRow {
@@ -644,6 +672,60 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
   };
 }
 
+interface OperationSummaryRow {
+  id: string;
+  work_order_id: string;
+  step_no: string | number;
+  operation_id: string;
+}
+interface OperationNameRow { id: string; name: string; }
+interface FqcReferenceRow { id: string; doc_no: string; status: string; fqc_inspection_id: string; }
+
+/**
+ * IPQC 详情的工序摘要：多工序时取明细里第一条挂点，限定在本单的工单下；
+ * 工序行已删或工序基表缺行时回空，不回悬空标识。
+ */
+async function operationSummaryOf(
+  knex: Knex,
+  row: HeaderRow,
+  lines: readonly LineRow[],
+): Promise<WorkOrderOperationRef | null> {
+  if (row.scene !== 'ipqc') return null;
+  const operationRowId = lines.find(
+    (line) => line.work_order_operation_id !== null,
+  )?.work_order_operation_id;
+  if (operationRowId === undefined || operationRowId === null) return null;
+  const operation = await knex<OperationSummaryRow>('work_order_operations')
+    .where({ id: operationRowId, work_order_id: row.source_id ?? '' })
+    .select('id', 'step_no', 'operation_id')
+    .first();
+  if (operation === undefined) return null;
+  const master = await knex<OperationNameRow>('operations')
+    .where({ id: operation.operation_id })
+    .select('id', 'name')
+    .first();
+  return {
+    id: operation.id,
+    stepNo: Number(operation.step_no),
+    name: master?.name ?? '',
+  };
+}
+
+/** FQC 详情的引用清单：按创建时间正序，只回单号与状态，非 FQC 回空数组。 */
+async function fqcReferencesOf(
+  knex: Knex,
+  row: HeaderRow,
+): Promise<readonly FqcReference[]> {
+  if (row.scene !== 'fqc') return [];
+  const docs = await knex<FqcReferenceRow>('stock_docs')
+    .where({ fqc_inspection_id: row.id })
+    .select('id', 'doc_no', 'status')
+    .orderBy('created_at', 'asc');
+  return docs.map((doc) => ({
+    stockDocId: doc.id, docNo: doc.doc_no, status: doc.status,
+  }));
+}
+
 async function readDetail(
   knex: Knex,
   docFiles: DocFiles,
@@ -661,12 +743,19 @@ async function readDetail(
     .whereIn('id', lineRows.map((line) => line.item_id));
   const items = new Map(itemRows.map((item) => [item.id, itemView(item)]));
   const summary = summaryOf(row, refs);
+  const [workOrderOperation, referencedBy, files] = await Promise.all([
+    operationSummaryOf(knex, row, lineRows),
+    fqcReferencesOf(knex, row),
+    docFiles.filesOf(knex, 'inspection', id),
+  ]);
   return {
     ...summary,
     // 详情里非 IQC 行不给空的采购订单摘要，改由 workOrder / stockDoc 带出上游。
     purchaseOrder: row.scene === 'iqc' ? summary.purchaseOrder : null,
+    workOrderOperation,
+    referencedBy,
     lines: lineRows.map((line) => lineView(line, items)),
-    files: await docFiles.filesOf(knex, 'inspection', id),
+    files,
   };
 }
 
@@ -1022,7 +1111,8 @@ export class DatabaseInspectionMutations implements InspectionMutations {
     return null;
   }
 
-  public async create(input: CreateInspectionInput, byUserId: string): Promise<InspectionRecord> {
+  public async create(input: CreateInspectionInput, actor: InspectionActor): Promise<InspectionRecord> {
+    const byUserId = actor.id;
     validateLines(input.lines);
     if ((input.remark ?? '').length > 1000) return fail('iqc-qty-invalid', 'remark');
     const scene = requireScene(input.scene);
@@ -1065,6 +1155,19 @@ export class DatabaseInspectionMutations implements InspectionMutations {
       await this.insertLines(
         knex, id, scene, scene === 'iqc' ? input.purchaseOrderId ?? null : null, input.lines,
       );
+      await recordOperation(knex, opActor(actor), {
+        docType: 'inspectionOrders', docId: id, docNo,
+        action: 'create',
+        changeSummary: { changed: [
+          { field: 'scene', after: scene },
+          { field: 'lineCount', after: input.lines.length },
+          { field: 'inspectionDate', after: input.inspectionDate ?? today() },
+          ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+        ] },
+        requestId: requestIdOf(actor),
+        whitelist: ['scene', 'inspectionDate', 'remark', 'verdict', 'lineCount'],
+        sensitiveFields: [],
+      });
       await this.docFiles.bind(knex, 'inspection', id, input.fileIds, byUserId);
       return await this.detailIn(tx, id, scene);
     });
@@ -1073,8 +1176,9 @@ export class DatabaseInspectionMutations implements InspectionMutations {
   public async update(
     id: string,
     input: UpdateInspectionInput,
-    byUserId: string,
+    actor: InspectionActor,
   ): Promise<InspectionRecord> {
+    const byUserId = actor.id;
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const row = await this.requirePending(knex, id);
@@ -1108,12 +1212,25 @@ export class DatabaseInspectionMutations implements InspectionMutations {
         await knex('inspection_lines').where({ order_id: id }).delete();
         await this.insertLines(knex, id, row.scene, row.purchase_order_id, input.lines, id);
       }
+      await recordOperation(knex, opActor(actor), {
+        docType: 'inspectionOrders', docId: id, docNo: row.doc_no,
+        action: 'update',
+        changeSummary: { changed: [
+          ...(input.inspectionDate === undefined ? [] : [{ field: 'inspectionDate', before: dayString(row.inspection_date), after: input.inspectionDate }]),
+          ...(input.verdict === undefined ? [] : [{ field: 'verdict', before: row.verdict, after: input.verdict }]),
+          ...(input.remark === undefined ? [] : [{ field: 'remark', before: row.remark, after: input.remark }]),
+          ...(input.lines === undefined ? [] : [{ field: 'lineCount', after: input.lines.length }]),
+        ] },
+        requestId: requestIdOf(actor),
+        whitelist: ['inspectionDate', 'verdict', 'remark', 'lineCount'],
+        sensitiveFields: [],
+      });
       await this.docFiles.bind(knex, 'inspection', id, input.fileIds, byUserId);
       return await this.detailIn(tx, id, row.scene);
     });
   }
 
-  public async complete(id: string, _byUserId: string): Promise<InspectionRecord> {
+  public async complete(id: string, actor: InspectionActor): Promise<InspectionRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requirePending(knex, id);
@@ -1144,16 +1261,35 @@ export class DatabaseInspectionMutations implements InspectionMutations {
       await knex('inspection_orders').where({ id }).update({
         status, verdict, completed_at: new Date(), updated_at: new Date(),
       });
+      await recordOperation(knex, opActor(actor), {
+        docType: 'inspectionOrders', docId: id, docNo: header.doc_no,
+        action: 'complete',
+        changeSummary: { changed: [
+          { field: 'status', before: header.status, after: status },
+          { field: 'verdict', before: header.verdict, after: verdict },
+        ] },
+        requestId: requestIdOf(actor),
+        whitelist: ['status', 'verdict'],
+        sensitiveFields: [],
+      });
       return await this.detailIn(tx, id, header.scene);
     });
   }
 
-  public async void(id: string, _byUserId: string): Promise<InspectionRecord> {
+  public async void(id: string, actor: InspectionActor, reason?: string): Promise<InspectionRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const row = await this.requirePending(knex, id);
       await knex('inspection_orders').where({ id }).update({
         status: 'void', voided_at: new Date(), updated_at: new Date(),
+      });
+      await recordOperation(knex, opActor(actor), {
+        docType: 'inspectionOrders', docId: id, docNo: row.doc_no,
+        action: 'void', reason,
+        changeSummary: { changed: [{ field: 'status', before: row.status, after: 'void' }] },
+        requestId: requestIdOf(actor),
+        whitelist: ['status'],
+        sensitiveFields: [],
       });
       return await this.detailIn(tx, id, row.scene);
     });

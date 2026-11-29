@@ -292,7 +292,7 @@ test('R-092: 扫码定位只回所需列，未知码 404、作废码 422', async
   expect(missing.status).toBe(404);
   expect((await jsonOf(missing)).error?.reason).toBe('UNIT_NOT_FOUND');
 
-  const voided = await planner.fetch(`/product-units/${(await codesOf(admin, fixture.workOrderId))[1]!.id}/void`, write());
+  const voided = await planner.fetch(`/product-units/${(await codesOf(admin, fixture.workOrderId))[1]!.id}/void`, write({ reason: 'R080 录错了重复单' }));
   expect(voided.status, `作废失败：${await voided.clone().text()}`).toBe(200);
   const voidCode = String((await jsonOf(voided)).unitCode);
   const afterVoid = await shop.fetch(`/product-units/lookup?code=${encodeURIComponent(voidCode)}`, get());
@@ -568,7 +568,7 @@ test('R-092: 无领料记录时 batches 是空数组；作废码不能再报工�
   expect((await jsonOf(emptyTrace)).batches).toEqual([]);
 
   const voided = await planner.fetch(
-    `/product-units/${(await codesOf(admin, fixture.workOrderId))[0]!.id}/void`, write());
+    `/product-units/${(await codesOf(admin, fixture.workOrderId))[0]!.id}/void`, write({ reason: 'R080 录错了重复单' }));
   expect(voided.status).toBe(200);
   const reportWithVoid = await admin.fetch('/work-reports', write({
     workOrderOperationId: String(fixture.operations[0]!.id), shiftId, employeeUserId,

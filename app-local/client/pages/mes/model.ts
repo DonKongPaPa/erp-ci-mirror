@@ -207,5 +207,7 @@ export function validatePrice(
   if (!values.operationId.trim()) errors.operationId = t('erp.form.required');
   if (values.unitPrice !== '' && !Number.isFinite(Number(values.unitPrice)))
     errors.unitPrice = t('erp.errors.invalid');
+  else if (values.unitPrice !== '' && Number(values.unitPrice) < 0)
+    errors.unitPrice = t('mesSettings.errors.priceInvalid');
   return errors;
 }

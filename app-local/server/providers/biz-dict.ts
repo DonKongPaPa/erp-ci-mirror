@@ -12,6 +12,9 @@ import {
   ServiceProvider,
   type ServiceToken,
 } from '@nocobase/service-provider';
+import type { Knex } from 'knex';
+
+import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
 
 /**
  * R-072 业务字典的读服务与写服务，以及给别的模块共用的 `assertActiveCodes`。
@@ -268,17 +271,51 @@ export interface BizDictListQuery {
   readonly pageSize: number;
 }
 
+
+/** R-079 接入：路由传来的会话操作人，与业务写入同事务追加一行。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+}
+
+const DICT_WHITELIST: readonly string[] = ['dictType', 'code', 'name', 'sort', 'status', 'isDefault'];
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    whitelist: DICT_WHITELIST,
+    sensitiveFields: [],
+  });
+}
+
 export interface BizDictReader {
   list(query: BizDictListQuery): Promise<{
     readonly items: readonly BizDictEntry[];
     readonly total: number;
   }>;
   detail(id: string): Promise<BizDictEntry | undefined>;
-  create(input: BizDictCreateInput, actorId: string): Promise<BizDictEntry>;
-  update(id: string, patch: BizDictUpdateInput): Promise<BizDictEntry>;
+  create(
+    input: BizDictCreateInput,
+    actorId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<BizDictEntry>;
+  update(
+    id: string,
+    patch: BizDictUpdateInput,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<BizDictEntry>;
   reorder(
     dictType: string,
     ids: readonly string[],
+    op?: OperationContext,
   ): Promise<readonly BizDictEntry[]>;
 }
 
@@ -322,6 +359,10 @@ export class DatabaseBizDictReader implements BizDictReader {
     return row === undefined ? undefined : view(row);
   }
 
+  private async knex(tx?: DatabaseConnection): Promise<Knex> {
+    return await (tx ?? this.database.connection()).client<Knex>();
+  }
+
   private async inTransaction<T>(
     transaction: DatabaseConnection | undefined,
     work: (tx: DatabaseConnection) => Promise<T>,
@@ -334,6 +375,7 @@ export class DatabaseBizDictReader implements BizDictReader {
     input: BizDictCreateInput,
     actorId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<BizDictEntry> {
     const dictType = assertDictType(input.dictType);
     assertApplicableFields(dictType, input);
@@ -367,6 +409,16 @@ export class DatabaseBizDictReader implements BizDictReader {
         const { record } = await tx
           .repository<StoredEntry>('bizDictEntries')
           .createOne({ values });
+        await logOperation(await this.knex(tx), op, {
+          docType: 'bizDict', docId: values.id, action: 'create', changeSummary: { changed: [
+            { field: 'dictType', after: dictType },
+            { field: 'code', after: values.code },
+            { field: 'name', after: values.name },
+            { field: 'sort', after: values.sort },
+            { field: 'status', after: values.status },
+            { field: 'isDefault', after: values.isDefault },
+          ] },
+        });
         return view(record);
       });
     } catch (error) {
@@ -381,6 +433,7 @@ export class DatabaseBizDictReader implements BizDictReader {
     id: string,
     patch: BizDictUpdateInput,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<BizDictEntry> {
     const keys = Object.keys(patch) as readonly (keyof BizDictUpdateInput)[];
     if (keys.length === 0) {
@@ -418,6 +471,18 @@ export class DatabaseBizDictReader implements BizDictReader {
           updatedAt: new Date().toISOString(),
         },
       });
+      await logOperation(await this.knex(tx), op, {
+        docType: 'bizDict', docId: id, action: 'update', changeSummary: { changed: [
+          ...(patch.name === undefined ? []
+            : [{ field: 'name', before: row.name, after: patch.name.trim() }]),
+          ...(patch.sort === undefined ? []
+            : [{ field: 'sort', before: row.sort, after: patch.sort }]),
+          ...(patch.status === undefined ? []
+            : [{ field: 'status', before: row.status, after: patch.status }]),
+          ...(patch.isDefault === undefined ? []
+            : [{ field: 'isDefault', before: row.isDefault, after: patch.isDefault }]),
+        ] },
+      });
       return view(record);
     });
   }
@@ -425,6 +490,7 @@ export class DatabaseBizDictReader implements BizDictReader {
   public async reorder(
     dictType: string,
     ids: readonly string[],
+    op?: OperationContext,
   ): Promise<readonly BizDictEntry[]> {
     const type = assertDictType(dictType);
     return await this.database.transaction(async (tx) => {
@@ -448,6 +514,11 @@ export class DatabaseBizDictReader implements BizDictReader {
       }
       const after = await repo.findMany({
         filter: { dictType: type, status: 'active' },
+      });
+      await logOperation(await this.knex(tx), op, {
+        docType: 'bizDict', docId: type, action: 'reorder', changeSummary: { changed: [
+          { field: 'sort', after: ids.join(',') },
+        ] },
       });
       return after.map(view).sort(compareEntries);
     });

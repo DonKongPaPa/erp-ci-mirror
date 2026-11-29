@@ -12,6 +12,8 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
+import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+
 import { codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import {
@@ -19,6 +21,51 @@ import {
   stockMutationsToken,
   type StockMutations,
 } from './inventory.js';
+
+/** R-079 接入：路由传来的会话操作人；requestId 缺失时由服务层生成一个。 */
+export interface OperationContext {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+  readonly generatedReason?: string;
+}
+
+const OP_WHITELIST: readonly string[] = [
+  'itemId', 'qty', 'batchNo', 'warehouseId', 'remark', 'status',
+];
+const OP_SENSITIVE: readonly string[] = [
+  'handlerUserId', 'handlerName', 'contactName', 'contactPhone', 'contactEmail',
+  'email', 'phone', 'mobile', 'address', 'password', 'token', 'apiKey',
+  'idNumber', 'departmentId', 'jobNo',
+];
+
+async function logOperation(
+  knex: Knex,
+  op: OperationContext | undefined,
+  input: Omit<OperationLogInput, 'requestId' | 'whitelist' | 'sensitiveFields'>,
+): Promise<void> {
+  if (op === undefined) return;
+  await recordOperation(knex, op.actor, {
+    ...input,
+    requestId: op.requestId,
+    ...(op.generatedReason === undefined ? {} : { reason: op.generatedReason }),
+    whitelist: OP_WHITELIST,
+    sensitiveFields: OP_SENSITIVE,
+  });
+}
+
+interface OpLine {
+  readonly itemId: string;
+  readonly qty: string | number;
+  readonly warehouseId?: string | null;
+}
+function lineChanges(lines: readonly OpLine[]): { field: string; after: unknown }[] {
+  return lines.flatMap((line) => [
+    { field: 'itemId', after: line.itemId },
+    { field: 'qty', after: line.qty },
+    ...(line.warehouseId === undefined || line.warehouseId === null
+      ? [] : [{ field: 'warehouseId', after: line.warehouseId }]),
+  ]);
+}
 
 /**
  * R-020 波 1：调拨单读写服务。
@@ -160,10 +207,20 @@ export interface TransferReader {
 }
 
 export interface TransferMutations {
-  create(input: CreateTransferInput, byUserId: string): Promise<TransferRecord>;
-  update(id: string, input: UpdateTransferInput, byUserId: string): Promise<TransferRecord>;
-  post(id: string, byUserId: string, transaction?: DatabaseConnection): Promise<PostResult>;
-  void(id: string, byUserId: string): Promise<TransferRecord>;
+  create(input: CreateTransferInput, byUserId: string, op?: OperationContext): Promise<TransferRecord>;
+  update(
+    id: string,
+    input: UpdateTransferInput,
+    byUserId: string,
+    op?: OperationContext,
+  ): Promise<TransferRecord>;
+  post(
+    id: string,
+    byUserId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<PostResult>;
+  void(id: string, byUserId: string, op?: OperationContext, reason?: string): Promise<TransferRecord>;
 }
 
 interface HeaderRow {
@@ -411,7 +468,11 @@ export class DatabaseTransferMutations implements TransferMutations {
     return await this.database.transaction(work);
   }
 
-  public async create(input: CreateTransferInput, byUserId: string): Promise<TransferRecord> {
+  public async create(
+    input: CreateTransferInput,
+    byUserId: string,
+    op?: OperationContext,
+  ): Promise<TransferRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       await this.assertHeader(tx, input.transferInWarehouseId, input.transferOutWarehouseId ?? null);
       validateLines(input.lines);
@@ -442,6 +503,16 @@ export class DatabaseTransferMutations implements TransferMutations {
       });
       await this.insertLines(knex, id, input.lines);
       await this.docFiles.bind(knex, 'transfer', id, input.fileIds, byUserId);
+      await logOperation(knex, op, {
+        docType: 'transfers', docId: id, docNo, action: 'create',
+        changeSummary: {
+          changed: [
+            ...lineChanges(input.lines),
+            ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+            { field: 'status', after: 'draft' },
+          ],
+        },
+      });
       return await this.detailIn(tx, id);
     });
   }
@@ -450,6 +521,7 @@ export class DatabaseTransferMutations implements TransferMutations {
     id: string,
     input: UpdateTransferInput,
     byUserId: string,
+    op?: OperationContext,
   ): Promise<TransferRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
@@ -483,6 +555,16 @@ export class DatabaseTransferMutations implements TransferMutations {
         await this.insertLines(knex, id, input.lines);
       }
       await this.docFiles.bind(knex, 'transfer', id, input.fileIds, byUserId);
+      await logOperation(knex, op, {
+        docType: 'transfers', docId: id, docNo: String(header.doc_no), action: 'update',
+        changeSummary: {
+          changed: [
+            ...(input.remark === undefined ? []
+              : [{ field: 'remark', before: String(header.remark), after: input.remark }]),
+            ...lineChanges(input.lines ?? []),
+          ],
+        },
+      });
       return await this.detailIn(tx, id);
     });
   }
@@ -491,6 +573,7 @@ export class DatabaseTransferMutations implements TransferMutations {
     id: string,
     byUserId: string,
     transaction?: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<PostResult> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
@@ -513,29 +596,43 @@ export class DatabaseTransferMutations implements TransferMutations {
       if (header.transfer_out_warehouse_id !== null) {
         outDocId = await this.generateDoc(
           'out', 'other_out', header.transfer_out_warehouse_id, qtyByItem,
-          id, docDate, header.handler_user_id, byUserId, tx,
+          id, docDate, header.handler_user_id, byUserId, tx, op,
         );
       }
       const inDocId = await this.generateDoc(
         'in', 'other_in', header.transfer_in_warehouse_id, qtyByItem,
-        id, docDate, header.handler_user_id, byUserId, tx,
+        id, docDate, header.handler_user_id, byUserId, tx, op,
       );
       if (inDocId === null) return fail('line-invalid', 'empty');
       await knex('transfer_docs').where({ id }).update({
         status: 'posted',
         updated_at: new Date(),
       });
+      await logOperation(knex, op, {
+        docType: 'transfers', docId: id, docNo: String(header.doc_no), action: 'post',
+        changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
+      });
       return { transfer: await this.detailIn(tx, id), outDocId, inDocId };
     });
   }
 
-  public async void(id: string, _byUserId: string): Promise<TransferRecord> {
+  public async void(
+    id: string,
+    _byUserId: string,
+    op?: OperationContext,
+    reason?: string,
+  ): Promise<TransferRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
-      await this.requireDraft(knex, id);
+      const header = await this.requireDraft(knex, id);
       await knex('transfer_docs').where({ id }).update({
         status: 'void',
         updated_at: new Date(),
+      });
+      await logOperation(knex, op, {
+        docType: 'transfers', docId: id, docNo: String(header.doc_no), action: 'void',
+        reason,
+        changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'void' }] },
       });
       return await this.detailIn(tx, id);
     });
@@ -562,6 +659,7 @@ export class DatabaseTransferMutations implements TransferMutations {
     handlerUserId: string | null,
     byUserId: string,
     tx: DatabaseConnection,
+    op?: OperationContext,
   ): Promise<string | null> {
     let docId: string;
     try {
@@ -572,9 +670,13 @@ export class DatabaseTransferMutations implements TransferMutations {
         transferDocId,
         handlerUserId,
         lines: lines.map((line) => ({ itemId: line.itemId, warehouseId, qty: line.qty })),
-      }, byUserId, tx);
+      }, byUserId, tx, op === undefined ? undefined : {
+        ...op, generatedReason: `调拨过账生成（调拨单 ${transferDocId}）`,
+      });
       docId = String(doc.id);
-      await this.stockMutations.post(docId, byUserId, tx);
+      await this.stockMutations.post(docId, byUserId, tx, op === undefined ? undefined : {
+        ...op, generatedReason: `调拨过账生成（调拨单 ${transferDocId}）`,
+      });
     } catch (error) {
       return stockError(error);
     }

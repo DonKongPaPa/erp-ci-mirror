@@ -19,6 +19,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  getRequestId,
   resolver,
   type ApiErrorStatus,
   type AppApiRouteContribution,
@@ -280,6 +281,20 @@ const byName = (left: PersonOption, right: PersonOption): number => {
  * 才碰服务，所以无授权的人发一个非法建单请求得到 403，不是 422/409。
  * 没有 DELETE 路由（停任用 PATCH status）；两条选项端点只回逐列拼出的窄行。
  */
+
+/** R-079：操作人来自会话；requestId 优先幂等键，缺失取框架请求标识，同一次请求共用。 */
+function operationOf(context: BizContext): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const session = context.get('auth');
+  const actorId = String(session?.user?.id ?? '');
+  return {
+    actor: { actorId, actorName: String(session?.user?.name ?? actorId) },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
   (app) => {
     const router = new Hono<AuthEnv & AuthorizationEnv>();
@@ -372,7 +387,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeBizDict(context, 'manage');
         const body = context.req.valid('json');
         const items = await withMappedErrors(context, () =>
-          reader.reorder(body.dictType, body.ids),
+          reader.reorder(body.dictType, body.ids, operationOf(context)),
         );
         return context.json({ items });
       },
@@ -400,7 +415,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeBizDict(context, 'manage');
         const body = context.req.valid('json');
         const row = await withMappedErrors(context, () =>
-          reader.create(body, actorOf(context)),
+          reader.create(body, actorOf(context), undefined, operationOf(context)),
         );
         return context.json(row, 201);
       },
@@ -445,7 +460,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           }
         }
         const row = await withMappedErrors(context, () =>
-          reader.update(context.req.param('id'), patch as BizDictUpdateInput),
+          reader.update(context.req.param('id'), patch as BizDictUpdateInput, undefined, operationOf(context)),
         );
         return context.json(row);
       },

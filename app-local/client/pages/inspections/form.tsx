@@ -20,6 +20,8 @@ import {
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { ConfirmDialog } from '#components/erp/confirm';
+import { DateField } from '#components/erp/date-field';
+import { NumberField } from '#components/erp/number-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { FeedbackForm } from '#components/feedback-form';
 import { LinesTable } from '#components/erp/document';
@@ -59,7 +61,6 @@ import {
 import {
   CellField,
   Dash,
-  NumberInput,
   PageField,
   SelectField,
 } from './fields.js';
@@ -407,11 +408,14 @@ function InspectionForm({
           const suffix = `receivedQty-${line.key}`;
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
-              <NumberInput
+              <NumberField
                 id={`${formId}-received-${line.key}`}
                 label={t('inspections.fields.receivedQtyLine', { n: row.index + 1 })}
                 value={line.receivedQty}
                 onChange={(value) => setLine(line.key, { receivedQty: value })}
+                min={0}
+                step={1}
+                unit={line.unitCode || undefined}
                 disabled={busy}
               />
             </CellField>
@@ -426,11 +430,14 @@ function InspectionForm({
           const suffix = `inspectionQty-${line.key}`;
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
-              <NumberInput
+              <NumberField
                 id={`${formId}-inspection-${line.key}`}
                 label={t('inspections.fields.inspectionQtyLine', { n: row.index + 1 })}
                 value={line.inspectionQty}
                 onChange={(value) => setLine(line.key, { inspectionQty: value })}
+                min={0}
+                step={1}
+                unit={line.unitCode || undefined}
                 disabled={busy}
               />
             </CellField>
@@ -445,11 +452,14 @@ function InspectionForm({
           const suffix = `qualifiedQty-${line.key}`;
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
-              <NumberInput
+              <NumberField
                 id={`${formId}-qualified-${line.key}`}
                 label={t('inspections.fields.qualifiedQtyLine', { n: row.index + 1 })}
                 value={line.qualifiedQty}
                 onChange={(value) => setLine(line.key, { qualifiedQty: value })}
+                min={0}
+                step={1}
+                unit={line.unitCode || undefined}
                 disabled={busy}
               />
             </CellField>
@@ -464,11 +474,14 @@ function InspectionForm({
           const suffix = `samplingQty-${line.key}`;
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
-              <NumberInput
+              <NumberField
                 id={`${formId}-sampling-${line.key}`}
                 label={t('inspections.fields.samplingQtyLine', { n: row.index + 1 })}
                 value={line.samplingQty}
                 onChange={(value) => setLine(line.key, { samplingQty: value })}
+                min={0}
+                step={1}
+                unit={line.unitCode || undefined}
                 disabled={busy}
               />
             </CellField>
@@ -483,11 +496,14 @@ function InspectionForm({
           const suffix = `samplingQualifiedQty-${line.key}`;
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
-              <NumberInput
+              <NumberField
                 id={`${formId}-sampling-qualified-${line.key}`}
                 label={t('inspections.fields.samplingQualifiedQtyLine', { n: row.index + 1 })}
                 value={line.samplingQualifiedQty}
                 onChange={(value) => setLine(line.key, { samplingQualifiedQty: value })}
+                min={0}
+                step={1}
+                unit={line.unitCode || undefined}
                 disabled={busy}
               />
             </CellField>
@@ -598,13 +614,13 @@ function InspectionForm({
           <DetailSection title={t('inspections.form.header')}>
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>
               <PageField id={`${formId}-inspectionDate`} label={t('inspections.fields.inspectionDate')} required error={errors.inspectionDate}>
-                <Input
+                <DateField
                   id={`${formId}-inspectionDate`}
-                  inputMode='numeric'
-                  autoComplete='off'
+                  ariaLabel={t('inspections.fields.inspectionDate')}
+                  invalid={Boolean(errors.inspectionDate)}
                   disabled={busy}
                   value={values.inspectionDate}
-                  onChange={(event) => set('inspectionDate', event.target.value)}
+                  onChange={(next) => set('inspectionDate', next)}
                 />
               </PageField>
               <PageField id={`${formId}-purchaseOrder`} label={t('inspections.fields.purchaseOrder')} required error={errors.purchaseOrderId}>

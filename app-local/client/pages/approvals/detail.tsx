@@ -13,12 +13,14 @@ import { Skeleton } from '#components/ui/skeleton';
 import { StatusBadge } from '#components/status-badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '#components/ui/tabs';
 import { errorText } from '#components/erp/messages';
+import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 
 import {
   ActionDialog,
   type ActionBody,
   type SimpleAction,
 } from './ActionDialog.js';
+import { AssignDialog } from './AssignDialog.js';
 import { CandidatePicker } from './CandidatePicker.js';
 import { ApprovalsClient } from './client.js';
 import { approvalDocumentTabs } from './document-tabs-registry.js';
@@ -46,6 +48,7 @@ export default function ApprovalDetailPage(): ReactElement {
   const client = useMemo(() => new ApprovalsClient(api), [api]);
   const submit = useCan({ resource: APPROVAL_RESOURCE, action: 'submit' });
   const review = useCan({ resource: APPROVAL_RESOURCE, action: 'review' });
+  const assign = useCan({ resource: APPROVAL_RESOURCE, action: 'assign' });
   const request = useListData<{ data: import('./client.js').ApprovalDetail }>(
     `approvals/${encodeURIComponent(id)}`,
     { active: true },
@@ -55,6 +58,7 @@ export default function ApprovalDetailPage(): ReactElement {
   const documentTabs = detail ? approvalDocumentTabs(detail.collectionName) : [];
   const showSnapshot = documentTabs.length === 0;
   const [action, setAction] = useState<SimpleAction>();
+  const [assignOpen, setAssignOpen] = useState(false);
   const [picker, setPicker] = useState<Picker>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -76,6 +80,7 @@ export default function ApprovalDetailPage(): ReactElement {
     (name === 'add-sign' && available.has('addSign'));
   const canReview = review.can && REVIEW_AVAILABLE.some((name) => hasReview(name));
   const canSubmit = submit.can;
+  const canAssign = assign.can;
   const detailId = detail?.id;
   const urlTaskMatches = detail?.records.some(
     (record) => record.id === taskId && (record.status === 'pending' || record.status === 'assigned'),
@@ -102,6 +107,7 @@ export default function ApprovalDetailPage(): ReactElement {
   const run = async (
     kind: SimpleAction | Picker,
     body: ActionBody & { readonly ids?: readonly string[]; readonly position?: 'before' | 'after' },
+    reason?: string,
   ): Promise<void> => {
     if (!detail) return;
     setBusy(true);
@@ -118,7 +124,7 @@ export default function ApprovalDetailPage(): ReactElement {
             : { userIds: [...ids], comment: body.comment, position: body.position ?? 'before' },
         );
       } else if (kind === 'withdraw' || kind === 'abort') {
-        await client.applicant(detail.id, kind);
+        await client.applicant(detail.id, kind, reason);
       } else if (kind === 'resubmit') {
         await client.resubmit(detail.id, body.data ?? {});
       } else if (reviewTaskId) {
@@ -138,7 +144,23 @@ export default function ApprovalDetailPage(): ReactElement {
     }
   };
 
-  if (submit.isPending || review.isPending || (request.loading && detail === undefined)) {
+  const runAssign = async (toUserId: string, reason: string): Promise<void> => {
+    if (!detail) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await client.assign(detail.id, { toUserId, reason });
+      setAssignOpen(false);
+      toaster.show({ type: 'success', title: t('approvals.actions.saved') });
+      request.reload();
+    } catch (next) {
+      setError(errorText(next, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (submit.isPending || review.isPending || assign.isPending || (request.loading && detail === undefined)) {
     return (
       <div data-testid='approval-detail' aria-busy='true' className='flex flex-col gap-3 p-4'>
         <Skeleton className='h-6 w-1/3' />
@@ -183,7 +205,7 @@ export default function ApprovalDetailPage(): ReactElement {
         </Card>
       ) : (
         <>
-          {!canSubmit && !canReview ? (
+          {!canSubmit && !canReview && !canAssign ? (
             <p role='status' className='text-sm text-muted-foreground'>
               {t('approvals.detail.noAccess')}
             </p>
@@ -227,6 +249,11 @@ export default function ApprovalDetailPage(): ReactElement {
             {canSubmit && available.has('abort') ? (
               <Button size='sm' variant='destructive' disabled={busy} onClick={() => setAction('abort')}>
                 {t('approvals.actions.abort')}
+              </Button>
+            ) : null}
+            {canAssign && (detail.status === 'submitted' || detail.status === 'processing') ? (
+              <Button size='sm' variant='outline' disabled={busy} onClick={() => setAssignOpen(true)}>
+                {t('approvals.actions.assign')}
               </Button>
             ) : null}
           </div>
@@ -274,12 +301,29 @@ export default function ApprovalDetailPage(): ReactElement {
         </>
       )}
 
-      {action && detail ? (
+      {action === 'withdraw' || action === 'abort' ? (
+        <VoidReasonDialog
+          open={detail !== undefined}
+          summary={detail?.id ?? ''}
+          busy={busy}
+          error={error ? <span role='alert'>{error}</span> : undefined}
+          onCancel={() => setAction(undefined)}
+          onConfirm={(reason) => void run(action, {}, reason)}
+        />
+      ) : action && detail ? (
         <ActionDialog
           action={action}
           detail={detail}
           onClose={() => setAction(undefined)}
           onConfirm={(body) => void run(action, body)}
+        />
+      ) : null}
+      {assignOpen && detail ? (
+        <AssignDialog
+          open={assignOpen}
+          busy={busy}
+          onCancel={() => setAssignOpen(false)}
+          onConfirm={(toUserId, reason) => void runAssign(toUserId, reason)}
         />
       ) : null}
       {picker && reviewTaskId ? (

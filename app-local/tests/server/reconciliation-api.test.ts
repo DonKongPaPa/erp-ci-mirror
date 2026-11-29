@@ -127,7 +127,7 @@ test('收入：绑两张销售订单，确认回写已收金额，作废回退�
     expect(detail.receivedAmount).toBe(amount);
   }
   const voided = await expectStatus(
-    await finance.fetch(`/income-records/${String(created.id)}/void`, write()), 200,
+    await finance.fetch(`/income-records/${String(created.id)}/void`, write({ reason: 'R080 测试作废原因' })), 200,
   );
   expect(voided.status).toBe('void');
   for (const order of [first, second]) {
@@ -163,7 +163,7 @@ test('开票：回写销售订单已开票金额，同订单两笔是之和，�
   const detail = await jsonOf(await admin.fetch(`/sales-orders/${String(order.id)}`, get()));
   expect(detail.invoicedAmount).toBe(50);
 
-  await finance.fetch(`/sale-invoice-records/${String(first.id)}/void`, write());
+  await finance.fetch(`/sale-invoice-records/${String(first.id)}/void`, write({ reason: 'R080 测试作废原因' }));
   const after = await jsonOf(await admin.fetch(`/sales-orders/${String(order.id)}`, get()));
   expect(after.invoicedAmount).toBe(20);
   const again = await finance.fetch(`/sale-invoice-records/${String(second.id)}/confirm`, write());
@@ -219,11 +219,11 @@ test('应收对账单：出库单快照只读；收入与开票两腿都到才 s
   expect(detail.reconciledInvoiceAmount).toBe(100);
   expect(detail.reconStatus).toBe('settled');
 
-  await finance.fetch(`/sale-invoice-records/${String(invoiced.id)}/void`, write());
+  await finance.fetch(`/sale-invoice-records/${String(invoiced.id)}/void`, write({ reason: 'R080 测试作废原因' }));
   detail = await jsonOf(await finance.fetch(`/receivable-recons/${String(recon.id)}`, get()));
   expect(detail.reconciledInvoiceAmount).toBe(0);
   expect(detail.reconStatus).toBe('partial');
-  await finance.fetch(`/income-records/${String(second.id)}/void`, write());
+  await finance.fetch(`/income-records/${String(second.id)}/void`, write({ reason: 'R080 测试作废原因' }));
   detail = await jsonOf(await finance.fetch(`/receivable-recons/${String(recon.id)}`, get()));
   expect(detail.reconciledIncomeAmount).toBe(40);
   expect(detail.reconStatus).toBe('partial');
@@ -279,11 +279,11 @@ test('应付对账单：支出与到票分别回写付款/到票两列', async (
   expect(detail.reconciledInvoiceAmount).toBe(100);
   expect(detail.reconStatus).toBe('settled');
 
-  await finance.fetch(`/expenses/${String(morePaid.id)}/void`, write());
+  await finance.fetch(`/expenses/${String(morePaid.id)}/void`, write({ reason: 'R080 测试作废原因' }));
   detail = await jsonOf(await finance.fetch(`/payable-recons/${String(recon.id)}`, get()));
   expect(detail.reconciledPaidAmount).toBe(70);
   expect(detail.reconStatus).toBe('partial');
-  await finance.fetch(`/invoice-receipts/${String(invoice.id)}/void`, write());
+  await finance.fetch(`/invoice-receipts/${String(invoice.id)}/void`, write({ reason: 'R080 测试作废原因' }));
   detail = await jsonOf(await finance.fetch(`/payable-recons/${String(recon.id)}`, get()));
   expect(detail.reconciledInvoiceAmount).toBe(0);
   expect(detail.reconStatus).toBe('partial');
@@ -357,7 +357,7 @@ test('拒绝：未确认对账单、混绑、跨客户、草稿来源、作废�
   const voided = await expectStatus(await finance.fetch('/income-records', write({
     incomeDate: '2026-11-28', bindMode: 'none', amount: 5,
   })), 201);
-  await finance.fetch(`/income-records/${String(voided.id)}/void`, write());
+  await finance.fetch(`/income-records/${String(voided.id)}/void`, write({ reason: 'R080 测试作废原因' }));
   const registerVoided = await finance.fetch(`/income-records/${String(voided.id)}/confirm`, write());
   expect(registerVoided.status).toBe(422);
   expect((await jsonOf(registerVoided)).error?.reason).toBe('FINANCE_VOIDED');

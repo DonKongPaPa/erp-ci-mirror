@@ -2,6 +2,7 @@ import { useToaster } from '@nocobase/app-client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { useEffect, useId, useState, type ReactElement } from 'react';
 
+import { DateField } from '#components/erp/date-field';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import {
@@ -189,7 +190,7 @@ export function HireDialog({
             <Input id={usernameId} value={username} onChange={(e) => setUsername(e.target.value)} />
           </Field>
           <Field label={t('employees.form.hiredOn')} htmlFor={hiredId}>
-            <Input id={hiredId} placeholder='YYYY-MM-DD' value={hiredOn} onChange={(e) => setHiredOn(e.target.value)} />
+            <DateField id={hiredId} value={hiredOn} onChange={setHiredOn} />
           </Field>
           <Field label={t('employees.form.password')} htmlFor={passwordId}>
             <Input id={passwordId} type='password' value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -255,7 +256,7 @@ export function LinkDialog({
             <Input id={userIdId} value={userId} onChange={(e) => setUserId(e.target.value)} />
           </Field>
           <Field label={t('employees.form.hiredOn')} htmlFor={hiredId}>
-            <Input id={hiredId} placeholder='YYYY-MM-DD' value={hiredOn} onChange={(e) => setHiredOn(e.target.value)} />
+            <DateField id={hiredId} value={hiredOn} onChange={setHiredOn} />
           </Field>
           <ErrorNotice error={error} />
         </div>
@@ -379,7 +380,7 @@ export function LeaveDialog({
         </DialogHeader>
         <div className='grid gap-3'>
           <Field label={t('employees.form.leftOn')} htmlFor={dateId}>
-            <Input id={dateId} placeholder='YYYY-MM-DD' value={leftOn} onChange={(e) => setLeftOn(e.target.value)} />
+            <DateField id={dateId} value={leftOn} onChange={setLeftOn} />
           </Field>
           <Field label={t('employees.form.note')} htmlFor={noteId}>
             <Input id={noteId} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -442,7 +443,7 @@ export function RehireDialog({
         </DialogHeader>
         <div className='grid gap-3'>
           <Field label={t('employees.form.hiredOn')} htmlFor={dateId}>
-            <Input id={dateId} placeholder='YYYY-MM-DD' value={hiredOn} onChange={(e) => setHiredOn(e.target.value)} />
+            <DateField id={dateId} value={hiredOn} onChange={setHiredOn} />
           </Field>
           <Field label={t('employees.form.primaryDepartment')} htmlFor='employees-rehire-department'>
             <span id='employees-rehire-department'>

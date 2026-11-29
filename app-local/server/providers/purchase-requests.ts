@@ -14,7 +14,9 @@ import {
   type ServiceToken,
 } from '@nocobase/service-provider';
 import { assertActiveCodes } from './biz-dict.js';
+import type { LineViolation } from './line-violations.js';
 import { activeIdsOf } from '../active-users.js';
+import { recordOperation } from '../helpers/record-operation.js';
 import { approvalsServiceToken, type ApprovalsService } from '../approvals-service.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { departmentServiceToken, type DepartmentService } from './departments.js';
@@ -52,6 +54,7 @@ export class PurchaseRequestRuleError extends Error {
   public constructor(
     readonly code: PurchaseRequestRuleCode,
     readonly detail?: string,
+    readonly violations?: readonly LineViolation[],
   ) {
     super(
       detail === undefined
@@ -62,8 +65,8 @@ export class PurchaseRequestRuleError extends Error {
   }
 }
 
-function fail(code: PurchaseRequestRuleCode, detail?: string): never {
-  throw new PurchaseRequestRuleError(code, detail);
+function fail(code: PurchaseRequestRuleCode, detail?: string, violations?: readonly LineViolation[]): never {
+  throw new PurchaseRequestRuleError(code, detail, violations);
 }
 
 interface RequestRow {
@@ -202,6 +205,18 @@ export interface ApprovalFinalEvent {
   readonly transactionHandle: unknown;
 }
 
+/** R-079：姓名快照由端点从会话带来；老调用方只给 id 时回落到 id。 */
+export type PurchaseRequestActor = { readonly id: string; readonly name?: string; readonly requestId?: string };
+const opActor = (actor: PurchaseRequestActor) => ({
+  actorId: actor.id,
+  actorName: actor.name ?? actor.id,
+});
+const requestIdOf = (actor: PurchaseRequestActor): string => actor.requestId ?? randomUUID();
+const EDIT_FIELDS = ['requestDate', 'projectCode', 'customText1', 'customText2', 'description'] as const;
+const EDIT_SENSITIVE = ['departmentId', 'requesterUserId'] as const;
+const STATUS_FIELDS = ['status'] as const;
+const LINE_FIELDS = ['totalQty', 'estimatedTotal'] as const;
+
 /** 服务到服务调用的审批授权：端点已对请购单动作授权，这里只补建单所需的库范围。 */
 const INTERNAL_APPROVAL_POLICY: RepositoryPolicy = {
   read: true,
@@ -304,7 +319,7 @@ export class PurchaseRequestService {
     return { items, total: visible.length, page: query.page, pageSize: query.pageSize };
   }
 
-  public async create(input: CreateRequestInput, actor: { readonly id: string }): Promise<PurchaseRequestView> {
+  public async create(input: CreateRequestInput, actor: PurchaseRequestActor): Promise<PurchaseRequestView> {
     const knex = await this.knex();
     await this.checkDepartment(knex, input.departmentId);
     await this.checkPerson(knex, input.requesterUserId ?? actor.id);
@@ -316,6 +331,22 @@ export class PurchaseRequestService {
     await this.database.connection().transaction(async (tx) => {
       const txKnex = await this.knex(tx);
       await this.insertHeader(tx, id, input, actor, now);
+      const stored = await txKnex<{ doc_no: string }>('purchase_requests')
+        .select('doc_no').where('id', id).first();
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'purchaseRequests', docId: id, docNo: stored?.doc_no ?? null,
+        action: 'create', requestId: requestIdOf(actor),
+        whitelist: EDIT_FIELDS, sensitiveFields: EDIT_SENSITIVE,
+        changeSummary: { changed: [
+          { field: 'requestDate', after: input.requestDate ?? today() },
+          { field: 'departmentId', after: input.departmentId },
+          { field: 'requesterUserId', after: input.requesterUserId ?? actor.id },
+          ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', after: input.projectCode }]),
+          ...(input.customText1 === undefined ? [] : [{ field: 'customText1', after: input.customText1 }]),
+          ...(input.customText2 === undefined ? [] : [{ field: 'customText2', after: input.customText2 }]),
+          ...(input.description === undefined ? [] : [{ field: 'description', after: input.description }]),
+        ] },
+      });
       await this.docFiles.bind(txKnex, 'purchase_request', id, input.fileIds, actor.id);
     });
     return this.requireView(await this.detail(id));
@@ -387,7 +418,7 @@ export class PurchaseRequestService {
   public async update(
     id: string,
     input: UpdateRequestInput,
-    actor: { readonly id: string },
+    actor: PurchaseRequestActor,
     policy?: RepositoryPolicy,
   ): Promise<PurchaseRequestView> {
     const row = this.requireRow(await this.findRow(this.connection(), id, policy));
@@ -408,9 +439,24 @@ export class PurchaseRequestService {
     if (input.description !== undefined) values.description = input.description;
     if (Object.keys(values).length === 1 && input.fileIds === undefined) fail('empty-patch');
     await this.database.connection().transaction(async (tx) => {
-      await (await this.knex(tx))('purchase_requests').where('id', id).update(values);
+      const txKnex = await this.knex(tx);
+      await txKnex('purchase_requests').where('id', id).update(values);
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'purchaseRequests', docId: id, docNo: row.docNo,
+        action: 'update', requestId: requestIdOf(actor),
+        whitelist: EDIT_FIELDS, sensitiveFields: EDIT_SENSITIVE,
+        changeSummary: { changed: [
+          ...(input.requestDate === undefined ? [] : [{ field: 'requestDate', before: dayString(row.requestDate), after: input.requestDate }]),
+          ...(input.departmentId === undefined ? [] : [{ field: 'departmentId', before: row.departmentId, after: input.departmentId }]),
+          ...(input.requesterUserId === undefined ? [] : [{ field: 'requesterUserId', before: row.requesterUserId, after: input.requesterUserId }]),
+          ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', before: row.projectCode, after: input.projectCode }]),
+          ...(input.customText1 === undefined ? [] : [{ field: 'customText1', before: row.customText1, after: input.customText1 }]),
+          ...(input.customText2 === undefined ? [] : [{ field: 'customText2', before: row.customText2, after: input.customText2 }]),
+          ...(input.description === undefined ? [] : [{ field: 'description', before: row.description, after: input.description }]),
+        ] },
+      });
       if (input.fileIds !== undefined) {
-        await this.docFiles.bind(await this.knex(tx), 'purchase_request', id, input.fileIds, actor.id);
+        await this.docFiles.bind(txKnex, 'purchase_request', id, input.fileIds, actor.id);
       }
     });
     return this.requireView(await this.detail(id, policy));
@@ -419,6 +465,7 @@ export class PurchaseRequestService {
   public async setLines(
     id: string,
     input: SetLinesInput,
+    actor: PurchaseRequestActor,
     policy?: RepositoryPolicy,
   ): Promise<PurchaseRequestView> {
     const row = this.requireRow(await this.findRow(this.connection(), id, policy));
@@ -431,7 +478,15 @@ export class PurchaseRequestService {
     const combined = input.replace === false
       ? [...existing.map((line) => line.item_id), ...input.lines.map((line) => line.itemId)]
       : input.lines.map((line) => line.itemId);
-    if (new Set(combined).size !== combined.length) fail('line-invalid');
+    if (new Set(combined).size !== combined.length) {
+      const seenItems = new Set<string>();
+      const duplicates: LineViolation[] = [];
+      for (const [index, line] of input.lines.entries()) {
+        if (seenItems.has(line.itemId)) duplicates.push({ line: index + 1, field: 'item' });
+        seenItems.add(line.itemId);
+      }
+      fail('line-invalid', undefined, duplicates.length > 0 ? duplicates : undefined);
+    }
 
     await this.database.connection().transaction(async (tx) => {
       const txKnex = await this.knex(tx);
@@ -462,13 +517,22 @@ export class PurchaseRequestService {
         estimated_total: estimatedTotal,
         updated_at: new Date(),
       });
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'purchaseRequests', docId: id, docNo: row.docNo,
+        action: 'set_lines', requestId: requestIdOf(actor),
+        whitelist: LINE_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'totalQty', before: row.totalQty, after: totalQty },
+          { field: 'estimatedTotal', before: row.estimatedTotal, after: estimatedTotal },
+        ] },
+      });
     });
     return this.requireView(await this.detail(id, policy));
   }
 
   public async submit(
     id: string,
-    actor: { readonly id: string },
+    actor: PurchaseRequestActor,
     policy?: RepositoryPolicy,
   ): Promise<PurchaseRequestView> {
     const connection = this.connection();
@@ -496,11 +560,18 @@ export class PurchaseRequestService {
           workflowKey: 'purchase_request',
           data: snapshot,
           submit: true,
-        }, actor, INTERNAL_APPROVAL_POLICY, tx);
-        const updated = await (await this.knex(tx))('purchase_requests')
+        }, actor, INTERNAL_APPROVAL_POLICY, tx, false);
+        const txKnex = await this.knex(tx);
+        const updated = await txKnex('purchase_requests')
           .where('id', id).whereIn('status', ['draft', 'rejected'])
           .update({ status: 'approving', approval_id: approval.id, updated_at: new Date() });
         if (updated === 0) fail('not-editable');
+        await recordOperation(txKnex, opActor(actor), {
+          docType: 'purchaseRequests', docId: id, docNo: row.docNo,
+          action: 'submit', requestId: requestIdOf(actor),
+          whitelist: STATUS_FIELDS, sensitiveFields: [],
+          changeSummary: { changed: [{ field: 'status', before: row.status, after: 'approving' }] },
+        });
       });
     } catch (error) {
       if (error instanceof PurchaseRequestRuleError) throw error;
@@ -511,18 +582,29 @@ export class PurchaseRequestService {
 
   public async void(
     id: string,
+    actor: PurchaseRequestActor,
     policy?: RepositoryPolicy,
+    reason?: string,
   ): Promise<PurchaseRequestView> {
     const row = this.requireRow(await this.findRow(this.connection(), id, policy));
     if (row.status !== 'draft' && row.status !== 'rejected') fail('not-editable', row.status);
-    await (await this.knex())('purchase_requests').where('id', id).whereIn('status', ['draft', 'rejected'])
-      .update({ status: 'void', updated_at: new Date() });
+    await this.database.connection().transaction(async (tx) => {
+      const txKnex = await this.knex(tx);
+      await txKnex('purchase_requests').where('id', id).whereIn('status', ['draft', 'rejected'])
+        .update({ status: 'void', updated_at: new Date() });
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'purchaseRequests', docId: id, docNo: row.docNo,
+        action: 'void', reason, requestId: requestIdOf(actor),
+        whitelist: STATUS_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [{ field: 'status', before: row.status, after: 'void' }] },
+      });
+    });
     return this.requireView(await this.detail(id, policy));
   }
 
   public async convert(
     id: string,
-    actor: { readonly id: string },
+    actor: PurchaseRequestActor,
     policy?: RepositoryPolicy,
   ): Promise<ConvertedOrder> {
     const row = this.requireRow(await this.findRow(this.connection(), id, policy));
@@ -588,6 +670,12 @@ export class PurchaseRequestService {
       await txKnex('purchase_requests').where('id', id).update({
         converted_order_id: orderId, status: 'converted', updated_at: now,
       });
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'purchaseRequests', docId: id, docNo: row.docNo,
+        action: 'convert', requestId: requestIdOf(actor),
+        whitelist: STATUS_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [{ field: 'status', before: 'approved', after: 'converted' }] },
+      });
     });
     return { request: this.requireView(await this.detail(id, policy)), purchaseOrderId: orderId };
   }
@@ -631,17 +719,27 @@ export class PurchaseRequestService {
   }
 
   private async checkItems(knex: Knex, lines: readonly RequestLineInput[]): Promise<void> {
-    for (const line of lines) {
-      if (!Number.isFinite(line.qty) || line.qty <= 0 ||
-          (line.expectedPrice !== undefined && line.expectedPrice !== null &&
-            (!Number.isFinite(line.expectedPrice) || line.expectedPrice < 0))) {
-        fail('line-invalid');
+    const violations: LineViolation[] = [];
+    let firstCode: PurchaseRequestRuleCode | undefined;
+    let firstDetail: string | undefined;
+    const mark = (row: number, field: string, code: PurchaseRequestRuleCode, why?: string): void => {
+      firstCode ??= code;
+      firstDetail ??= why;
+      violations.push({ line: row, field });
+    };
+    for (const [index, line] of lines.entries()) {
+      const row = index + 1;
+      if (!Number.isFinite(line.qty) || line.qty <= 0) mark(row, 'qty', 'line-invalid');
+      if (line.expectedPrice !== undefined && line.expectedPrice !== null &&
+          (!Number.isFinite(line.expectedPrice) || line.expectedPrice < 0)) {
+        mark(row, 'expectedPrice', 'line-invalid');
       }
-      const row = await knex<{ id: string; status: string }>('items')
+      const found = await knex<{ id: string; status: string }>('items')
         .select('id', 'status').where({ id: line.itemId }).first();
-      if (row === undefined) fail('item-not-found', line.itemId);
-      if (row.status !== 'active') fail('item-inactive', line.itemId);
+      if (found === undefined) mark(row, 'item', 'item-not-found', line.itemId);
+      else if (found.status !== 'active') mark(row, 'item', 'item-inactive', line.itemId);
     }
+    if (violations.length > 0) fail(firstCode ?? 'line-invalid', firstDetail, violations);
   }
 
   /** R-021：部门与其上级都没有在职主管时，审批任务回落到 root（unrestricted 权限集的指派人）。 */

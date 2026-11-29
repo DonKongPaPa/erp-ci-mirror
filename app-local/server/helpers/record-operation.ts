@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { ApiError } from '@nocobase/app-server/router';
 import type { Knex } from 'knex';
 
 /**
@@ -7,7 +8,8 @@ import type { Knex } from 'knex';
  *
  * 三件事由助手自己守住，调用方绕不过：
  * 1. 操作人单独传参且来自会话（actorOf），input 里没有 actorId / actorName 可覆盖；
- * 2. 作废 / 撤回 / 更正三类动作没有 reason 直接抛错，事务里的业务写入跟着回滚；
+ * 2. 让单据进入终态的六类动作（作废 / 撤回 / 更正 / 取消 / 中止 / 丢弃）没有 reason
+ *    直接抛错，事务里的业务写入跟着回滚；草稿的放弃走 abandonDraft，不要原因；
  * 3. 白名单之外的字段，以及口令 / 令牌 / 密钥、完整电话与邮箱、证件号、
  *    人员详细（部门 / 工号 / 地址）三类敏感字段，只写 `{ field, changed: true }` ——
  *    不存值、不存 hash、不存片段。价格 / 金额 / 备注是业务明细，按白名单存改前改后值，
@@ -15,7 +17,10 @@ import type { Knex } from 'knex';
  *
  * 这里不扫请求体（自动扫会把敏感值带进来），字段由各写端点按登记表逐项传。
  */
-export const REASON_REQUIRED_ACTIONS = ['void', 'withdraw', 'correct'] as const;
+/** 凡让单据进入终态的请求都要原因；草稿放弃单独走 abandonDraft，不在这里。 */
+export const REASON_REQUIRED_ACTIONS = [
+  'void', 'withdraw', 'correct', 'cancel', 'abort', 'discard',
+] as const;
 
 export type OperationLogErrorCode = 'reason-required';
 
@@ -23,7 +28,7 @@ export class OperationLogRuleError extends Error {
   public constructor(readonly code: OperationLogErrorCode) {
     super(
       code === 'reason-required'
-        ? 'A reason is required for void, withdraw and correct actions.'
+        ? 'A reason is required for void, withdraw, correct, cancel, abort and discard actions.'
         : 'Operation log rule violated: reason-required',
     );
     this.name = 'OperationLogRuleError';
@@ -120,7 +125,13 @@ export async function recordOperation(
       input.reason === null ||
       input.reason.trim().length === 0)
   ) {
-    throw new OperationLogRuleError('reason-required');
+    // 框架 ApiError 由 api.onError 统一渲染为 400；路由不必逐条映射。
+    throw new ApiError({
+      status: 'INVALID_ARGUMENT',
+      reason: 'OPLOG_REASON_REQUIRED',
+      domain: 'operationLogs',
+      message: 'A reason is required for void, withdraw, correct, cancel, abort and discard actions.',
+    });
   }
   const id = randomUUID();
   const at = operationLogNow();
