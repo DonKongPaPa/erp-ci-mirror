@@ -2,10 +2,10 @@ import {
   TestI18nProvider,
   createTestI18nRuntime,
 } from '@nocobase/i18n/testing';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState, type ReactElement, type ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DatePicker } from '#components/date-picker';
 
@@ -186,5 +186,84 @@ describe('application date picker', () => {
     expect(
       await screen.findByRole('button', { name: zhCN.datePicker.today }, WAIT),
     ).toBeVisible();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** 钉住视口宽度，验证窄屏时日历采用的对齐方式。 */
+  function stubViewport(narrow: boolean): void {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: narrow && query === '(max-width: 767px)',
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }));
+  }
+
+  async function openAndGetContent(): Promise<HTMLElement> {
+    await userEvent.setup().click(
+      screen.getByRole('button', { name: enUS.datePicker.openCalendar }),
+    );
+    // 等真正的日历网格出现，再断言浮层；只有按钮被点下去时页面里还没有弹层。
+    await screen.findByRole('grid', {}, WAIT);
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector('[data-slot="popover-content"]'),
+        ).not.toBeNull(),
+      WAIT,
+    );
+    return document.querySelector(
+      '[data-slot="popover-content"]',
+    ) as HTMLElement;
+  }
+
+  it('mounts the calendar popup in a portal outside the picker with collision attributes', async () => {
+    const wrapper = await wrapperFor('en-US');
+    render(<DatePicker label='Delivery date' value='' onChange={vi.fn()} />, {
+      wrapper,
+    });
+    await screen.findByLabelText(/Delivery date/u, {}, WAIT);
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
+
+    const content = await openAndGetContent();
+    // 传送门挂在 body 上，不跟输入框同一个容器：缩放时不会被输入组的裁剪框约束。
+    expect(content.closest('[data-slot="input-group"]')).toBeNull();
+    expect(content.parentElement?.parentElement?.parentElement).toBe(document.body);
+    expect(content.parentElement?.parentElement).toHaveAttribute(
+      'data-base-ui-portal',
+    );
+    // Base UI 在碰撞计算后把实际的 side/align 写到浮层上，供样式与断言读取。
+    expect(content).toHaveAttribute('data-side');
+    expect(content).toHaveAttribute('data-align');
+    // 与 Combobox/Select 一样用可用空间夹住浮层，越界时先收缩再平移，不撑宽文档。
+    expect(content.className).toContain('max-w-(--available-width)');
+    expect(content.className).toContain('max-h-(--available-height)');
+  });
+
+  it('aligns the calendar to the trigger end on a narrow viewport and start on a wide one', async () => {
+    stubViewport(true);
+    const narrowWrapper = await wrapperFor('en-US');
+    const { unmount } = render(
+      <DatePicker label='Delivery date' value='' onChange={vi.fn()} />,
+      { wrapper: narrowWrapper },
+    );
+    await screen.findByLabelText(/Delivery date/u, {}, WAIT);
+    expect(await openAndGetContent()).toHaveAttribute('data-align', 'end');
+    unmount();
+
+    stubViewport(false);
+    const wideWrapper = await wrapperFor('en-US');
+    render(<DatePicker label='Delivery date' value='' onChange={vi.fn()} />, {
+      wrapper: wideWrapper,
+    });
+    await screen.findByLabelText(/Delivery date/u, {}, WAIT);
+    expect(await openAndGetContent()).toHaveAttribute('data-align', 'start');
   });
 });

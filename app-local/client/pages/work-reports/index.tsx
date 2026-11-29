@@ -25,7 +25,6 @@ import { archiveSelectLabels } from '#components/erp/select-labels';
 import { RecordLink } from '#components/record-link';
 import { StatusBadge } from '#components/status-badge';
 import { DateField } from '#components/erp/date-field';
-import { Input } from '#components/ui/input';
 
 import {
   WorkReportsClient,

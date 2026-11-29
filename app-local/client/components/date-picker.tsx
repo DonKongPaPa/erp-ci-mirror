@@ -7,6 +7,7 @@ import {
   useCallback,
   useId,
   useState,
+  useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -28,6 +29,33 @@ import {
 import { cn } from 'cn';
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
+const NARROW_VIEWPORT = '(max-width: 767px)';
+
+function narrowMedia(): MediaQueryList | undefined {
+  return typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function'
+    ? window.matchMedia(NARROW_VIEWPORT)
+    : undefined;
+}
+
+/**
+ * 窄屏把日历的右边缘贴住触发按钮：弹层在视口右侧打开时，start 对齐会把整块日历
+ * 顶出视口；Base UI 的 shift 再负责把越界部分夹回来。订阅而不是只读一次，旋转
+ * 屏幕或拉窄窗口后对齐方式会跟着换，不必重挂载输入框。
+ */
+function useNarrowViewport(): boolean {
+  const subscribe = useCallback((onChange: () => void) => {
+    const media = narrowMedia();
+    if (typeof media?.addEventListener !== 'function') return () => {};
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+  return useSyncExternalStore(
+    subscribe,
+    () => narrowMedia()?.matches === true,
+    () => false,
+  );
+}
 
 /** 严格按 YYYY-MM-DD 解析：既拒绝别的写法，也拒绝 2 月 30 日这种会被 Date 自动进位的日子。 */
 function parseFieldDate(text: string): Date | undefined {
@@ -76,6 +104,7 @@ export function DatePicker({
   readonly testId?: string;
 }): ReactElement {
   const { t } = useTranslation();
+  const narrow = useNarrowViewport();
   const generatedId = useId();
   const fieldId = id ?? generatedId;
   const errorId = `${fieldId}-error`;
@@ -197,7 +226,10 @@ export function DatePicker({
           >
             <CalendarDaysIcon />
           </PopoverTrigger>
-          <PopoverContent align='start' className='w-auto p-0'>
+          <PopoverContent
+            align={narrow ? 'end' : 'start'}
+            className='w-auto p-0'
+          >
             <Calendar
               mode='single'
               selected={parseFieldDate(text)}
