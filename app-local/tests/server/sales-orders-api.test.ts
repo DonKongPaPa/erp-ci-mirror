@@ -157,6 +157,26 @@ test('列表过滤与详情形状：列表不带明细与客户，详情带', as
   const detail = await jsonOf(await admin.fetch(`${PATH}/${String(order.id)}`, get()));
   expect(detail.lines).toHaveLength(1);
   expect(detail.customer).toMatchObject({ id: customer.id });
+
+  // 物品概要是数组、只含本单物品：再建一张含另一件物品的单，逐行比对编码。
+  const otherItem = await createItem(connection);
+  const otherCustomer = await createPartner(admin, { isCustomer: true });
+  const otherOrder = await createOrder(admin, 'sales', {
+    customerId: otherCustomer.id, lines: [{ itemId: otherItem, qty: 3 }],
+  });
+  const itemRows = await connection.repository<{ readonly id: string; readonly code: string }>(
+    'items',
+  ).findMany();
+  const codeOf = new Map(itemRows.map((row) => [row.id, row.code]));
+  const all = await jsonOf(await admin.fetch(`${PATH}?page=1&pageSize=100`, get()));
+  const rowOf = (id: unknown) =>
+    (all.items as Row[]).find((row) => String(row.id) === String(id))!;
+  expect((rowOf(order.id).itemSummary as Row[]).map((row) => row.code))
+    .toEqual([codeOf.get(item)]);
+  expect((rowOf(otherOrder.id).itemSummary as Row[]).map((row) => row.code))
+    .toEqual([codeOf.get(otherItem)]);
+  expect((rowOf(order.id).itemSummary as Row[]).map((row) => row.code))
+    .not.toContain(codeOf.get(otherItem));
 }, TIMEOUT);
 
 test('生成出库单：默认全量、指定行/部分行、超额与重复生成被拒，取消被单据挡住', async ({

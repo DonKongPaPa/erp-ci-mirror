@@ -184,6 +184,19 @@ export function OrderListPage({
         ),
       },
       {
+        id: 'itemSummary',
+        header: t('orderDocs.fields.itemSummary'),
+        cell: ({ row }) => {
+          const items = row.original.itemSummary ?? [];
+          if (items.length === 0) return <Dash />;
+          const shown = items.slice(0, 2).map((item) => item.name).join('、');
+          const extra = items.length > 2
+            ? t('orderDocs.itemsMore', { count: items.length - 2 })
+            : '';
+          return <span className='wrap-anywhere'>{shown}{extra}</span>;
+        },
+      },
+      {
         id: 'latestDeliveryDate',
         header: t('orderDocs.fields.latestDeliveryDate'),
         cell: ({ row }) => row.original.latestDeliveryDate ?? <Dash />,

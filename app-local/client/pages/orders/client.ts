@@ -92,6 +92,13 @@ export interface Order extends OrderHeaderFields {
   readonly updatedAt: string;
   /** 列表的行不带明细，是空数组。 */
   readonly lines: readonly OrderLine[];
+  /** R-022 第 4 条：列表物品概要（本单物品去重）；拼接前两件 + 剩余数在页面做。 */
+  readonly itemSummary: readonly {
+    readonly code: string;
+    readonly name: string;
+    readonly spec: string | null;
+    readonly unitCode: string;
+  }[];
 }
 
 /** 生成出来的那张库存单据（R-020），页面只用到单号与状态。 */
@@ -203,6 +210,10 @@ export interface OrderResponse extends OrderHeaderFields {
   readonly supplier?: OrderPartner | null;
   readonly customer?: OrderPartner | null;
   readonly lines?: readonly OrderLineResponse[];
+  readonly itemSummary?: readonly {
+    readonly code: string; readonly name: string; readonly spec: string | null;
+    readonly unitCode: string;
+  }[];
 }
 
 /** 仓管「从订单选择」用的窄形状：没有价格、金额、备注、经办人、项目。 */
@@ -325,6 +336,7 @@ export function toOrder(def: OrderKindDef, raw: OrderResponse): Order {
       doneQty: purchase ? (line.receivedQty ?? 0) : (line.shippedQty ?? 0),
       remainingQty: line.remainingQty,
     })),
+    itemSummary: raw.itemSummary ?? [],
   };
 }
 

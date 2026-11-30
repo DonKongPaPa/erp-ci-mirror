@@ -179,7 +179,16 @@ export interface SalesOrderRecord extends OrderHeaderView {
 export type OrderRecord = PurchaseOrderRecord | SalesOrderRecord;
 
 /** 列表行不带明细与往来单位摘要。 */
-export type OrderSummary = OrderHeaderView;
+export interface OrderItemSummary {
+  readonly code: string;
+  readonly name: string;
+  readonly spec: string | null;
+  readonly unitCode: string;
+}
+/** 列表行不带明细，只带去重后的物品概要。 */
+export type OrderSummary = OrderHeaderView & {
+  readonly itemSummary: readonly OrderItemSummary[];
+};
 
 export interface PageQuery {
   readonly page: number;
@@ -432,6 +441,41 @@ interface PartnerRow {
 interface TotalRow {
   item_id: string;
   qty: string | number;
+}
+
+/** 列表的「物品概要」：本单明细物品去重，按编码排序；明细整单替换后随之变化。 */
+async function itemSummariesOf(
+  knex: Knex,
+  lineTable: string,
+  orderIds: readonly string[],
+): Promise<Map<string, readonly OrderItemSummary[]>> {
+  if (orderIds.length === 0) return new Map();
+  const rows = (await knex(`${lineTable} as l`)
+    .join('items as i', 'i.id', 'l.item_id')
+    .select(
+      'l.order_id as order_id',
+      'i.code as code',
+      'i.name as name',
+      'i.spec as spec',
+      'i.unit_code as unit_code',
+    )
+    .whereIn('l.order_id', [...orderIds])
+    .orderBy('i.code', 'asc')) as {
+    readonly order_id: string;
+    readonly code: string;
+    readonly name: string;
+    readonly spec: string | null;
+    readonly unit_code: string;
+  }[];
+  const map = new Map<string, OrderItemSummary[]>();
+  for (const row of rows) {
+    const list = map.get(row.order_id) ?? [];
+    if (!list.some((item) => item.code === row.code)) {
+      list.push({ code: row.code, name: row.name, spec: row.spec, unitCode: row.unit_code });
+    }
+    map.set(row.order_id, list);
+  }
+  return map;
 }
 
 function headerView(
@@ -761,13 +805,17 @@ export class DatabaseOrderReader implements OrderReader {
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize)) as HeaderRow[];
     const handlers = await handlersOf(knex, rows.map((row) => row.handler_user_id));
+    const summaries = await itemSummariesOf(knex, config.lineTable, rows.map((row) => row.id));
     return {
-      items: rows.map((row) => headerView(
-        kind,
-        row,
-        handlers.get(row.handler_user_id ?? '') ?? null,
-        withPrice,
-      )),
+      items: rows.map((row) => ({
+        ...headerView(
+          kind,
+          row,
+          handlers.get(row.handler_user_id ?? '') ?? null,
+          withPrice,
+        ),
+        itemSummary: summaries.get(row.id) ?? [],
+      })),
       total,
     };
   }

@@ -187,11 +187,16 @@ const paged = <T extends z.ZodTypeAny>(item: T) =>
   });
 export const PurchaseOrderSchemaOut = purchaseOrder;
 export const SalesOrderSchemaOut = salesOrder;
+const orderItemSummary = z.object({
+  code: z.string(), name: z.string(), spec: z.string().nullable(), unitCode: z.string(),
+});
 export const PurchaseOrderListSchema = paged(
-  purchaseOrder.omit({ lines: true, supplier: true }),
+  purchaseOrder.omit({ lines: true, supplier: true })
+    .extend({ itemSummary: z.array(orderItemSummary) }),
 );
 export const SalesOrderListSchema = paged(
-  salesOrder.omit({ lines: true, customer: true }),
+  salesOrder.omit({ lines: true, customer: true })
+    .extend({ itemSummary: z.array(orderItemSummary) }),
 );
 
 

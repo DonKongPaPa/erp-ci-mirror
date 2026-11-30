@@ -1554,6 +1554,7 @@ const zhCN: AppResource = {
   },
   // R-021 / R-022：采购订单与销售订单页面共用的话（《基座ERP前端设计》2.4、3.4、3.5）。
   orderDocs: {
+    itemsMore: '等 {{count}} 项',
     fields: {
       orderNo: '单号',
       // R-021 请购单转单回链：只有带 purchaseRequestId 的采购订单才画这一行。
@@ -1580,6 +1581,7 @@ const zhCN: AppResource = {
       contactName: '联系人',
       contactPhone: '联系电话',
       latestDeliveryDate: '最迟到货时间',
+      itemSummary: '物品概要',
       totalQty: '总数量',
       taxIncludedTotal: '含税总金额',
       taxExcludedTotal: '未税总金额',

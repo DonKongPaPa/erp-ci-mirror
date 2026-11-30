@@ -1373,6 +1373,7 @@ const enUS = {
   },
   // R-021 / R-022: copy shared by the purchase and sales order pages (ERP front-end design 2.4, 3.4, 3.5).
   orderDocs: {
+    itemsMore: ' +{{count}} more',
     fields: {
       orderNo: 'Order number',
       // R-021 请购单转单回链：只有带 purchaseRequestId 的采购订单才画这一行。
@@ -1399,6 +1400,7 @@ const enUS = {
       contactName: 'Contact',
       contactPhone: 'Phone',
       latestDeliveryDate: 'Latest delivery date',
+      itemSummary: 'Items',
       totalQty: 'Total quantity',
       taxIncludedTotal: 'Tax-included total',
       taxExcludedTotal: 'Tax-excluded total',
