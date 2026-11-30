@@ -24,6 +24,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
+import { PartnerFilter } from '#components/erp/partner-filter';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 
@@ -287,7 +288,8 @@ export function OrderListPage({
                 onChange={(value) => list.setFilter('status', value)}
               />
               {partnerView.can ? (
-                <SelectFilter
+                <PartnerFilter
+                  kind={def.partnerKind}
                   label={t(`${def.l}.partnerLabel`)}
                   value={list.filters[partnerKey] ?? ''}
                   options={(partners.items ?? []).map((partner) => ({

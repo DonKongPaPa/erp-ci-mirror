@@ -12,10 +12,14 @@ import { includeNotificationTemplateRoutes } from '../../client/pages/settings/n
 import { defineAppRoutes } from '@nocobase/app-client/plugins';
 
 describe('app client routes', () => {
-  it('the retired partners page has no client route (direct /main/partners is 404)', () => {
+  it('the retired partners address has one explicit not-found route, not a redirect', () => {
     const paths = pagePaths(resolveRoutes().routes);
-    expect(paths).not.toContain('/partners');
-    expect(paths.filter((path) => path.startsWith('/partners'))).toEqual([]);
+    expect(paths.filter((path) => path === '/partners')).toEqual(['/partners']);
+    const walk = (routes: readonly any[]): any[] =>
+      routes.flatMap((route) => [route, ...walk(route.children ?? [])]);
+    const route = walk(resolveRoutes().routes).find((item) => item.path === '/partners');
+    expect(route?.name).toBe('retiredPartners');
+    expect(route?.authz).toBe('skip');
   });
 
   it('joins the settings system category across contributions without moving the log URL', () => {
@@ -193,6 +197,7 @@ describe('app client routes', () => {
     // The landing page and the inbox opted out of page authorization, so they are reachable by every signed-in user.
     expect(pageAuthorizations(resolved.routes)).toEqual([
       { name: 'home', authorizedAs: null },
+      { name: 'retiredPartners', authorizedAs: null },
       { name: 'inbox', authorizedAs: null },
       // 人事的班次定义（R-025）与客户与供应商（R-014）：页面授权 id 见《基座ERP前端设计》1.3，
       // 各自的路由对话框与抽屉继承列表页的授权。
@@ -475,6 +480,7 @@ describe('app client routes', () => {
     ]);
     expect(pageAuthorizations(built.routes)).toEqual([
       { name: 'home', authorizedAs: null },
+      { name: 'retiredPartners', authorizedAs: null },
       { name: 'inbox', authorizedAs: null },
       // 人事的班次定义（R-025）与客户与供应商（R-014）：页面授权 id 见《基座ERP前端设计》1.3，
       // 各自的路由对话框与抽屉继承列表页的授权。

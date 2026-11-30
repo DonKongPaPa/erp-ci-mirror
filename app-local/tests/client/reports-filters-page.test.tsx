@@ -82,7 +82,10 @@ function answer(call: ApiCall): unknown {
     if (exportFails) return new Response('nope', { status: 500 });
     return new Response('date,qty\r\n2026-11-27,1\r\n', { status: 200 });
   }
-  if (call.path.startsWith('partners')) return { items: [{ id: 'p1', code: 'C001', name: '交易对方' }], total: 1 };
+  // R-096 第五片之一起，往来单位的窄选项按侧走 customers/options 与 suppliers/options（旧的 partners/options 已下线）。
+  if (call.path.startsWith('customers/options') || call.path.startsWith('suppliers/options')) {
+    return { items: [{ id: 'p1', code: 'C001', name: '交易对方' }], total: 1 };
+  }
   if (call.path.startsWith('items?')) return { items: [{ id: 'i1', code: 'I001', name: '测试物料', spec: null, unitCode: 'PCS' }], total: 1 };
   if (call.path.startsWith('person-options')) return { items: [{ userId: 'u1', name: '张三', departmentId: null, departmentName: null }], total: 1 };
   if (call.path.startsWith('warehouses')) return { items: [{ id: 'w1', code: 'W001', name: '主仓' }], total: 1 };

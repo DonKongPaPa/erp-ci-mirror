@@ -94,6 +94,11 @@
     "pageTitles": [
       "tests/client/page-permission-titles.test.ts"
     ],
+    "partnerPicker": [
+      "tests/client/partner-search-select.test.tsx",
+      "tests/client/partner-filter.test.tsx",
+      "tests/client/reports-filters-page.test.tsx"
+    ],
     "authz": [
       "tests/cli/authz-export-import.test.ts",
       "tests/cli/authz-import-validation.test.ts",
@@ -188,6 +193,11 @@
       "id": "pageTitles",
       "paths": ["app-local/client/routes.ts", "app-local/client/pages/settings/page-permission-titles.ts"],
       "group": "pageTitles"
+    },
+    {
+      "id": "partnerPicker",
+      "paths": ["app-local/client/components/erp/partner-search-select.tsx", "app-local/client/components/erp/partner-filter.tsx"],
+      "group": "partnerPicker"
     },
     {
       "id": "serverModule",

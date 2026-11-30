@@ -232,7 +232,10 @@ it('登记表：两批共二十四类逐项与单据详情端点一致；新增�
     expect({ ...actual }).toEqual(expected);
   }
   expect(OPERATION_LOG_DOC_TYPES.approval?.readMapping).toBe('approval');
+  // 旧读取映射保留；新档案详情在服务端只读合并同 id 的 partners 行。
   expect(OPERATION_LOG_DOC_TYPES.partners?.readMapping).toBe('partners');
+  expect(OPERATION_LOG_DOC_TYPES.customers?.legacyDocType).toBe('partners');
+  expect(OPERATION_LOG_DOC_TYPES.suppliers?.legacyDocType).toBe('partners');
 });
 
 describe.each(CASES)('$docType', (config) => {

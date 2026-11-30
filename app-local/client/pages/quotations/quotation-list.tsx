@@ -21,6 +21,7 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { dictChoices, useDictEntries } from '#components/erp/options';
+import { PartnerFilter } from '#components/erp/partner-filter';
 import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
@@ -222,7 +223,8 @@ export default function QuotationListPage(): ReactElement {
                 onChange={(value) => list.setFilter('status', value)}
               />
               {customerView.can ? (
-                <SelectFilter
+                <PartnerFilter
+                  kind='customer'
                   label={t('quotations.filters.customer')}
                   value={list.filters.customerId ?? ''}
                   options={(customers.items ?? []).map((customer) => ({

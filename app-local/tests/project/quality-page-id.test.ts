@@ -157,8 +157,13 @@ describe('R-011 员工页的授权 id', () => {
 describe('R-014 / R-025 页面片的授权 id', () => {
   it('已执行的种子给旧往来单位页的授权仍钉在历史 id 上，路由已下线', () => {
     expect(COMMAND_PARTNERS_PAGE_ID).toBe('partners');
-    expect(read('client', 'routes.ts'), '旧页面路由应当已经删除').not.toContain(
-      "path: '/partners'",
+    const routes = read('client', 'routes.ts');
+    // #549 起旧地址有一条显式路由渲染 NotFound（不交给通配路由跳首页）：
+    // 它不带页面授权；带页面授权的旧页面路由必须已经删除。
+    expect(routes, '旧地址应只剩渲染 NotFound 的显式路由').toContain("name: 'retiredPartners'");
+    expect(routes).toMatch(/name: 'retiredPartners',[\s\S]{0,200}?path: '\/partners'/u);
+    expect(routes, '旧页面路由（带页面授权的那一条）应当已经删除').not.toMatch(
+      /authz:\s*\{[^}]*\}[\s\S]{0,400}?path: '\/partners'/u,
     );
     const holders = businessPermissionSets.flatMap((set) =>
       set.grants

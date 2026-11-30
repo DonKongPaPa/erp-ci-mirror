@@ -134,6 +134,15 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     path: '/',
   },
   {
+    // R-014 的旧往来单位页已删：显式命中旧地址并渲染 NotFound，
+    // 不交给框架的通配路由把 /partners 重定向到首页。
+    authz: 'skip',
+    auth: 'required',
+    componentLoader: () => import('./pages/not-found.js'),
+    name: 'retiredPartners',
+    path: '/partners',
+  },
+  {
     // Declares no navigation, so the application decides where its entry goes (for example a sidebar item with an
     // unread badge). The plugin's API answers each person's own messages only, so the page needs no authorization of
     // its own.

@@ -29,6 +29,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
+import { PartnerFilter } from '#components/erp/partner-filter';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { Button } from '#components/ui/button';
@@ -393,7 +394,8 @@ export default function InspectionsPage(): ReactElement {
                 options={orderChoices}
                 onChange={(value) => list.setFilter('purchaseOrderId', value)}
               />
-              <SelectFilter
+              <PartnerFilter
+                kind='supplier'
                 label={t('inspections.filters.supplier')}
                 value={list.filters.supplierId ?? ''}
                 options={supplierChoices}

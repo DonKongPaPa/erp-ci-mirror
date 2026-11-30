@@ -73,6 +73,11 @@ export interface OperationLogDocType {
    * 客户 / 供应商类别选查看动作。判定统一在 operation-log-read-access.ts 里做。
    */
   readonly readMapping?: 'approval' | 'partners';
+  /**
+   * 迁移前的旧操作记录仍是 `doc_type='partners'`，新档案详情要把同 id 的旧行一起读。
+   * 只在读取时合并，不迁数据、不改旧行；授权仍按新档案自己的 view。
+   */
+  readonly legacyDocType?: string;
   /** 一个 docType 横跨多张物理表时，逐张查存在性（如 fqc 的反馈/初筛/工单）。 */
   readonly tables?: readonly string[];
 }
@@ -491,12 +496,12 @@ export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocTyp
   customers: {
     docType: 'customers', resource: 'customers', action: 'view',
     collection: 'customers', table: 'customers', useRecordAccess: false,
-    notFoundReason: 'CUSTOMER_NOT_FOUND', priceActions: [],
+    notFoundReason: 'CUSTOMER_NOT_FOUND', priceActions: [], legacyDocType: 'partners',
   },
   suppliers: {
     docType: 'suppliers', resource: 'suppliers', action: 'view',
     collection: 'suppliers', table: 'suppliers', useRecordAccess: false,
-    notFoundReason: 'SUPPLIER_NOT_FOUND', priceActions: [],
+    notFoundReason: 'SUPPLIER_NOT_FOUND', priceActions: [], legacyDocType: 'partners',
   },
   // R-080：更正申请详情按 documentCorrections.view 授权，集合、「仅本人」范围键
   // 与 404 规则码都照 /document-corrections/:id；details 已属写登记的敏感列，不回原值。

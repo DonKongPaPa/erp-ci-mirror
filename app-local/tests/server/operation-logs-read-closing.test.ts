@@ -375,3 +375,54 @@ it('人事五类：读回的记录行不出现邮箱、手机号、证件号的�
   const stored = JSON.stringify(await knex('operation_logs').select('change_summary'));
   expect(stored).not.toContain('@example.test');
 }, TIMEOUT);
+
+it('旧往来单位行并入新客户详情：同 id 的 partners 行与 customers 行一起读，越权 404', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const customerId = String((await createPartner(admin, { isCustomer: true })).id);
+  const oldRequest = await addLog(admin, 'partners', customerId, [
+    { field: 'name', before: '甲', after: '乙' },
+  ]);
+  const newRequest = await addLog(admin, 'customers', customerId, [
+    { field: 'note', before: null, after: '编造备注' },
+  ]);
+  const reader = await makeUser(admin, testApp, 'r079mergecu', [grant('customers', ['view'])]);
+
+  const allowed = await reader.fetch(`/operation-logs/doc/customers/${customerId}`, { method: 'GET' });
+  expect(allowed.status, `客户详情读旧记录：${await allowed.clone().text()}`).toBe(200);
+  const body = await jsonOf(allowed);
+  const rows = body.items as Row[];
+  // 夹具建客户自己也会留一行 create；这里只钉住「旧 partners 行 + 新 customers 行都能读到」。
+  expect(rows.map((row) => row.requestId)).toEqual(expect.arrayContaining([oldRequest, newRequest]));
+  expect(rows.every((row) => ['partners', 'customers'].includes(String(row.docType)))).toBe(true);
+
+  const outsider = await makeUser(admin, testApp, 'r079mergecuout', [grant('suppliers', ['view'])]);
+  // 新端点的无读动作仍是既有 403 契约；旧 partners 读取映射保持 404，两边都不回旧行内容。
+  const denied = await outsider.fetch(`/operation-logs/doc/customers/${customerId}`, { method: 'GET' });
+  expect(denied.status).toBe(403);
+  expect(JSON.stringify(await jsonOf(denied))).not.toContain(oldRequest);
+  const legacyDenied = await outsider.fetch(`/operation-logs/doc/partners/${customerId}`, { method: 'GET' });
+  expect(legacyDenied.status, '旧读取映射仍按同侧授权回 404').toBe(404);
+  expect(JSON.stringify(await jsonOf(legacyDenied))).not.toContain(oldRequest);
+}, TIMEOUT);
+
+it('旧往来单位行并入新供应商详情：同 id 的 partners 行与 suppliers 行一起读', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const supplierId = String((await createPartner(admin, { isSupplier: true })).id);
+  const oldRequest = await addLog(admin, 'partners', supplierId, [
+    { field: 'name', before: '丙', after: '丁' },
+  ]);
+  const newRequest = await addLog(admin, 'suppliers', supplierId, [
+    { field: 'note', before: null, after: '编造备注' },
+  ]);
+  const reader = await makeUser(admin, testApp, 'r079mergesu', [grant('suppliers', ['view'])]);
+  const allowed = await reader.fetch(`/operation-logs/doc/suppliers/${supplierId}`, { method: 'GET' });
+  expect(allowed.status, `供应商详情读旧记录：${await allowed.clone().text()}`).toBe(200);
+  const body = await jsonOf(allowed);
+  const rows = body.items as Row[];
+  expect(rows.map((row) => row.requestId)).toEqual(expect.arrayContaining([oldRequest, newRequest]));
+  expect(rows.every((row) => ['partners', 'suppliers'].includes(String(row.docType)))).toBe(true);
+}, TIMEOUT);

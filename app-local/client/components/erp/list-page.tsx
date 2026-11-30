@@ -168,6 +168,8 @@ export function FilterRow({
 export interface FilterOption {
   readonly value: string;
   readonly label: string;
+  /** 补进来的当前值只作显示（如地址栏带进来的往来单位），不作为新的可选项。 */
+  readonly disabled?: boolean;
 }
 
 const ALL = '__all__';
@@ -201,7 +203,11 @@ export function SelectFilter({
         </SelectTrigger>
         <SelectContent className='w-auto max-w-[min(var(--container-sm),var(--available-width))] min-w-(--anchor-width) [&_[data-slot=select-item]>:first-child]:whitespace-normal'>
           {items.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
+            <SelectItem
+              key={option.value}
+              value={option.value}
+              disabled={option.disabled}
+            >
               {option.label}
             </SelectItem>
           ))}

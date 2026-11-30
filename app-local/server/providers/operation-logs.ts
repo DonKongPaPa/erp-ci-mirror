@@ -94,8 +94,17 @@ export interface OperationLogService {
     page: number,
     pageSize: number,
   ): Promise<OperationLogPage | undefined>;
-  /** 专门映射已判过可见性时，只按 docType + docId 取日志。 */
-  logsOf(docType: string, docId: string, page: number, pageSize: number): Promise<OperationLogPage>;
+  /**
+   * 专门映射已判过可见性时，只按 docType + docId 取日志；
+   * legacyDocType 存在时把同 id 的旧类型行一并读回（新档案详情读旧 partners 行）。
+   */
+  logsOf(
+    docType: string,
+    docId: string,
+    page: number,
+    pageSize: number,
+    legacyDocType?: string,
+  ): Promise<OperationLogPage>;
   query(query: OperationLogQuery, page: number, pageSize: number): Promise<OperationLogPage>;
 }
 
@@ -132,7 +141,7 @@ export class DatabaseOperationLogService implements OperationLogService {
       }
     }
     if (!exists) return undefined;
-    return await this.logsOf(config.docType, docId, page, pageSize);
+    return await this.logsOf(config.docType, docId, page, pageSize, config.legacyDocType);
   }
 
   public async logsOf(
@@ -140,10 +149,14 @@ export class DatabaseOperationLogService implements OperationLogService {
     docId: string,
     page: number,
     pageSize: number,
+    legacyDocType?: string,
   ): Promise<OperationLogPage> {
     const knex = await this.database.connection().client<Knex>();
+    // 只读合并：迁移前的 partners 行不改 doc_type，按同 id 跟新档案行一起排序分页。
+    const docTypes = legacyDocType === undefined ? [docType] : [docType, legacyDocType];
     const base = knex<LogRow>('operation_logs')
-      .where({ doc_type: docType, doc_id: docId });
+      .where({ doc_id: docId })
+      .whereIn('doc_type', docTypes);
     return await this.pageOf(base, page, pageSize);
   }
 

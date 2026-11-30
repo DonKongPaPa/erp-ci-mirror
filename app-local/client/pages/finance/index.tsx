@@ -22,6 +22,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { dictChoices, useDictEntries } from '#components/erp/options';
+import { PartnerFilter } from '#components/erp/partner-filter';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import type { EntityPage } from '#components/erp/list-state';
@@ -207,7 +208,8 @@ export function FinanceListPage({
                 ]}
                 onChange={(value) => list.setFilter('status', value)}
               />
-              <SelectFilter
+              <PartnerFilter
+                kind='supplier'
                 label={t('finance.supplier')}
                 value={list.filters.supplierId ?? ''}
                 options={suppliers.map((one) => ({ value: one.id, label: one.name }))}
