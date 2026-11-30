@@ -95,7 +95,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Customers'],
         summary: 'List customers',
         description:
-          'Requires customers.view. q matches entity name and customer code (multiple words all match, case-insensitive); group and salesperson filter the archive columns; sorted by code; paginated 20 per page, at most 100. Customers have no status column.',
+          'Requires customers.view. q matches entity name and customer code (multiple words all match, case-insensitive); group and salesperson filter the archive columns; sourceCode, levelCode and followUpStatusCode match dictionary codes; contactFrom/contactTo filter lastContactAt inclusively by date; sorted by code; paginated 20 per page, at most 100. Customers have no status column.',
         operationId: 'listCustomers',
         responses: {
           '200': objectResponse(CustomerListSchema, 'One page of customers'),

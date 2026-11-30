@@ -427,9 +427,43 @@ export class DatabaseReportEngine {
     const { orderReader, stockReader, financeReader, reconciliationReader, orderLedger, returnsReader, inspectionReader, quotationReader } = services;
     const loadCategoryIds = async (): Promise<ReadonlyMap<string, string>> =>
       await categoryIdsByItem(await this.services.database.connection().client<Knex>());
+    /** 物品主档的显示字段：编码、规格、单位名称、品牌、制造商型号；按 id 批量查一次。 */
+    const loadItemInfo = async (): Promise<ReadonlyMap<string, {
+      code: string; spec: string; unit: string; brand: string; manufacturerModel: string;
+    }>> => {
+      const knex = await this.services.database.connection().client<Knex>();
+      const rows: { id: string; code: string | null; spec: string | null; unit: string | null;
+        brand: string | null; manufacturerModel: string | null }[] = await knex('items as i')
+        .leftJoin('units as u', 'u.code', 'i.unit_code')
+        .select(
+          'i.id as id', 'i.code as code', 'i.spec as spec', 'u.name as unit',
+          'i.brand as brand', 'i.manufacturer_model as manufacturerModel',
+        );
+      return new Map(rows.map((row) => [String(row.id), {
+        code: row.code ?? '', spec: row.spec ?? '', unit: row.unit ?? '',
+        brand: row.brand ?? '', manufacturerModel: row.manufacturerModel ?? '',
+      }]));
+    };
+    /** 销售员当前主部门名称；同一人多行时优先 is_primary。 */
+    const loadDepartmentNames = async (): Promise<ReadonlyMap<string, string>> => {
+      const knex = await this.services.database.connection().client<Knex>();
+      const rows: { userId: string; title: string | null; isPrimary: boolean | number | null }[] =
+        await knex('department_members as m')
+          .join('departments as d', 'd.id', 'm.department_id')
+          .select('m.user_id as userId', 'd.title as title', 'm.is_primary as isPrimary');
+      const names = new Map<string, string>();
+      for (const row of rows) {
+        if (row.isPrimary === true || row.isPrimary === 1) names.set(String(row.userId), row.title ?? '');
+      }
+      for (const row of rows) {
+        if (!names.has(String(row.userId))) names.set(String(row.userId), row.title ?? '');
+      }
+      return names;
+    };
     const purchaseLines: ReportSource = async ({ filters, allows }) => {
       const withPrice = await allows('purchaseOrders.viewPrice');
       const categoryById = await loadCategoryIds();
+      const itemInfo = await loadItemInfo();
       const orders = await allPages((page) => orderReader.list('purchase', {
         ...purchaseOrderQuery(filters), page,
       }, withPrice));
@@ -439,9 +473,14 @@ export class DatabaseReportEngine {
         for (const line of detail?.lines ?? []) {
           const totalQty = num(line.qty);
           const received = num(line.receivedQty);
+          const info = itemInfo.get(String(line.itemId));
           rows.push({
+            orderId: order.id,
             date: order.orderDate, warehouse: order.warehouseId ?? '',
             itemCategory: categoryById.get(String(line.itemId)) ?? '', item: line.itemId,
+            itemCode: info?.code ?? '', itemSpec: info?.spec ?? '', itemUnit: info?.unit ?? '',
+            itemBrand: info?.brand ?? '', itemManufacturerModel: info?.manufacturerModel ?? '',
+            orderNo: order.orderNo ?? '',
             supplier: order.supplierId ?? '', project: order.projectCode ?? '',
             qty: totalQty, purchaseQty: totalQty, salesQty: totalQty,
             taxExcludedPrice: line.taxExcludedPrice ?? null,
@@ -464,6 +503,7 @@ export class DatabaseReportEngine {
     const salesLines: ReportSource = async ({ filters, allows }) => {
       const withPrice = await allows('salesOrders.viewPrice');
       const categoryById = await loadCategoryIds();
+      const itemInfo = await loadItemInfo();
       const orders = await allPages((page) => orderReader.list('sales', {
         ...purchaseOrderQuery(filters), page,
       }, withPrice));
@@ -473,9 +513,13 @@ export class DatabaseReportEngine {
         for (const line of detail?.lines ?? []) {
           const totalQty = num(line.qty);
           const shipped = num(line.shippedQty);
+          const info = itemInfo.get(String(line.itemId));
           rows.push({
+            orderId: order.id,
             date: order.orderDate, warehouse: order.warehouseId ?? '',
             itemCategory: categoryById.get(String(line.itemId)) ?? '', item: line.itemId,
+            itemCode: info?.code ?? '', itemSpec: info?.spec ?? '', itemUnit: info?.unit ?? '',
+            itemBrand: info?.brand ?? '', itemManufacturerModel: info?.manufacturerModel ?? '',
             customer: order.customerId ?? '', salesperson: order.handlerUserId ?? '',
             project: order.projectCode ?? '',
             qty: totalQty, salesQty: totalQty,
@@ -509,6 +553,7 @@ export class DatabaseReportEngine {
         returnsByOrder.set(doc.sourceId, (returnsByOrder.get(doc.sourceId) ?? 0) + qty);
       }
       const rows: SourceRow[] = [];
+      const departmentNames = purchase ? new Map<string, string>() : await loadDepartmentNames();
       for (const order of orders) {
         const detail = await orderReader.detail(kind, order.id, withPrice);
         const lines = detail?.lines ?? [];
@@ -521,11 +566,17 @@ export class DatabaseReportEngine {
         const total = num(order.payableTotal);
         const returned = returnsByOrder.get(order.id) ?? 0;
         const base: SourceRow = {
+          orderId: order.id,
           date: order.orderDate,
+          warehouse: order.warehouseId ?? '',
           supplier: purchase ? order.supplierId ?? '' : '',
           customer: purchase ? '' : order.customerId ?? '',
           project: order.projectCode ?? '',
           salesperson: order.handlerUserId ?? '',
+          department: purchase ? '' : (departmentNames.get(String(order.handlerUserId ?? '')) ?? ''),
+          orderCount: 1,
+          qty: totalQty,
+          amount: withPrice ? total : 0,
           receivedQty: doneQty, shippedQty: doneQty, returnQty: returned,
           unreceivedQty: Math.max(0, totalQty - doneQty),
           unshippedQty: Math.max(0, totalQty - doneQty),
@@ -807,7 +858,7 @@ export class DatabaseReportEngine {
     const requested = new Set([...dimensions, ...measures]);
     const kept: ReportColumn[] = [];
     for (const column of definition.columns) {
-      if (!requested.has(column.key)) continue;
+      if (column.extra !== true && !requested.has(column.key)) continue;
       if (column.requiredActions !== undefined) {
         const checks = await Promise.all(column.requiredActions.map((action) => allows(action)));
         if (!checks.every(Boolean)) continue;
@@ -833,8 +884,16 @@ export class DatabaseReportEngine {
     const sourceRows = (await source({ definition, filters: input.filters, allows }))
       .filter((row) => matches(definition, input.filters, row));
     const grouped = new Map<string, SourceRow>();
+    const needsAvg = measures.includes('avgPrice');
+    const needsOrderCount = measures.includes('orderCount');
+    const orderIdsByGroup = new Map<string, Set<string>>();
     for (const row of sourceRows) {
       const key = dimensions.map((dimension) => String(row[dimension] ?? '')).join('\u0000');
+      if (needsOrderCount && row.orderId !== undefined && row.orderId !== null) {
+        const seen = orderIdsByGroup.get(key) ?? new Set<string>();
+        seen.add(String(row.orderId));
+        orderIdsByGroup.set(key, seen);
+      }
       const current = grouped.get(key);
       if (current === undefined) {
         grouped.set(key, { ...row });
@@ -842,6 +901,24 @@ export class DatabaseReportEngine {
       }
       for (const measure of measures) {
         current[measure] = num(current[measure]) + num(row[measure]);
+      }
+      // 均价的两项基数即使没被请求也要累加，否则会拿第一行的数量与金额算。
+      if (needsAvg) {
+        if (!measures.includes('amount')) current.amount = num(current.amount) + num(row.amount);
+        if (!measures.includes('qty')) current.qty = num(current.qty) + num(row.qty);
+      }
+    }
+    // 次数按订单去重：同一订单同一物品多行只算一次。
+    if (needsOrderCount) {
+      for (const [key, row] of grouped) {
+        row.orderCount = orderIdsByGroup.get(key)?.size ?? 0;
+      }
+    }
+    // 加权均价：分组后按 sum(amount) / sum(qty) 算，不是逐行单价的算术平均。
+    if (measures.includes('avgPrice')) {
+      for (const row of grouped.values()) {
+        const quantity = num(row.qty);
+        row.avgPrice = quantity === 0 ? null : Math.round((num(row.amount) / quantity) * 100) / 100;
       }
     }
     const keptKeys = columns.map((column) => column.key);

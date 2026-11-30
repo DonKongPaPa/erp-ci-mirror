@@ -44,6 +44,7 @@ export const UpdateExpenseBody = z.object({
   expenseDate: day.optional(),
   expenseTypeCode: code.nullable().optional(),
   fundAccountCode: code.nullable().optional(),
+  bindMode: bindMode.optional(),
   ...commonBody,
   ...bankBody,
 });
@@ -61,6 +62,7 @@ export const UpdateInvoiceReceiptBody = z.object({
   invoiceTypeCode: code.nullable().optional(),
   issuerName: z.string().max(128).nullable().optional(),
   invoiceNo: z.string().max(64).nullable().optional(),
+  bindMode: bindMode.optional(),
   ...commonBody,
 });
 
@@ -113,6 +115,8 @@ const financeLine = z.object({
   payableReconId: z.string().nullable(), orderNo: z.string(),
   orderPayableAmount: z.number(), paidBefore: z.number().optional(),
   invoicedBefore: z.number().optional(), amount: z.number(), note: z.string().nullable(),
+  requestAmount: z.number().nullable(), requestPaidAmount: z.number().nullable(),
+  sourceRequestDocNo: z.string().nullable(),
 });
 const file = z.object({ id: z.string(), name: z.string(), contentType: z.string(), size: z.number() });
 const commonRecord = {

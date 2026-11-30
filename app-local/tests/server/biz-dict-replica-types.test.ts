@@ -30,13 +30,13 @@ const NEW_TYPES = [
   'delivery_address',
 ] as const;
 
-test('22 个类型可读且标签非空，13 个新类型均在其中', async ({ testApp }) => {
+test('26 个类型可读且标签非空，#618 的 13 个新类型均在其中', async ({ testApp }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const response = await admin.fetch('/biz-dict/types', get());
   expect(response.status).toBe(200);
   const body = await jsonOf(response);
   expect((body.items as Row[]).map((row) => row.dictType)).toEqual([...BIZ_DICT_TYPES]);
-  expect(BIZ_DICT_TYPES).toHaveLength(22);
+  expect(BIZ_DICT_TYPES).toHaveLength(26);
   for (const type of NEW_TYPES) expect(BIZ_DICT_TYPES).toContain(type);
   for (const row of body.items as Row[]) {
     expect(String(row.label).length, `${String(row.dictType)} 的标签不能为空`).toBeGreaterThan(0);
@@ -61,6 +61,44 @@ test('新类型能建能读，且不适用字段仍被拒绝', async ({ testApp 
 
   const rejected = await admin.fetch('/biz-dict/entries', write({
     dictType: 'payment_method', code: unique('PM'), name: 'Sample method', rate: 13,
+  }));
+  expect(rejected.status).toBe(422);
+  expect((await jsonOf(rejected)).error?.reason).toBe('DICT_FIELD_NOT_APPLICABLE');
+}, TIMEOUT);
+
+/** 本片新增：报销类型（RS-SET-014 第 4 类）与 R-096 设计里有、#618 未收的三个往来类型。 */
+const ADDED_TYPES = [
+  ['reimbursement_type', /报销类型|Reimbursement type/u],
+  ['trade_type', /贸易类型|Trade type/u],
+  ['customer_level', /客户级别|Customer level/u],
+  ['follow_up_status', /跟进状态|Follow-up status/u],
+] as const;
+
+test('报销类型与三个往来类型可读、初始为空、可建值（RS-SET-014 与 R-096）', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const types = await jsonOf(await admin.fetch('/biz-dict/types', get()));
+  for (const [dictType, label] of ADDED_TYPES) {
+    const listed = (types.items as Row[]).find((one) => one.dictType === dictType);
+    expect(listed, `${dictType} 必须出现在字典类型清单里`).toBeDefined();
+    expect(String(listed!.label)).toMatch(label);
+
+    // 只建结构不录值：全新库是空列表。
+    const before = await jsonOf(await admin.fetch(`/biz-dict/entries?dictType=${dictType}`, get()));
+    expect(before.total, `${dictType} 不应预录取值`).toBe(0);
+    expect(before.items).toEqual([]);
+
+    const code = unique('D');
+    const created = await admin.fetch('/biz-dict/entries', write({
+      dictType, code, name: 'Sample dictionary value', sort: 1,
+    }));
+    expect(created.status, `建 ${dictType} 取值失败：${await created.clone().text()}`).toBe(201);
+    expect((await jsonOf(created)).dictType).toBe(dictType);
+    const read = await jsonOf(await admin.fetch(`/biz-dict/entries?dictType=${dictType}&q=${code}`, get()));
+    expect((read.items as Row[]).map((one) => one.code)).toEqual([code]);
+  }
+
+  const rejected = await admin.fetch('/biz-dict/entries', write({
+    dictType: 'reimbursement_type', code: unique('BX'), name: 'Sample', rate: 13,
   }));
   expect(rejected.status).toBe(422);
   expect((await jsonOf(rejected)).error?.reason).toBe('DICT_FIELD_NOT_APPLICABLE');

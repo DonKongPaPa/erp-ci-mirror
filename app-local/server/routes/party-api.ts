@@ -28,6 +28,7 @@ const RULE_STATUS: Readonly<
   'address-not-found': { status: 'NOT_FOUND' },
   'dict-code-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'custom-fields-too-many': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'entity-args-conflict': { status: 'INVALID_ARGUMENT' },
 };
 

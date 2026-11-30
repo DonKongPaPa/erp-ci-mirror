@@ -46,10 +46,34 @@ export const BIZ_DICT_TYPES = [
   'payment_method',
   'purchase_payer',
   'sales_party',
+  'reimbursement_type',
+  'trade_type',
+  'customer_level',
+  'follow_up_status',
   'delivery_address',
 ] as const;
 
 export type BizDictType = (typeof BIZ_DICT_TYPES)[number];
+
+/**
+ * 客户档案字段下拉来源的九类。读这些类型除了 `bizDict.view`，还要客户档案的读授权
+ * （`customers.view`，与客户端点同一个判定）：持有字典读授权的仓库、财务、采购不该经接口
+ * 读到客户相关的取值。其它类型不受影响。
+ */
+export const CUSTOMER_DICT_TYPES = [
+  'customer_source',
+  'company_scale',
+  'customer_tag',
+  'social_media_type',
+  'decision_role',
+  'contact_method',
+  'trade_type',
+  'customer_level',
+  'follow_up_status',
+] as const;
+
+export const isCustomerDictType = (dictType: string): boolean =>
+  (CUSTOMER_DICT_TYPES as readonly string[]).includes(dictType);
 
 export const DICT_TYPE_LABEL_KEYS: Readonly<
   Record<BizDictType, string>

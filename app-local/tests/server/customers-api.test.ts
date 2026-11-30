@@ -718,3 +718,173 @@ test('R-096 复核修复: 同一 entityId 并发建客户 → 恰好一条档案
   }
   expect(await raw(connection, 'customers', { entityId })).toHaveLength(1);
 }, TIMEOUT);
+
+
+test('复刻补齐第 1 条：客户与联系人新字段建改回显一致；停用字典码被拒；options 仍是三列', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  for (const [type, code] of [
+    ['trade_type', 'DOMESTIC'],
+    ['customer_source', 'REFERRAL'],
+    ['customer_level', 'KEY_ACCOUNT'],
+    ['company_scale', 'SMALL'],
+    ['customer_tag', 'WHOLESALE'],
+    ['follow_up_status', 'DEAL'],
+    ['social_media_type', 'IM'],
+    ['decision_role', 'DECIDER'],
+  ] as const) {
+    await createDictEntry(connection, type, code);
+  }
+
+  const name = uniqueName('复刻客户');
+  const created = await create(admin, {
+    name,
+    tradeType: 'DOMESTIC',
+    alias: '别名甲',
+    website: 'https://example.test',
+    sourceCode: 'REFERRAL',
+    levelCode: 'KEY_ACCOUNT',
+    sizeCode: 'SMALL',
+    tagCodes: ['WHOLESALE'],
+    legalPerson: '虚构法人',
+    followUpStatusCode: 'DEAL',
+    customFields: [{ name: '购买频次', value: '每周' }],
+  });
+  expect(created).toMatchObject({
+    tradeType: 'DOMESTIC',
+    alias: '别名甲',
+    website: 'https://example.test',
+    sourceCode: 'REFERRAL',
+    levelCode: 'KEY_ACCOUNT',
+    sizeCode: 'SMALL',
+    tagCodes: ['WHOLESALE'],
+    legalPerson: '虚构法人',
+    followUpStatusCode: 'DEAL',
+    customFields: [{ name: '购买频次', value: '每周' }],
+    lastContactAt: null,
+  });
+
+  const contact = await jsonOf(await admin.fetch(`/customers/${String(created.id)}/contacts`,
+    writeWithKey({
+      name: '虚构联系人',
+      socialMediaType: 'IM',
+      socialAccount: 'fake-account',
+      department: '虚构部门',
+      decisionRole: 'DECIDER',
+    })));
+  expect(contact).toMatchObject({
+    socialMediaType: 'IM',
+    socialAccount: 'fake-account',
+    department: '虚构部门',
+    decisionRole: 'DECIDER',
+  });
+
+  const detail = await jsonOf(await admin.fetch(`/customers/${String(created.id)}`, get()));
+  expect(detail.contacts[0]).toMatchObject({
+    socialMediaType: 'IM',
+    decisionRole: 'DECIDER',
+  });
+  expect(keysOf(detail)).not.toContain('createdById');
+
+  const updated = await jsonOf(await admin.fetch(`/customers/${String(created.id)}`,
+    patch({ tradeType: 'DOMESTIC', alias: null, customFields: [] })));
+  expect(updated).toMatchObject({ alias: null, customFields: [] });
+
+  // 停用字典码与超过 10 组的自定义字段都被拒，库里不留半截写入。
+  await createDictEntry(connection, 'trade_type', 'CLOSED', 'inactive');
+  const inactive = await admin.fetch('/customers', writeWithKey({
+    name: uniqueName('停用码'), tradeType: 'CLOSED',
+  }));
+  expect(inactive.status).toBe(422);
+  // 10 组可存（设计验收 5）；11 组按契约回专用规则码，不是通用 400。
+  const ten = Array.from({ length: 10 }, (_, index) => ({ name: `字段${index}`, value: '值' }));
+  const storedTen = await admin.fetch(`/customers/${String(created.id)}`, patch({
+    customFields: ten,
+  }));
+  expect(storedTen.status).toBe(200);
+  expect((await jsonOf(storedTen)).customFields).toHaveLength(10);
+  const tooMany = await admin.fetch(`/customers/${String(created.id)}`, patch({
+    customFields: Array.from({ length: 11 }, (_, index) => ({
+      name: `字段${index}`, value: '值',
+    })),
+  }));
+  expect(tooMany.status).toBe(422);
+  expect((await jsonOf(tooMany)).error?.reason).toBe('CUSTOMER_CUSTOM_FIELDS_TOO_MANY');
+
+  const options = await jsonOf(await admin.fetch('/customers/options?page=1&pageSize=20', get()));
+  expect(Object.keys(options.items[0]).sort()).toEqual(['code', 'id', 'name']);
+}, TIMEOUT);
+
+test('复刻补齐第 2 条：来源 / 级别 / 跟进状态 / 联系日期按参数过滤，回包带字典名称与 lastContactAt', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  // 每个码只在本测试里出现，避免同一 schema 里其它用例造的数据干扰筛选断言。
+  const sourceA = unique('SRC');
+  const sourceB = unique('SRC');
+  const levelA = unique('LVL');
+  const followUpA = unique('FUP');
+  for (const [type, code] of [
+    ['customer_source', sourceA],
+    ['customer_source', sourceB],
+    ['customer_level', levelA],
+    ['follow_up_status', followUpA],
+  ] as const) {
+    await createDictEntry(connection, type, code);
+  }
+
+  const customerA = await create(admin, {
+    name: uniqueName('筛选用客户甲'),
+    sourceCode: sourceA,
+    levelCode: levelA,
+    followUpStatusCode: followUpA,
+  });
+  const customerB = await create(admin, {
+    name: uniqueName('筛选用客户乙'),
+    sourceCode: sourceB,
+  });
+  const customerC = await create(admin, { name: uniqueName('筛选用客户丙') });
+
+  const knex = await connection.client<Knex>();
+  await knex('customers').where({ id: customerA.id })
+    .update({ last_contact_at: '2026-12-01T10:00:00.000Z' });
+  await knex('customers').where({ id: customerB.id })
+    .update({ last_contact_at: '2026-11-20T10:00:00.000Z' });
+  // 历史值在字典里查不到时回码，不把行丢掉。
+  await knex('customers').where({ id: customerC.id })
+    .update({ source_code: 'GHOST_CODE' });
+
+  const list = async (query: string): Promise<Row[]> =>
+    (await jsonOf(await admin.fetch(`/customers?${query}&pageSize=100`, get()))).items as Row[];
+
+  const bySource = await list(`sourceCode=${sourceA}`);
+  expect(bySource.map((one) => one.id)).toEqual([customerA.id]);
+  expect(bySource[0]).toMatchObject({
+    source: `测试${sourceA}`,
+    level: `测试${levelA}`,
+    followUpStatus: `测试${followUpA}`,
+    lastContactAt: '2026-12-01T10:00:00.000Z',
+  });
+
+  expect((await list(`levelCode=${levelA}`)).map((one) => one.id)).toEqual([customerA.id]);
+  expect((await list(`followUpStatusCode=${followUpA}`)).map((one) => one.id))
+    .toEqual([customerA.id]);
+  // 两个条件同时生效：来源与级别都命中才回。
+  expect((await list(`sourceCode=${sourceA}&levelCode=${levelA}`)).map((one) => one.id))
+    .toEqual([customerA.id]);
+
+  // 联系日期含端点：只给日期时当天 00:00 之后的行也要在。
+  expect((await list('contactFrom=2026-12-01&contactTo=2026-12-01')).map((one) => one.id))
+    .toEqual([customerA.id]);
+  expect((await list('contactFrom=2026-11-01&contactTo=2026-11-30')).map((one) => one.id))
+    .toEqual([customerB.id]);
+
+  const ghost = await list('sourceCode=GHOST_CODE');
+  expect(ghost.map((one) => one.id)).toEqual([customerC.id]);
+  expect(ghost[0]?.source).toBe('GHOST_CODE');
+  expect(ghost[0]?.lastContactAt).toBeNull();
+  expect(ghost[0]?.level).toBeNull();
+}, TIMEOUT);

@@ -5,7 +5,7 @@ import type { EntityPage } from '#components/erp/list-state';
 
 /** R-065 第一片：支出记录与到票记录同构；端点直接回记录或一页，不包 `{ data }`。 */
 export type FinanceStatus = 'draft' | 'confirmed' | 'void';
-export type BindMode = 'purchase_order' | 'none';
+export type BindMode = 'purchase_order' | 'payable_recon' | 'none';
 
 export interface PersonSummary {
   readonly userId: string;
@@ -26,12 +26,16 @@ export interface FinanceLine {
   readonly id: string;
   readonly recordId: string;
   readonly purchaseOrderId: string;
+  readonly payableReconId: string | null;
   readonly orderNo: string;
   readonly orderPayableAmount: number;
   readonly paidBefore: number;
   readonly invoicedBefore: number;
   readonly amount: number;
   readonly note: string | null;
+  readonly requestAmount: number | null;
+  readonly requestPaidAmount: number | null;
+  readonly sourceRequestDocNo: string | null;
 }
 
 export interface FinanceRecord {
@@ -82,6 +86,15 @@ export interface PayableOrder {
   readonly supplier: SupplierOption | null;
 }
 
+export interface PayableReconOption {
+  readonly id: string;
+  readonly docNo: string;
+  readonly reconDate: string;
+  readonly periodAmount: number;
+  readonly reconciledPaidAmount?: number;
+  readonly reconciledInvoiceAmount?: number;
+}
+
 export interface FinanceListQuery {
   readonly status?: string;
   readonly supplierId?: string;
@@ -103,7 +116,8 @@ export interface FinanceWriteFields {
   readonly bindMode: BindMode;
   readonly amount?: number;
   readonly lines?: readonly {
-    readonly purchaseOrderId: string;
+    readonly purchaseOrderId?: string;
+    readonly payableReconId?: string;
     readonly amount: number;
     readonly note?: string;
   }[];
@@ -199,6 +213,13 @@ export class FinanceClient {
       path: `${kind}/${encodeURIComponent(id)}/void`,
       method: 'POST',
       json: { reason },
+    });
+  }
+
+  /** 财务选已确认应付对账单：只有单号、日期与金额，没有联系人、电话。 */
+  payableReconOptions(q = ''): Promise<EntityPage<PayableReconOption>> {
+    return this.api.request<EntityPage<PayableReconOption>>({
+      path: `payable-recons/options?q=${encodeURIComponent(q)}&pageSize=100`,
     });
   }
 

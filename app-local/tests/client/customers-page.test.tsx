@@ -174,6 +174,11 @@ const listGets = () =>
     .map(([call]) => call)
     .filter((call) => call.method === 'GET' && call.path === 'customers');
 
+async function pickTradeType(dialog: HTMLElement): Promise<void> {
+  await userEvent.click(within(dialog).getByRole('combobox', { name: 'Trade type' }));
+  await userEvent.click(await screen.findByRole('option', { name: 'Domestic trade' }, WAIT));
+}
+
 async function liveDialog(textboxName: string): Promise<HTMLElement> {
   const field = await screen.findByRole('textbox', { name: textboxName }, WAIT);
   return field.closest<HTMLElement>('[role="dialog"]')!;
@@ -182,7 +187,14 @@ async function liveDialog(textboxName: string): Promise<HTMLElement> {
 beforeEach(() => {
   api.mockClear();
   getSession.mockClear();
-  answer = notFound;
+  // 复刻补齐第 1 条：客户表单会读 8 类字典，默认给一份在用的贸易类型选项。
+  answer = (call) =>
+    call.method === 'GET' && call.path.startsWith('biz-dict')
+      ? {
+          items: [{ code: 'DOMESTIC', name: 'Domestic trade', status: 'active' }],
+          total: 1, page: 1, pageSize: 100,
+        }
+      : notFound();
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -213,6 +225,72 @@ describe('R-096 第三片 客户页', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible(), WAIT);
     // jsdom 里 Radix 自己也会聚焦首个可聚焦项；区分「我们的自动聚焦」只看标记。
     expect(name, '手机不标自动聚焦').not.toHaveAttribute('data-autofocus');
+  });
+
+  it('复刻补齐第 1 条：新建表单六区按序显示，名称/联系人必填被拦，贸易类型可空，联系人小表有社媒/部门/决策角色', async () => {
+    viewport(1440);
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('biz-dict'))
+        return {
+          items: [{ code: 'DOMESTIC', name: 'Domestic trade', status: 'active' }],
+          total: 1, page: 1, pageSize: 100,
+        };
+      return notFound();
+    };
+    await renderAt('/customers/new', sales);
+    const dialog = await liveDialog('Name');
+    // 六区齐全且顺序固定：基本信息 / 分类信息 / 内贸属性 / 跟进信息 / 收货信息 / 其他信息。
+    for (const section of ['Basic information', 'Classification', 'Domestic attributes',
+      'Follow-up', 'Delivery addresses', 'Other information'])
+      expect(await within(dialog).findByText(section, {}, WAIT)).toBeVisible();
+    const regions = within(dialog).getAllByRole('region')
+      .map((region) => region.getAttribute('aria-label'));
+    expect(regions.slice(0, 6)).toEqual([
+      'Basic information', 'Classification', 'Domestic attributes',
+      'Follow-up', 'Delivery addresses', 'Other information',
+    ]);
+    // 销售员在「跟进信息」里，不是无标题的一格。
+    const followUp = within(dialog).getByRole('region', { name: 'Follow-up' });
+    expect(within(followUp).getByText('Salesperson')).toBeVisible();
+    for (const label of ['Trade type', 'Alias', 'Company website', 'Customer source',
+      'Customer level', 'Company size', 'Customer tags', 'Legal representative',
+      'Follow-up status'])
+      expect(await within(dialog).findByText(label, {}, WAIT)).toBeVisible();
+
+    // 客户名称留空时提交被拦，不发建客户请求。
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(
+      () => expect(within(dialog).getAllByText(/Required/).length).toBeGreaterThan(0),
+      WAIT,
+    );
+    expect(posts()).toHaveLength(0);
+
+    // 名称填了、联系人姓名留空时提交也被拦，仍不发请求。
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Sample New Buyer');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add contact' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    expect(await within(dialog).findByText(/Every contact row needs a name/, {}, WAIT))
+      .toBeVisible();
+    expect(posts()).toHaveLength(0);
+
+    // 联系人小表的 8 列：既有五列 + 社媒类型 / 账号 / 部门 / 决策角色。
+    for (const name of ['Name 1', 'Title 1', 'Phone 1', 'Email 1',
+      'Social media 1', 'Account 1', 'Department 1', 'Decision role 1'])
+      expect(await within(dialog).findByLabelText(name, WAIT)).toBeInTheDocument();
+
+    // 去掉空白联系人后，贸易类型留空也能提交：空着表示未填。
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove contact 1' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(posts()).toHaveLength(1), WAIT);
+    expect(posts()[0]?.json).toMatchObject({ name: 'Sample New Buyer', tradeType: null });
+
+    // 自定义字段可加行、可删行。
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add field' }));
+    expect(await within(dialog).findByLabelText('Field name 1', WAIT)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove field 1' }));
+    await waitFor(
+      () => expect(within(dialog).queryByLabelText('Field name 1')).toBeNull(), WAIT,
+    );
   });
 
   it('lists the designed columns and hides type and status', async () => {
@@ -268,6 +346,8 @@ describe('R-096 第三片 客户页', () => {
 
   it('creates the profile then each row, and stays on the page naming rows that failed', async () => {
     answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('biz-dict'))
+        return { items: [{ code: 'DOMESTIC', name: 'Domestic trade', status: 'active' }], total: 1, page: 1, pageSize: 100 };
       if (call.method === 'POST' && call.path === 'customers')
         return detail({ id: 'c9' });
       if (call.method === 'POST' && call.path === 'customers/c9/contacts') {
@@ -289,6 +369,7 @@ describe('R-096 第三片 客户页', () => {
     const view = await renderAt('/customers/new', sales);
     const dialog = await liveDialog('Name');
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Sample New Buyer');
+    await pickTradeType(dialog);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add contact' }));
     await userEvent.type(await within(dialog).findByRole('textbox', { name: 'Name 1' }, WAIT), 'First Person');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add contact' }));
@@ -315,6 +396,8 @@ describe('R-096 第三片 客户页', () => {
 
   it('lands on the new customer detail after every row is saved', async () => {
     answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('biz-dict'))
+        return { items: [{ code: 'DOMESTIC', name: 'Domestic trade', status: 'active' }], total: 1, page: 1, pageSize: 100 };
       if (call.method === 'POST' && call.path === 'customers')
         return detail({ id: 'c9', name: 'Sample New Buyer' });
       if (call.method === 'GET' && call.path === 'customers/c9')
@@ -327,6 +410,7 @@ describe('R-096 第三片 客户页', () => {
       within(dialog).getByRole('textbox', { name: 'Name' }),
       'Sample New Buyer',
     );
+    await pickTradeType(dialog);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
 
     // 全部行存上后落在新客户的详情页：地址栏是 /customers/c9，不是列表；详情里看得到回包内容。

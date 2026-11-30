@@ -81,6 +81,18 @@ const CUSTOMER_READ_FIELDS = [
   'salespersonUserId',
   'note',
   'primaryContactId',
+  // 复刻补齐第 1 条：档案的十一个新列（lastContactAt 由联系记录片维护）。
+  'tradeType',
+  'alias',
+  'website',
+  'sourceCode',
+  'levelCode',
+  'sizeCode',
+  'tagCodes',
+  'legalPerson',
+  'followUpStatusCode',
+  'customFields',
+  'lastContactAt',
   'createdAt',
   'updatedAt',
 ] as const;
@@ -90,6 +102,16 @@ const CUSTOMER_UPDATE_FIELDS = [
   'salespersonUserId',
   'note',
   'primaryContactId',
+  'tradeType',
+  'alias',
+  'website',
+  'sourceCode',
+  'levelCode',
+  'sizeCode',
+  'tagCodes',
+  'legalPerson',
+  'followUpStatusCode',
+  'customFields',
   'updatedAt',
 ] as const;
 
@@ -130,6 +152,11 @@ const CONTACT_READ_FIELDS = [
   'phone',
   'email',
   'isPrimary',
+  // 复刻补齐第 1 条：联系人小表的新四列。
+  'socialMediaType',
+  'socialAccount',
+  'department',
+  'decisionRole',
   'createdAt',
   'updatedAt',
 ] as const;
@@ -140,6 +167,10 @@ const CONTACT_UPDATE_FIELDS = [
   'phone',
   'email',
   'isPrimary',
+  'socialMediaType',
+  'socialAccount',
+  'department',
+  'decisionRole',
   'updatedAt',
 ] as const;
 

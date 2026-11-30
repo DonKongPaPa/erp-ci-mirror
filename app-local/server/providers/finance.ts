@@ -72,6 +72,10 @@ export interface FinanceLine {
   readonly invoicedBefore: number;
   readonly amount: number;
   readonly note: string | null;
+  /** 旧系统导入的请款快照；未导入为 null。 */
+  readonly requestAmount: number | null;
+  readonly requestPaidAmount: number | null;
+  readonly sourceRequestDocNo: string | null;
 }
 
 export interface PersonRef { readonly userId: string; readonly name: string; }
@@ -172,6 +176,8 @@ export interface UpdateFinanceInput {
   readonly date?: string;
   readonly amount?: number;
   readonly lines?: readonly FinanceLineInput[];
+  /** 改草稿时可切绑定方式；非草稿由 update 入口按 FINANCE_NOT_DRAFT 拒绝。 */
+  readonly bindMode?: BindMode;
   readonly typeCode?: string | null;
   readonly fundAccountCode?: string | null;
   readonly supplierId?: string | null;
@@ -324,6 +330,9 @@ interface LineRow {
   invoiced_before?: string | number;
   amount: string | number;
   note: string | null;
+  request_amount?: string | number | null;
+  request_paid_amount?: string | number | null;
+  source_request_doc_no?: string | null;
 }
 interface OrderRow {
   id: string;
@@ -413,6 +422,9 @@ function lineView(kind: FinanceKind, row: LineRow, orderNos: Map<string, string>
     invoicedBefore: kind === 'invoiceReceipt' ? num(row.invoiced_before ?? 0) : 0,
     amount: num(row.amount),
     note: row.note,
+    requestAmount: row.request_amount === null || row.request_amount === undefined ? null : num(row.request_amount),
+    requestPaidAmount: row.request_paid_amount === null || row.request_paid_amount === undefined ? null : num(row.request_paid_amount),
+    sourceRequestDocNo: row.source_request_doc_no ?? null,
   };
 }
 
@@ -941,6 +953,7 @@ export class DatabaseFinanceMutations implements FinanceMutations {
         if (input.invoiceNo !== undefined) patch.invoice_no = input.invoiceNo;
       }
       if (input.payeeName !== undefined) patch.payee_name = input.payeeName;
+      if (input.bindMode !== undefined) patch.bind_mode = input.bindMode;
       if (input.handlerUserId !== undefined) patch.handler_user_id = input.handlerUserId;
       if (input.projectCode !== undefined) patch.project_code = input.projectCode;
       if (input.remark !== undefined) patch.remark = input.remark;
@@ -952,7 +965,7 @@ export class DatabaseFinanceMutations implements FinanceMutations {
       const hasLines = input.lines !== undefined || input.amount !== undefined;
       const next = {
         ...header,
-        bindMode: header.bind_mode,
+        bindMode: input.bindMode ?? (header.bind_mode as BindMode),
         typeCode: input.typeCode === undefined
           ? (kind === 'expense' ? header.expense_type_code ?? null : header.invoice_type_code ?? null)
           : input.typeCode,
@@ -984,6 +997,7 @@ export class DatabaseFinanceMutations implements FinanceMutations {
               [config.date === 'expense_date' ? 'expenseDate' : 'invoiceDate']: input.date,
             }),
             remark: input.remark, typeCode: input.typeCode,
+            bindMode: input.bindMode,
             fundAccountCode: input.fundAccountCode, projectCode: input.projectCode,
             payeeName: input.payeeName, payeeAccountNo: input.payeeAccountNo,
             payeeBankName: input.payeeBankName, payeeBankCode: input.payeeBankCode,
@@ -994,6 +1008,7 @@ export class DatabaseFinanceMutations implements FinanceMutations {
             [config.date === 'expense_date' ? 'expenseDate' : 'invoiceDate']: dayOf(raw[config.date] as string | Date | null),
             remark: raw.remark,
             typeCode: kind === 'expense' ? raw.expense_type_code : raw.invoice_type_code,
+            bindMode: raw.bind_mode,
             fundAccountCode: raw.fund_account_code, projectCode: raw.project_code,
           }, OPLOG_WHITELIST, OPLOG_SENSITIVE) },
           requestId: log.requestId,

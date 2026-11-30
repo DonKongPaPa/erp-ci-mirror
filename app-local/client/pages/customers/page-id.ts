@@ -8,3 +8,14 @@ export const CUSTOMERS_RESOURCE = {
   type: 'composite',
   id: 'customers',
 } as const;
+
+/** 复刻补齐第 2 条：列表地址栏里服务端认识、刷新可恢复的筛选项。 */
+export const CUSTOMERS_LIST_KEYS = [
+  'sourceCode',
+  'levelCode',
+  'followUpStatusCode',
+  'contactFrom',
+  'contactTo',
+  'group',
+  'salesperson',
+] as const;

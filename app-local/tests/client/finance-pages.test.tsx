@@ -145,6 +145,8 @@ const lookups = (call: ApiCall): unknown => {
     return pageOf([{ userId: 'u1', name: 'Sam Finance', departmentId: null, departmentName: null }]);
   if (call.path.startsWith('expenses/supplier-options')) return pageOf([supplier]);
   if (call.path === 'purchase-orders/payable') return pageOf([payable]);
+  if (call.path.startsWith('payable-recons/options'))
+    return pageOf([{ id: 'recon-1', docNo: 'YF-TEST-1', reconDate: '2026-11-28', periodAmount: 100, reconciledPaidAmount: 0, reconciledInvoiceAmount: 0 }]);
   return notFound();
 };
 
@@ -586,6 +588,68 @@ describe('支出与到票的供应商选择器占位文字', () => {
     );
     // 整节点精确匹配：「Select」是「Select supplier」的前缀，不能用包含断言。
     expect(within(supplier).queryByText(enUS.orderDocs.form.choose)).toBeNull();
+  });
+});
+
+/** 复刻补齐第 1 条：支出/到票可以改成绑定应付对账单，逐单填金额。 */
+describe('复刻补齐：支出表单绑定应付对账单', () => {
+  it('切换绑定方式后出现对账单下拉，提交体带 payableReconId 而不是采购订单号', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'expenses') {
+        created = call.json;
+        return record();
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/new', finance());
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+
+    await user.click(await screen.findByRole('combobox', { name: 'Binding mode' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Bind payable reconciliation' }, WAIT));
+    const recon = await screen.findByRole('combobox', { name: /payable reconciliation/i }, WAIT);
+    expect(recon).toBeVisible();
+    await user.click(recon);
+    await user.click(await screen.findByRole('option', { name: /YF-TEST-1/ }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Expense amount' }, WAIT), '40');
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({
+      bindMode: 'payable_recon',
+      lines: [{ payableReconId: 'recon-1', amount: 40 }],
+    });
+    expect(JSON.stringify(created)).not.toContain('purchaseOrderId');
+  });
+
+  it('草稿编辑页可切换绑定方式，PATCH 带 bindMode 与 payableReconId', async () => {
+    let patched: unknown;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'expenses/f1') return record();
+      if (call.method === 'PATCH' && call.path === 'expenses/f1') {
+        patched = call.json;
+        return record({ bindMode: 'payable_recon' });
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/f1/edit', finance());
+    await screen.findByRole('heading', { name: 'Edit expense record' }, WAIT);
+
+    await user.click(await screen.findByRole('combobox', { name: 'Binding mode' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Bind payable reconciliation' }, WAIT));
+    const recon = await screen.findByRole('combobox', { name: /payable reconciliation/i }, WAIT);
+    await user.click(recon);
+    await user.click(await screen.findByRole('option', { name: /YF-TEST-1/ }, WAIT));
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+
+    await waitFor(() => expect(patched).toBeDefined(), WAIT);
+    expect(patched).toMatchObject({
+      bindMode: 'payable_recon',
+      lines: [{ payableReconId: 'recon-1', amount: 50 }],
+    });
+    expect(JSON.stringify(patched)).not.toContain('purchaseOrderId');
   });
 });
 

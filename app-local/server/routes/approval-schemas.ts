@@ -5,6 +5,13 @@ const id = z.string().min(1);
 const page = z.coerce.number().int().min(1).default(1);
 const pageSize = z.coerce.number().int().min(1).max(100).default(20);
 const keyword = z.string().max(200).optional();
+/**
+ * 只回计数：首页卡片用。查询串里的 'false' 不能靠 z.coerce.boolean()（它会把任意非空串变成 true）。
+ */
+const countOnly = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((value) => value === 'true');
 
 export const MineQuery = z.object({
   scope: z.enum(['active', 'completed', 'all']).default('active'),
@@ -13,6 +20,7 @@ export const MineQuery = z.object({
   q: keyword,
   sortBy: z.enum(['createdAt', 'updatedAt', 'status']).default('createdAt'),
   sortDir: z.enum(['asc', 'desc']).default('desc'),
+  countOnly,
 });
 
 export const TasksQuery = z.object({
@@ -22,6 +30,7 @@ export const TasksQuery = z.object({
   q: keyword,
   sortBy: z.enum(['createdAt', 'actedAt', 'dueAt']).default('createdAt'),
   sortDir: z.enum(['asc', 'desc']).default('desc'),
+  countOnly,
 });
 
 export const ApprovalIdParam = z.object({ id });

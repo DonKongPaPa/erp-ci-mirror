@@ -37,6 +37,7 @@ import {
   bizDictReaderToken,
   DICT_TYPE_LABEL_KEYS,
   BizDictRuleError,
+  isCustomerDictType,
   type BizDictRuleCode,
   type BizDictUpdateInput,
 } from '../providers/biz-dict.js';
@@ -45,6 +46,7 @@ import {
   employeeServiceToken,
   type PersonOption,
 } from '../providers/employee-service.js';
+import { authorizeParty } from './party-api.js';
 
 type BizDictAction = 'view' | 'manage';
 type BizContext = Context<AuthEnv & AuthorizationEnv>;
@@ -364,6 +366,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeBizDict(context, 'view');
         const query = context.req.valid('query');
+        // 客户相关九类：字典读之外还要客户档案的读授权，仍先授权后读内容。
+        if (isCustomerDictType(query.dictType)) {
+          await authorizeParty(context, 'customers', 'view');
+        }
         const result = await withMappedErrors(context, () =>
           reader.list(query),
         );

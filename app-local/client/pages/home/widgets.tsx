@@ -188,25 +188,26 @@ export function MyTasksWidget(): ReactElement {
   const [error, setError] = useState<unknown>();
   useEffect(() => {
     const controller = new AbortController();
-    // 两个 approvals 列表端点只回 `{ data, meta }`，没有顶层 total；列表页的
-    // 「共 N 条」用的就是 meta.total = data.length。卡片按同一份可见行数显示，
-    // 既和列表对得上，也是服务端按权限裁剪后的数字。
+    // 两个列表端点默认只回一页（20 行），待办超过一页时按行数显示会少算。卡片带
+    // `countOnly=true` 只要计数：`meta.total` 是服务端按权限裁剪、可见性过滤之后的真实
+    // 总数，`data` 为空。回包没有 `meta.total` 时回落到按可见行数显示。
+    const countOf = (body: { data?: unknown[]; meta?: { total?: unknown } }): number =>
+      typeof body.meta?.total === 'number'
+        ? body.meta.total
+        : (body.data?.length ?? 0);
     void Promise.all([
-      api.request<{ data?: unknown[] }>({
-        path: 'approvals/mine',
+      api.request<{ data?: unknown[]; meta?: { total?: unknown } }>({
+        path: 'approvals/mine?countOnly=true',
         signal: controller.signal,
       }),
-      api.request<{ data?: unknown[] }>({
-        path: 'approvals/tasks',
+      api.request<{ data?: unknown[]; meta?: { total?: unknown } }>({
+        path: 'approvals/tasks?countOnly=true',
         signal: controller.signal,
       }),
     ])
       .then(([mine, tasks]) => {
         if (!controller.signal.aborted)
-          setCounts({
-            mine: mine.data?.length ?? 0,
-            tasks: tasks.data?.length ?? 0,
-          });
+          setCounts({ mine: countOf(mine), tasks: countOf(tasks) });
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) setError(cause);

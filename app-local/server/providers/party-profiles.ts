@@ -46,6 +46,7 @@ export type PartyRuleCode =
   | 'address-not-found'
   | 'dict-code-invalid'
   | 'person-invalid'
+  | 'custom-fields-too-many'
   | 'entity-args-conflict';
 
 export class PartyRuleError extends Error {
@@ -75,6 +76,10 @@ export interface PartyContactRecord {
   readonly phone: string | null;
   readonly email: string | null;
   readonly isPrimary: boolean;
+  readonly socialMediaType: string | null;
+  readonly socialAccount: string | null;
+  readonly department: string | null;
+  readonly decisionRole: string | null;
 }
 
 export interface PartyAddressRecord {
@@ -112,6 +117,11 @@ export interface CustomerListRow {
   readonly group: string | null;
   readonly salesperson: PartyPersonRef | null;
   readonly primaryContact: PartyPrimaryContact | null;
+  /** 复刻补齐第 2 条：字典名称（码缺失时回码）与最近联系时间。 */
+  readonly source: string | null;
+  readonly level: string | null;
+  readonly followUpStatus: string | null;
+  readonly lastContactAt: string | null;
   /** 只有调用方持有 salesOrders.view 时才查、才回；没有权限时这个键不存在。 */
   readonly relatedOrderCount?: number;
   readonly createdAt: string;
@@ -126,6 +136,17 @@ export interface CustomerDetailView {
   readonly group: string | null;
   readonly salesperson: PartyPersonRef | null;
   readonly note: string | null;
+  readonly tradeType: string | null;
+  readonly alias: string | null;
+  readonly website: string | null;
+  readonly sourceCode: string | null;
+  readonly levelCode: string | null;
+  readonly sizeCode: string | null;
+  readonly tagCodes: readonly string[] | null;
+  readonly legalPerson: string | null;
+  readonly followUpStatusCode: string | null;
+  readonly customFields: readonly { readonly name: string; readonly value: string }[] | null;
+  readonly lastContactAt: string | null;
   readonly contacts: readonly PartyContactRecord[];
   readonly addresses: readonly PartyAddressRecord[];
   readonly createdAt: string;
@@ -186,6 +207,12 @@ export interface CustomerListQuery {
   readonly q?: string;
   readonly group?: string;
   readonly salesperson?: string;
+  /** 复刻补齐第 2 条：四个档案筛选，联系日期按 lastContactAt，含端点。 */
+  readonly sourceCode?: string;
+  readonly levelCode?: string;
+  readonly followUpStatusCode?: string;
+  readonly contactFrom?: string;
+  readonly contactTo?: string;
   readonly page: number;
   readonly pageSize: number;
 }
@@ -296,6 +323,17 @@ interface CustomerRow {
   readonly customerGroupCode: string | null;
   readonly salespersonUserId: string | null;
   readonly note: string | null;
+  readonly tradeType: string | null;
+  readonly alias: string | null;
+  readonly website: string | null;
+  readonly sourceCode: string | null;
+  readonly levelCode: string | null;
+  readonly sizeCode: string | null;
+  readonly tagCodes: readonly string[] | null;
+  readonly legalPerson: string | null;
+  readonly followUpStatusCode: string | null;
+  readonly customFields: readonly { readonly name: string; readonly value: string }[] | null;
+  readonly lastContactAt: string | Date | null;
   readonly primaryContactId: string | null;
   readonly createdById: string | null;
   readonly createdAt: string | Date;
@@ -328,6 +366,10 @@ interface ContactRow {
   readonly phone: string | null;
   readonly email: string | null;
   readonly isPrimary: boolean;
+  readonly socialMediaType: string | null;
+  readonly socialAccount: string | null;
+  readonly department: string | null;
+  readonly decisionRole: string | null;
   readonly createdAt: string | Date;
   readonly updatedAt: string | Date;
 }
@@ -350,6 +392,10 @@ interface ListRow {
   readonly person_user_id: string | null;
   readonly status: string | null;
   readonly note: string | null;
+  readonly source_code: string | null;
+  readonly level_code: string | null;
+  readonly follow_up_status_code: string | null;
+  readonly last_contact_at: string | Date | null;
   readonly created_at: string | Date;
   readonly updated_at: string | Date;
   readonly name: string;
@@ -448,6 +494,73 @@ async function assertDict(
   }
 }
 
+/** 复刻补齐第 1 条：档案上字典列的码 → bizDict 类型，写入前逐列校验在用值。 */
+const CUSTOMER_REPLICA_DICTS: Readonly<Record<string, string>> = {
+  tradeType: 'trade_type',
+  sourceCode: 'customer_source',
+  levelCode: 'customer_level',
+  sizeCode: 'company_scale',
+  followUpStatusCode: 'follow_up_status',
+};
+const CONTACT_REPLICA_DICTS: Readonly<Record<string, string>> = {
+  socialMediaType: 'social_media_type',
+  decisionRole: 'decision_role',
+};
+
+async function assertCustomerReplica(
+  tx: DatabaseConnection,
+  input: Readonly<Record<string, unknown>>,
+): Promise<Record<string, unknown>> {
+  const values: Record<string, unknown> = {};
+  for (const [field, dictType] of Object.entries(CUSTOMER_REPLICA_DICTS)) {
+    if (!hasOwn(input, field)) continue;
+    const value = text(input[field] as string | null | undefined);
+    if (value !== null) await assertDict(tx, dictType, value);
+    values[field] = value;
+  }
+  for (const field of ['alias', 'website', 'legalPerson'] as const) {
+    if (hasOwn(input, field)) values[field] = text(input[field] as string | null | undefined);
+  }
+  if (hasOwn(input, 'tagCodes')) {
+    const codes = input.tagCodes === null || input.tagCodes === undefined
+      ? null
+      : (input.tagCodes as readonly string[]);
+    if (codes !== null && codes.length > 0) await assertActiveCodes(tx, 'customer_tag', [...codes]);
+    values.tagCodes = codes === null ? null : [...codes];
+  }
+  if (hasOwn(input, 'customFields')) {
+    const fields = input.customFields === null || input.customFields === undefined
+      ? null
+      : (input.customFields as readonly { readonly name: string; readonly value: string }[]);
+    if (fields !== null && fields.length > 10) return fail('custom-fields-too-many', 'customFields');
+    values.customFields = fields === null ? null : fields.map((row) => ({
+      name: row.name,
+      value: row.value,
+    }));
+  }
+  return values;
+}
+
+async function assertContactReplica(
+  tx: DatabaseConnection,
+  input: Readonly<Record<string, unknown>>,
+): Promise<Record<string, unknown>> {
+  const values: Record<string, unknown> = {};
+  for (const [field, dictType] of Object.entries(CONTACT_REPLICA_DICTS)) {
+    if (!hasOwn(input, field)) continue;
+    const value = text(input[field] as string | null | undefined);
+    if (value !== null) await assertDict(tx, dictType, value);
+    values[field] = value;
+  }
+  if (hasOwn(input, 'socialAccount')) {
+    values.socialAccount = text(input.socialAccount as string | null | undefined);
+  }
+  if (hasOwn(input, 'department')) {
+    values.department = text(input.department as string | null | undefined);
+  }
+  return values;
+}
+
 async function assertPerson(employees: EmployeeService, userId: string): Promise<void> {
   if (!(await employees.isActive(userId))) {
     return fail('person-invalid', userId);
@@ -489,6 +602,10 @@ function contactRecord(row: ContactRow): PartyContactRecord {
     phone: row.phone ?? null,
     email: row.email ?? null,
     isPrimary: Boolean(row.isPrimary),
+    socialMediaType: row.socialMediaType ?? null,
+    socialAccount: row.socialAccount ?? null,
+    department: row.department ?? null,
+    decisionRole: row.decisionRole ?? null,
   };
 }
 
@@ -549,6 +666,35 @@ function pageOf(query: { page: number; pageSize: number }): { start: number; tak
   return { start: (query.page - 1) * query.pageSize, take: query.pageSize };
 }
 
+/** 只给日期不给时间时，to 取当天末端，否则当天 00:00 之后的行会被漏掉。 */
+const upperBound = (value: string): string =>
+  /^\d{4}-\d{2}-\d{2}$/u.test(value) ? `${value}T23:59:59.999Z` : value;
+
+interface DictNameRow {
+  readonly dict_type: string;
+  readonly code: string;
+  readonly name: string;
+}
+
+/**
+ * 列表行上的字典码 → 名称。码在字典里查不到（历史值）时由调用方回码，不丢行。
+ * 只按需要的类型与码取，不把整张字典读进内存。
+ */
+async function dictNamesOf(
+  knex: Knex,
+  wanted: readonly { readonly type: string; readonly code: string | null }[],
+): Promise<Map<string, string>> {
+  const pairs = wanted.filter(
+    (pair): pair is { readonly type: string; readonly code: string } => pair.code !== null,
+  );
+  if (pairs.length === 0) return new Map();
+  const rows = (await knex('biz_dict_entries')
+    .select('dict_type', 'code', 'name')
+    .whereIn('dict_type', [...new Set(pairs.map((pair) => pair.type))])
+    .whereIn('code', [...new Set(pairs.map((pair) => pair.code))])) as DictNameRow[];
+  return new Map(rows.map((row) => [`${row.dict_type}\u0000${row.code}`, row.name]));
+}
+
 interface RelatedCountRow {
   readonly customer_id?: string;
   readonly supplier_id?: string;
@@ -597,6 +743,10 @@ class CustomerService {
         'c.customer_group_code as group_code',
         'c.salesperson_user_id as person_user_id',
         'c.note as note',
+        'c.source_code as source_code',
+        'c.level_code as level_code',
+        'c.follow_up_status_code as follow_up_status_code',
+        'c.last_contact_at as last_contact_at',
         'c.created_at as created_at',
         'c.updated_at as updated_at',
         'e.name as name',
@@ -609,6 +759,17 @@ class CustomerService {
     if (query.group !== undefined) void base.where('c.customer_group_code', query.group);
     if (query.salesperson !== undefined) {
       void base.where('c.salesperson_user_id', query.salesperson);
+    }
+    if (query.sourceCode !== undefined) void base.where('c.source_code', query.sourceCode);
+    if (query.levelCode !== undefined) void base.where('c.level_code', query.levelCode);
+    if (query.followUpStatusCode !== undefined) {
+      void base.where('c.follow_up_status_code', query.followUpStatusCode);
+    }
+    if (query.contactFrom !== undefined) {
+      void base.where('c.last_contact_at', '>=', query.contactFrom);
+    }
+    if (query.contactTo !== undefined) {
+      void base.where('c.last_contact_at', '<=', upperBound(query.contactTo));
     }
     termFilters(base, { name: 'e', code: 'c' }, query.q);
     return base;
@@ -644,6 +805,13 @@ class CustomerService {
           rows.map((row) => row.id),
         )
       : undefined;
+    const dictNames = await dictNamesOf(knex, [
+      ...rows.map((row) => ({ type: 'customer_source', code: row.source_code })),
+      ...rows.map((row) => ({ type: 'customer_level', code: row.level_code })),
+      ...rows.map((row) => ({ type: 'follow_up_status', code: row.follow_up_status_code })),
+    ]);
+    const dictName = (type: string, code: string | null): string | null =>
+      code === null ? null : dictNames.get(`${type}\u0000${code}`) ?? code;
     return {
       items: rows.map((row) => ({
         id: row.id,
@@ -656,6 +824,12 @@ class CustomerService {
           ? null
           : { userId: row.person_user_id, name: names.get(row.person_user_id) ?? null },
         primaryContact: primaryContactOf(row),
+        source: dictName('customer_source', row.source_code ?? null),
+        level: dictName('customer_level', row.level_code ?? null),
+        followUpStatus: dictName('follow_up_status', row.follow_up_status_code ?? null),
+        lastContactAt: row.last_contact_at === null || row.last_contact_at === undefined
+          ? null
+          : iso(row.last_contact_at),
         ...(counts === undefined ? {} : { relatedOrderCount: counts.get(row.id) ?? 0 }),
         createdAt: iso(row.created_at),
         updatedAt: iso(row.updated_at),
@@ -751,6 +925,19 @@ class CustomerService {
             name: names.get(row.customer.salespersonUserId) ?? null,
           },
       note: row.customer.note ?? null,
+      tradeType: row.customer.tradeType ?? null,
+      alias: row.customer.alias ?? null,
+      website: row.customer.website ?? null,
+      sourceCode: row.customer.sourceCode ?? null,
+      levelCode: row.customer.levelCode ?? null,
+      sizeCode: row.customer.sizeCode ?? null,
+      tagCodes: row.customer.tagCodes ?? null,
+      legalPerson: row.customer.legalPerson ?? null,
+      followUpStatusCode: row.customer.followUpStatusCode ?? null,
+      customFields: row.customer.customFields ?? null,
+      lastContactAt: row.customer.lastContactAt === null || row.customer.lastContactAt === undefined
+        ? null
+        : iso(row.customer.lastContactAt),
       contacts: contacts.map(contactRecord),
       addresses: addresses.map(addressRecord),
       createdAt: iso(row.customer.createdAt),
@@ -779,6 +966,10 @@ class CustomerService {
       const salesperson = text(input.salespersonUserId);
       if (group !== null) await assertDict(tx, 'customer_group', group);
       if (salesperson !== null) await assertPerson(this.employees, salesperson);
+      const replica = await assertCustomerReplica(
+        tx,
+        input as unknown as Record<string, unknown>,
+      );
 
       let entityId: string;
       let resolvedName: string;
@@ -844,6 +1035,7 @@ class CustomerService {
             customerGroupCode: group,
             salespersonUserId: salesperson,
             note: input.note ?? null,
+            ...replica,
             // 客户没有状态列：旧适配层的停用行为随第五片下线，这里不再写 status。
             primaryContactId: null,
             createdById: actorId ?? null,
@@ -868,7 +1060,9 @@ class CustomerService {
           changeSummary: {
             changed: [
               { field: 'name', after: resolvedName },
-              ...(['group', 'salespersonUserId', 'note', 'taxId', 'phone', 'email', 'address'] as const)
+              ...(['group', 'salespersonUserId', 'note', 'taxId', 'phone', 'email', 'address',
+                'tradeType', 'alias', 'website', 'sourceCode', 'levelCode', 'sizeCode',
+                'tagCodes', 'legalPerson', 'followUpStatusCode', 'customFields'] as const)
                 .filter((field) => (input as unknown as Record<string, unknown>)[field] !== undefined)
                 .map((field) => ({
                   field,
@@ -910,6 +1104,10 @@ class CustomerService {
       if (salesperson !== undefined && salesperson !== null) {
         await assertPerson(this.employees, salesperson);
       }
+      const replica = await assertCustomerReplica(
+        tx,
+        input as unknown as Record<string, unknown>,
+      );
       const now = new Date();
       const before: Record<string, unknown> = {
         name: row.entity.name,
@@ -952,6 +1150,10 @@ class CustomerService {
       if (hasOwn(raw, 'note')) {
         archiveValues.note = raw.note;
         valuesForLog.note = raw.note;
+      }
+      for (const [field, value] of Object.entries(replica)) {
+        archiveValues[field] = value;
+        valuesForLog[field] = value;
       }
       if (Object.keys(entityValues).length > 0) {
         try {
@@ -1026,6 +1228,10 @@ class CustomerService {
       const row = await this.load(tx, customerId);
       if (row === undefined) return fail('not-found');
       const now = new Date();
+      const replica = await assertContactReplica(
+        tx,
+        input as unknown as Record<string, unknown>,
+      );
       const id = randomUUID();
       await tx.repository<ContactRow>('contacts').createOne({
         values: {
@@ -1037,6 +1243,11 @@ class CustomerService {
           phone: input.phone ?? null,
           email: input.email ?? null,
           isPrimary: false,
+          socialMediaType: null,
+          socialAccount: null,
+          department: null,
+          decisionRole: null,
+          ...replica,
           createdAt: now,
           updatedAt: now,
         },
@@ -1059,6 +1270,7 @@ class CustomerService {
               { field: 'phone', after: input.phone ?? null },
               { field: 'email', after: input.email ?? null },
               { field: 'isPrimary', after: input.isPrimary ?? false },
+              ...Object.entries(replica).map(([field, after]) => ({ field, after })),
             ],
           },
         },
@@ -1101,6 +1313,10 @@ class CustomerService {
           values[key] = (input as unknown as Record<string, unknown>)[key];
         }
       }
+      Object.assign(values, await assertContactReplica(
+        tx,
+        input as unknown as Record<string, unknown>,
+      ));
       if (Object.keys(values).length === 0) return fail('invalid-update');
       const now = new Date();
       const before = {
@@ -1816,17 +2032,23 @@ class SupplierService {
   }
 }
 
-const CUSTOMER_WHITELIST: readonly string[] = ['name', 'group', 'note'];
+const CUSTOMER_WHITELIST: readonly string[] = [
+  'name', 'group', 'note', 'tradeType', 'sourceCode', 'levelCode', 'sizeCode',
+  'tagCodes', 'followUpStatusCode', 'customFields',
+];
 const CUSTOMER_SENSITIVE: readonly string[] = [
   'phone', 'email', 'address', 'taxId', 'salespersonUserId',
+  'alias', 'website', 'legalPerson', 'lastContactAt',
 ];
 const SUPPLIER_WHITELIST: readonly string[] = ['name', 'group', 'note', 'status'];
 const SUPPLIER_SENSITIVE: readonly string[] = [
   'phone', 'email', 'address', 'taxId', 'buyerUserId',
   'payeeAccountNo', 'payeeBankName', 'payeeBankCode',
 ];
-const CONTACT_WHITELIST: readonly string[] = ['title', 'isPrimary'];
-const CONTACT_SENSITIVE: readonly string[] = ['name', 'phone', 'email'];
+const CONTACT_WHITELIST: readonly string[] = [
+  'title', 'isPrimary', 'socialMediaType', 'department', 'decisionRole',
+];
+const CONTACT_SENSITIVE: readonly string[] = ['name', 'phone', 'email', 'socialAccount'];
 const ADDRESS_WHITELIST: readonly string[] = ['isDefault', 'status'];
 const ADDRESS_SENSITIVE: readonly string[] = ['address'];
 

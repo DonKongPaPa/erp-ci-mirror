@@ -39,7 +39,29 @@ const partyContact = z.object({
   phone: z.string().nullable(),
   email: z.string().nullable(),
   isPrimary: z.boolean(),
+  // 复刻补齐第 1 条：联系人小表的社媒 / 部门 / 决策角色。
+  socialMediaType: z.string().nullable(),
+  socialAccount: z.string().nullable(),
+  department: z.string().nullable(),
+  decisionRole: z.string().nullable(),
 });
+const customField = z.object({
+  name: z.string().trim().min(1).max(64),
+  value: z.string().max(255),
+});
+/** 客户档案的复刻字段：编码即迁移来源键，字典类存 code，不做通用字段引擎。 */
+const customerReplicaBody = {
+  tradeType: nullableText(32),
+  alias: nullableText(128),
+  website: nullableText(255),
+  sourceCode: nullableText(32),
+  levelCode: nullableText(32),
+  sizeCode: nullableText(32),
+  tagCodes: z.array(z.string().min(1).max(32)).max(20).nullable().optional(),
+  legalPerson: nullableText(128),
+  followUpStatusCode: nullableText(32),
+  customFields: z.array(customField).nullable().optional(),
+} as const;
 const partyAddress = z.object({
   id: z.string(),
   address: z.string(),
@@ -95,10 +117,18 @@ const addressBody = {
 /* 客户（CRM）                                                                 */
 /* -------------------------------------------------------------------------- */
 
+const isoDateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
+
 export const CustomerListQuery = z.object({
   q: optionalQ,
   group: z.string().min(1).max(32).optional(),
   salesperson: z.string().min(1).max(64).optional(),
+  // 复刻补齐第 2 条：档案筛选；联系日期按 lastContactAt，日期含端点。
+  sourceCode: z.string().min(1).max(32).optional(),
+  levelCode: z.string().min(1).max(32).optional(),
+  followUpStatusCode: z.string().min(1).max(32).optional(),
+  contactFrom: isoDateOnly.optional(),
+  contactTo: isoDateOnly.optional(),
   page,
   pageSize,
 });
@@ -115,6 +145,11 @@ export const CustomerListRowSchema = z.object({
   group: z.string().nullable(),
   salesperson: personRef.nullable(),
   primaryContact: primaryContact.nullable(),
+  // 复刻补齐第 2 条：字典名称（码缺失时回码）与最近联系时间。
+  source: z.string().nullable(),
+  level: z.string().nullable(),
+  followUpStatus: z.string().nullable(),
+  lastContactAt: z.string().nullable(),
   // 只有 salesOrders.view 才回这一列；没有权限时键不存在，不是 0。
   relatedOrderCount: z.number().optional(),
   createdAt: z.string(),
@@ -130,6 +165,18 @@ export const CustomerDetailSchema = z.object({
   group: z.string().nullable(),
   salesperson: personRef.nullable(),
   note: z.string().nullable(),
+  // 复刻补齐第 1 条：档案字段；lastContactAt 供第 2 条列表的联系记录列读。
+  tradeType: z.string().nullable(),
+  alias: z.string().nullable(),
+  website: z.string().nullable(),
+  sourceCode: z.string().nullable(),
+  levelCode: z.string().nullable(),
+  sizeCode: z.string().nullable(),
+  tagCodes: z.array(z.string()).nullable(),
+  legalPerson: z.string().nullable(),
+  followUpStatusCode: z.string().nullable(),
+  customFields: z.array(customField).nullable(),
+  lastContactAt: z.string().nullable(),
   contacts: z.array(partyContact),
   addresses: z.array(partyAddress),
   createdAt: z.string(),
@@ -147,12 +194,14 @@ export const CustomerOptionsSchema = paged(partyOption);
 
 export const CreateCustomerBody = z.object({
   ...createPartyBody,
+  ...customerReplicaBody,
   salespersonUserId: nullableText(64),
 });
 export type CreateCustomerInput = z.infer<typeof CreateCustomerBody>;
 
 export const UpdateCustomerBody = z.object({
   ...updatePartyBody,
+  ...customerReplicaBody,
   salespersonUserId: nullableText(64),
 });
 export type UpdateCustomerInput = z.infer<typeof UpdateCustomerBody>;
@@ -244,6 +293,10 @@ export const CreateContactBody = z.object({
   phone: nullableText(64),
   email: nullableText(254),
   isPrimary: z.boolean().optional(),
+  socialMediaType: nullableText(32),
+  socialAccount: nullableText(128),
+  department: nullableText(128),
+  decisionRole: nullableText(32),
 });
 export type CreateContactInput = z.infer<typeof CreateContactBody>;
 
@@ -253,6 +306,10 @@ export const UpdateContactBody = z.object({
   phone: nullableText(64),
   email: nullableText(254),
   isPrimary: z.boolean().optional(),
+  socialMediaType: nullableText(32),
+  socialAccount: nullableText(128),
+  department: nullableText(128),
+  decisionRole: nullableText(32),
 });
 export type UpdateContactInput = z.infer<typeof UpdateContactBody>;
 

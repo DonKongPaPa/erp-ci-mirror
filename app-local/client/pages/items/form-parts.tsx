@@ -28,6 +28,7 @@ export function FormSelect({
   options,
   onChange,
   className,
+  ariaLabel,
 }: {
   readonly id: string;
   readonly invalid: boolean;
@@ -35,6 +36,8 @@ export function FormSelect({
   readonly options: readonly FormOption[];
   readonly onChange: (value: string) => void;
   readonly className?: string;
+  /** 小表里没有 FormField 标签时，用这个名字给图标与读屏软件。 */
+  readonly ariaLabel?: string;
 }): ReactElement {
   return (
     <Select
@@ -45,6 +48,7 @@ export function FormSelect({
       <SelectTrigger
         id={id}
         aria-invalid={invalid}
+        aria-label={ariaLabel}
         className={cn('w-full', className)}
       >
         <SelectValue />

@@ -46,10 +46,21 @@ let permissions: AuthorizationSnapshot;
 /** 接口只回 data、没有 total：卡片必须按可见行数显示（R-审核 首页卡片）。 */
 let approvalsRows: Readonly<Record<string, readonly { id: string }[]>> = {};
 
+/**
+ * 真实条数：给了就让回包带 `meta.total`，`data` 仍是端点默认的一页（最多 20 行）。
+ * 不给时回包没有 `meta`，卡片回落到按 `data` 的行数显示。
+ */
+let approvalsTotals: Readonly<Record<string, number>> = {};
+
 function fetchAnswers(call: ApiCall) {
   calls.push(call);
   if (call.path === 'authorization/permissions') return { data: permissions };
-  if (call.path.startsWith('approvals/')) return { data: approvalsRows[call.path] ?? [] };
+  if (call.path.startsWith('approvals/')) {
+    const key = call.path.split('?')[0]!;
+    const total = approvalsTotals[key];
+    if (total === undefined) return { data: approvalsRows[key] ?? [] };
+    return { data: (approvalsRows[key] ?? []).slice(0, 20), meta: { total } };
+  }
   return new Response(null, { status: 404 });
 }
 
@@ -99,6 +110,7 @@ beforeEach(() => {
   localStorage.clear();
   calls.length = 0;
   approvalsRows = {};
+  approvalsTotals = {};
 });
 
 describe('home workbench (R-086)', () => {
@@ -125,6 +137,30 @@ describe('home workbench (R-086)', () => {
     expect(within(links[1]).getByText('5')).toBeVisible();
     // 回包里没有 total 这个键，防的是「测试夹具带 total 把 bug 盖住」。
     expect(calls.filter((call) => call.path.startsWith('approvals/'))).toHaveLength(2);
+  });
+
+  /**
+   * 待办超过一页（端点默认 20 行）时，卡片要显示真实条数，不是这一页的行数。
+   * 端点回的 `meta.total` 是按权限裁剪、可见性过滤之后的总数。
+   */
+  it('shows the real totals from meta.total when the lists exceed one page', async () => {
+    approvalsRows = {
+      'approvals/mine': Array.from({ length: 20 }, (_, index) => ({ id: `m${index}` })),
+      'approvals/tasks': Array.from({ length: 20 }, (_, index) => ({ id: `t${index}` })),
+    };
+    approvalsTotals = { 'approvals/mine': 21, 'approvals/tasks': 21 };
+    await renderHome(root);
+    const tiles = await screen.findByTestId('my-tasks-tiles', {}, WAIT);
+    const links = within(tiles).getAllByRole('link');
+    expect(within(links[0]).getByText('21')).toBeVisible();
+    expect(within(links[1]).getByText('21')).toBeVisible();
+    // 两个卡片都向端点要计数，不把整份明细拉回来。查询串由 API 客户端拆进 `query`。
+    const asked = calls.filter((call) => call.path.startsWith('approvals/'));
+    expect(asked).toHaveLength(2);
+    for (const call of asked) {
+      expect(call.path).toMatch(/^approvals\/(mine|tasks)$/u);
+      expect(call.query?.countOnly).toBe('true');
+    }
   });
 
   /**

@@ -829,7 +829,9 @@ describe('反馈面板收尾修复', () => {
     const target = (posted as { target: Record<string, unknown> }).target;
     expect(target.text).toMatch(/^img #\d+$/u);
     expect(CreateSchema.safeParse(posted).success).toBe(true);
-  });
+    // 这条要起真实的进程内应用并登录，本机实测约 15 秒；镜像 4 核全量运行
+    // 46473594143 上越过了 30 秒默认值（同文件「截图附件」那条同理给了 90 秒）。
+  }, 90_000);
 
   it('文字属性回退次序：可见文字、aria-label、alt、title、占位符、标签加序号', () => {
     const added: Element[] = [];

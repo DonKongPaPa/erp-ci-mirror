@@ -21,6 +21,10 @@ export interface Contact {
   readonly phone: string | null;
   readonly email: string | null;
   readonly isPrimary: boolean;
+  readonly socialMediaType: string | null;
+  readonly socialAccount: string | null;
+  readonly department: string | null;
+  readonly decisionRole: string | null;
 }
 
 export interface Address {
@@ -51,6 +55,11 @@ export interface CustomerRow {
   readonly group: string | null;
   readonly salesperson: PersonRef | null;
   readonly primaryContact: PrimaryContact | null;
+  /** 复刻补齐第 2 条：字典名称（服务端把码换成名称，码缺失时回码）。 */
+  readonly source: string | null;
+  readonly level: string | null;
+  readonly followUpStatus: string | null;
+  readonly lastContactAt: string | null;
   /** 服务端只在会话有 salesOrders.view 时回这个键；没有权限时不存在。 */
   readonly relatedOrderCount?: number;
   readonly createdAt: string;
@@ -65,6 +74,17 @@ export interface CustomerDetail {
   readonly group: string | null;
   readonly salesperson: PersonRef | null;
   readonly note: string | null;
+  readonly tradeType: string | null;
+  readonly alias: string | null;
+  readonly website: string | null;
+  readonly sourceCode: string | null;
+  readonly levelCode: string | null;
+  readonly sizeCode: string | null;
+  readonly tagCodes: readonly string[] | null;
+  readonly legalPerson: string | null;
+  readonly followUpStatusCode: string | null;
+  readonly customFields: readonly CustomField[] | null;
+  readonly lastContactAt: string | null;
   readonly contacts: readonly Contact[];
   readonly addresses: readonly Address[];
   readonly createdAt: string;
@@ -75,6 +95,11 @@ export interface CustomerDetail {
   readonly sharedWithSupplier?: boolean;
   /** 详情端点也回这个布尔；只回答另一侧档案是否存在，不含另一侧字段。 */
   readonly alsoSupplier?: boolean;
+}
+
+export interface CustomField {
+  readonly name: string;
+  readonly value: string;
 }
 
 export interface CreateCustomerInput {
@@ -88,6 +113,16 @@ export interface CreateCustomerInput {
   readonly group?: string | null;
   readonly note?: string | null;
   readonly salespersonUserId?: string | null;
+  readonly tradeType?: string | null;
+  readonly alias?: string | null;
+  readonly website?: string | null;
+  readonly sourceCode?: string | null;
+  readonly levelCode?: string | null;
+  readonly sizeCode?: string | null;
+  readonly tagCodes?: readonly string[] | null;
+  readonly legalPerson?: string | null;
+  readonly followUpStatusCode?: string | null;
+  readonly customFields?: readonly CustomField[] | null;
 }
 
 export interface UpdateCustomerInput {
@@ -99,6 +134,16 @@ export interface UpdateCustomerInput {
   readonly group?: string | null;
   readonly note?: string | null;
   readonly salespersonUserId?: string | null;
+  readonly tradeType?: string | null;
+  readonly alias?: string | null;
+  readonly website?: string | null;
+  readonly sourceCode?: string | null;
+  readonly levelCode?: string | null;
+  readonly sizeCode?: string | null;
+  readonly tagCodes?: readonly string[] | null;
+  readonly legalPerson?: string | null;
+  readonly followUpStatusCode?: string | null;
+  readonly customFields?: readonly CustomField[] | null;
 }
 
 export interface ContactInput {
@@ -107,6 +152,10 @@ export interface ContactInput {
   readonly phone?: string | null;
   readonly email?: string | null;
   readonly isPrimary?: boolean;
+  readonly socialMediaType?: string | null;
+  readonly socialAccount?: string | null;
+  readonly department?: string | null;
+  readonly decisionRole?: string | null;
 }
 
 export interface AddressInput {

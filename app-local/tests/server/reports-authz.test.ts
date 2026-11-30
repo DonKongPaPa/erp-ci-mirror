@@ -157,12 +157,12 @@ test('没有 reports.export 的用户导出 403', async ({ testApp }) => {
   expect((await jsonOf(response)).error?.reason).toBe('NO_PERMISSION');
 });
 
-test('列表只回调用者持 baseActions 的定义；root 能看到全部 23 张', async ({ testApp }) => {
+test('列表只回调用者持 baseActions 的定义；root 能看到全部 27 张', async ({ testApp }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const purchase = await makeUser(admin, testApp, 'purchase');
   const rootList = await jsonOf(await admin.fetch('/reports?pageSize=100', get()));
   expect(rootList.total).toBe(REPORT_DEFINITIONS.length);
-  expect(REPORT_DEFINITIONS.length).toBe(23);
+  expect(REPORT_DEFINITIONS.length).toBe(27);
   const purchaseList = await jsonOf(await purchase.fetch('/reports?pageSize=100', get()));
   const keys = (purchaseList.items as Row[]).map((row) => String(row.key));
   expect(keys).toContain('purchase_detail');

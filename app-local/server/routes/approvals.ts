@@ -299,6 +299,72 @@ async function docNoByApprovalId(
   );
 }
 
+/**
+ * 我的待办里当前可见的行：待办要连到进行中的审批单才算一条（已撤回、已结束的不算）。
+ * 列表与只回计数共用这一份口径；`paged` 给了就只取那一页。
+ */
+async function visibleTasks(
+  database: DatabaseManager,
+  policy: RepositoryPolicy,
+  scope: 'pending' | 'done',
+  paged: { readonly limit: number; readonly offset: number } | Record<never, never>,
+): Promise<{
+  readonly visible: Partial<RecordRow>[];
+  readonly rounds: { id: string; approvalId: string }[];
+  readonly approvals: ApprovalRow[];
+}> {
+  const rows = await database
+    .connection()
+    .repository<RecordRow>('approvalRecords')
+    .withPolicy(policy)
+    .findMany({
+      filter: (filter) =>
+        filter.or(
+          (scope === 'pending'
+            ? ['pending', 'assigned']
+            : ['approved', 'rejected', 'returned', 'delegated', 'unprocessed', 'withdrawn']
+          ).map((status) => filter.string('status').eq(status)),
+        ),
+      ...paged,
+    });
+  const rounds = rows.length === 0
+    ? []
+    : await database
+        .connection()
+        .repository<{ id: string; approvalId: string }>('approvalRounds')
+        .findMany({
+          filter: (filter) =>
+            filter.or(
+              rows.map((row) =>
+                filter.string('id').eq(String(row.roundId ?? '')),
+              ),
+            ),
+        });
+  const approvalIds = rounds.map((round) => round.approvalId);
+  const approvals = approvalIds.length === 0
+    ? []
+    : await database
+        .connection()
+        .repository<ApprovalRow>('approvals')
+        .findMany({
+          filter: (filter) =>
+            filter.or(approvalIds.map((id) => filter.string('id').eq(id))),
+        });
+  const inProgress = new Set(
+    approvals
+      .filter((row) => row.status === 'submitted' || row.status === 'processing')
+      .map((row) => String(row.id ?? '')),
+  );
+  const roundById = new Map(
+    rounds.map((round) => [String(round.id ?? ''), round]),
+  );
+  const visible = rows.filter((row) => {
+    const round = roundById.get(String(row.roundId ?? ''));
+    return round !== undefined && inProgress.has(String(round.approvalId ?? ''));
+  });
+  return { visible, rounds, approvals };
+}
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((app) => {
   const router = new Hono<AuthEnv & AuthorizationEnv>();
   const auth = app.container.resolve(authenticationToken);
@@ -346,8 +412,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
                 filter.string('status').eq(status),
               ),
             ),
-          limit: query.pageSize,
-          offset: (query.page - 1) * query.pageSize,
+          // 只回计数时不分页：总数要按权限裁剪后的全部行算，不是一页的行数。
+          ...(query.countOnly
+            ? {}
+            : { limit: query.pageSize, offset: (query.page - 1) * query.pageSize }),
         });
       const visible = query.q
         ? rows.filter((row) =>
@@ -356,6 +424,13 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
               .includes(query.q!.toLowerCase()),
           )
         : rows;
+      // 只回计数：meta.total 是真实总数；分页时仍是本页可见的行数。
+      if (query.countOnly) {
+        return context.json({
+          data: [],
+          meta: { page: query.page, pageSize: query.pageSize, total: visible.length },
+        });
+      }
       return context.json({
         data: visible.map((row) => ({
           id: row.id,
@@ -389,56 +464,25 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       const decision = await authorizeApproval(context, 'review');
       const query = context.req.valid('query');
-      const rows = await database
-        .connection()
-        .repository<RecordRow>('approvalRecords')
-        .withPolicy(policyOf(decision, 'approvalRecords'))
-        .findMany({
-          filter: (filter) =>
-            filter.or(
-              (query.scope === 'pending'
-                ? ['pending', 'assigned']
-                : ['approved', 'rejected', 'returned', 'delegated', 'unprocessed', 'withdrawn']
-              ).map((status) => filter.string('status').eq(status)),
-            ),
-          limit: query.pageSize,
-          offset: (query.page - 1) * query.pageSize,
-        });
-      const rounds = rows.length === 0
-        ? []
-        : await database
-            .connection()
-            .repository<{ id: string; approvalId: string }>('approvalRounds')
-            .findMany({
-              filter: (filter) =>
-                filter.or(
-                  rows.map((row) =>
-                    filter.string('id').eq(String(row.roundId ?? '')),
-                  ),
-                ),
-            });
-      const approvalIds = rounds.map((round) => round.approvalId);
-      const approvals = approvalIds.length === 0
-        ? []
-        : await database
-            .connection()
-            .repository<ApprovalRow>('approvals')
-            .findMany({
-              filter: (filter) =>
-                filter.or(approvalIds.map((id) => filter.string('id').eq(id))),
-            });
-      const inProgress = new Set(
-        approvals
-          .filter((row) => row.status === 'submitted' || row.status === 'processing')
-          .map((row) => String(row.id ?? '')),
+      const { visible, rounds, approvals } = await visibleTasks(
+        database,
+        policyOf(decision, 'approvalRecords'),
+        query.scope,
+        // 只回计数时不分页：总数要按全部待办算，不是一页的行数。
+        query.countOnly
+          ? {}
+          : { limit: query.pageSize, offset: (query.page - 1) * query.pageSize },
       );
+      // 只回计数：单据编号这些明细不再去取。meta.total 是真实总数；分页时仍是本页可见的行数。
+      if (query.countOnly) {
+        return context.json({
+          data: [],
+          meta: { page: query.page, pageSize: query.pageSize, total: visible.length },
+        });
+      }
       const roundById = new Map(
         rounds.map((round) => [String(round.id ?? ''), round]),
       );
-      const visible = rows.filter((row) => {
-        const round = roundById.get(String(row.roundId ?? ''));
-        return round !== undefined && inProgress.has(String(round.approvalId ?? ''));
-      });
       const docNos = await docNoByApprovalId(database, approvals);
       const approvalById = new Map(
         approvals.map((approval) => [String(approval.id), approval]),

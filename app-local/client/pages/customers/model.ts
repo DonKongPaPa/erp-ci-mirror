@@ -9,6 +9,7 @@ import type {
   Contact,
   ContactInput,
   CreateCustomerInput,
+  CustomField,
   CustomerDetail,
   UpdateCustomerInput,
 } from './client.js';
@@ -28,6 +29,17 @@ export interface ContactRow {
   readonly phone: string;
   readonly email: string;
   readonly isPrimary: boolean;
+  readonly socialMediaType: string;
+  readonly socialAccount: string;
+  readonly department: string;
+  readonly decisionRole: string;
+}
+
+/** 自定义字段只存名称值对（R071-03 不做通用引擎）。 */
+export interface CustomFieldRow {
+  readonly key: string;
+  readonly name: string;
+  readonly value: string;
 }
 
 export interface AddressRow {
@@ -47,6 +59,16 @@ export interface CustomerFormValues {
   readonly group: string;
   readonly salespersonUserId: string;
   readonly note: string;
+  readonly tradeType: string;
+  readonly alias: string;
+  readonly website: string;
+  readonly sourceCode: string;
+  readonly levelCode: string;
+  readonly sizeCode: string;
+  readonly tagCodes: readonly string[];
+  readonly legalPerson: string;
+  readonly followUpStatusCode: string;
+  readonly customFields: readonly CustomFieldRow[];
   readonly contacts: readonly ContactRow[];
   readonly addresses: readonly AddressRow[];
 }
@@ -56,7 +78,8 @@ let rowSequence = 0;
 export const nextRowKey = (): string => `row-${++rowSequence}`;
 
 export const contactRowOf = (
-  contact?: Pick<Contact, 'id' | 'name' | 'title' | 'phone' | 'email' | 'isPrimary'>,
+  contact?: Pick<Contact, 'id' | 'name' | 'title' | 'phone' | 'email' | 'isPrimary'
+    | 'socialMediaType' | 'socialAccount' | 'department' | 'decisionRole'>,
 ): ContactRow => ({
   key: contact?.id ?? nextRowKey(),
   ...(contact?.id === undefined ? {} : { id: contact.id }),
@@ -65,6 +88,16 @@ export const contactRowOf = (
   phone: contact?.phone ?? '',
   email: contact?.email ?? '',
   isPrimary: contact?.isPrimary ?? false,
+  socialMediaType: contact?.socialMediaType ?? '',
+  socialAccount: contact?.socialAccount ?? '',
+  department: contact?.department ?? '',
+  decisionRole: contact?.decisionRole ?? '',
+});
+
+export const customFieldRowOf = (field?: CustomField): CustomFieldRow => ({
+  key: nextRowKey(),
+  name: field?.name ?? '',
+  value: field?.value ?? '',
 });
 
 export const addressRowOf = (
@@ -86,6 +119,16 @@ export const emptyCustomerForm = (): CustomerFormValues => ({
   group: '',
   salespersonUserId: '',
   note: '',
+  tradeType: '',
+  alias: '',
+  website: '',
+  sourceCode: '',
+  levelCode: '',
+  sizeCode: '',
+  tagCodes: [],
+  legalPerson: '',
+  followUpStatusCode: '',
+  customFields: [],
   contacts: [],
   addresses: [],
 });
@@ -101,6 +144,16 @@ export const customerFormOf = (detail: CustomerDetail): CustomerFormValues => ({
   group: detail.group ?? '',
   salespersonUserId: detail.salesperson?.userId ?? '',
   note: detail.note ?? '',
+  tradeType: detail.tradeType ?? '',
+  alias: detail.alias ?? '',
+  website: detail.website ?? '',
+  sourceCode: detail.sourceCode ?? '',
+  levelCode: detail.levelCode ?? '',
+  sizeCode: detail.sizeCode ?? '',
+  tagCodes: detail.tagCodes ?? [],
+  legalPerson: detail.legalPerson ?? '',
+  followUpStatusCode: detail.followUpStatusCode ?? '',
+  customFields: (detail.customFields ?? []).map((field) => customFieldRowOf(field)),
   contacts: detail.contacts.map((contact) => contactRowOf(contact)),
   addresses: detail.addresses.map((address) => addressRowOf(address)),
 });
@@ -112,6 +165,13 @@ export function validateCustomer(
 ): FieldErrors {
   const errors: Record<string, string | undefined> = {};
   if (!values.name.trim()) errors.name = t('erp.form.required');
+  if (values.customFields.length > 10)
+    errors.customFields = t('customers.errors.customFieldsTooMany');
+  const custom: Record<string, string> = {};
+  for (const row of values.customFields) {
+    if (!row.name.trim()) custom[row.key] = t('erp.form.required');
+  }
+  if (Object.keys(custom).length > 0) errors.customFields = t('customers.errors.customFieldRows');
   const contacts: Record<string, string> = {};
   for (const row of values.contacts) {
     if (!row.name.trim()) contacts[row.key] = t('erp.form.required');
@@ -138,6 +198,18 @@ export function createInputOf(values: CustomerFormValues): CreateCustomerInput {
     group: optional(values.group),
     note: optional(values.note),
     salespersonUserId: optional(values.salespersonUserId),
+    tradeType: optional(values.tradeType),
+    alias: optional(values.alias),
+    website: optional(values.website),
+    sourceCode: optional(values.sourceCode),
+    levelCode: optional(values.levelCode),
+    sizeCode: optional(values.sizeCode),
+    tagCodes: values.tagCodes.length > 0 ? [...values.tagCodes] : null,
+    legalPerson: optional(values.legalPerson),
+    followUpStatusCode: optional(values.followUpStatusCode),
+    customFields: values.customFields.length > 0
+      ? values.customFields.map((row) => ({ name: row.name.trim(), value: row.value }))
+      : null,
   };
 }
 
@@ -158,6 +230,16 @@ export function updateInputOf(
   text('group', values.group, original.group);
   text('note', values.note, original.note);
   text('salespersonUserId', values.salespersonUserId, original.salesperson);
+  for (const key of ['tradeType', 'alias', 'website', 'sourceCode', 'levelCode',
+    'sizeCode', 'legalPerson', 'followUpStatusCode'] as const) {
+    text(key, values[key], original[key]);
+  }
+  if (values.tagCodes.length > 0 || (original.tagCodes?.length ?? 0) > 0)
+    result.tagCodes = values.tagCodes.length > 0 ? [...values.tagCodes] : null;
+  if (values.customFields.length > 0 || (original.customFields?.length ?? 0) > 0)
+    result.customFields = values.customFields.length > 0
+      ? values.customFields.map((row) => ({ name: row.name.trim(), value: row.value }))
+      : null;
   return result;
 }
 
@@ -167,6 +249,10 @@ export const contactInputOf = (row: ContactRow): ContactInput => ({
   phone: optional(row.phone),
   email: optional(row.email),
   isPrimary: row.isPrimary,
+  socialMediaType: optional(row.socialMediaType),
+  socialAccount: optional(row.socialAccount),
+  department: optional(row.department),
+  decisionRole: optional(row.decisionRole),
 });
 
 export const addressInputOf = (row: AddressRow): AddressInput => ({

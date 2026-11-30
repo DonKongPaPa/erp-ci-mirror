@@ -54,6 +54,8 @@ export interface ReportColumn {
   readonly filter?: ReportFilterSpec;
   /** 列值存的是标识，取数层换成名称；原始标识另给 `${key}Raw`。 */
   readonly ref?: ReportColumnRef;
+  /** 附加列：只显示、不参与筛选 / 分组，分组后取该组第一行；不算维度或度量。 */
+  readonly extra?: boolean;
 }
 
 export interface ReportDefinition {
@@ -138,6 +140,8 @@ interface DefInput {
   readonly gated?: Readonly<Record<string, readonly string[]>>;
   /** 输出标识的列 → 名称解析方式；没写的列不解析。 */
   readonly refs?: Readonly<Record<string, ReportColumnRef>>;
+  /** 附加列：不进 dimensions / measures，只作为输出列；分组后取第一行。 */
+  readonly extras?: readonly string[];
 }
 
 function define(input: DefInput): ReportDefinition {
@@ -160,6 +164,9 @@ function define(input: DefInput): ReportDefinition {
         ...(requiredActions === undefined ? {} : { requiredActions }),
       };
     }),
+    ...(input.extras ?? []).map((key) => ({
+      key, labelKey: `reporting.columns.${key}`, type: 'text' as const, extra: true,
+    })),
   ];
   return {
     id: `report-def-${input.key}`.slice(0, 64),
@@ -272,6 +279,46 @@ export const REPORT_DEFINITIONS: readonly ReportDefinition[] = [
     refs: { customer: PARTNER, salesperson: USER, warehouse: WAREHOUSE },
     gated: {
       amount: [SALES_PRICE], receivedAmount: [SALES_PRICE], unreceivedAmount: [SALES_PRICE],
+    },
+  }),
+  // R-078 复刻补齐：第二批 4 张（RPT 域）。extras 只显示，不筛选、不分组。
+  define({
+    key: 'purchase_summary_by_item', title: '采3 采购汇总表（按物品）', category: 'purchase',
+    source: 'purchaseOrderLines', baseActions: [PURCHASE_VIEW],
+    dimensions: ['date', 'warehouse', 'itemCategory', 'item', 'itemSpec', 'itemBrand'],
+    measures: ['orderCount', 'purchaseQty', 'avgPrice', 'purchaseAmount'],
+    refs: { warehouse: WAREHOUSE, itemCategory: ITEM_CATEGORY, item: ITEM },
+    extras: ['itemCode', 'itemUnit'],
+    gated: { avgPrice: [PURCHASE_PRICE], purchaseAmount: [PURCHASE_PRICE] },
+  }),
+  define({
+    key: 'purchase_price_trend', title: '采6 采购价格走势表', category: 'purchase',
+    source: 'purchaseOrderLines', baseActions: [PURCHASE_VIEW],
+    dimensions: ['date', 'itemCategory', 'item', 'supplier'],
+    measures: ['qty', 'avgPrice'],
+    refs: { itemCategory: ITEM_CATEGORY, item: ITEM, supplier: PARTNER },
+    extras: ['itemCode', 'itemSpec', 'itemUnit', 'itemBrand', 'itemManufacturerModel', 'orderNo'],
+    gated: { avgPrice: [PURCHASE_PRICE] },
+  }),
+  define({
+    key: 'sales_summary_by_item', title: '销3 销售汇总表（按物品）', category: 'sales',
+    source: 'salesOrderLines', baseActions: [SALES_VIEW],
+    dimensions: ['date', 'warehouse', 'itemCategory', 'item', 'itemSpec', 'itemBrand'],
+    measures: ['orderCount', 'salesQty', 'avgPrice', 'amount'],
+    refs: { warehouse: WAREHOUSE, itemCategory: ITEM_CATEGORY, item: ITEM },
+    extras: ['itemCode', 'itemUnit'],
+    gated: { avgPrice: [SALES_PRICE], amount: [SALES_PRICE] },
+  }),
+  define({
+    key: 'sales_summary_by_salesperson', title: '销5 销售汇总表（按销售员）', category: 'sales',
+    source: 'salesTracking', baseActions: [SALES_VIEW],
+    dimensions: ['date', 'salesperson', 'warehouse'],
+    measures: ['orderCount', 'qty', 'preDiscountAmount', 'postDiscountAmount', 'avgPrice', 'receivedAmount'],
+    refs: { salesperson: USER, warehouse: WAREHOUSE },
+    extras: ['department'],
+    gated: {
+      preDiscountAmount: [SALES_PRICE], postDiscountAmount: [SALES_PRICE],
+      avgPrice: [SALES_PRICE], receivedAmount: [SALES_PRICE],
     },
   }),
   define({

@@ -1,15 +1,18 @@
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
 import {
+  FilterRow,
+  FilterToggle,
   ListPage,
   ListSearch,
   NewButton,
   ResultCount,
+  SelectFilter,
 } from '#components/erp/list-page';
 import {
   SKELETON_ROW_COUNT,
@@ -17,29 +20,45 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
+import { DateField } from '#components/erp/date-field';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 
 import type { CustomerRow } from './client.js';
-import { CUSTOMERS_RESOURCE } from './page-id.js';
+import { useCustomerDictionaries } from './dictionaries.js';
+import { CUSTOMERS_LIST_KEYS, CUSTOMERS_RESOURCE } from './page-id.js';
+import { formatDateTime } from '../stock/format.js';
 import { SALES_ORDERS_RESOURCE } from '../sales-orders/page-id.js';
+
+const DASH = <span className='text-muted-foreground'>—</span>;
 
 /** 客户列表（`/customers`）：没有类型与状态列；「关联订单」入口按 salesOrders.view 显隐。 */
 export default function CustomersPage(): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const location = useLocation();
   const view = useCan({ resource: CUSTOMERS_RESOURCE, action: 'view' });
   const create = useCan({ resource: CUSTOMERS_RESOURCE, action: 'create' });
   const update = useCan({ resource: CUSTOMERS_RESOURCE, action: 'update' });
   const orderView = useCan({ resource: SALES_ORDERS_RESOURCE, action: 'view' });
   const pending = view.isPending || orderView.isPending;
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const list = useEntityList<CustomerRow>({
     path: 'customers',
+    filterKeys: CUSTOMERS_LIST_KEYS,
     searchable: true,
     enabled: view.can,
     pending,
   });
+  // 复刻补齐第 2 条：筛选项沿用客户表单那本字典与人员选项，不新开端点。
+  const dictionaries = useCustomerDictionaries(view.can, view.isPending);
+  const applied = CUSTOMERS_LIST_KEYS.filter(
+    (key) => Boolean(list.filters[key] ?? ''),
+  ).length;
+  const optionOf = (entries: readonly { code: string; name: string }[]) =>
+    entries.map((entry) => ({ value: entry.code, label: entry.name }));
+
   const columns = useMemo<ColumnDef<CustomerRow>[]>(() => {
     const detailLink = (customer: CustomerRow) =>
       `/customers/${encodeURIComponent(customer.id)}${location.search}`;
@@ -61,7 +80,7 @@ export default function CustomersPage(): ReactElement {
         header: t('customers.fields.primaryContact'),
         cell: ({ row }) => {
           const contact = row.original.primaryContact;
-          if (contact === null) return <span className='text-muted-foreground'>—</span>;
+          if (contact === null) return DASH;
           return (
             <span className='flex min-w-0 flex-col'>
               <span className='wrap-anywhere'>{contact.name}</span>
@@ -75,16 +94,34 @@ export default function CustomersPage(): ReactElement {
       {
         id: 'salesperson',
         header: t('customers.fields.salesperson'),
-        cell: ({ row }) => row.original.salesperson?.name ?? (
-          <span className='text-muted-foreground'>—</span>
-        ),
+        cell: ({ row }) => row.original.salesperson?.name ?? DASH,
       },
       {
         id: 'group',
         header: t('customers.fields.group'),
-        cell: ({ row }) => row.original.group ?? (
-          <span className='text-muted-foreground'>—</span>
-        ),
+        cell: ({ row }) => row.original.group ?? DASH,
+      },
+      {
+        id: 'source',
+        header: t('customers.fields.source'),
+        cell: ({ row }) => row.original.source ?? DASH,
+      },
+      {
+        id: 'level',
+        header: t('customers.fields.level'),
+        cell: ({ row }) => row.original.level ?? DASH,
+      },
+      {
+        id: 'followUpStatus',
+        header: t('customers.fields.followUpStatus'),
+        cell: ({ row }) => row.original.followUpStatus ?? DASH,
+      },
+      {
+        id: 'lastContactAt',
+        header: t('customers.fields.lastContactAt'),
+        cell: ({ row }) => row.original.lastContactAt === null
+          ? DASH
+          : formatDateTime(row.original.lastContactAt, locale),
       },
     ];
     // 没有销售订单读权限时连按钮和订单数都不画；直接敲地址仍由目标页回 403。
@@ -121,7 +158,7 @@ export default function CustomersPage(): ReactElement {
         ),
       });
     return base;
-  }, [t, orderView.can, update.can, location.search]);
+  }, [t, locale, orderView.can, update.can, location.search]);
 
   const skeleton = list.skeleton;
   return (
@@ -170,6 +207,87 @@ export default function CustomersPage(): ReactElement {
           />
         }
         summary={<ResultCount count={list.total} />}
+        toolbar={() => (
+          <FilterToggle
+            expanded={filtersOpen}
+            applied={applied}
+            onClick={() => setFiltersOpen((open) => !open)}
+          />
+        )}
+        filterPanel={
+          filtersOpen ? (
+            <FilterRow>
+              <SelectFilter
+                label={t('customers.filters.source')}
+                value={list.filters.sourceCode ?? ''}
+                options={optionOf(dictionaries.replica.customer_source)}
+                onChange={(value) => list.setFilter('sourceCode', value)}
+              />
+              <SelectFilter
+                label={t('customers.filters.level')}
+                value={list.filters.levelCode ?? ''}
+                options={optionOf(dictionaries.replica.customer_level)}
+                onChange={(value) => list.setFilter('levelCode', value)}
+              />
+              <SelectFilter
+                label={t('customers.filters.group')}
+                value={list.filters.group ?? ''}
+                options={optionOf(dictionaries.groups)}
+                onChange={(value) => list.setFilter('group', value)}
+              />
+              <SelectFilter
+                label={t('customers.filters.followUpStatus')}
+                value={list.filters.followUpStatusCode ?? ''}
+                options={optionOf(dictionaries.replica.follow_up_status)}
+                onChange={(value) => list.setFilter('followUpStatusCode', value)}
+              />
+              <div className='flex w-44 flex-col gap-1.5'>
+                <span className='text-sm font-medium'>
+                  {t('customers.filters.contactFrom')}
+                </span>
+                <DateField
+                  ariaLabel={t('customers.filters.contactFrom')}
+                  value={list.filters.contactFrom ?? ''}
+                  onChange={(value) => list.setFilter('contactFrom', value)}
+                />
+              </div>
+              <div className='flex w-44 flex-col gap-1.5'>
+                <span className='text-sm font-medium'>
+                  {t('customers.filters.contactTo')}
+                </span>
+                <DateField
+                  ariaLabel={t('customers.filters.contactTo')}
+                  value={list.filters.contactTo ?? ''}
+                  onChange={(value) => list.setFilter('contactTo', value)}
+                />
+              </div>
+              <SelectFilter
+                label={t('customers.filters.salesperson')}
+                value={list.filters.salesperson ?? ''}
+                options={dictionaries.people.map((person) => ({
+                  value: person.userId,
+                  label: person.name ?? person.userId,
+                }))}
+                onChange={(value) => list.setFilter('salesperson', value)}
+              />
+              {([
+                'nextContactDate',
+              ] as const).map((key) => (
+                // 账号权限（旧系统给客户开子账号的权限）本应用不做；展示状态按
+                // 「客户没有在用状态」换了做法 —— 这两项不画，不留给用户空列。
+                // 下次联系日期等第 3 条给客户表加列后再接上筛选，先明确标「未复刻」。
+                <div key={key} className='flex w-48 flex-col gap-1.5'>
+                  <span className='text-sm font-medium'>
+                    {t(`customers.filters.${key}`)}
+                  </span>
+                  <span className='text-sm text-muted-foreground'>
+                    {t('customers.notReplicated')}
+                  </span>
+                </div>
+              ))}
+            </FilterRow>
+          ) : undefined
+        }
       />
       <Outlet />
     </ListPage>

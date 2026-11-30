@@ -17,6 +17,7 @@ export function parseMoney(text: string): number | undefined {
 export interface FinanceLineDraft {
   readonly key: string;
   readonly purchaseOrderId: string;
+  readonly payableReconId: string;
   readonly amount: string;
   readonly note: string;
 }
@@ -25,6 +26,7 @@ let sequence = 0;
 export const emptyLine = (): FinanceLineDraft => ({
   key: `new-${(sequence += 1)}`,
   purchaseOrderId: '',
+  payableReconId: '',
   amount: '',
   note: '',
 });
@@ -40,7 +42,7 @@ export interface FinanceFormValues {
   readonly payeeBankCode: string;
   readonly issuerName: string;
   readonly invoiceNo: string;
-  readonly bindMode: 'purchase_order' | 'none';
+  readonly bindMode: 'purchase_order' | 'payable_recon' | 'none';
   readonly amount: string;
   readonly projectCode: string;
   readonly handlerUserId: string;
@@ -89,6 +91,7 @@ export const formOf = (record: FinanceRecord): FinanceFormValues => ({
   lines: record.lines.map((line) => ({
     key: line.id,
     purchaseOrderId: line.purchaseOrderId,
+    payableReconId: line.payableReconId ?? '',
     amount: String(line.amount),
     note: line.note ?? '',
   })),
@@ -99,16 +102,19 @@ export function validate(values: FinanceFormValues, t: Translate): FieldErrors {
   const errors: Record<string, string | undefined> = {};
   if (!values.date.trim()) errors.date = t('finance.errors.dateRequired');
   else if (!parseDate(values.date)) errors.date = t('orderDocs.errors.dateInvalid');
-  if (values.bindMode === 'purchase_order') {
+  if (values.bindMode !== 'none') {
     if (values.lines.length === 0)
       errors.lines = t('finance.errors.linesRequired');
     const used = new Set<string>();
+    const recon = values.bindMode === 'payable_recon';
     values.lines.forEach((line, index) => {
       const prefix = `line.${index}.`;
-      if (!line.purchaseOrderId) errors[`${prefix}purchaseOrderId`] = t('finance.errors.orderRequired');
-      else if (used.has(line.purchaseOrderId))
-        errors[`${prefix}purchaseOrderId`] = t('finance.errors.orderDuplicated');
-      used.add(line.purchaseOrderId);
+      const refKey = recon ? 'payableReconId' : 'purchaseOrderId';
+      const ref = recon ? line.payableReconId : line.purchaseOrderId;
+      if (!ref) errors[`${prefix}${refKey}`] = t(recon ? 'finance.errors.reconRequired' : 'finance.errors.orderRequired');
+      else if (used.has(ref))
+        errors[`${prefix}${refKey}`] = t(recon ? 'finance.errors.reconDuplicated' : 'finance.errors.orderDuplicated');
+      used.add(ref);
       if (!line.amount.trim()) errors[`${prefix}amount`] = t('finance.errors.amountRequired');
       else if (parseMoney(line.amount) === undefined)
         errors[`${prefix}amount`] = t('finance.errors.amountInvalid');
@@ -155,7 +161,9 @@ export function inputOf(
       ? { amount: parseMoney(values.amount) ?? 0 }
       : {
           lines: values.lines.map((line) => ({
-            purchaseOrderId: line.purchaseOrderId,
+            ...(values.bindMode === 'payable_recon'
+              ? { payableReconId: line.payableReconId }
+              : { purchaseOrderId: line.purchaseOrderId }),
             amount: parseMoney(line.amount) ?? 0,
             ...(line.note.trim() ? { note: line.note.trim() } : {}),
           })),

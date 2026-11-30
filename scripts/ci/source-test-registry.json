@@ -99,7 +99,7 @@
     {
       "id": "confirmationsList",
       "sources": ["app-local/server/dev-tools/confirmations-validation.mjs"],
-      "tests": ["tests/project/confirmations-list-valid.test.ts"]
+      "tests": ["tests/project/confirmations-list-validation.test.ts"]
     }
   ]
 }

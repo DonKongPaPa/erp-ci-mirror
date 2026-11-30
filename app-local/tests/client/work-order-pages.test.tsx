@@ -289,13 +289,31 @@ describe('从销售订单建单', () => {
     await waitFor(() => expect(writeCalls.length).toBeGreaterThan(0), WAIT);
     const created = writeCalls.find((call) => call.path === 'work-orders' && call.method === 'POST');
     expect(created, '应发出 POST /work-orders').toBeDefined();
-    expect(created!.json).toEqual({
+    const body = created!.json as Record<string, unknown>;
+    // #613 给新建页加了名称、计划起止、负责人与优先级；按服务端 CreateWorkOrderBody
+    // （productId / planQty 必填，其余可空）逐键断言，空值发 null 也不算缺键。
+    expect(body).toEqual({
       productId: 'item1',
       planQty: 100,
+      name: null,
+      plannedStartAt: expect.any(String),
+      plannedEndAt: expect.any(String),
+      ownerUserId: null,
+      priority: 'normal',
       salesOrderId: 'so1',
       processRouteId: 'pr1',
       operations: [{ operationId: 'op1', planQty: 80 }],
     });
+    // 计划起止是新建页的默认值：UTC 零点的 ISO 串，结束比起始晚一天。
+    for (const key of ['plannedStartAt', 'plannedEndAt'] as const) {
+      expect(body[key], `${key} 必须是 UTC 零点的 ISO 串`).toMatch(
+        /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/u,
+      );
+    }
+    expect(
+      new Date(String(body.plannedEndAt)).getTime() -
+        new Date(String(body.plannedStartAt)).getTime(),
+    ).toBe(24 * 60 * 60 * 1000);
   });
 
   it('uses the shared number field for the plan quantity', async () => {

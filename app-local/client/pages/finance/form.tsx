@@ -64,6 +64,7 @@ import {
   FinanceClient,
   type FinanceRecord,
   type PayableOrder,
+  type PayableReconOption,
   type SupplierOption,
 } from './client.js';
 import type { FinanceKind } from './kinds.js';
@@ -121,6 +122,7 @@ export function FinanceFormPage({
   const people = usePersonOptions(optionsView.can);
   const [suppliers, setSuppliers] = useState<readonly SupplierOption[]>([]);
   const [payable, setPayable] = useState<readonly PayableOrder[]>([]);
+  const [recons, setRecons] = useState<readonly PayableReconOption[]>([]);
   const [picking, setPicking] = useState(false);
 
   useEffect(() => {
@@ -136,6 +138,12 @@ export function FinanceFormPage({
       .payable({ pageSize: 100 })
       .then((page) => {
         if (!controller.signal.aborted) setPayable(page.items);
+      })
+      .catch(() => undefined);
+    void client
+      .payableReconOptions()
+      .then((page) => {
+        if (!controller.signal.aborted) setRecons(page.items);
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -199,6 +207,7 @@ export function FinanceFormPage({
       people={people.items}
       suppliers={suppliers}
       payable={payable}
+      recons={recons}
       canConfirm={confirm.can}
       picking={picking}
       setPicking={setPicking}
@@ -217,6 +226,7 @@ interface FinanceFormProps {
   readonly people: readonly import('#components/erp/options').PersonOption[] | undefined;
   readonly suppliers: readonly SupplierOption[] | undefined;
   readonly payable: readonly PayableOrder[] | undefined;
+  readonly recons: readonly PayableReconOption[];
   readonly canConfirm: boolean;
   readonly picking: boolean;
   readonly setPicking: (open: boolean) => void;
@@ -236,7 +246,9 @@ function FinanceForm({
   picking,
   setPicking,
   payable,
+  recons,
 }: FinanceFormProps): ReactElement {
+  const safePayable = payable ?? [];
   const { t } = useTranslation();
   const toaster = useToaster();
   const navigate = useNavigate();
@@ -281,7 +293,7 @@ function FinanceForm({
   };
   const addEmptyLine = (): void => {
     setTouched(true);
-    setValues((old) => ({ ...old, lines: [...old.lines, { key: `new-${Date.now()}-${Math.random()}`, purchaseOrderId: '', amount: '', note: '' }] }));
+    setValues((old) => ({ ...old, lines: [...old.lines, { key: `new-${Date.now()}-${Math.random()}`, purchaseOrderId: '', payableReconId: '', amount: '', note: '' }] }));
   };
   const removeLine = (key: string): void => {
     setTouched(true);
@@ -357,6 +369,7 @@ function FinanceForm({
       ),
     ],
   );
+  const reconChoices = recons.map((one) => ({ value: one.id, label: `${one.docNo} (${one.reconDate})` }));
   const orderChoices = (payable ?? []).map((one) => ({
     value: one.id,
     label: `${one.orderNo} · ${one.supplier?.name ?? ''}`,
@@ -445,6 +458,7 @@ function FinanceForm({
                   <SelectTrigger id={`${formId}-bindMode`} className='w-full'><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value='purchase_order'>{t('finance.bindPurchaseOrder')}</SelectItem>
+                    <SelectItem value='payable_recon'>{t('finance.bindPayableRecon')}</SelectItem>
                     <SelectItem value='none'>{t('finance.bindNone')}</SelectItem>
                   </SelectContent>
                 </Select>
@@ -475,24 +489,43 @@ function FinanceForm({
               </FinanceField>
             </FieldGroup>
           </DetailSection>
-          {values.bindMode === 'purchase_order' ? (
+          {values.bindMode !== 'none' ? (
             <DetailSection
               title={t('finance.lines')}
-              actions={<Button type='button' size='sm' variant='outline' onClick={() => setPicking(true)}>{t('finance.pickOrderTitle')}</Button>}
+              actions={values.bindMode === 'purchase_order'
+                ? <Button type='button' size='sm' variant='outline' onClick={() => setPicking(true)}>{t('finance.pickOrderTitle')}</Button>
+                : undefined}
             >
               <p className='text-sm text-muted-foreground'>{t('finance.linesHint')}</p>
               {errors.lines ? <p role='alert' className='text-sm text-destructive'>{errors.lines}</p> : null}
               {values.lines.map((line, index) => (
                 <FieldGroup key={line.key} className='grid gap-3 border-t pt-3 sm:grid-cols-3'>
-                  <FinanceField id={`${formId}-line.${index}.purchaseOrderId`} label={t('finance.upstreamOrder')} required error={errors[`line.${index}.purchaseOrderId`]}>
-                    <Select items={orderChoices} value={line.purchaseOrderId || null} onValueChange={(next) => setLine(line.key, { purchaseOrderId: next ?? '' })}>
-                      <SelectTrigger id={`${formId}-line.${index}.purchaseOrderId`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
-                      <SelectContent>{orderChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-                    </Select>
-                  </FinanceField>
+                  {values.bindMode === 'payable_recon' ? (
+                    <FinanceField id={`${formId}-line.${index}.payableReconId`} label={t('finance.bindPayableRecon')} required error={errors[`line.${index}.payableReconId`]}>
+                      <Select items={reconChoices} value={line.payableReconId || null} onValueChange={(next) => setLine(line.key, { payableReconId: next ?? '' })}>
+                        <SelectTrigger id={`${formId}-line.${index}.payableReconId`} aria-label={t('finance.bindPayableRecon')} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
+                        <SelectContent>{reconChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </FinanceField>
+                  ) : (
+                    <FinanceField id={`${formId}-line.${index}.purchaseOrderId`} label={t('finance.upstreamOrder')} required error={errors[`line.${index}.purchaseOrderId`]}>
+                      <Select items={orderChoices} value={line.purchaseOrderId || null} onValueChange={(next) => setLine(line.key, { purchaseOrderId: next ?? '' })}>
+                        <SelectTrigger id={`${formId}-line.${index}.purchaseOrderId`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
+                        <SelectContent>{orderChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </FinanceField>
+                  )}
                   <FinanceField id={`${formId}-line.${index}.amount`} label={t(kind.id === 'expense' ? 'finance.expenseAmount' : 'finance.invoiceAmount')} required error={errors[`line.${index}.amount`]}>
                     <AmountField id={`${formId}-line.${index}.amount`} label={t(kind.id === 'expense' ? 'finance.expenseAmount' : 'finance.invoiceAmount')} value={line.amount} onChange={(value) => setLine(line.key, { amount: value })} min={0} disabled={busy} />
                   </FinanceField>
+                  {values.bindMode === 'purchase_order' && safePayable.some((one) => one.id === line.purchaseOrderId) ? (
+                    <p className='text-xs text-muted-foreground'>
+                      {t('finance.orderPayable')}: {safePayable.find((one) => one.id === line.purchaseOrderId)?.payableTotal ?? 0}
+                      {' · '}{t(kind.id === 'expense' ? 'finance.paidBefore' : 'finance.invoicedBefore')}: {kind.id === 'expense'
+                        ? safePayable.find((one) => one.id === line.purchaseOrderId)?.paidAmount ?? 0
+                        : safePayable.find((one) => one.id === line.purchaseOrderId)?.invoicedAmount ?? 0}
+                    </p>
+                  ) : null}
                   <FinanceField id={`${formId}-line.${index}.note`} label={t('erp.fields.note')}>
                     <Input id={`${formId}-line.${index}.note`} value={line.note} onChange={(event) => setLine(line.key, { note: event.target.value })} />
                   </FinanceField>
@@ -522,6 +555,7 @@ function FinanceForm({
                 const line = {
                   key: first?.key ?? `new-${Date.now()}`,
                   purchaseOrderId: order.id,
+                  payableReconId: '',
                   amount: first?.amount ?? '',
                   note: first?.note ?? '',
                 };

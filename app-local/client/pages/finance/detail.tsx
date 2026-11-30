@@ -147,6 +147,24 @@ export function FinanceDetailPage({
           </span>
         ),
       },
+      ...(kind.id === 'expense' ? [
+        {
+          id: 'requestAmount', header: t('finance.requestAmount'),
+          cell: ({ row }: { row: { original: FinanceLine } }) => (
+            <span className='tabular-nums'>{row.original.requestAmount ?? <Dash />}</span>
+          ),
+        },
+        {
+          id: 'requestPaidAmount', header: t('finance.requestPaidAmount'),
+          cell: ({ row }: { row: { original: FinanceLine } }) => (
+            <span className='tabular-nums'>{row.original.requestPaidAmount ?? <Dash />}</span>
+          ),
+        },
+        {
+          id: 'sourceRequestDocNo', header: t('finance.sourceRequestDocNo'),
+          cell: ({ row }: { row: { original: FinanceLine } }) => row.original.sourceRequestDocNo ?? <Dash />,
+        },
+      ] as ColumnDef<FinanceLine>[] : []),
       {
         id: 'amount',
         header: t(kind.id === 'expense' ? 'finance.expenseAmount' : 'finance.invoiceAmount'),

@@ -240,6 +240,7 @@ function updateInput(kind: FinanceKind, body: Body): UpdateFinanceInput {
   return {
     date: kind === 'expense' ? body.expenseDate : body.invoiceDate,
     typeCode: kind === 'expense' ? body.expenseTypeCode : body.invoiceTypeCode,
+    bindMode: body.bindMode,
     fundAccountCode: body.fundAccountCode,
     issuerName: body.issuerName, invoiceNo: body.invoiceNo,
     payeeName: body.payeeName,
