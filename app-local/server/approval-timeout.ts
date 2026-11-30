@@ -85,7 +85,7 @@ export async function scanApprovalTimeouts({
     if (!round) continue;
     const approval = await query
       .selectFrom('approvals')
-      .select(['workflowKey', 'applicantId'])
+      .select(['workflowKey', 'applicantId', 'collectionName', 'dataKey'])
       .where('id', '=', String(round.approvalId))
       .executeTakeFirst();
     if (!approval) continue;
@@ -97,6 +97,8 @@ export async function scanApprovalTimeouts({
         applicantId: String(approval.applicantId),
         version: 0,
         taskId: task.id,
+        collectionName: String(approval.collectionName),
+        dataKey: String(approval.dataKey),
       });
       if (delivered) sent += 1;
     } catch (error) {

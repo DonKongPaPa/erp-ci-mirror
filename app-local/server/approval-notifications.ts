@@ -1,4 +1,4 @@
-import type { DatabaseConnection } from '@nocobase/db';
+import type { DatabaseConnection, DatabaseManager } from '@nocobase/db';
 import type { I18nRuntime, Translator } from '@nocobase/i18n';
 import {
   describeNotificationTemplateChannel,
@@ -9,6 +9,11 @@ import {
 } from '@nocobase/app-plugin-notification/server';
 import { createServiceToken, type ServiceToken } from '@nocobase/service-provider';
 
+import {
+  encodeNotificationText,
+  localizedApprovalParams,
+  renderNotificationText,
+} from '../shared/notification-i18n.js';
 import type { PeopleQueryService } from './providers/departments.js';
 
 /**
@@ -47,6 +52,9 @@ export interface ApprovalNotificationEvent {
   readonly version: number;
   /** 任务级提醒指定唯一任务；流程级与四个时点由服务端解析收件人。 */
   readonly taskId?: string;
+  /** 业务单据定位：用来按 #524 的窄映射补单号（不认识的类型不读业务明细）。 */
+  readonly collectionName?: string;
+  readonly dataKey?: string;
 }
 
 /** 幂等键：任务级提醒按任务标识，其余按单据与版本。 */
@@ -55,21 +63,89 @@ export function idempotencyKeyOf(event: ApprovalNotificationEvent): string {
   return `${APPROVAL_NOTIFICATION_SOURCE}:${event.kind}:${target}`;
 }
 
+/** 渲染参数：只带收件箱需要的标量，不含邮箱、金额与单据正文。 */
+export interface ApprovalNotificationParams {
+  readonly approvalId: string;
+  readonly workflowKey: string;
+  readonly applicantName: string;
+  readonly docNo?: string | null;
+  readonly docType?: string | null;
+  /** 没有单号时的短编号：来自审批单标识的前八位，按 #524 已有的回落口径。 */
+  readonly shortId?: string;
+}
+
+/**
+ * 发送端只落「模板键 + 参数」，渲染时由收件箱按界面语言翻译。
+ * 同时留一份默认语言的渲染文本，供词条缺失时兜底；模板预览也经这里，保证同源。
+ */
 export function renderApprovalNotification(
   t: Translator,
   kind: ApprovalNotificationKind,
-  approvalId: string,
-  workflowKey: string,
-  applicantName: string,
+  params: ApprovalNotificationParams,
 ): { title: string; body: string } {
+  const stored: Record<string, string> = {
+    approvalId: params.approvalId,
+    workflowKey: params.workflowKey,
+    applicantName: params.applicantName,
+  };
+  if (params.docNo) stored.docNo = params.docNo;
+  if (params.docType) stored.docType = params.docType;
+  if (params.shortId) stored.shortId = params.shortId;
+  const titleKey = `approvalNotifications.${kind}.title`;
+  const bodyKey = `approvalNotifications.${kind}.body`;
   return {
-    title: t(`approvalNotifications.${kind}.title`, { workflowKey }),
-    body: t(`approvalNotifications.${kind}.body`, {
-      approvalId,
-      workflowKey,
-      applicantName,
+    title: encodeNotificationText({
+      key: titleKey,
+      params: stored,
+      text: t(titleKey, localizedApprovalParams(t, stored)),
+    }),
+    body: encodeNotificationText({
+      key: bodyKey,
+      params: stored,
+      text: t(bodyKey, localizedApprovalParams(t, stored)),
     }),
   };
+}
+
+/** 模板预览只看渲染出来的字，不把信封暴露给管理员。 */
+function previewApprovalNotification(
+  t: Translator,
+  kind: ApprovalNotificationKind,
+  params: ApprovalNotificationParams,
+): { title: string; body: string } {
+  const content = renderApprovalNotification(t, kind, params);
+  return {
+    title: renderNotificationText(t, content.title),
+    body: renderNotificationText(t, content.body),
+  };
+}
+
+/** #524 窄映射的同款：按业务集合只取 docNo（请款/报销再取 docType），不碰其它字段。 */
+async function docInfoOf(
+  database: DatabaseManager,
+  collectionName?: string,
+  dataKey?: string,
+): Promise<{ docNo?: string | null; docType?: string | null }> {
+  if (!collectionName || !dataKey) return {};
+  if (collectionName === 'financeRequestDocs') {
+    const rows = await database
+      .repository<{ id: string; docNo: string | null; docType: string | null }>(
+        collectionName,
+      )
+      .findMany({ filter: (filter) => filter.string('id').eq(dataKey) });
+    const row = rows[0];
+    return { docNo: row?.docNo ?? null, docType: row?.docType ?? null };
+  }
+  if (
+    collectionName === 'purchaseRequests' ||
+    collectionName === 'documentCorrections'
+  ) {
+    const rows = await database
+      .repository<{ id: string; docNo: string | null }>(collectionName)
+      .findMany({ filter: (filter) => filter.string('id').eq(dataKey) });
+    return { docNo: rows[0]?.docNo ?? null };
+  }
+  return {};
 }
 
 function adminText(key: string, defaultValue: string) {
@@ -127,13 +203,12 @@ export function approvalNotificationTemplates(
     render: async (locale, example) => {
       await i18n.ensureLocaleLoaded(locale);
       const t = i18n.getFixedT(APPROVAL_NOTIFICATION_NAMESPACE, locale);
-      return renderApprovalNotification(
-        t,
-        kind,
-        example === 'definition' ? '{{approvalId}}' : 'APPROVAL-0001',
-        example === 'definition' ? '{{workflowKey}}' : 'leave',
-        example === 'definition' ? '{{applicantName}}' : '申请人',
-      );
+      return previewApprovalNotification(t, kind, {
+        approvalId: example === 'definition' ? '{{approvalId}}' : 'APPROVAL-0001',
+        workflowKey: example === 'definition' ? '{{workflowKey}}' : 'leave',
+        applicantName: example === 'definition' ? '{{applicantName}}' : '申请人',
+        docNo: example === 'definition' ? undefined : 'LEAVE-0001',
+      });
     },
   }));
 }
@@ -159,6 +234,7 @@ export interface ApprovalNotifierOptions {
   readonly notifications: NotificationService;
   readonly i18n: I18nRuntime;
   readonly connection: DatabaseConnection;
+  readonly database: DatabaseManager;
   readonly people: PeopleQueryService;
 }
 
@@ -205,6 +281,7 @@ export function createApprovalNotifier({
   notifications,
   i18n,
   connection,
+  database,
   people,
 }: ApprovalNotifierOptions): ApprovalNotifier {
   return {
@@ -214,13 +291,19 @@ export function createApprovalNotifier({
       const t = i18n.getFixedT(APPROVAL_NOTIFICATION_NAMESPACE, locale);
       const named = await people.byIds([event.applicantId]);
       const applicantName = named[0]?.name ?? '';
-      const content = renderApprovalNotification(
-        t,
-        event.kind,
-        event.approvalId,
-        event.workflowKey,
-        applicantName,
+      const doc = await docInfoOf(
+        database,
+        event.collectionName,
+        event.dataKey,
       );
+      const content = renderApprovalNotification(t, event.kind, {
+        approvalId: event.approvalId,
+        workflowKey: event.workflowKey,
+        applicantName,
+        docNo: doc.docNo,
+        docType: doc.docType,
+        shortId: doc.docNo ? undefined : event.approvalId.slice(0, 8),
+      });
       const to = await recipientsOf(connection, event);
       if (to.length === 0) return false;
       const result = await notifications.send({

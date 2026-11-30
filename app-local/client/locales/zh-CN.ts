@@ -3162,6 +3162,45 @@ const zhCN: AppResource = {
     amountInWords: '人民币大写',
     signoff: '订单机型：  仓员管：  领用人：  审核：',
   },
+  // 站内收件箱按当前界面语言翻译审批通知的「模板键 + 参数」；与服务端同一组词条。
+  approvalNotifications: {
+    types: {
+      leave: '请假',
+      simple: '通用',
+      purchase_request: '请购',
+      financeRequest: { payment: '请款', expense: '报销' },
+      finance_request: '费用',
+      document_correction: '更正',
+    },
+    docLabels: {
+      leave: '请假单',
+      simple: '申请单',
+      purchase_request: '请购单',
+      financeRequest: { payment: '请款单', expense: '报销单' },
+      finance_request: '费用单',
+      document_correction: '更正申请',
+    },
+    submit: {
+      title: '{{typeName}}申请待审批',
+      body: '{{applicantName}} 提交的 {{docLabel}} {{docNo}} 等待你处理。',
+    },
+    approve: {
+      title: '{{typeName}}申请已通过',
+      body: '{{applicantName}} 提交的 {{docLabel}} {{docNo}} 已通过。',
+    },
+    reject: {
+      title: '{{typeName}}申请已拒绝',
+      body: '{{applicantName}} 提交的 {{docLabel}} {{docNo}} 已被拒绝。',
+    },
+    sendBack: {
+      title: '{{typeName}}申请已退回',
+      body: '{{applicantName}} 提交的 {{docLabel}} {{docNo}} 已被退回。',
+    },
+    reminder: {
+      title: '{{typeName}}申请仍待处理',
+      body: '{{applicantName}} 提交的 {{docLabel}} {{docNo}} 仍等待你处理。',
+    },
+  },
   // R-017 M5：审批的三个页面。用户可见的文字都在这里，页面不写死中文或英文。
   approvals: {
     mine: {
@@ -3226,6 +3265,7 @@ const zhCN: AppResource = {
       timeline: '时间线',
       notFound: '这张申请单当前不可查看。',
       noAccess: '你对这张申请单没有可执行的操作。',
+      liveLinesHint: '明细来自当前原单，不是提交时的内容。',
     },
     timeline: {
       delegated: '转交给',

@@ -247,7 +247,7 @@ describe('R-017 审批页面', () => {
   });
 
   // SIMU-F11：申请单列显示服务端按单据类型解析出的单号，按单号找得到待办；
-  // 裸 UUID 不再出现在列表里。
+  // 裸 UUID 不再出现在列表里。SIMU-F17：单号本身也要能点开审批详情。
   it('我的审批的申请单列显示单号，不显示裸 UUID', async () => {
     await renderAt('/approvals/tasks?scope=pending', both);
 
@@ -256,6 +256,15 @@ describe('R-017 审批页面', () => {
     );
     expect(screen.getByText('QG-20261130-0001')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('42b9c939');
+
+    const docLink = await screen.findByTestId('task-doc-link', {}, WAIT);
+    expect(docLink).toHaveTextContent('QG-20261130-0001');
+    expect(docLink).toHaveAttribute(
+      'href',
+      expect.stringContaining(`/approvals/${taskRow.approvalId}`),
+    );
+    expect(docLink).toHaveAttribute('href', expect.stringContaining('task=t1'));
+    expect(docLink).toHaveAttribute('href', expect.stringContaining('from=tasks'));
   });
 
   it('单号解析不了时回落「类型名 + 短 id」', async () => {
@@ -455,51 +464,32 @@ describe('R-017 审批页面', () => {
     );
   });
 
-  it('请购单的审批详情显示业务页签，通用键值快照不再出现', async () => {
+  // SIMU-F17 复核：明细优先取提交快照，审批端点回包带来源标记。
+  it('没有请购单读权限的审批人也能在审批详情看到提交时的六列明细', async () => {
     answer = (call) =>
       call.path === 'approvals/a1'
         ? {
             data: detail({
               collectionName: 'purchaseRequests',
               dataKey: 'pr-1',
+              documentLinesSource: 'snapshot',
+              documentLines: [
+                {
+                  itemCode: 'M2611180001',
+                  itemName: 'Sample Steel Sheet',
+                  unitCode: 'KG',
+                  qty: 10,
+                  expectedPrice: 6,
+                  expectedAmount: 60,
+                },
+              ],
               rounds: [
                 {
                   id: 'r1',
                   approvalId: 'a1',
                   round: 1,
                   status: 'processing',
-                  snapshot: {
-                    id: 'pr-1',
-                    docNo: 'QG-20261127-0001',
-                    requestDate: '2026-11-27',
-                    department: { id: 'd1', name: 'Sample Planning Dept' },
-                    requester: { userId: 'u1', name: 'Sample Requester' },
-                    projectCode: 'PJ01',
-                    projectLabel: 'Sample Project',
-                    customText1: 'Custom one',
-                    customText2: 'Custom two',
-                    description: 'Sample description',
-                    totalQty: 10,
-                    estimatedTotal: 50,
-                    lines: [
-                      {
-                        id: 'l1',
-                        itemId: 'i1',
-                        qty: 10,
-                        expectedPrice: 5,
-                        expectedAmount: 50,
-                        item: {
-                          id: 'i1',
-                          code: 'M2611180001',
-                          name: 'Sample Steel Sheet',
-                          spec: null,
-                          unitCode: 'KG',
-                        },
-                      },
-                    ],
-                    files: [],
-                    approvers: ['u2'],
-                  },
+                  snapshot: { docNo: 'QG-20261127-0001' },
                   startedAt: CREATED,
                   endedAt: null,
                 },
@@ -522,12 +512,62 @@ describe('R-017 审批页面', () => {
       }),
     );
     expect(await within(panel).findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
-    expect(within(panel).getByText('Sample Steel Sheet')).toBeInTheDocument();
+    expect(await within(panel).findByText('Sample Steel Sheet', {}, WAIT)).toBeVisible();
+    expect(within(panel).getByText('M2611180001')).toBeInTheDocument();
+    expect(within(panel).getByText('KG')).toBeInTheDocument();
+    expect(within(panel).queryByText(enUS.approvals.detail.liveLinesHint)).not.toBeInTheDocument();
+    expect(within(panel).getByText('10')).toBeInTheDocument();
+    expect(within(panel).getByText('6.00')).toBeInTheDocument();
+    expect(within(panel).getByText('60.00')).toBeInTheDocument();
+    // 明细不走原单行端点，避免再依赖 purchaseRequests.view。
+    expect(api.mock.calls.map(([call]) => call.path)).not.toContain(
+      'purchase-requests/pr-1/lines',
+    );
     expect(
       within(panel).getByRole('button', {
         name: enUS.purchaseRequests.actions.openRequest,
       }),
     ).toHaveAttribute('href', '/purchase-requests/pr-1');
+  });
+
+  // SIMU-F17 复核：旧审批没有快照行时端点回落原单并标 live，页面必须提示不是提交时内容。
+  it('明细来自当前原单时显示来源提示', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'purchaseRequests',
+              dataKey: 'pr-1',
+              documentLinesSource: 'live',
+              documentLines: [{
+                itemCode: 'M2611180001',
+                itemName: 'Sample Steel Sheet',
+                unitCode: 'KG',
+                qty: 7,
+                expectedPrice: 2,
+                expectedAmount: 14,
+              }],
+              rounds: [{
+                id: 'r1', approvalId: 'a1', round: 1, status: 'processing',
+                snapshot: { docNo: 'QG-OLD-0001' }, startedAt: CREATED, endedAt: null,
+              }],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', both);
+
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    await userEvent.click(
+      within(panel).getByRole('tab', {
+        name: enUS.purchaseRequests.approvalTab.title,
+      }),
+    );
+    expect(
+      await within(panel).findByText(enUS.approvals.detail.liveLinesHint, {}, WAIT),
+    ).toBeVisible();
+    expect(await within(panel).findByText('Sample Steel Sheet', {}, WAIT)).toBeVisible();
+    expect(within(panel).getByText('7')).toBeInTheDocument();
   });
 
   it('请款 / 报销单的审批详情显示业务页签，通用键值快照不再出现', async () => {
@@ -648,6 +688,10 @@ describe('R-079 审批详情的操作记录页签（D-102）', () => {
     expect(
       await within(panel).findByText('Sample Applicant', {}, WAIT),
     ).toBeVisible();
+    // 提交产生的行显示「提交」，不再把 submit 动作渲染成「新建」。
+    expect(
+      within(panel).getAllByText(enUS.operationLog.actions.submit).length,
+    ).toBeGreaterThan(0);
 
     // 页签显隐判定与表体都只走审批专用端点，不另造权限接口。
     const calls = callsTo(oplogPath);

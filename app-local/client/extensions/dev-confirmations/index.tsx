@@ -706,10 +706,12 @@ export default function ConfirmationsPage(): ReactElement {
               data-testid={`topic-section-${section.topic}`}
               className='flex min-w-0 flex-col gap-3'
             >
-              <div className='flex items-center gap-3'>
+              {/* 手机上分组标题独占一行，进度条与计数换到第二行，标题不被挤成窄条；
+                  md 起仍是一行（触发器弹性占满，与之前一致）。 */}
+              <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
                 <CollapsibleTrigger
                   data-testid={`topic-toggle-${section.topic}`}
-                  className='group flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50'
+                  className='group flex min-w-0 basis-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 md:flex-1 md:basis-0'
                 >
                   <ChevronRight
                     className='size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-90'

@@ -3347,6 +3347,45 @@ const enUS = {
     amountInWords: 'Amount in words',
     signoff: 'Machine:   Keeper:   Taker:   Reviewer:',
   },
+  // The inbox translates the approval notification's template key + params in the viewer's language.
+  approvalNotifications: {
+    types: {
+      leave: 'Leave',
+      simple: 'General',
+      purchase_request: 'Purchase',
+      financeRequest: { payment: 'Payment request', expense: 'Expense claim' },
+      finance_request: 'Finance',
+      document_correction: 'Correction',
+    },
+    docLabels: {
+      leave: 'Leave request',
+      simple: 'Request',
+      purchase_request: 'Purchase request',
+      financeRequest: { payment: 'Payment request', expense: 'Expense claim' },
+      finance_request: 'Finance request',
+      document_correction: 'Correction request',
+    },
+    submit: {
+      title: '{{typeName}} submitted for approval',
+      body: '{{docLabel}} {{docNo}} submitted by {{applicantName}} is waiting for your review.',
+    },
+    approve: {
+      title: '{{typeName}} approved',
+      body: '{{docLabel}} {{docNo}} submitted by {{applicantName}} was approved.',
+    },
+    reject: {
+      title: '{{typeName}} rejected',
+      body: '{{docLabel}} {{docNo}} submitted by {{applicantName}} was rejected.',
+    },
+    sendBack: {
+      title: '{{typeName}} returned',
+      body: '{{docLabel}} {{docNo}} submitted by {{applicantName}} was returned.',
+    },
+    reminder: {
+      title: '{{typeName}} is still waiting',
+      body: '{{docLabel}} {{docNo}} submitted by {{applicantName}} is still waiting for your review.',
+    },
+  },
   // R-017 M5：审批的三个页面。用户可见的文字都在这里，页面不写死中文或英文。
   approvals: {
     mine: {
@@ -3411,6 +3450,7 @@ const enUS = {
       timeline: 'Timeline',
       notFound: 'This request is not available.',
       noAccess: 'You have no approval action on this request.',
+      liveLinesHint: 'Lines come from the current request, not from what was submitted.',
     },
     timeline: {
       delegated: 'Delegated to',

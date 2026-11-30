@@ -29,6 +29,7 @@ import {
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
 import { Hono, type Context } from 'hono';
+import type { Knex } from 'knex';
 import { z } from 'zod';
 
 import {
@@ -48,6 +49,8 @@ import {
 import { VoidReasonBody } from './schemas.js';
 import {
   approvalsServiceToken,
+  narrowDocumentLines,
+  type ApprovalDocumentLine,
   type ApprovalRow,
   type RecordRow,
 } from '../approvals-service.js';
@@ -199,6 +202,68 @@ const DOC_NO_COLLECTIONS = [
   'financeRequestDocs',
   'documentCorrections',
 ] as const;
+
+/**
+ * SIMU-F17 复核：明细以提交时的轮次快照为准；只有旧审批（快照里没有 lines）才
+ * 回落到按 dataKey 实时读原单，并在回包里标 source，让页面说明这不是提交时的内容。
+ * 资格已由 GET /approvals/:id 的申请人 ∪ 各轮审批人范围判过，不借 purchaseRequests.view。
+ * 只回六列：物料编码/名称、单位、数量、单价、金额；物料档案的全局备注不进回包。
+ */
+type DocumentLinesSource = 'snapshot' | 'live';
+
+async function documentLinesOf(
+  database: DatabaseManager,
+  approval: ApprovalRow,
+  rounds: readonly { readonly round: number; readonly snapshot: unknown }[],
+): Promise<{
+  readonly lines: readonly ApprovalDocumentLine[];
+  readonly source: DocumentLinesSource;
+}> {
+  if (approval.collectionName !== 'purchaseRequests') {
+    return { lines: [], source: 'snapshot' };
+  }
+  const round = rounds.find((item) => item.round === approval.currentRound) ?? rounds.at(-1);
+  const snapshot = round?.snapshot;
+  if (snapshot !== null && typeof snapshot === 'object') {
+    const lines = (snapshot as Record<string, unknown>).lines;
+    if (Array.isArray(lines)) {
+      return { lines: narrowDocumentLines(lines), source: 'snapshot' };
+    }
+  }
+  // 旧审批的快照没带 lines：回落到当前原单，页面会给「不是提交时内容」的提示。
+  const knex = await database.connection().client<Knex>();
+  const rows = await knex('purchase_request_lines')
+    .innerJoin('items', 'items.id', 'purchase_request_lines.item_id')
+    .select([
+      'items.code as item_code',
+      'items.name as item_name',
+      'items.unit_code as unit_code',
+      'purchase_request_lines.qty as qty',
+      'purchase_request_lines.expected_price as expected_price',
+      'purchase_request_lines.expected_amount as expected_amount',
+    ])
+    .where('purchase_request_lines.request_id', approval.dataKey)
+    .orderBy('purchase_request_lines.id', 'asc') as unknown as readonly Record<string, unknown>[];
+  const num = (value: unknown): number => Number(value ?? 0);
+  const text = (value: unknown): string => {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    return '';
+  };
+  return {
+    source: 'live',
+    lines: rows.map((row) => ({
+      itemCode: text(row.item_code),
+      itemName: text(row.item_name),
+      unitCode: text(row.unit_code),
+      qty: num(row.qty),
+      expectedPrice: row.expected_price === null || row.expected_price === undefined
+        ? null : num(row.expected_price),
+      expectedAmount: row.expected_amount === null || row.expected_amount === undefined
+        ? null : num(row.expected_amount),
+    })),
+  };
+}
 
 async function docNoByApprovalId(
   database: DatabaseManager,
@@ -522,10 +587,16 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       }
       if (!foundApproval) throw notFoundError('APPROVAL');
       const detail = await service.detail(foundApproval, actor, reviewerTasks);
+      // SIMU-F17 复核：过了审批自己的授权才取明细；优先提交快照，旧审批才回落原单。
+      // 不走请购单的行端点，也不看调用方有没有 purchaseRequests.view。
+      const { lines: documentLines, source: documentLinesSource } =
+        await documentLinesOf(database, foundApproval, detail.rounds);
       // 审批人只回姓名：详情里的记录不带姓名以外的用户资料，更没有邮箱、手机号。
       return context.json({
         data: {
           ...detail,
+          documentLines,
+          documentLinesSource,
           records: detail.records.map((record) => ({
             id: record.id,
             roundId: record.roundId,

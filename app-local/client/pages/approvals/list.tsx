@@ -128,7 +128,15 @@ export function ApprovalListPage({
         id: 'approvalId',
         header: t('approvals.fields.approvalId'),
         // SIMU-F11：显示服务端解析的单号；解析不了回落「类型名 + 短 id」。
-        cell: ({ row }) => applicationLabel(t, row.original as TaskRow),
+        // SIMU-F17：单号本身也链到审批详情，并带上本任务 id 让「通过」等按钮可直接用。
+        cell: ({ row }: CellContext<MineRow | TaskRow, unknown>) => {
+          const item = row.original as TaskRow;
+          return (
+            <RecordLink data-testid='task-doc-link' to={linkTo(item.approvalId, item.id)}>
+              {applicationLabel(t, item)}
+            </RecordLink>
+          );
+        },
       },
       {
         id: 'status',

@@ -58,6 +58,8 @@ export interface ApprovalServices {
     readonly workflowKey: string;
     readonly applicantId: string;
     readonly version: number;
+    readonly collectionName?: string;
+    readonly dataKey?: string;
   }): Promise<boolean>;
   /**
    * R-066：请款单终态回写；没有注入服务时跳过，重复终态由业务侧条件更新挡住。
@@ -114,6 +116,8 @@ const notifyEffect = (
       id: string;
       workflowKey: string;
       applicantId: string;
+      collectionName?: string;
+      dataKey?: string;
       lifecycleVersion?: number;
     };
     return notify({
@@ -122,6 +126,9 @@ const notifyEffect = (
       workflowKey: String(input.workflowKey),
       applicantId: String(input.applicantId),
       version: Number(input.lifecycleVersion ?? 0),
+      collectionName:
+        typeof input.collectionName === 'string' ? input.collectionName : undefined,
+      dataKey: typeof input.dataKey === 'string' ? input.dataKey : undefined,
     });
   },
 });

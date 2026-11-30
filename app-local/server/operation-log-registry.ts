@@ -867,7 +867,9 @@ const REQUESTS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['POST /api/finance-requests/:id/submit', wiredRow('financeRequests', 'submit', ['status'], [])],
   ['POST /api/finance-requests/:id/void', wiredRow('financeRequests', 'void', ['status'], [])],
   ['PATCH /api/approvals/:id', wiredRow('approval', 'update', ['status'], APPROVAL_SENSITIVE)],
-  ['POST /api/approvals', wiredRow('approval', 'create', ['status'], APPROVAL_SENSITIVE)],
+  // SIMU-F17 复核：这一端点提交时写 submit（只有 submit=false 的草稿才写 create）。
+  // 登记表每端点恰好一行、一个动作码，按裁决登记 submit，不另造端点。
+  ['POST /api/approvals', wiredRow('approval', 'submit', ['status'], APPROVAL_SENSITIVE)],
   ['POST /api/approvals/:id/abort', wiredRow('approval', 'abort', ['status'], [])],
   ['POST /api/approvals/:id/withdraw', wiredRow('approval', 'withdraw', ['status'], [])],
   ['POST /api/approvals/tasks/:id/add-sign', wiredRow('approval', 'add_sign', ['status'], APPROVAL_PERSONS)],

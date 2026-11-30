@@ -1489,3 +1489,67 @@ describe('待确认事项页：卡片动作按钮的图标', () => {
     expect(new Set(icons).size).toBe(3);
   });
 });
+
+describe('待确认事项页：卡片头部的手机排版', () => {
+  /**
+   * 用户 2026-11-30 反馈：375 宽的手机上卡片头部挤成一行多列，题目被压成一条窄带竖排。
+   * 期望的窄屏（<768）布局：第一行是题号 + 徽标 + 来源（放不下就换行），题目独占整行。
+   * JSDOM 量不了真实宽度，这里守的是结构与响应式类名：题目与「题号 + 徽标 + 来源」
+   * 不在同一个横向容器里、头部容器默认纵向、md 起才横向；真实宽度由主会话用
+   * Playwright 脚本在真浏览器里量（脚本随交付附在 /tmp/ui-confirm-mobile-fix-20261130/）。
+   */
+
+  it('带「已补充说明」徽标的待确认卡：题号、徽标、来源一行（可换行），题目独占整行', async () => {
+    await renderClarifyScenario(
+      EXPLAINED_SNAPSHOT,
+      EXPLAINED_QUESTIONS,
+      ANSWERED_CLARIFICATION_STATE,
+    );
+    const card = await screen.findByTestId(
+      'pending-QA-02',
+      {},
+      { timeout: 15_000 },
+    );
+    const title = within(card).getByText('夹具：已过账的单据录错后怎么办？');
+    const idBadge = within(card).getByText('QA-02');
+    const source = within(card).getByText('Source');
+    // 头部容器窄屏纵向堆叠，md 起恢复横向（桌面不变）。
+    const header = title.parentElement;
+    expect(header).toHaveClass('flex-col');
+    expect(header).toHaveClass('md:flex-row');
+    // 题号、徽标、来源收进一行（可换行），题目不在其中。
+    const metaRow = idBadge.parentElement;
+    expect(metaRow).not.toBe(header);
+    expect(metaRow).toHaveClass('flex-wrap');
+    expect(metaRow).toContainElement(idBadge);
+    expect(metaRow).toContainElement(source);
+    expect(metaRow).not.toContainElement(title);
+    // 桌面合同：题目仍是弹性主体，来源仍排在行尾。
+    expect(title).toHaveClass('md:flex-1');
+    expect(source).toHaveClass('md:order-last');
+  });
+
+  it('等补充的卡同样堆叠：题号与来源一行，题目独占整行', async () => {
+    await renderConfirmations(
+      AWAITING_SNAPSHOT,
+      FIXTURE_QUESTIONS,
+      AWAITING_STATE,
+    );
+    const card = await screen.findByTestId(
+      'awaiting-QA-02',
+      {},
+      { timeout: 15_000 },
+    );
+    const title = within(card).getByText('夹具：已过账的单据录错后怎么办？');
+    const idBadge = within(card).getByText('QA-02');
+    const source = within(card).getByText('Source');
+    expect(title.parentElement).toHaveClass('flex-col');
+    expect(title.parentElement).toHaveClass('md:flex-row');
+    const metaRow = idBadge.parentElement;
+    expect(metaRow).not.toBe(title.parentElement);
+    expect(metaRow).toContainElement(idBadge);
+    expect(metaRow).toContainElement(source);
+    expect(metaRow).not.toContainElement(title);
+    expect(source).toHaveClass('md:order-last');
+  });
+});

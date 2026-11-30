@@ -111,8 +111,10 @@ export interface QuestionCardProps {
 
 export function SourceLink({
   item,
+  className,
 }: {
   readonly item: ConfirmationItem;
+  readonly className?: string;
 }): ReactElement {
   const { t } = useTranslation();
   return (
@@ -122,7 +124,10 @@ export function SourceLink({
         <TooltipTrigger
           render={
             <a
-              className='rounded-sm text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
+              className={cn(
+                'rounded-sm text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+                className,
+              )}
               href={`https://github.com/DonKongPaPa/acme-erp-project/blob/main/${item.source}`}
               target='_blank'
               rel='noreferrer'
@@ -361,18 +366,23 @@ function AwaitingCard({
       onFocus={() => onActivate(item.id)}
       className='flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-card p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
     >
-      <div className='flex items-start gap-3'>
-        <StatusBadge
-          tone={toneOf(item.topic)}
-          size='sm'
-          className='mt-0.5 shrink-0'
-        >
-          {item.id}
-        </StatusBadge>
-        <h3 className='min-w-0 max-w-3xl flex-1 text-base font-semibold break-words'>
+      {/* 手机上头部纵向堆叠：题号与来源一行（放不下就换行），题目独占整行不被挤压；
+          md 起恢复一行（题号、徽标、题目、来源），`md:contents` 让首行解散、
+          来源用 `md:order-last` 保持在行尾，桌面布局与之前一致。 */}
+      <div className='flex min-w-0 flex-col gap-1.5 md:flex-row md:items-start md:gap-3'>
+        <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 md:contents'>
+          <StatusBadge
+            tone={toneOf(item.topic)}
+            size='sm'
+            className='shrink-0 md:mt-0.5'
+          >
+            {item.id}
+          </StatusBadge>
+          <SourceLink item={item} className='md:order-last' />
+        </div>
+        <h3 className='min-w-0 text-base font-semibold break-words md:max-w-3xl md:flex-1'>
           {item.question}
         </h3>
-        <SourceLink item={item} />
       </div>
       <div
         data-testid={`clarify-history-${item.id}`}
@@ -491,23 +501,28 @@ function QuestionCardBase({
       onFocus={() => onActivate(item.id)}
       className='flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-card p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
     >
-      <div className='flex items-start gap-3'>
-        <StatusBadge
-          tone={toneOf(item.topic)}
-          size='sm'
-          className='mt-0.5 shrink-0'
-        >
-          {item.id}
-        </StatusBadge>
-        {hasExplanation(item) ? (
-          <Badge variant='secondary' className='mt-0.5 shrink-0'>
-            {t('devTools.confirmations.explainedBadge')}
-          </Badge>
-        ) : null}
-        <h3 className='min-w-0 max-w-3xl flex-1 text-base font-semibold break-words'>
+      {/* 手机上头部纵向堆叠：题号、徽标与来源一行（放不下就换行），题目独占整行不被挤压；
+          md 起恢复一行（题号、徽标、题目、来源），`md:contents` 让首行解散、
+          来源用 `md:order-last` 保持在行尾，桌面布局与之前一致。 */}
+      <div className='flex min-w-0 flex-col gap-1.5 md:flex-row md:items-start md:gap-3'>
+        <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 md:contents'>
+          <StatusBadge
+            tone={toneOf(item.topic)}
+            size='sm'
+            className='shrink-0 md:mt-0.5'
+          >
+            {item.id}
+          </StatusBadge>
+          {hasExplanation(item) ? (
+            <Badge variant='secondary' className='shrink-0 md:mt-0.5'>
+              {t('devTools.confirmations.explainedBadge')}
+            </Badge>
+          ) : null}
+          <SourceLink item={item} className='md:order-last' />
+        </div>
+        <h3 className='min-w-0 text-base font-semibold break-words md:max-w-3xl md:flex-1'>
           {item.question}
         </h3>
-        <SourceLink item={item} />
       </div>
       {item.explanations.map((explanation) => (
         <ExplanationView

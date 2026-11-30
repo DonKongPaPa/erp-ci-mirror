@@ -34,6 +34,7 @@ export default class ApprovalNotificationsProvider extends ServiceProvider<AppPl
         notifications,
         i18n,
         connection: database.connection(),
+        database,
         people,
       });
     });

@@ -170,8 +170,9 @@ async function expectAdded(
 ): Promise<Row[]> {
   const after = await allLogs(connection);
   expect(after.length, `调用后恰好多 ${expected.length} 行`).toBe(before + expected.length);
-  // 回滚用例留下的堆空洞会被后来的插入复用，不能靠行数切片找新行；docId 是唯一的。
-  const added = after.slice(before);
+  // 查询没有 ORDER BY，回滚用例留下的堆空洞会被后来的插入复用；按位置切片可能取到别的测试留下的行。
+  // docId 唯一，按 action / docType / docId 定位命中的行，按 expected 顺序返回。
+  const matched: Row[] = [];
   for (const item of expected) {
     const row = after.find((entry) =>
       entry.action === item.action &&
@@ -180,7 +181,7 @@ async function expectAdded(
     expect(
       row,
       `找不到 ${item.docType}/${item.action}/${item.docId} 的那行；实际：${JSON.stringify(
-        added.map((entry) => ({
+        after.map((entry) => ({
           docType: entry.docType, action: entry.action, docId: entry.docId,
         })),
       )}`,
@@ -188,8 +189,9 @@ async function expectAdded(
     if (item.reason !== undefined) {
       expect(row!.reason, '理由按原样透传').toBe(item.reason);
     }
+    matched.push(row!);
   }
-  return added;
+  return matched;
 }
 
 /** 只多一行的端点：沿用原来的单行断言口径。 */

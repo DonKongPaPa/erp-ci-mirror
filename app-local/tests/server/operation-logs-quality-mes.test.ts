@@ -87,9 +87,10 @@ async function expectMore(
 ): Promise<Row[]> {
   const after = await logs(connection);
   expect(after.length, `${label}：恰好多 ${expected.length} 行`).toBe(before + expected.length);
-  const added = after.slice(before);
+  // 查询没有 ORDER BY，after.slice(before) 会取到别的测试留下的占位行；按 action / docId 定位命中的行。
+  const matched: Row[] = [];
   for (const want of expected) {
-    const row = added.find((entry) =>
+    const row = after.find((entry) =>
       entry.action === want.action && String(entry.docId) === want.docId);
     expect(row, `${label}：找不到 action=${want.action}, docId=${want.docId}`).toBeDefined();
     if (want.docType !== undefined) {
@@ -98,8 +99,9 @@ async function expectMore(
     if (want.reason !== undefined) {
       expect(String(row!.reason), `${label}：reason`).toBe(want.reason);
     }
+    matched.push(row!);
   }
-  return added;
+  return matched;
 }
 
 const summaryOf = (row: Row) => {

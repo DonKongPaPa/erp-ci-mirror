@@ -27,6 +27,7 @@ import {
   type Context,
 } from 'react';
 
+import { renderNotificationText } from '../../../shared/notification-i18n.js';
 import {
   entryCategories,
   type InboxCategory,
@@ -221,7 +222,8 @@ export function categoryOf(
 
 /**
  * The renderer of an item nobody renders: what the in-app item says as sent, never the contributor's data, and
- * nothing to act on.
+ * nothing to act on. A stored `i18n1:` envelope is translated here in the viewer's language; older plain text
+ * is shown as sent (legacy in-app items are never rewritten).
  */
 export const fallbackRenderer: InboxEntryRenderer<null> = {
   source: '*',
@@ -233,10 +235,11 @@ export const fallbackRenderer: InboxEntryRenderer<null> = {
       label: (entry) =>
         categoryOf(categories, entry)?.title(t) ??
         t('inbox.tabs.info', { defaultValue: 'Notifications' }),
-      text: ({ item }) => ({
-        title: item.title,
-        sentence: item.body && item.body !== item.title ? item.body : null,
-      }),
+      text: ({ item }) => {
+        const title = renderNotificationText(t, item.title);
+        const body = renderNotificationText(t, item.body);
+        return { title, sentence: body && body !== title ? body : null };
+      },
     };
   },
 };

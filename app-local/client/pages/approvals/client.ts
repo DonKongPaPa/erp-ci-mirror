@@ -58,6 +58,19 @@ export interface RecordRow {
   readonly prevRecordId: string | null;
 }
 
+/**
+ * SIMU-F17 复核：审批端点按自己的授权读回的请购单行六列。
+ * 优先取提交快照，旧审批才回落实时原单；没有 id / itemId / spec / 备注 / 人员字段。
+ */
+export interface ApprovalDocumentLine {
+  readonly itemCode: string;
+  readonly itemName: string;
+  readonly unitCode: string;
+  readonly qty: number;
+  readonly expectedPrice: number | null;
+  readonly expectedAmount: number | null;
+}
+
 export interface ApprovalDetail {
   readonly id: string;
   readonly status: string;
@@ -68,6 +81,10 @@ export interface ApprovalDetail {
   readonly dataKey: string;
   readonly rounds: readonly RoundRow[];
   readonly records: readonly RecordRow[];
+  /** 请购单审批详情的表体；其它单据类型为 []。 */
+  readonly documentLines: readonly ApprovalDocumentLine[];
+  /** snapshot = 提交时的行；live = 旧审批没有快照行，回落到当前原单。 */
+  readonly documentLinesSource: 'snapshot' | 'live';
   /** 详情内嵌的可用动作（lifecycle 的手动转移名）。 */
   readonly available: readonly string[];
 }

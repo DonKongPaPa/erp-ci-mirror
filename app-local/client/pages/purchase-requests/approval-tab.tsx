@@ -8,23 +8,8 @@ import { LinesTable } from '#components/erp/document';
 import { Button } from '#components/ui/button';
 
 import { formatAmount, formatNumber } from '../orders/model.js';
-import type { ApprovalDetail } from '../approvals/client.js';
+import type { ApprovalDetail, ApprovalDocumentLine } from '../approvals/client.js';
 import { Dash } from './fields.js';
-
-/** 审批快照里的窄列：服务端只给这些键，页面不推断价格、人员或附件地址。 */
-interface SnapshotLine {
-  readonly id: string;
-  readonly itemId: string;
-  readonly qty: number;
-  readonly expectedPrice: number | null;
-  readonly expectedAmount: number | null;
-  readonly item: {
-    readonly code: string;
-    readonly name: string;
-    readonly spec: string | null;
-    readonly unitCode: string;
-  };
-}
 
 interface RequestSnapshot {
   readonly docNo?: unknown;
@@ -38,7 +23,6 @@ interface RequestSnapshot {
   readonly description?: unknown;
   readonly totalQty?: unknown;
   readonly estimatedTotal?: unknown;
-  readonly lines?: unknown;
 }
 
 const text = (value: unknown): string =>
@@ -66,7 +50,10 @@ function Field({
   );
 }
 
-/** 审批详情里的请购单页签：表头与明细的只读视图，加一条打开原单的链接。 */
+/**
+ * 审批详情里的请购单页签：表头与明细都优先读提交快照。明细由审批端点按自己授权回包，
+ * 旧审批的快照没带行时端点回落到当前原单并标 live，这里给出「不是提交时内容」的提示。
+ */
 export function renderPurchaseRequestApprovalTab(detail: ApprovalDetail): ReactElement {
   return <PurchaseRequestApprovalContent detail={detail} />;
 }
@@ -84,17 +71,22 @@ function PurchaseRequestApprovalContent({
   const snap = (round?.snapshot ?? {}) as RequestSnapshot;
   const department = snap.department as { name?: unknown } | undefined;
   const requester = snap.requester as { name?: unknown } | undefined;
-  const lines = Array.isArray(snap.lines) ? (snap.lines as SnapshotLine[]) : [];
-  const columns: ColumnDef<SnapshotLine>[] = [
+  const lines = detail.documentLines ?? [];
+  const columns: ColumnDef<ApprovalDocumentLine>[] = [
     {
       id: 'item',
       header: t('purchaseRequests.fields.item'),
       cell: ({ row }) => (
         <span className='flex min-w-0 flex-col'>
-          <span className='font-medium tabular-nums'>{row.original.item.code}</span>
-          <span className='wrap-anywhere'>{row.original.item.name}</span>
+          <span className='font-medium tabular-nums'>{row.original.itemCode}</span>
+          <span className='wrap-anywhere'>{row.original.itemName}</span>
         </span>
       ),
+    },
+    {
+      id: 'unit',
+      header: t('purchaseRequests.fields.unit'),
+      cell: ({ row }) => row.original.unitCode,
     },
     {
       id: 'qty',
@@ -158,10 +150,15 @@ function PurchaseRequestApprovalContent({
       </dl>
       <div className='flex min-w-0 flex-col gap-2'>
         <h4 className='font-medium'>{t('purchaseRequests.fields.lines')}</h4>
-        <LinesTable<SnapshotLine>
+        {detail.documentLinesSource === 'live' ? (
+          <p role='status' className='text-xs text-muted-foreground'>
+            {t('approvals.detail.liveLinesHint')}
+          </p>
+        ) : null}
+        <LinesTable<ApprovalDocumentLine>
           columns={columns}
           rows={lines}
-          getRowId={(line) => line.id}
+          getRowId={(line) => line.itemCode}
           emptyMessage={t('purchaseRequests.form.linesEmpty')}
         />
       </div>

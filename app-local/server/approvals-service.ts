@@ -115,6 +115,57 @@ export interface ActionInput {
 const asText = (value: unknown): string | null =>
   typeof value === 'string' && value.length > 0 ? value : null;
 
+/**
+ * SIMU-F17 复核：审批只回原单行这六列。请购行表没有备注列，物料档案的全局备注
+ * 不是申请人为这一行填的内容，不进审批回包。
+ */
+export interface ApprovalDocumentLine {
+  readonly itemCode: string;
+  readonly itemName: string;
+  readonly unitCode: string;
+  readonly qty: number;
+  readonly expectedPrice: number | null;
+  readonly expectedAmount: number | null;
+}
+
+const lineText = (value: unknown): string =>
+  typeof value === 'string' ? value
+  : typeof value === 'number' || typeof value === 'boolean' ? String(value)
+  : '';
+const lineNum = (value: unknown): number =>
+  typeof value === 'number' ? value
+  : typeof value === 'string' && value.trim().length > 0 ? Number(value)
+  : 0;
+const lineNullable = (value: unknown): number | null =>
+  value === null || value === undefined || value === '' ? null : lineNum(value);
+
+/** 兼容业务片原来的完整行（item 子对象）与已收敛的六列窄行。 */
+export function narrowDocumentLines(value: unknown): readonly ApprovalDocumentLine[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((raw) => {
+    const row = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+    const item = row.item !== null && typeof row.item === 'object'
+      ? row.item as Record<string, unknown> : {};
+    return {
+      itemCode: lineText(row.itemCode ?? item.code),
+      itemName: lineText(row.itemName ?? item.name),
+      unitCode: lineText(row.unitCode ?? item.unitCode),
+      qty: lineNum(row.qty),
+      expectedPrice: lineNullable(row.expectedPrice),
+      expectedAmount: lineNullable(row.expectedAmount),
+    };
+  });
+}
+
+/** 提交审批时把六列写进轮次快照；只有请购单有明细行。 */
+export function withDocumentLineSnapshot(
+  collectionName: string,
+  data: Record<string, unknown>,
+): Record<string, unknown> {
+  if (collectionName !== 'purchaseRequests' || !Array.isArray(data.lines)) return data;
+  return { ...data, lines: narrowDocumentLines(data.lines) };
+}
+
 function approvalError(
   status: 'NOT_FOUND' | 'ABORTED' | 'FAILED_PRECONDITION' | 'INVALID_ARGUMENT',
   reason: string,
@@ -332,14 +383,18 @@ export class ApprovalsService {
           },
         });
       if (input.submit) {
-        await this.openRound(tx, created.record as ApprovalRow, input.data, 1, workflow);
-        await this.fire(tx, id, 'submit', actor, { data: input.data });
+        // 提交时的明细写进本轮快照，审批人看到的是当时提交的内容，不是后来改过的原单。
+        const data = withDocumentLineSnapshot(input.collectionName, input.data);
+        await this.openRound(tx, created.record as ApprovalRow, data, 1, workflow);
+        await this.fire(tx, id, 'submit', actor, { data });
       }
       const result = await this.readApproval(tx, id);
       if (logOperation) {
+        // SIMU-F17：submit=true 时这一次请求就是提交，操作记录写 submit；
+        // 只建草稿（submit=false）才是 create。业务单据片自己记提交时不走这里。
         await recordOperation(await this.knex(tx), opActor(actor), {
           docType: 'approval', docId: id, docNo: null,
-          action: 'create', requestId: requestIdOf(actor),
+          action: input.submit ? 'submit' : 'create', requestId: requestIdOf(actor),
           whitelist: STATUS_FIELDS, sensitiveFields: [],
           changeSummary: { changed: [{ field: 'status', after: result.status }] },
         });
@@ -378,7 +433,7 @@ export class ApprovalsService {
           },
         });
       if (input.submit) {
-        const data = input.data ?? {};
+        const data = withDocumentLineSnapshot(approval.collectionName, input.data ?? {});
         const workflow = workflowOf(approval.workflowKey);
         if (!workflow) {
           throw approvalError('INVALID_ARGUMENT', 'WORKFLOW_NOT_FOUND', 'Unknown workflowKey.', 422);
