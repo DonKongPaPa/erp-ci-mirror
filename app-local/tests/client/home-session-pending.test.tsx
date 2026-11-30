@@ -46,7 +46,7 @@ async function renderHome() {
       calls.push(call);
       if (call.path === 'authorization/permissions') return { data: unrestricted };
       if (call.path.startsWith('users/me/preferences')) return {};
-      if (call.path.startsWith('approvals/')) return { items: [], total: 0 };
+      if (call.path.startsWith('approvals/')) return { data: [] };
       if (call.path === 'home/delivery-reminders') return { items: [], total: 0 };
       return new Response(null, { status: 404 });
     }),

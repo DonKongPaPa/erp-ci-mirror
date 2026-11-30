@@ -119,7 +119,7 @@ test('财务角色能上传附件并绑定到支出记录，响应不回内部�
   await admin.fetch(`/purchase-orders/${String(order.id)}/submit`, write());
   const { session: finance } = await makeRoleUser(admin, testApp, 'r065file', FINANCE_GRANTS);
   const form = new FormData();
-  form.append('file', new File(['财务附件'], 'f.pdf', { type: 'application/pdf' }));
+  form.append('file', new File([Buffer.from('%PDF-1.4\n财务附件')], 'f.pdf', { type: 'application/pdf' }));
   const uploaded = await finance.fetch('/doc-files', {
     method: 'POST', headers: { origin: 'http://localhost' }, body: form,
   });
@@ -132,10 +132,10 @@ test('财务角色能上传附件并绑定到支出记录，响应不回内部�
   expect(created.status, `绑定附件失败：${await created.clone().text()}`).toBe(201);
   const body = await jsonOf(created);
   expect(body.files).toEqual([{
-    id: file.id, name: 'f.pdf', contentType: 'application/pdf', size: 12,
+    id: file.id, name: 'f.pdf', contentType: 'application/pdf', size: 21,
   }]);
   const text = await (await finance.fetch(`/doc-files/${String(file.id)}/content`, get())).text();
-  expect(text).toBe('财务附件');
+  expect(text).toBe('%PDF-1.4\n财务附件');
   expect(JSON.stringify(body)).not.toContain('storageKey');
   expect(JSON.stringify(body)).not.toContain('createdById');
 }, TIMEOUT);

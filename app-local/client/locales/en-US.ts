@@ -354,6 +354,8 @@ const enUS = {
       description: "The customer's original message; the AI never rewrites it.",
       unknownSender: 'Unknown',
       empty: 'No messages',
+      // 窄授权角色读不到消息表：如实说无权，不冒充空状态。
+      unavailable: 'You cannot view customer messages.',
     },
     screenings: {
       title: 'Screening details',
@@ -361,6 +363,8 @@ const enUS = {
       confidence: 'Confidence {{value}}',
       ownerAndModel: 'Suggested owner: {{owner}} · Model: {{model}}',
       empty: 'No screenings',
+      // 窄授权角色读不到初筛表：如实说无权，不冒充空状态。
+      unavailable: 'You cannot view screening details.',
       // R-003：草稿唯一的动作「确认并派单」，表单里四项都能改；单独的「确认」没有入口。
       reviewDispatch: 'Confirm & dispatch',
       // R-002: where each draft came from — which engine, and why the model did not run.
@@ -554,6 +558,9 @@ const enUS = {
       attachmentHint:
         'JPG, PNG, WebP or PDF, up to 10 MB each and 10 files. The server decides what is accepted.',
       uploading: 'Uploading attachments',
+      uploadFailed: 'Attachment not uploaded',
+      retryUpload: 'Retry upload',
+      removeFailedUpload: 'Remove',
       removeAttachment: 'Remove attachment',
       submit: 'Submit feedback',
       save: 'Save changes',
@@ -580,6 +587,7 @@ const enUS = {
       ticket: 'Ticket {{code}}',
       goConfirm: 'Go to quality tickets',
     },
+    attachmentPurged: 'Content cleared under retention policy ({{date}})',
     errors: {
       generic:
         'The action did not complete. Refresh and try again; if the problem persists, contact your administrator.',
@@ -596,6 +604,11 @@ const enUS = {
       notFound: 'This feedback sheet no longer exists.',
       fileTooLarge: 'The attachment is too large; the limit is 10 MB.',
       fileType: 'This attachment type is not allowed.',
+      quotaExceeded:
+        'The attachment limit has been reached; attach or remove one before uploading.',
+      uploadBusy:
+        'The server is busy with uploads; please try again shortly.',
+      typeMismatch: 'The file type does not match its contents; choose another file.',
       fileRequired: 'Choose a file to upload.',
       principalRequired:
         'No signed-in account was identified. Sign in again and retry.',
@@ -3740,6 +3753,7 @@ const enUS = {
     },
     form: {
       header: 'Header',
+      warehouses: 'Transfer warehouses',
       choose: 'Choose…',
       linesEmpty: 'Add at least one item line.',
       notEditable: 'Only a draft transfer can be edited.',
@@ -4701,6 +4715,19 @@ const enUS = {
       receipt: 'Receipt document',
       noPermission: 'You do not have permission to view this section',
       notFound: 'This unit code was not found. Check the text and try again.',
+    },
+    traceBatch: {
+      title: 'Trace finished units by material batch',
+      description: 'Material issue is recorded per work order, not per unit: results only reach the work-order level and list every finished unit under all work orders that used the batch. Which batch a single unit used cannot be answered.',
+      item: 'Raw material',
+      itemPlaceholder: 'Select a raw material',
+      batchNo: 'Material batch no.',
+      batchPlaceholder: 'Enter the issue batch no.',
+      action: 'Trace units',
+      columns: { code: 'Unit code', workOrder: 'Work order', status: 'Status', batchNo: 'Receipt batch' },
+      empty: 'No work order used this batch, so there are no unit codes to list.',
+      invalid: 'Select a raw material and enter a batch number.',
+      error: 'The lookup failed. Try again or check your permissions.',
     },
     generate: {
       title: 'Generate unit codes',

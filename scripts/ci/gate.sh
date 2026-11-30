@@ -563,7 +563,8 @@ if [ "$STAGE" = "fast" ]; then
   # 已不再用 vitest 的旧改动过滤开关：它只认未提交改动，且与显式文件混跑会过滤掉守门。
   mapfile -t fast_tests < <(read_selected tests)
   if [ "${#fast_tests[@]}" -eq 0 ]; then
-    # 纯文档改动：第一份报告要产出「0 条」，不能因为没给文件参数而跑成全量。
+    # 仅纯文档改动会走到这里：第一份报告要产出「0 条」，不能因为没给文件参数而跑成全量。
+    # 命中规则/登记却零选已在 select-tests.mjs 里判红（GATE_ZERO_SELECTION），不会塞这个假名字放过。
     fast_tests=("tests/__r084_no_tests__")
   fi
   fast_ok=1

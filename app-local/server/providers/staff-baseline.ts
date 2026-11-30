@@ -5,8 +5,10 @@ import {
   type AppAuthorization,
 } from '@nocobase/app-plugin-authorization/server';
 import { loggingToken } from '@nocobase/app-server/logging';
-import type { DatabaseConnection } from '@nocobase/db';
+import { databaseManagerToken, type DatabaseConnection } from '@nocobase/db';
 import { ServiceProvider } from '@nocobase/service-provider';
+
+import { recordStaffBaselineSeen } from '../staff-baseline-ledger.js';
 
 /**
  * R-026：`staff` 是提交反馈的基线角色，建「人」的账号时自动指派。
@@ -82,6 +84,8 @@ export type StaffBaselineInitializer = (
 export function createStaffBaselineInitializer(
   authz: Pick<AppAuthorization, 'permissionSets'>,
   logger: StaffBaselineLogger,
+  /** 提交后的账本写入要用独立连接：建人事务的连接提交后不能再查询。 */
+  ledgerConnection: DatabaseConnection,
 ): StaffBaselineInitializer {
   return async (user, connection) => {
     if (user.kind === 'service') {
@@ -91,6 +95,24 @@ export function createStaffBaselineInitializer(
     try {
       connection.afterCommit(async () => {
         await assignStaffBaseline(authz, userId, logger);
+        // R011-01：只有确实拿到 staff 才记账本；指派失败（已记为 error）时不记，
+        // 否则升级命令会把这个从没有过 staff 的人当成「管理员撤掉的」。
+        // 记账失败不阻塞建人；下一次升级命令看到已有 staff 时会补记。
+        const hasStaff = (
+          await authz.permissionSets.listAssignments(STAFF_PERMISSION_SET)
+        ).some(
+          (assignment) =>
+            assignment.subject.type === 'user' && assignment.subject.id === userId,
+        );
+        if (!hasStaff) return;
+        try {
+          await recordStaffBaselineSeen(ledgerConnection, userId);
+        } catch (error) {
+          logger.error(
+            { userId, reason: reasonOf(error) },
+            'R011-01: could not record the staff baseline ledger after user creation; the assignment itself is intact.',
+          );
+        }
       });
     } catch (error) {
       // 连「提交后执行」都挂不上时也不能让建人失败。
@@ -126,10 +148,13 @@ export default class StaffBaselineProvider extends ServiceProvider<AppPluginAppl
           error: (bindings, message) => console.error(message, bindings),
         };
     const auth = this.app.container.resolve(authenticationToken);
+    const ledgerConnection = this.app.container
+      .resolve(databaseManagerToken)
+      .connection();
     // boot() 可以被调用两次：先撤掉上一次的初始化器，避免同一条指派跑两遍。
     this.removeUserInitializer?.();
     this.removeUserInitializer = auth.addUserInitializer(
-      createStaffBaselineInitializer(authz, logger),
+      createStaffBaselineInitializer(authz, logger, ledgerConnection),
     );
     return Promise.resolve();
   }

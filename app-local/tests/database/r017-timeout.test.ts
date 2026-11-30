@@ -20,6 +20,8 @@ async function createCollections(connection: DatabaseConnection) {
     c.string('status', { length: 32 }).notNull().defaultTo('draft');
     c.string('workflowKey', { length: 64 }).notNull().defaultTo('leave');
     c.string('applicantId', { length: 64 }).notNull().defaultTo('applicant');
+    c.string('collectionName', { length: 64 }).notNull().defaultTo('');
+    c.string('dataKey', { length: 64 }).notNull().defaultTo('');
   });
   await connection.builder.createCollection('approvalRounds', (c) => {
     c.string('id', { length: 64 }).primary().notNull();

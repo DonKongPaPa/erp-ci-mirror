@@ -25,6 +25,7 @@ function knowledgeRefLabel(ref: string): string {
 /** 初筛明细卡：每一行带出处与最近一次确认记录。 */
 export function ScreeningsCard({
   screenings,
+  error,
   canHandle,
   handlePending,
   handleError,
@@ -32,6 +33,8 @@ export function ScreeningsCard({
   onDispatched,
 }: {
   readonly screenings: readonly QualityScreening[];
+  /** 读不到时如实说明原因；有它就不显示「暂无初筛记录」的空态。 */
+  readonly error?: string;
   readonly canHandle: boolean;
   readonly handlePending: boolean;
   readonly handleError: boolean;
@@ -64,7 +67,11 @@ export function ScreeningsCard({
               onDispatched={onDispatched}
             />
           ))}
-          {screenings.length === 0 ? (
+          {error !== undefined ? (
+            <li role='alert' className='p-4 text-sm text-muted-foreground'>
+              {error}
+            </li>
+          ) : screenings.length === 0 ? (
             <li className='p-4 text-sm text-muted-foreground'>
               {t('quality.screenings.empty')}
             </li>

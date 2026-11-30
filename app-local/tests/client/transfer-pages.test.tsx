@@ -174,6 +174,20 @@ beforeEach(() => {
 });
 
 describe('R-020 调拨单页面', () => {
+  it('调入仓与调出仓同组相邻，没有现成默认仓就不预填', async () => {
+    await renderAt('/transfers/new', warehouse);
+    const into = await screen.findByRole('combobox', { name: L.fields.warehouseIn }, WAIT);
+    const out = await screen.findByRole('combobox', { name: L.fields.warehouseOut }, WAIT);
+    const group = into.closest('[data-testid="transfer-warehouses"]');
+    expect(group, '两个仓库选择器要在同一个分组里').not.toBeNull();
+    expect(group).toBe(out.closest('[data-testid="transfer-warehouses"]'));
+    // 分组里只有这两个仓库选择器，别的表头字段不夹在中间。
+    expect(within(group!).getAllByRole('combobox')).toEqual([into, out]);
+    // 仓库列表里有值，但界面没有「用户默认仓库」这一概念，不能凭空预填。
+    expect(into).toHaveTextContent(L.form.choose);
+    expect(out).toHaveTextContent(L.form.choose);
+  });
+
   it('新建默认三行，提交时只送填过的行，实调默认等于申请数', async () => {
     const user = userEvent.setup();
     handlers = {

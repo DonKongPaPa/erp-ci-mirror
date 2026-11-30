@@ -147,4 +147,39 @@ describe('RowActions', () => {
     expect(edit).toHaveBeenCalledTimes(1);
     expect(rowClick).not.toHaveBeenCalled();
   });
+
+  it('gives the row-menu trigger a 32px hit area on every viewport', async () => {
+    render(
+      <RowActions
+        label='Actions for Alpha'
+        actions={[{ key: 'edit', label: 'Edit' }]}
+      />,
+    );
+    const trigger = await screen.findByRole('button', {
+      name: 'Actions for Alpha',
+      expanded: false,
+    });
+    expect(trigger).toHaveClass(
+      'min-h-[var(--tap-target-desktop)]',
+      'min-w-[var(--tap-target-desktop)]',
+    );
+  });
+
+  it('gives menu items a 44px hit area on a phone', async () => {
+    const user = userEvent.setup();
+    render(
+      <RowActions
+        label='Actions for Alpha'
+        actions={[{ key: 'edit', label: 'Edit' }]}
+      />,
+    );
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Actions for Alpha',
+        expanded: false,
+      }),
+    );
+    const item = await screen.findByRole('menuitem', { name: 'Edit' });
+    expect(item).toHaveClass('max-md:min-h-[var(--tap-target)]');
+  });
 });

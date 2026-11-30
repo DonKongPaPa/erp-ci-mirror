@@ -966,7 +966,8 @@ function StockDocForm({
               {errors.lines}
             </p>
           ) : null}
-          <div className='overflow-x-auto rounded-lg border border-border'>
+          <div data-slot='detail-lines-table'
+          className='overflow-x-auto rounded-lg border border-border'>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -1023,10 +1024,10 @@ function StockDocForm({
                   const qty = Number(line.qty);
                   return (
                     <TableRow key={line.key}>
-                      <TableCell className='text-muted-foreground tabular-nums'>
+                      <TableCell data-label={''} className='text-muted-foreground tabular-nums'>
                         {row}
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('stockDocs.columns.item')}>
                         <LineSelect
                           id={idOf(`${prefix}itemId`)}
                           label={t('stockDocs.lineItem', { row })}
@@ -1039,7 +1040,7 @@ function StockDocForm({
                         />
                         <LineError message={errors[`${prefix}itemId`]} />
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('stockDocs.columns.warehouse')}>
                         <LineSelect
                           id={idOf(`${prefix}warehouseId`)}
                           label={t('stockDocs.lineWarehouse', { row })}
@@ -1052,7 +1053,7 @@ function StockDocForm({
                         />
                         <LineError message={errors[`${prefix}warehouseId`]} />
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('stockDocs.columns.batch')}>
                         <Input
                           id={idOf(`${prefix}batchNo`)}
                           maxLength={64}
@@ -1068,7 +1069,7 @@ function StockDocForm({
                       </TableCell>
                       {priceView ? (
                         <>
-                          <TableCell>
+                          <TableCell data-label={t('stockDocs.columns.taxIncludedPrice')}>
                             <AmountField
                               id={idOf(`${prefix}taxIncludedPrice`)}
                               label={t('stockDocs.lineTaxIncludedPrice', { row })}
@@ -1080,7 +1081,7 @@ function StockDocForm({
                             />
                             <LineError message={errors[`${prefix}taxIncludedPrice`]} />
                           </TableCell>
-                          <TableCell>
+                          <TableCell data-label={t('stockDocs.columns.taxExcludedPrice')}>
                             <AmountField
                               id={idOf(`${prefix}taxExcludedPrice`)}
                               label={t('stockDocs.lineTaxExcludedPrice', { row })}
@@ -1094,10 +1095,10 @@ function StockDocForm({
                           </TableCell>
                         </>
                       ) : null}
-                      <TableCell className='text-muted-foreground'>
+                      <TableCell data-label={t('stockDocs.columns.unit')} className='text-muted-foreground'>
                         {item?.unitCode || DASH}
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('stockDocs.columns.qty')}>
                         <NumberField
                           id={idOf(`${prefix}qty`)}
                           label={t('stockDocs.lineQty', { row })}
@@ -1110,7 +1111,7 @@ function StockDocForm({
                         />
                         <LineError message={errors[`${prefix}qty`]} />
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('stockDocs.columns.taxRate')}>
                         <NumberField
                           id={idOf(`${prefix}taxRate`)}
                           label={t('stockDocs.lineTaxRate', { row })}
@@ -1124,7 +1125,7 @@ function StockDocForm({
                         />
                         <LineError message={errors[`${prefix}taxRate`]} />
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('stockDocs.columns.productionDate')}>
                         <DateField
                           id={idOf(`${prefix}productionDate`)}
                           ariaLabel={t('stockDocs.lineProductionDate', { row })}
@@ -1134,7 +1135,7 @@ function StockDocForm({
                         />
                         <LineError message={errors[`${prefix}productionDate`]} />
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('stockDocs.columns.expiryDate')}>
                         <DateField
                           id={idOf(`${prefix}expiryDate`)}
                           ariaLabel={t('stockDocs.lineExpiryDate', { row })}
@@ -1144,7 +1145,7 @@ function StockDocForm({
                         />
                         <LineError message={errors[`${prefix}expiryDate`]} />
                       </TableCell>
-                      <TableCell>
+                      <TableCell data-label={t('erp.fields.note')}>
                         <Input
                           id={idOf(`${prefix}note`)}
                           maxLength={500}
@@ -1156,7 +1157,7 @@ function StockDocForm({
                         <LineError message={errors[`${prefix}note`]} />
                       </TableCell>
                       {showHand ? (
-                        <TableCell>
+                        <TableCell data-label={t('stockDocs.columns.onHand')}>
                           {stock === undefined ? (
                             <span className='text-muted-foreground'>
                               {line.itemId && line.warehouseId
@@ -1180,7 +1181,7 @@ function StockDocForm({
                           )}
                         </TableCell>
                       ) : null}
-                      <TableCell>
+                      <TableCell data-label={''}>
                         <Button
                           variant='ghost'
                           disabled={busy}

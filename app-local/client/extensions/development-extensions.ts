@@ -69,6 +69,14 @@ const developmentExtensions = /* @__PURE__ */ defineClientPlugin({
         authz: 'unrestricted',
         componentLoader: () => import('./dev-design-samples/index.js'),
       },
+      // R-015：订单 BOM 核算阶段的供应商比价打样页；同样只用页内样例数据。
+      {
+        name: 'devDesignSamplePriceCompare',
+        path: '/dev/design-samples/price-compare',
+        auth: 'required',
+        authz: 'unrestricted',
+        componentLoader: () => import('./dev-design-samples/price-compare.js'),
+      },
     ]);
   },
 });

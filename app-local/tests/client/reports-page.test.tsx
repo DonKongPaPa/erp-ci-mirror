@@ -275,6 +275,24 @@ describe('report center page (R-078)', () => {
 });
 
 describe('home favorite reports widget (R-078)', () => {
+  it('renders the empty-state entry without a nativeButton warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await renderHome(reader, <FavoriteReportsWidget roleKey='sales' />);
+      expect(
+        await screen.findByRole('button', { name: enUS.dashboard.reports.open }, WAIT),
+      ).toBeVisible();
+      const messages = [...warn.mock.calls, ...error.mock.calls]
+        .flat()
+        .map((entry) => String(entry));
+      expect(messages.filter((message) => message.includes('nativeButton'))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
 
   it('keeps the guidance when there is no favorite', async () => {
     await renderHome(reader, <FavoriteReportsWidget roleKey='sales' />);

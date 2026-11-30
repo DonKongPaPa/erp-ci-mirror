@@ -1468,6 +1468,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "disk": {
+        "character_maximum_length": 32,
+        "column_default": "'local'::character varying",
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "id": {
         "character_maximum_length": 64,
         "column_default": null,
@@ -2330,6 +2338,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "purged_at": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "timestamp without time zone",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "size": {
         "character_maximum_length": null,
         "column_default": null,
@@ -2353,8 +2369,16 @@ exports[`业务表结构与入库快照一致 1`] = `
         "indexname": "ix_fqc_feedback_files_feedback",
       },
       {
+        "indexdef": "CREATE INDEX ix_fqc_feedback_files_feedback_created ON fqc_feedback_files USING btree (feedback_id, created_at)",
+        "indexname": "ix_fqc_feedback_files_feedback_created",
+      },
+      {
         "indexdef": "CREATE INDEX ix_fqc_feedback_files_owner ON fqc_feedback_files USING btree (owner_id)",
         "indexname": "ix_fqc_feedback_files_owner",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_fqc_feedback_files_owner_feedback ON fqc_feedback_files USING btree (owner_id, feedback_id)",
+        "indexname": "ix_fqc_feedback_files_owner_feedback",
       },
       {
         "indexdef": "CREATE UNIQUE INDEX pk_fqc_feedback_files ON fqc_feedback_files USING btree (id)",
@@ -3131,6 +3155,32 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE UNIQUE INDEX uq_fqc_tickets_screening ON fqc_tickets USING btree (screening_id)",
         "indexname": "uq_fqc_tickets_screening",
+      },
+    ],
+  },
+  "grantRevocationLedger": {
+    "columns": {
+      "key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "revoked_at": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "timestamp with time zone",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+    },
+    "indexes": [
+      {
+        "indexdef": "CREATE UNIQUE INDEX pk_grant_revocation_ledger ON grant_revocation_ledger USING btree (key)",
+        "indexname": "pk_grant_revocation_ledger",
       },
     ],
   },
@@ -9671,6 +9721,40 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE UNIQUE INDEX pk_shifts ON shifts USING btree (id)",
         "indexname": "pk_shifts",
+      },
+    ],
+  },
+  "staffBaselineLedger": {
+    "columns": {
+      "created_at": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "timestamp with time zone",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "updated_at": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "timestamp with time zone",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "user_id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+    },
+    "indexes": [
+      {
+        "indexdef": "CREATE UNIQUE INDEX pk_staff_baseline_ledger ON staff_baseline_ledger USING btree (user_id)",
+        "indexname": "pk_staff_baseline_ledger",
       },
     ],
   },

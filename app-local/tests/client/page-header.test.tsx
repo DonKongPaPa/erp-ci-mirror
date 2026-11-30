@@ -75,4 +75,43 @@ describe('PageHeader keeps the phone first screen short', () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
+
+  it('raises every page-level action to a 44px hit area on a phone', () => {
+    render(
+      <PageHeader
+        title='Quality'
+        actions={<button type='button'>Refresh</button>}
+      />,
+    );
+    const actions = screen.getByRole('button', { name: 'Refresh' })
+      .parentElement!;
+    expect(actions).toHaveAttribute('data-slot', 'page-header-actions');
+    expect(actions).toHaveClass(
+      'max-md:[&_button]:min-h-[var(--tap-target)]',
+      'max-md:[&_a]:min-h-[var(--tap-target)]',
+    );
+  });
+
+  it('raises page-level actions to 32px on desktop without changing the header layout', () => {
+    render(
+      <PageHeader
+        title='Purchase orders'
+        description='Track every order from draft to delivery.'
+        actions={<button type='button'>New purchase order</button>}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'New purchase order' });
+    const actions = button.parentElement!;
+    expect(actions).toHaveClass(
+      '[&_button]:min-h-[var(--tap-target-desktop)]',
+      '[&_a]:min-h-[var(--tap-target-desktop)]',
+    );
+    // The header's own height comes from the title block (text-2xl), not the actions row.
+    const header = actions.parentElement!;
+    expect(header).toHaveClass('flex-wrap', 'sm:flex-nowrap', 'sm:items-end');
+    expect(within(header).getByRole('heading').parentElement).toHaveClass(
+      'min-w-48',
+      'flex-1',
+    );
+  });
 });

@@ -31,7 +31,7 @@ import { createAuthenticatedClientRenderer } from '../helpers/authenticated-clie
 
 const NOW = '2026-11-28T00:00:00+08:00';
 
-function json(data: ConfirmationSnapshot, status = 200): Response {
+function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify({ data }), {
     status,
     headers: { 'content-type': 'application/json' },
@@ -43,13 +43,25 @@ const renderClient = createAuthenticatedClientRenderer();
 
 interface Posted {
   readonly id: string;
-  readonly body: { answer: string; note?: string };
+  readonly body: {
+    answer: string;
+    note?: string;
+    attachments?: readonly { file: string; name: string; size: number; at: string }[];
+    links?: readonly { title: string; url: string }[];
+  };
+}
+
+interface Uploaded {
+  readonly id: string;
+  readonly name: string;
 }
 
 async function renderConfirmations(
   initial: ConfirmationSnapshot = SNAPSHOT,
   questions: readonly ConfirmationQuestion[] = FIXTURE_QUESTIONS,
   baseState: ConfirmationState = FIXTURE_STATE,
+  uploaded: Uploaded[] = [],
+  uploadState: { fail: boolean } = { fail: false },
 ) {
   let state = baseState;
   let current = initial;
@@ -60,12 +72,28 @@ async function renderConfirmations(
       if (request.method === 'GET' && pathname.endsWith('/dev/confirmations')) {
         return json(current);
       }
+      const uploadMatch = /\/dev\/confirmations\/([^/]+)\/attachments$/u.exec(
+        pathname,
+      );
+      if (request.method === 'POST' && uploadMatch) {
+        if (uploadState.fail) return json({ error: { reason: 'BOOM' } }, 500);
+        const body = (await request.clone().json()) as { name: string; data: string };
+        const id = uploadMatch[1] ?? '';
+        const base64 = body.data.split(',')[1] ?? '';
+        uploaded.push({ id, name: body.name });
+        return json(
+          {
+            file: `.local/confirmations/attachments/${id}/${body.name}`,
+            name: body.name,
+            size: atob(base64).length,
+            at: NOW,
+          },
+          201,
+        );
+      }
       const match = /\/dev\/confirmations\/([^/]+)\/answers$/u.exec(pathname);
       if (request.method === 'POST' && match) {
-        const body = (await request.clone().json()) as {
-          answer: string;
-          note?: string;
-        };
+        const body = (await request.clone().json()) as Posted['body'];
         const id = match[1] ?? '';
         posted.push({ id, body });
         state = appendAnswer(state, id, body.answer, body.note ?? '', NOW);
@@ -1551,5 +1579,220 @@ describe('待确认事项页：卡片头部的手机排版', () => {
     expect(metaRow).toContainElement(source);
     expect(metaRow).not.toContainElement(title);
     expect(source).toHaveClass('md:order-last');
+  });
+});
+
+describe('待确认事项页：附图与链接', () => {
+  /** 手机「粘贴图片」给的是 clipboardData 里的 File：这里用 jsdom 的 File 复现同一条路径。 */
+  function pastedFile(): File {
+    const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    return new File([bytes], '比价样本.png', { type: 'image/png' });
+  }
+
+  it('粘贴图片先出缩略图，提交时把服务端返回的附件路径写进答复', async () => {
+    const uploaded: Uploaded[] = [];
+    const posted = await renderConfirmations(undefined, undefined, undefined, uploaded);
+    const card = await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    const zone = within(card).getByTestId('attachments-QA-01');
+    fireEvent.paste(zone, { clipboardData: { files: [pastedFile()] } });
+    const thumb = await within(zone).findByRole(
+      'img',
+      { name: 'Attached image: 比价样本.png' },
+      { timeout: 15_000 },
+    );
+    expect(thumb.getAttribute('src') ?? '').toContain('data:image/png;base64');
+    await waitFor(() => expect(uploaded).toHaveLength(1), { timeout: 15_000 });
+    expect(uploaded[0]).toEqual({ id: 'QA-01', name: '比价样本.png' });
+
+    await userEvent.click(within(card).getByText('本地盘'));
+    await userEvent.click(within(card).getByRole('button', { name: /submit/i }));
+    await waitFor(() => expect(posted).toHaveLength(1), { timeout: 15_000 });
+    expect(posted[0]?.body).toMatchObject({
+      answer: '本地盘',
+      note: '',
+      attachments: [
+        {
+          file: '.local/confirmations/attachments/QA-01/比价样本.png',
+          name: '比价样本.png',
+          size: 8,
+          at: NOW,
+        },
+      ],
+    });
+  });
+
+  it('填标题与地址后出现可点链接，提交时随答复带上', async () => {
+    const posted = await renderConfirmations();
+    const card = await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    await userEvent.click(within(card).getByRole('button', { name: 'Add link' }));
+    await userEvent.type(
+      await within(card).findByRole('textbox', { name: 'Link title' }, { timeout: 15_000 }),
+      '比价界面',
+    );
+    await userEvent.type(
+      within(card).getByRole('textbox', { name: 'Link URL' }),
+      'https://example.test/pricing',
+    );
+    await userEvent.click(within(card).getByRole('button', { name: 'Save link' }));
+    const link = await within(card).findByRole(
+      'link',
+      { name: '比价界面' },
+      { timeout: 15_000 },
+    );
+    expect(link).toHaveAttribute('href', 'https://example.test/pricing');
+    expect(link).toHaveAttribute('target', '_blank');
+
+    await userEvent.click(within(card).getByText('本地盘'));
+    await userEvent.click(within(card).getByRole('button', { name: /submit/i }));
+    await waitFor(() => expect(posted).toHaveLength(1), { timeout: 15_000 });
+    expect(posted[0]?.body.links).toEqual([
+      { title: '比价界面', url: 'https://example.test/pricing' },
+    ]);
+  });
+
+  it('题目参考图显示张数与链接数，点开灯箱能看大图并缩放', async () => {
+    const reference = {
+      file: '.local/confirmations/attachments/QA-01/reference.png',
+      name: '参考图.png',
+    };
+    const withReferences: ConfirmationSnapshot = {
+      ...SNAPSHOT,
+      questions: SNAPSHOT.questions.map((item) =>
+        item.id === 'QA-01'
+          ? {
+              ...item,
+              attachments: [reference],
+              links: [{ title: '比价界面', url: 'https://example.test/pricing' }],
+            }
+          : item,
+      ),
+    };
+    await renderConfirmations(withReferences);
+    const card = await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    expect(within(card).getByTestId('reference-summary-QA-01')).toHaveTextContent(
+      'Reference images: 1',
+    );
+    expect(within(card).getByTestId('reference-summary-QA-01')).toHaveTextContent(
+      'Links: 1',
+    );
+    await userEvent.click(
+      within(card).getByRole('img', { name: 'Reference image: 参考图.png' }),
+    );
+    const lightbox = await screen.findByTestId('image-lightbox', {}, { timeout: 15_000 });
+    const large = within(lightbox).getByRole('img', {
+      name: 'Reference image: 参考图.png',
+    });
+    expect(large.getAttribute('src') ?? '').toContain(
+      '/api/dev/confirmations/QA-01/attachments/reference.png/content',
+    );
+    expect(large.getAttribute('style') ?? '').toContain('scale(1)');
+    await userEvent.click(
+      within(lightbox).getByRole('button', { name: 'Zoom in' }),
+    );
+    await waitFor(
+      () =>
+        expect(
+          within(lightbox).getByRole('img', { name: 'Reference image: 参考图.png' })
+            .getAttribute('style') ?? '',
+        ).toContain('scale(1.25)'),
+      { timeout: 15_000 },
+    );
+    await userEvent.click(
+      within(lightbox).getByRole('button', { name: 'Close image' }),
+    );
+    await waitFor(
+      () => expect(screen.queryByTestId('image-lightbox')).not.toBeInTheDocument(),
+      { timeout: 15_000 },
+    );
+  });
+});
+
+describe('待确认事项页：附图失败的可见提示与重试', () => {
+  function imageFile(name: string, type: string, bytes: number): File {
+    return new File([new Uint8Array(bytes)], name, { type });
+  }
+
+  it('不支持的类型留在列表里并说明原因，不静默丢弃', async () => {
+    await renderConfirmations();
+    const card = await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    const zone = within(card).getByTestId('attachments-QA-01');
+    fireEvent.paste(zone, {
+      clipboardData: { files: [imageFile('样本.gif', 'image/gif', 8)] },
+    });
+    expect(
+      await within(zone).findByText(/Unsupported image type/u, {}, { timeout: 15_000 }),
+    ).toBeInTheDocument();
+    expect(within(zone).getByText('样本.gif')).toBeInTheDocument();
+  });
+
+  it('超过 5 MiB 留在列表里并说明原因', async () => {
+    await renderConfirmations();
+    const card = await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    const zone = within(card).getByTestId('attachments-QA-01');
+    fireEvent.paste(zone, {
+      clipboardData: {
+        files: [imageFile('大图.png', 'image/png', 5 * 1024 * 1024 + 1)],
+      },
+    });
+    expect(
+      await within(zone).findByText(/too large/u, {}, { timeout: 15_000 }),
+    ).toBeInTheDocument();
+    expect(within(zone).getByText('大图.png')).toBeInTheDocument();
+  });
+
+  it('上传失败留在列表里，可重试成功，也可移除', async () => {
+    const uploaded: Uploaded[] = [];
+    const uploadState = { fail: true };
+    await renderConfirmations(undefined, undefined, undefined, uploaded, uploadState);
+    const card = await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    const zone = within(card).getByTestId('attachments-QA-01');
+    fireEvent.paste(zone, {
+      clipboardData: { files: [imageFile('样本.png', 'image/png', 8)] },
+    });
+    expect(
+      await within(zone).findByText(/Upload failed/u, {}, { timeout: 15_000 }),
+    ).toBeInTheDocument();
+    uploadState.fail = false;
+    await userEvent.click(within(zone).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(uploaded).toHaveLength(1), { timeout: 15_000 });
+    await waitFor(
+      () => expect(within(zone).queryByText(/Upload failed/u)).not.toBeInTheDocument(),
+      { timeout: 15_000 },
+    );
+    await userEvent.click(
+      within(zone).getByRole('button', { name: /Remove attachment/u }),
+    );
+    await waitFor(
+      () => expect(within(zone).queryByText('样本.png')).not.toBeInTheDocument(),
+      { timeout: 15_000 },
+    );
+  });
+});
+
+describe('待确认事项页：站内链接走应用内跳转', () => {
+  it('题目参考里的 /main/ 地址渲染成站内 Link，不新开窗口；外链照旧', async () => {
+    const internalUrl = '/main/dev/design-samples/price-compare';
+    const withInternal: ConfirmationSnapshot = {
+      ...SNAPSHOT,
+      questions: SNAPSHOT.questions.map((item) =>
+        item.id === 'QA-01'
+          ? {
+              ...item,
+              links: [
+                { title: '打开打样页', url: internalUrl },
+                { title: '设计稿', url: 'https://example.test/spec' },
+              ],
+            }
+          : item,
+      ),
+    };
+    await renderConfirmations(withInternal);
+    const card = await screen.findByTestId('pending-QA-01', {}, { timeout: 15_000 });
+    const inside = within(card).getByRole('link', { name: '打开打样页' });
+    expect(inside).toHaveAttribute('href', internalUrl);
+    expect(inside).not.toHaveAttribute('target');
+    const outside = within(card).getByRole('link', { name: '设计稿' });
+    expect(outside).toHaveAttribute('href', 'https://example.test/spec');
+    expect(outside).toHaveAttribute('target', '_blank');
   });
 });

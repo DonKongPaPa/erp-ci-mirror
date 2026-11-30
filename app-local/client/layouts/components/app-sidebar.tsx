@@ -185,7 +185,7 @@ export function AppSidebarToggle(): ReactElement {
     <Button
       aria-label={label}
       aria-pressed={isMobile ? undefined : collapsed}
-      className='size-9 rounded-xl text-muted-foreground hover:text-foreground'
+      className='size-9 rounded-xl text-muted-foreground hover:text-foreground max-md:size-[var(--tap-target)]'
       onClick={toggleSidebar}
       size='icon'
       variant='ghost'

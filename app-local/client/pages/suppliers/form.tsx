@@ -14,6 +14,7 @@ import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
 import { FormSelect } from '../items/form-parts.js';
+import { useDesktopAutofocus } from '../../hooks/use-desktop-autofocus.js';
 import type { SupplierDetail } from './client.js';
 import type { SupplierDictionaries } from './dictionaries.js';
 import { supplierOptions } from './dictionaries.js';
@@ -38,6 +39,7 @@ export function SupplierFields({
   readonly options: SupplierDictionaries;
 }): ReactElement {
   const { t } = useTranslation();
+  const firstInputRef = useDesktopAutofocus();
   const values = form.values;
   const { groups, people } = supplierOptions(
     options,
@@ -84,6 +86,7 @@ export function SupplierFields({
         >
           {(id, invalid) => (
             <Input
+              ref={firstInputRef}
               id={id}
               aria-invalid={invalid}
               value={values.name}

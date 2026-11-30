@@ -25,8 +25,10 @@
 
 @theme {
   --font-heading: var(--font-sans);
-  /* Touch targets stay 44px in both density presets: --spacing scales, this does not. */
+  /* Touch targets stay fixed in both density presets: --spacing scales, these do not.
+     --tap-target is the phone minimum (§3.3); --tap-target-desktop is the ≥32px common control. */
   --tap-target: 44px;
+  --tap-target-desktop: 32px;
   /* These names are implemented below as runtime-variable utilities. */
   --shadow-2xs: initial;
   --shadow-xs: initial;
@@ -166,6 +168,15 @@
       a[href]
     ):not(:disabled):not([aria-disabled='true']):not([data-disabled]) {
     cursor: pointer;
+  }
+}
+
+/* Link-style Buttons (Button render={<Link />}) live outside PageHeader's actions slot too:
+   e.g. the quality page's "New feedback" entry. Their anchor carries data-slot='button', so a
+   phone-wide rule gives them the same 44px target without touching page copy or business logic. */
+@media (max-width: 767px) {
+  a[data-slot='button'] {
+    min-height: var(--tap-target);
   }
 }
 
@@ -488,6 +499,67 @@ label:has(> .sr-only:focus-visible),
 }
 [data-slot='table-cell'] {
   padding-inline: calc(var(--spacing) * 3);
+}
+/* A totals row under phone cards is a stacked card, not a second wide table:
+   the cells keep their renderers but sit one above the other (mobile.md M3). */
+@media (max-width: 767px) {
+  [data-slot='data-table-summary-card'],
+  [data-slot='data-table-summary-card'] tbody,
+  [data-slot='data-table-summary-card'] tr {
+    display: block;
+    width: 100%;
+  }
+  [data-slot='data-table-summary-card'] [data-slot='table-cell'] {
+    display: block;
+    width: 100%;
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 4);
+    text-align: left;
+  }
+  [data-slot='data-table-summary-card']
+    [data-slot='table-cell']:not(:first-child) {
+    border-top: 1px solid var(--border);
+  }
+}
+/* An editable detail table (stock-docs new forms) stacks into one card per line
+   on a phone: the header is hidden and each cell carries its own data-label. */
+@media (max-width: 767px) {
+  [data-slot='detail-lines-table'] {
+    overflow: visible;
+  }
+  [data-slot='detail-lines-table'] table,
+  [data-slot='detail-lines-table'] tbody,
+  [data-slot='detail-lines-table'] tr {
+    display: block;
+    width: 100%;
+  }
+  [data-slot='detail-lines-table'] thead {
+    display: none;
+  }
+  [data-slot='detail-lines-table'] tbody {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--spacing) * 4);
+  }
+  [data-slot='detail-lines-table'] tr {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: calc(var(--spacing) * 4);
+  }
+  [data-slot='detail-lines-table'] td {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--spacing) * 1);
+    min-width: 0;
+    padding: 0;
+  }
+  [data-slot='detail-lines-table'] td::before {
+    content: attr(data-label);
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+  }
+  [data-slot='detail-lines-table'] td:empty::before {
+    content: none;
+  }
 }
 [data-slot='table-head'][aria-sort]:not([aria-sort='none']) {
   color: var(--primary);

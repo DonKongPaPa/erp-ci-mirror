@@ -84,6 +84,16 @@ const noView: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [permission('workOrders', ['view'])],
 };
+const noStockView: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    permission('productUnits', ['view']),
+    permission('workOrders', ['view']),
+    permission('workReports', ['view']),
+    permission('items', ['view']),
+    permission('inventory', ['warehouseView']),
+  ],
+};
 
 const unit = {
   id: 'u1', unitCode: 'SN0001', itemId: UUID_ITEM_ID, workOrderId: 'wo1',
@@ -123,9 +133,20 @@ const traceFull = {
   receipt: { id: 'sd1', docNo: 'RK-0001', batchNo: 'B-001', receivedAt: AT },
 };
 const tracePartial = { unitCode: 'SN0001', workOrder: traceFull.workOrder };
+const traceByBatchRows = [
+  {
+    unitCode: 'SN0002', workOrderId: 'wo1', workOrderNo: 'GD-0001',
+    status: 'generated', batchNo: 'RK-0002',
+  },
+  {
+    unitCode: 'SN0003', workOrderId: 'wo2', workOrderNo: 'GD-0002',
+    status: 'received', batchNo: null,
+  },
+];
 
 let permissions: AuthorizationSnapshot;
 let traceResponse: unknown;
+let batchResponse: unknown;
 let writes: ApiCall[];
 let answer: (call: ApiCall) => unknown;
 const api = vi.fn((call: ApiCall) =>
@@ -212,6 +233,7 @@ beforeEach(() => {
   getSession.mockClear();
   writes = [];
   traceResponse = traceFull;
+  batchResponse = pageOf(...traceByBatchRows);
   vi.stubGlobal('BarcodeDetector', undefined);
   answer = (call: ApiCall) => {
     if (call.method !== 'GET') {
@@ -222,6 +244,7 @@ beforeEach(() => {
       return { codes: ['SN0002'] };
     }
     if (call.path === 'product-units') return pageOf(unit);
+    if (call.path.startsWith('product-units/trace-by-batch')) return batchResponse;
     if (call.path.startsWith('product-units/') && call.path.endsWith('/trace'))
       return traceResponse;
     if (call.path.startsWith('product-units/lookup')) return lookup;
@@ -388,6 +411,92 @@ describe('单台码页：追溯分段与权限', () => {
     );
     expect(await screen.findByText('B-001', {}, WAIT)).toBeVisible();
     expect(document.body.textContent).not.toMatch(UUID_LIKE);
+  });
+});
+
+describe('单台码页：追溯框收窄成组、回车即查询', () => {
+  it('查询框是常规宽度、与按钮同组，输入框回车等同点查询', async () => {
+    const user = userEvent.setup();
+    await renderUnits();
+    const input = await screen.findByRole(
+      'textbox', { name: text('productUnits.trace.label') }, WAIT,
+    );
+    const shell = input.closest<HTMLElement>('[data-testid="trace-scan"]');
+    expect(shell, '收窄后的查询框要有可测的外壳').not.toBeNull();
+    expect(shell).toHaveClass('max-w-xs');
+    expect(
+      screen.getByRole('button', { name: text('productUnits.trace.action') }).closest('[data-testid="trace-scan"]'),
+    ).toBe(shell);
+
+    await user.type(input, `SN0001{Enter}`);
+    await waitFor(() => expect(traceCalls('SN0001').length).toBeGreaterThan(0), WAIT);
+    expect(await screen.findByText('编造报工人', {}, WAIT)).toBeVisible();
+  });
+});
+
+describe('单台码页：按原料批次反查成品（R-006）', () => {
+  async function searchBatch(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(
+      await screen.findByRole('combobox', { name: text('productUnits.traceBatch.item') }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('option', { name: /P1 编造成品/u }, WAIT),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: text('productUnits.traceBatch.batchNo') }, WAIT),
+      'CL-0001',
+    );
+    await user.click(
+      await screen.findByRole('button', { name: text('productUnits.traceBatch.action') }, WAIT),
+    );
+  }
+
+  it('反查入口列出成品码、工单号与状态，并写明结果只到工单这一层', async () => {
+    const user = userEvent.setup();
+    await renderUnits();
+    expect(
+      await screen.findByRole('heading', { name: text('productUnits.traceBatch.title') }, WAIT),
+    ).toBeVisible();
+    expect(await screen.findByText(/领料按工单记、不按单台记/u, {}, WAIT)).toBeVisible();
+    expect(screen.getByText(/所有工单下的全部成品/u)).toBeVisible();
+
+    await searchBatch(user);
+    expect(await screen.findByText('SN0002', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('GD-0002', {}, WAIT)).toBeVisible();
+    expect(await screen.findAllByText(text('productUnits.status.received'), {}, WAIT))
+      .not.toHaveLength(0);
+    expect(await screen.findByText('RK-0002', {}, WAIT)).toBeVisible();
+    const calls = api.mock.calls.map(([call]) => call);
+    const lookup = calls.find((call) => call.path.startsWith('product-units/trace-by-batch'));
+    expect(lookup?.query?.batchNo).toBe('CL-0001');
+    expect(lookup?.query?.itemId).toBe(UUID_ITEM_ID);
+    expect(document.body.textContent).not.toMatch(/@example|email|customer/u);
+  });
+
+  it('没有 stockView 的人看不到反查入口，也不发反查请求', async () => {
+    await renderUnits('/product-units', noStockView);
+    await screen.findByRole('heading', { name: text('productUnits.title') }, WAIT);
+    await screen.findByRole('heading', { name: text('productUnits.trace.title') }, WAIT);
+    await waitFor(
+      () => expect(
+        screen.queryByRole('heading', { name: text('productUnits.traceBatch.title') }),
+      ).toBeNull(),
+      WAIT,
+    );
+    expect(
+      api.mock.calls.map(([call]) => call).some((call) => call.path.startsWith('product-units/trace-by-batch')),
+    ).toBe(false);
+  });
+
+  it('查不到领料记录时显示无结果，不显示编造成品码', async () => {
+    batchResponse = pageOf();
+    const user = userEvent.setup();
+    await renderUnits();
+    await searchBatch(user);
+    expect(
+      await screen.findByText(text('productUnits.traceBatch.empty'), {}, WAIT),
+    ).toBeVisible();
+    expect(screen.queryByText('SN0002')).toBeNull();
   });
 });
 

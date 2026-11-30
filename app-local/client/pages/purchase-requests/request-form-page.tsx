@@ -484,7 +484,7 @@ function RequestForm({
                       <CellField invalid={Boolean(errors[`item-${line.key}`])} error={errors[`item-${line.key}`]}>
                         <Select
                           items={itemOpts}
-                          value={line.itemId || undefined}
+                          value={line.itemId || null}
                           onValueChange={(value) => setLine(line.key, { itemId: value ?? '' })}
                           disabled={busy}
                         >

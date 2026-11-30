@@ -151,6 +151,7 @@ describe('R-085 加片：侧栏只放公司事务', () => {
         'feedback',
       ],
       links: 10,
+      direct: 1,
     },
     {
       role: 'sales',
@@ -166,6 +167,7 @@ describe('R-085 加片：侧栏只放公司事务', () => {
         'feedback',
       ],
       links: 11,
+      direct: 1,
     },
     {
       role: 'warehouse',
@@ -181,6 +183,7 @@ describe('R-085 加片：侧栏只放公司事务', () => {
         'feedback',
       ],
       links: 12,
+      direct: 1,
     },
     {
       role: 'finance',
@@ -191,10 +194,12 @@ describe('R-085 加片：侧栏只放公司事务', () => {
         'invoiceReceipts',
       ],
       links: 7,
+      // 只有盘点单可读：物料与库存收成一个直达入口，不再白点一次分组。
+      direct: 2,
     },
   ])(
     'keeps the $role sidebar fully expanded with $links links',
-    ({ allowed, links }) => {
+    ({ allowed, links, direct = 1 }) => {
       const menu = buildRouteNavigation(routes, denyPagesExcept(allowed));
       const all = menu.flatMap(function flatten(item): readonly {
         route: AppClientRegisteredRoute;
@@ -203,9 +208,23 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       });
       expect(pages(all)).toBe(links);
       // 业务角色没有可折叠组：所有一级组作为节直接展开，页面一下可达。
-      expect(menu.filter(({ route }) => route.componentLoader).length).toBe(1);
+      expect(menu.filter(({ route }) => route.componentLoader).length).toBe(direct);
     },
   );
+
+  it('gives finance a direct stocktake link instead of an inventory group with one child', () => {
+    const finance = [
+      'stocktakings',
+      'financeRequests',
+      'expenses',
+      'invoiceReceipts',
+    ];
+    const menu = buildRouteNavigation(routes, denyPagesExcept(finance));
+    expect(menu.some(({ route }) => route.name === 'inventory')).toBe(false);
+    const stocktake = menu.find(({ route }) => route.name === 'stocktakings');
+    expect(stocktake?.route.path).toBe('/stocktakings');
+    expect(stocktake?.children).toEqual([]);
+  });
 
   it('puts the two read-only dashboards after work orders and work reports', () => {
     const production = buildRouteNavigation(routes, none).find(

@@ -6,6 +6,11 @@ import {
   type CreatePermissionSetInput,
 } from '@nocobase/authorization/permission-sets';
 
+import {
+  listStaffBaselineSeen,
+  recordStaffBaselineSeen,
+} from '../../server/staff-baseline-ledger.js';
+
 /**
  * R-026 的升级步骤：`pnpm nocobase authz upgrade-r026`。
  *
@@ -64,6 +69,8 @@ export interface StaffFailure {
 export interface StaffUpgradeReport {
   readonly assigned: readonly string[];
   readonly already: readonly string[];
+  /** 曾经有过 staff、现在没有：按管理员撤销处理，重跑也不加回。 */
+  readonly revoked: readonly string[];
   readonly failed: readonly StaffFailure[];
 }
 
@@ -334,6 +341,9 @@ async function upgradeGrants(
  * 存量的人补 `staff`：框架建人时默认只带 `member`，服务账号只经 API key 起作用，
  * 不给它业务角色。走框架的 `app` 角色范围接口（读取当前角色再追加），已有的不重复，
  * 每页读一批直到读全；指派按用户逐个做，中途失败重跑可补。
+ *
+ * R011-01：账本记「曾经指派过 staff」。没有指派但账本里有，视为管理员撤掉的，重跑也不加回；
+ * 没有指派且账本里没有，才是待补的存量账号。账本写入失败只记日志，下次跑看到已有 staff 会补记。
  */
 async function upgradeStaffAssignments(
   services: R026UpgradeServices,
@@ -343,8 +353,22 @@ async function upgradeStaffAssignments(
   const sets = services.authorization.permissionSets;
   if (!(await sets.get(STAFF))) {
     logger.info(`[r026-staff]: ${STAFF} permission set not found; nothing assigned`);
-    return { assigned: [], already: [], failed: [] };
+    return { assigned: [], already: [], revoked: [], failed: [] };
   }
+
+  const seen = new Set(await listStaffBaselineSeen(services.connection));
+  const markSeen = async (userId: string): Promise<void> => {
+    if (seen.has(userId)) return;
+    try {
+      await recordStaffBaselineSeen(services.connection, userId);
+      seen.add(userId);
+    } catch {
+      // 账本只是撤销判据：写不进去不能让建人或升级失败，下次跑会补记。
+      logger.info(
+        `[r026-staff] ${userId}: could not record the staff baseline ledger; will retry on the next run`,
+      );
+    }
+  };
 
   // 键集分页：按 id 升序，每次取一页，下一页从上一页最后一条之后开始。
   // 不用 offset —— 遍历期间有人建号时 offset 会漏行。软删的账号与服务账号都不补
@@ -358,6 +382,7 @@ async function upgradeStaffAssignments(
   );
   const assigned: string[] = [];
   const already: string[] = [];
+  const revoked: string[] = [];
   const failed: StaffFailure[] = [];
   for (;;) {
     let page = services.connection.query
@@ -380,7 +405,15 @@ async function upgradeStaffAssignments(
       const key = `user:${userId}:${STAFF}`;
       if (existing.has(key)) {
         already.push(userId);
+        await markSeen(userId);
         logger.info(`[r026-staff] ${userId}: already has ${STAFF}; skipped`);
+        continue;
+      }
+      if (seen.has(userId)) {
+        revoked.push(userId);
+        logger.info(
+          `[r026-staff] ${userId}: staff was revoked by an administrator; skipped (not added back)`,
+        );
         continue;
       }
       try {
@@ -390,6 +423,7 @@ async function upgradeStaffAssignments(
         });
         existing.add(key);
         assigned.push(userId);
+        await markSeen(userId);
         logger.info(`[r026-staff] ${userId}: assigned ${STAFF}`);
       } catch (error) {
         if (isUniqueConstraintViolation(error)) {
@@ -401,6 +435,7 @@ async function upgradeStaffAssignments(
           if (raced) {
             existing.add(key);
             already.push(userId);
+            await markSeen(userId);
             logger.info(
               `[r026-staff] ${userId}: ${STAFF} was assigned concurrently; skipped`,
             );
@@ -427,6 +462,9 @@ async function upgradeStaffAssignments(
     `[r026-staff] skipped (already had staff) ${already.length}: ${already.join(',') || '(none)'}`,
   );
   logger.info(
+    `[r026-staff] respected (administrator revoked staff) ${revoked.length}: ${revoked.join(',') || '(none)'}`,
+  );
+  logger.info(
     `[r026-staff] failed ${failed.length}: ` +
       (failed.map((entry) => `${entry.userId} (${entry.reason})`).join('; ') ||
         '(none)'),
@@ -434,7 +472,7 @@ async function upgradeStaffAssignments(
   logger.info(
     '[r026-staff] service accounts and deleted accounts were not considered',
   );
-  return { assigned, already, failed };
+  return { assigned, already, revoked, failed };
 }
 
 /** 有账号没补上时让命令非零退出：授权那部分已经生效，重跑补齐即可。 */

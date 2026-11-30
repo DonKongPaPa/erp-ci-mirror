@@ -301,6 +301,24 @@ describe('R-021 请购单页面', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('selecting a value does not warn about an uncontrolled value becoming controlled', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const user = userEvent.setup();
+      await renderAt('/purchase-requests/new', writer);
+      await screen.findByRole('combobox', { name: L.fields.department }, WAIT);
+      await choose(user, L.fields.department, DEPARTMENT.name);
+      const messages = [...warn.mock.calls, ...error.mock.calls]
+        .flat()
+        .map((entry) => String(entry));
+      expect(messages.filter((message) => /uncontrolled/i.test(message))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it('新建提交契约里的表头字段与明细，详情回显服务端算出的表尾合计', async () => {
     const user = userEvent.setup();
     const stored: Raw = {};

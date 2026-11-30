@@ -188,19 +188,25 @@ export function MyTasksWidget(): ReactElement {
   const [error, setError] = useState<unknown>();
   useEffect(() => {
     const controller = new AbortController();
+    // 两个 approvals 列表端点只回 `{ data, meta }`，没有顶层 total；列表页的
+    // 「共 N 条」用的就是 meta.total = data.length。卡片按同一份可见行数显示，
+    // 既和列表对得上，也是服务端按权限裁剪后的数字。
     void Promise.all([
-      api.request<{ total?: number }>({
+      api.request<{ data?: unknown[] }>({
         path: 'approvals/mine',
         signal: controller.signal,
       }),
-      api.request<{ total?: number }>({
+      api.request<{ data?: unknown[] }>({
         path: 'approvals/tasks',
         signal: controller.signal,
       }),
     ])
       .then(([mine, tasks]) => {
         if (!controller.signal.aborted)
-          setCounts({ mine: mine.total ?? 0, tasks: tasks.total ?? 0 });
+          setCounts({
+            mine: mine.data?.length ?? 0,
+            tasks: tasks.data?.length ?? 0,
+          });
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) setError(cause);
@@ -252,7 +258,7 @@ export function FavoriteReportsWidget(): ReactElement {
         <ChartColumn className='size-4 text-muted-foreground' aria-hidden />
         <p className='text-sm text-muted-foreground'>{t('dashboard.reports.empty')}</p>
         {!view.isPending && view.can ? (
-          <Button variant='outline' render={<Link to='/reports' />}>
+          <Button variant='outline' nativeButton={false} render={<Link to='/reports' />}>
             <ChartColumn data-icon='inline-start' />
             {t('dashboard.reports.open')}
           </Button>

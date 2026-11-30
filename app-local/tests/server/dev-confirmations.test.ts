@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -290,6 +290,172 @@ describe('待确认事项端点（开发环境，开关打开）', () => {
       );
     } finally {
       writeFileSync(questionsFile, originalQuestions);
+    }
+  }, 60_000);
+
+  test('站内链接可随答复提交，//evil、/../ 与 javascript: 仍被拒', async ({
+    testApp,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const internal = { title: '打开打样页', url: '/main/dev/design-samples/price-compare' };
+    const accepted = await admin.fetch(
+      '/dev/confirmations/QA-02/answers',
+      json({ answer: '不能改原单', links: [internal] }),
+    );
+    expect(accepted.status).toBe(201);
+    const body = (await accepted.json()) as {
+      data: {
+        questions: readonly {
+          id: string;
+          latestAnswer: { links?: readonly { title: string; url: string }[] } | null;
+        }[];
+      };
+    };
+    expect(
+      body.data.questions.find((item) => item.id === 'QA-02')?.latestAnswer?.links,
+    ).toEqual([internal]);
+    for (const url of ['//evil.example.test', '/main/../evil', 'javascript:alert(1)']) {
+      const rejected = await admin.fetch(
+        '/dev/confirmations/QA-02/answers',
+        json({ answer: '不能改原单', links: [{ title: '坏链接', url }] }),
+      );
+      expect(rejected.status).toBe(400);
+    }
+  }, 60_000);
+
+  test('附图只写真图片到 .local，答复只记相对路径；非 http 链接与非图片魔数被拒', async ({
+    testApp,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const dataUrl = (bytes: Uint8Array): string =>
+      `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
+    const uploaded = await admin.fetch(
+      '/dev/confirmations/QA-01/attachments',
+      json({ name: '比价样本.png', data: dataUrl(png) }),
+    );
+    expect(uploaded.status).toBe(201);
+    const saved = ((await uploaded.json()) as {
+      data: { file: string; name: string; size: number; at: string };
+    }).data;
+    expect(saved.file).toMatch(/^\.local\/confirmations\/attachments\/QA-01\//u);
+    expect(existsSync(path.join(repo, saved.file))).toBe(true);
+    expect(gitStatus()).toBe('');
+
+    expect(
+      (
+        await admin.fetch(
+          '/dev/confirmations/QA-01/attachments',
+          json({
+            name: '伪图.png',
+            data: dataUrl(Uint8Array.from([0x4d, 0x5a, 0x90, 0x00])),
+          }),
+        )
+      ).status,
+    ).toBe(400);
+
+    const storedName = saved.file.split('/').at(-1) ?? '';
+    const content = await admin.fetch(
+      `/dev/confirmations/QA-01/attachments/${encodeURIComponent(storedName)}/content`,
+    );
+    expect(content.status).toBe(200);
+    expect(content.headers.get('content-type')).toBe('image/png');
+    expect(content.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const answered = await admin.fetch(
+      '/dev/confirmations/QA-01/answers',
+      json({
+        answer: '本地盘',
+        note: '比价界面附图',
+        attachments: [saved],
+        links: [{ title: '比价界面', url: 'https://example.test/pricing' }],
+      }),
+    );
+    expect(answered.status).toBe(201);
+    const latest = (await answered.json()) as {
+      data: {
+        questions: readonly {
+          id: string;
+          latestAnswer: { attachments?: unknown[]; links?: unknown[] } | null;
+        }[];
+      };
+    };
+    expect(
+      latest.data.questions.find((item) => item.id === 'QA-01')?.latestAnswer,
+    ).toMatchObject({
+      attachments: [saved],
+      links: [{ title: '比价界面', url: 'https://example.test/pricing' }],
+    });
+
+    const badLink = await admin.fetch(
+      '/dev/confirmations/QA-02/answers',
+      json({
+        answer: '不能改原单',
+        links: [{ title: '坏链接', url: 'javascript:alert(1)' }],
+      }),
+    );
+    expect(badLink.status).toBe(400);
+    expect(
+      ((await badLink.json()) as { error?: { reason?: string } }).error?.reason,
+    ).toBe('INVALID_LINK');
+  }, 60_000);
+
+  test('超长链接 400；坏附件不拖垮整份清单；超长文件名读图 400', async ({
+    testApp,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const tooLong = await admin.fetch(
+      '/dev/confirmations/QA-02/answers',
+      json({
+        answer: '不能改原单',
+        links: [{ title: 'x'.repeat(10_000), url: `https://example.test/${'a'.repeat(10_000)}` }],
+      }),
+    );
+    expect(tooLong.status).toBe(400);
+    // zod 的 .max() 先拦（INVALID_INPUT），共用校验再兜一层（INVALID_LINK）。
+    expect(
+      ['INVALID_LINK', 'INVALID_INPUT'],
+    ).toContain(
+      ((await tooLong.json()) as { error?: { reason?: string } }).error?.reason,
+    );
+
+    const longName = await admin.fetch(
+      `/dev/confirmations/QA-01/attachments/${'a'.repeat(5000)}.png/content`,
+    );
+    expect(longName.status).toBe(400);
+
+    const questionsFile = path.join(
+      repo,
+      'HANDOFF',
+      'tasks',
+      'confirmations.json',
+    );
+    const original = readFileSync(questionsFile, 'utf8');
+    try {
+      const broken = (JSON.parse(original) as Record<string, unknown>[]).map(
+        (item) =>
+          item.id === 'QA-01'
+            ? { ...item, attachments: [{ file: '../bad.png' }] }
+            : item,
+      );
+      writeFileSync(questionsFile, JSON.stringify(broken));
+      const listed = await admin.fetch('/dev/confirmations');
+      expect(listed.status).toBe(200);
+      const body = (await listed.json()) as {
+        data: {
+          questions: readonly {
+            id: string;
+            question: string;
+            attachments?: readonly unknown[];
+          }[];
+        };
+      };
+      expect(body.data.questions.some((item) => item.id === 'QA-02')).toBe(true);
+      const brokenItem = body.data.questions.find((item) => item.id === 'QA-01');
+      expect(brokenItem?.question).toContain('文件放本地盘');
+      expect(brokenItem?.attachments).toBeUndefined();
+    } finally {
+      writeFileSync(questionsFile, original);
     }
   }, 60_000);
 

@@ -10,12 +10,25 @@
 import { CONFIRMATION_STATUSES, MAX_ANSWER_LENGTH } from './confirmations-validation.mjs';
 
 export {
+  CONFIRMATION_ATTACHMENT_MAX_BYTES,
+  CONFIRMATION_LINK_TITLE_MAX,
+  CONFIRMATION_LINK_URL_MAX,
   CONFIRMATION_STATUSES,
   InvalidConfirmationList,
+  asAnswerAttachment,
+  asConfirmationLink,
+  asQuestionAttachment,
   emptyConfirmationState,
+  imageUploadError,
   normalizeConfirmationState,
   parseQuestionList,
   parseStateFile,
+  sanitizeAttachmentName,
+} from './confirmations-validation.mjs';
+export type {
+  AnswerAttachmentShape,
+  ConfirmationLinkShape,
+  QuestionAttachmentShape,
 } from './confirmations-validation.mjs';
 
 export type ConfirmationStatus = 'landed' | 'followup' | 'withdrawn';
@@ -36,6 +49,18 @@ export type AnswerValue = string | readonly string[];
 export type ProcessErrorReason = 'UNKNOWN_ID' | 'INVALID_STATUS' | 'MISSING_REF' | 'MISSING_NOTE';
 export type ClarificationErrorReason = 'UNKNOWN_ID' | 'TOO_LONG';
 
+/** 出题方挂在题目上的参考图：file 是仓库根下的相对路径，name 是展示名。 */
+export interface QuestionAttachment {
+  readonly file: string;
+  readonly name: string;
+}
+
+/** 出题方挂在题目上的链接；只允许 http / https。 */
+export interface QuestionLink {
+  readonly title: string;
+  readonly url: string;
+}
+
 export interface ConfirmationQuestion {
   readonly id: string;
   readonly topic: string;
@@ -48,6 +73,9 @@ export interface ConfirmationQuestion {
   readonly closed?: boolean;
   /** 主会话在文档轮用 `confirmations.mjs explain` 写入；一条问题可有多条，按写入先后排。 */
   readonly explanations?: readonly ConfirmationExplanation[];
+  /** 出题方给的参考图与链接，来自入库的问题清单。 */
+  readonly attachments?: readonly QuestionAttachment[];
+  readonly links?: readonly QuestionLink[];
 }
 
 /** 主会话查清后写进问题清单的一条说明（入库文件，由脚本维护）。 */
@@ -72,11 +100,26 @@ export interface ViewClarification {
   readonly answeredAt: string | null;
 }
 
+/** 用户答复附的图：相对路径、原文件名、字节数、上传时刻；正文 answer / note 不变。 */
+export interface AnswerAttachment {
+  readonly file: string;
+  readonly name: string;
+  readonly size: number;
+  readonly at: string;
+}
+
+export interface AnswerLink {
+  readonly title: string;
+  readonly url: string;
+}
+
 export interface ConfirmationAnswer {
   readonly id: string;
   readonly answer: AnswerValue;
   readonly note: string;
   readonly at: string;
+  readonly attachments?: readonly AnswerAttachment[];
+  readonly links?: readonly AnswerLink[];
 }
 
 export interface ProcessedConfirmation {
@@ -254,9 +297,21 @@ export function appendAnswer(
   answer: AnswerValue,
   note: string,
   at: string,
+  attachments?: readonly AnswerAttachment[],
+  links?: readonly AnswerLink[],
 ): ConfirmationState {
   return {
-    answers: [...state.answers, { id, answer, note, at }],
+    answers: [
+      ...state.answers,
+      {
+        id,
+        answer,
+        note,
+        at,
+        ...(attachments && attachments.length > 0 ? { attachments } : {}),
+        ...(links && links.length > 0 ? { links } : {}),
+      },
+    ],
     processed: state.processed,
   };
 }

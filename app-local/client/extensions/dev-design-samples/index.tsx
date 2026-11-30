@@ -1,6 +1,6 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
-import { ChevronDownIcon, SparklesIcon, XIcon } from 'lucide-react';
+import { ChevronDownIcon, SparklesIcon } from 'lucide-react';
 import {
   useCallback,
   useMemo,
@@ -9,7 +9,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import { DataTable, DataTableColumnHeader } from '#components/data-table';
 import { DatePicker } from '#components/date-picker';
@@ -80,7 +80,9 @@ import {
 import { Highlight, OrderCard, StockCard, StatusBadge } from './cards.js';
 import { Assistant, type AssistantHandle } from './assistant.js';
 import type { ChatPanelState } from './chat-panel.js';
-import { ArchivePicker, type PickerLabels } from './picker.js';
+import { ActiveFilterChips, type FilterChip } from './filter-chips.js';
+import { pickerLabels } from './picker-labels.js';
+import { ArchivePicker } from './picker.js';
 import { NARROW_QUERY, WIDE_QUERY, useMediaQuery } from './viewport.js';
 
 /**
@@ -94,26 +96,6 @@ import { NARROW_QUERY, WIDE_QUERY, useMediaQuery } from './viewport.js';
  * 数据与逻辑都在页面内（`model.ts` / `ai-demo.ts`），不调真实端点与模型；真实契约见设计稿。
  */
 
-function pickerLabels(
-  t: ReturnType<typeof useTranslation>['t'],
-  field: string,
-  unit: string,
-): PickerLabels {
-  return {
-    all: t('devTools.designSamples.all'),
-    selected: t('devTools.designSamples.picker.selected'),
-    unit,
-    title: t('devTools.designSamples.picker.title', { label: field }),
-    description: t('devTools.designSamples.picker.description'),
-    searchPlaceholder: t('devTools.designSamples.picker.searchPlaceholder'),
-    selectedRegion: t('devTools.designSamples.picker.selectedRegion'),
-    noMatch: t('devTools.designSamples.picker.noMatch'),
-    clear: t('devTools.designSamples.picker.clear'),
-    confirm: t('devTools.designSamples.picker.confirm'),
-    remove: t('devTools.designSamples.picker.remove'),
-  };
-}
-
 function Dash(): ReactElement {
   return <span className='text-muted-foreground'>—</span>;
 }
@@ -126,55 +108,6 @@ function dateLabel(
   if (from && to) return t('devTools.designSamples.dateRange', { from, to });
   if (from) return t('devTools.designSamples.dateFromOnly', { from });
   return t('devTools.designSamples.dateToOnly', { to });
-}
-
-interface Chip {
-  readonly id: string;
-  readonly label: string;
-  readonly remove: () => void;
-}
-
-function ActiveFilterChips({
-  chips,
-  onClear,
-}: {
-  readonly chips: readonly Chip[];
-  readonly onClear: () => void;
-}): ReactElement | null {
-  const { t } = useTranslation();
-  if (chips.length === 0) return null;
-  return (
-    <div
-      data-testid='active-filter-chips'
-      className='flex flex-wrap items-center gap-1.5'
-    >
-      {chips.map((chip) => (
-        <Button
-          key={chip.id}
-          type='button'
-          variant='secondary'
-          size='sm'
-          className='h-7 gap-1 rounded-full px-2 text-xs font-normal'
-          aria-label={t('devTools.designSamples.removeFilter', {
-            label: chip.label,
-          })}
-          onClick={chip.remove}
-        >
-          {chip.label}
-          <XIcon aria-hidden='true' className='size-3' />
-        </Button>
-      ))}
-      <Button
-        type='button'
-        variant='ghost'
-        size='sm'
-        className='h-7 px-2 text-xs'
-        onClick={onClear}
-      >
-        {t('devTools.designSamples.clearFilters')}
-      </Button>
-    </div>
-  );
 }
 
 function FilterSection({
@@ -784,7 +717,7 @@ export default function DesignSamplesPage(): ReactElement {
     return specs;
   };
 
-  const chips: Chip[] = chipSpecs(query).map((spec) => ({
+  const chips: FilterChip[] = chipSpecs(query).map((spec) => ({
     id: spec.id,
     label: spec.label,
     remove: () => patch(spec.clear),
@@ -1311,23 +1244,34 @@ export default function DesignSamplesPage(): ReactElement {
         title={t('devTools.designSamples.title')}
         description={t('devTools.designSamples.description')}
         actions={
-          <ToggleGroup
-            value={[query.mode]}
-            onValueChange={(value) => {
-              const next = value[0];
-              if (next === 'sample' || next === 'current') {
-                patch({ mode: next });
-              }
-            }}
-            aria-label={t('devTools.designSamples.modeLabel')}
-          >
-            <ToggleGroupItem value='current'>
-              {t('devTools.designSamples.modeCurrent')}
-            </ToggleGroupItem>
-            <ToggleGroupItem value='sample'>
-              {t('devTools.designSamples.modeSample')}
-            </ToggleGroupItem>
-          </ToggleGroup>
+          <div className='flex flex-wrap items-center justify-end gap-2'>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              nativeButton={false}
+              render={<Link to='/dev/design-samples/price-compare' />}
+            >
+              {t('devTools.designSamples.priceCompare.menuEntry')}
+            </Button>
+            <ToggleGroup
+              value={[query.mode]}
+              onValueChange={(value) => {
+                const next = value[0];
+                if (next === 'sample' || next === 'current') {
+                  patch({ mode: next });
+                }
+              }}
+              aria-label={t('devTools.designSamples.modeLabel')}
+            >
+              <ToggleGroupItem value='current'>
+                {t('devTools.designSamples.modeCurrent')}
+              </ToggleGroupItem>
+              <ToggleGroupItem value='sample'>
+                {t('devTools.designSamples.modeSample')}
+              </ToggleGroupItem>
+            </ToggleGroup>
+          </div>
         }
         tabs={
           <ListTabs

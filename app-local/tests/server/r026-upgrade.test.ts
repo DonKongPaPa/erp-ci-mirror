@@ -255,7 +255,7 @@ const staffAssignmentCount = async (
       entry.subject.id === userId,
   ).length;
 
-/** 建人初始化器会给新建的人带 staff；撤掉它，模拟升级命令之前的存量账号。 */
+/** 建人初始化器会给新建的人带 staff；撤掉它，模拟管理员撤销（账本行保留）。 */
 const revokeStaff = async (
   authz: AppAuthorization,
   userId: string,
@@ -267,6 +267,19 @@ const revokeStaff = async (
   if (assignment) {
     await authz.permissionSets.revoke(assignment.id);
   }
+};
+
+/** 账本上线前的存量账号：没有 staff 指派，账本里也没有痕迹。 */
+const makeLegacy = async (
+  connection: DatabaseConnection,
+  authz: AppAuthorization,
+  userId: string,
+): Promise<void> => {
+  await revokeStaff(authz, userId);
+  await connection.query
+    .deleteFrom('staffBaselineLedger')
+    .where('userId', '=', userId)
+    .execute();
 };
 
 test('R-026 升级：页面 id 与 seed 写的一致（守门，接 quality-page-id 的现成写法）', () => {
@@ -647,8 +660,8 @@ test('R-026 升级：存量的人补 staff，服务账号不补，已有不重�
   });
   const deleted = await createPerson(users, 'r026deleted');
   // 新建的「人」由建人初始化器带 staff；撤掉后才是「升级之前的存量账号」。
-  await revokeStaff(authz, person);
-  await revokeStaff(authz, deleted);
+  await makeLegacy(connection, authz, person);
+  await makeLegacy(connection, authz, deleted);
   await connection.query
     .updateTable('user')
     .set({ deletedAt: new Date() })
@@ -813,7 +826,7 @@ test('R-026 升级：单个账号指派失败不影响后面的，日志点名�
   const second = await createPerson(users, 'r026failsecond');
   const third = await createPerson(users, 'r026failthird');
   for (const id of [first, second, third]) {
-    await revokeStaff(authz, id);
+    await makeLegacy(connection, authz, id);
   }
   for (const id of [first, second, third]) {
     expect(await staffAssignmentCount(authz, id)).toBe(0);
@@ -871,7 +884,7 @@ test('R-026 升级：与建人初始化器并发指派同一账号时不失败�
   const authz = app.container.resolve(authorizationToken);
   const users = app.container.resolve(userManagementServiceToken);
   const person = await createPerson(users, 'r026racer');
-  await revokeStaff(authz, person);
+  await makeLegacy(connection, authz, person);
   expect(await staffAssignmentCount(authz, person)).toBe(0);
 
   const setsApi = authz.permissionSets;
@@ -914,11 +927,9 @@ test('R-026 升级：跨 100 一页的边界不漏账号', async ({ app, connect
   for (let index = 0; index < 101; index += 1) {
     ids.push(await createPerson(users, `r026page${String(index).padStart(3, '0')}`));
   }
-  // 建人初始化器给新账号带了 staff；撤掉全部，模拟升级之前的存量环境。
-  for (const assignment of await authz.permissionSets.listAssignments('staff')) {
-    if (assignment.subject.type === 'user') {
-      await authz.permissionSets.revoke(assignment.id);
-    }
+  // 建人初始化器给新账号带了 staff；撤掉全部并清账本，模拟升级之前的存量环境。
+  for (const id of ids) {
+    await makeLegacy(connection, authz, id);
   }
   expect(await staffAssignmentCount(authz, ids[100]!)).toBe(0);
 
@@ -1030,4 +1041,95 @@ test('R-026 升级：加法都做成、重跑本来就齐时命令以 0 退出',
   const again = second.result as R026UpgradeReport | undefined;
   expect(again?.grants.changed).toEqual([]);
   expect(again?.grants.unchanged.sort()).toEqual([...TARGETS].sort());
+});
+
+/** R011-01：账本记「曾经有过 staff」，没有指派但账本里有的按管理员撤销处理。 */
+test('R011-01: 管理员撤掉 staff 后重跑两次都不加回，也不写指派', async ({
+  app, connection,
+}) => {
+  const authz = app.container.resolve(authorizationToken);
+  const users = app.container.resolve(userManagementServiceToken);
+  const person = await createPerson(users, 'r026revoked');
+  expect(await staffAssignmentCount(authz, person)).toBe(1);
+  await revokeStaff(authz, person);
+  expect(await staffAssignmentCount(authz, person)).toBe(0);
+  expect(
+    (await connection.query.selectFrom('staffBaselineLedger').select('userId')
+      .where('userId', '=', person).execute()).length,
+    '建人初始化器记过账本',
+  ).toBe(1);
+
+  const setsApi = authz.permissionSets;
+  const realAssign = setsApi.assign.bind(setsApi);
+  const assignedCalls: string[] = [];
+  const spy = vi.spyOn(setsApi, 'assign').mockImplementation(async (input) => {
+    if (input.subject.type === 'user') assignedCalls.push(input.subject.id);
+    return realAssign(input);
+  });
+  try {
+    const first = await upgradeR026(services(app, connection), { info: () => undefined });
+    expect(first.staff.revoked).toContain(person);
+    expect(first.staff.assigned).not.toContain(person);
+    const second = await upgradeR026(services(app, connection), { info: () => undefined });
+    expect(second.staff.revoked).toContain(person);
+    expect(second.staff.assigned).not.toContain(person);
+    expect(assignedCalls, '两次重跑都没有给被撤掉的人写指派').not.toContain(person);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await staffAssignmentCount(authz, person)).toBe(0);
+  expect(await rolesOf(users, person)).toEqual(['member']);
+});
+
+test('R011-01: 同一次运行里撤销的跳过、账本缺失的存量账号照旧补上', async ({
+  app, connection,
+}) => {
+  const authz = app.container.resolve(authorizationToken);
+  const users = app.container.resolve(userManagementServiceToken);
+  const revoked = await createPerson(users, 'r026mixrevoked');
+  const legacy = await createPerson(users, 'r026mixlegacy');
+  await revokeStaff(authz, revoked);
+  await makeLegacy(connection, authz, legacy);
+  expect(await staffAssignmentCount(authz, revoked)).toBe(0);
+  expect(await staffAssignmentCount(authz, legacy)).toBe(0);
+
+  const report = await upgradeR026(services(app, connection), { info: () => undefined });
+  expect(report.staff.revoked).toEqual([revoked]);
+  expect(report.staff.assigned).toContain(legacy);
+  expect(report.staff.assigned).not.toContain(revoked);
+  expect(await staffAssignmentCount(authz, revoked)).toBe(0);
+  expect(await staffAssignmentCount(authz, legacy)).toBe(1);
+  expect(
+    (await connection.query.selectFrom('staffBaselineLedger').select('userId')
+      .where('userId', '=', legacy).execute()).length,
+    '补指派的同时记账本',
+  ).toBe(1);
+
+  const again = await upgradeR026(services(app, connection), { info: () => undefined });
+  expect(again.staff.assigned).toEqual([]);
+  expect(again.staff.revoked).toContain(revoked);
+  expect(await staffAssignmentCount(authz, legacy)).toBe(1);
+});
+
+test('R011-01: 管理员把账号改成别的角色形状时重跑不覆盖', async ({
+  app, connection,
+}) => {
+  const authz = app.container.resolve(authorizationToken);
+  const users = app.container.resolve(userManagementServiceToken);
+  const person = await createPerson(users, 'r026reshape');
+  await revokeStaff(authz, person);
+  await authz.permissionSets.assign({
+    subject: { type: 'user', id: person },
+    permissionSet: 'dept_manager',
+  });
+  expect(await rolesOf(users, person)).not.toContain('staff');
+
+  for (let run = 0; run < 2; run += 1) {
+    const report = await upgradeR026(services(app, connection), { info: () => undefined });
+    expect(report.staff.assigned).not.toContain(person);
+    expect(report.staff.revoked).toContain(person);
+    expect(await staffAssignmentCount(authz, person)).toBe(0);
+    expect(await rolesOf(users, person)).toEqual(expect.arrayContaining(['member', 'dept_manager']));
+    expect(await rolesOf(users, person)).not.toContain('staff');
+  }
 });

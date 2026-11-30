@@ -99,6 +99,15 @@
       "tests/client/partner-filter.test.tsx",
       "tests/client/reports-filters-page.test.tsx"
     ],
+    "optionChoices": [
+      "tests/client/department-select.test.tsx",
+      "tests/client/person-select.test.tsx",
+      "tests/client/item-search-select.test.tsx",
+      "tests/client/partner-search-select.test.tsx",
+      "tests/client/work-order-select.test.tsx",
+      "tests/client/purchase-request-pages.test.tsx",
+      "tests/client/reports-filters-page.test.tsx"
+    ],
     "authz": [
       "tests/cli/authz-export-import.test.ts",
       "tests/cli/authz-import-validation.test.ts",
@@ -121,6 +130,10 @@
     ],
     "confirmationsList": [
       "tests/project/confirmations-list-valid.test.ts"
+    ],
+    "approvalTimeout": [
+      "tests/database/r017-timeout.test.ts",
+      "tests/database/r017-engine-concurrency.test.ts"
     ]
   },
   "rules": [
@@ -198,6 +211,20 @@
       "id": "partnerPicker",
       "paths": ["app-local/client/components/erp/partner-search-select.tsx", "app-local/client/components/erp/partner-filter.tsx"],
       "group": "partnerPicker"
+    },
+    {
+      "id": "optionChoices",
+      "paths": ["app-local/client/components/erp/options.ts"],
+      "group": "optionChoices"
+    },
+    {
+      "id": "approvalTimeout",
+      "paths": [
+        "app-local/server/approval-timeout.ts",
+        "app-local/server/approval-notifications.ts",
+        "app-local/server/lifecycles/approvals-engine.ts"
+      ],
+      "group": "approvalTimeout"
     },
     {
       "id": "serverModule",

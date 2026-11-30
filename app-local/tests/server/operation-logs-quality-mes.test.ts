@@ -116,7 +116,7 @@ const uploadFile = (
   content = 'R079 操作记录测试内容',
 ): Promise<Response> => {
   const form = new FormData();
-  form.append('file', new File([content], name, { type: 'application/pdf' }));
+  form.append('file', new File([Buffer.from(`%PDF-1.4\n${content}`)], name, { type: 'application/pdf' }));
   return session.fetch('/doc-files', {
     method: 'POST',
     headers: { origin: ORIGIN },
@@ -241,7 +241,7 @@ test('质量反馈四端点：建单 / 改字段 / 丢弃 / 上传附件各多�
       headers: { origin: ORIGIN },
       body: (() => {
         const form = new FormData();
-        form.append('file', new File(['附件内容'], 'r079-feedback-2.pdf', { type: 'application/pdf' }));
+        form.append('file', new File([Buffer.from('%PDF-1.4\n附件内容')], 'r079-feedback-2.pdf', { type: 'application/pdf' }));
         return form;
       })(),
     }),

@@ -30,6 +30,8 @@ async function createApprovalCollections(connection: DatabaseConnection) {
     c.string('lifecycleDefinition', { length: 64 }).nullable();
     c.string('workflowKey', { length: 64 }).nullable();
     c.string('applicantId', { length: 64 }).nullable();
+    c.string('collectionName', { length: 64 }).notNull().defaultTo('');
+    c.string('dataKey', { length: 64 }).notNull().defaultTo('');
     c.integer('currentRound').notNull().defaultTo(0);
   });
   await connection.builder.createCollection('approvalTestTasks', (c) => {

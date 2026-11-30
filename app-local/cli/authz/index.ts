@@ -38,12 +38,18 @@ import AuthzUpgradeR076 from './upgrade-r076.js';
 import AuthzUpgradeR079OperationLog from './upgrade-r079-operation-log.js';
 import AuthzUpgradeR017Assign from './upgrade-r017-assign.js';
 import AuthzUpgradeR017InitiatorScope from './upgrade-r017-initiator-scope.js';
+import AuthzUpgradeR017DeptManagerRequests from './upgrade-r017-dept-manager-requests.js';
+import AuthzUpgradeR017FollowupGrants from './upgrade-r017-followup-grants.js';
+import AuthzUpgradeR017RevokeStaffItemView from './upgrade-r017-revoke-staff-item-view.js';
 import AuthzUpgradeR070Iqc from './upgrade-r070-iqc.js';
 import AuthzUpgradeR078Reports from './upgrade-r078-reports.js';
 import AuthzUpgradeR078Pages from './upgrade-r078-pages.js';
 import AuthzUpgradeR070IqcPages from './upgrade-r070-iqc-pages.js';
 import AuthzUpgradeR023Mes from './upgrade-r023-mes.js';
 import AuthzUpgradeR067ProcessDocs from './upgrade-r067-process-docs.js';
+import AuthzUpgradeR067ProcessDocChangesItemView from './upgrade-r067-process-doc-changes-item-view.js';
+import AuthzUpgradeR003QualityInspectorRoutingRules from './upgrade-r003-quality-inspector-routing-rules.js';
+import AuthzUpgradeR020FinanceSalesReturnsPageRevocation from './upgrade-r020-finance-sales-returns-page-revocation.js';
 import AuthzUpgradeR094Outsourcing from './upgrade-r094-outsourcing.js';
 import AuthzUpgradeR023WorkOrders from './upgrade-r023-work-orders.js';
 import AuthzUpgradeR092ProductUnits from './upgrade-r092-product-units.js';
@@ -139,6 +145,12 @@ const authzCli = defineCliPlugin({
     'upgrade-r017-assign': AuthzUpgradeR017Assign,
     // 发起范围收窄：只撤 staff 的请购写授权、缺料转请购与请购单页面授权，可重跑。
     'upgrade-r017-initiator-scope': AuthzUpgradeR017InitiatorScope,
+    // R017-07：给 dept_manager 补请购写动作（仅本人）与请购单页面授权，可重跑。
+    'upgrade-r017-dept-manager-requests': AuthzUpgradeR017DeptManagerRequests,
+    // R017-07 后续：dept_manager 的 view、purchase 的写动作与物料下拉只读，可重跑。
+    'upgrade-r017-followup-grants': AuthzUpgradeR017FollowupGrants,
+    // R017-07 撤回：撤 staff 的物料只读并记撤销账本，可重跑。
+    'upgrade-r017-revoke-staff-item-view': AuthzUpgradeR017RevokeStaffItemView,
     // R-070：给四个现成角色补检验单动作，可单独跑、可重跑。
     'upgrade-r070-iqc': AuthzUpgradeR070Iqc,
     // R-078：给五个岗位补报表入口动作并补齐第一批定义，可单独跑、可重跑。
@@ -171,6 +183,12 @@ const authzCli = defineCliPlugin({
     'upgrade-r077-planning-review': AuthzUpgradeR077PlanningReview,
     // 给仓管与车间补 items.view（只读一项），可单独跑、可重跑。
     'upgrade-r077-item-view': AuthzUpgradeR077ItemView,
+    // 2026-11-30 界面审计：给四个近期变更读者补 items.view，可单独跑、可重跑。
+    'upgrade-r067-process-doc-changes-item-view': AuthzUpgradeR067ProcessDocChangesItemView,
+    // 2026-11-30 界面审计：给质量员补派单规则表的 fqc.view 窄读，可单独跑、可重跑。
+    'upgrade-r003-quality-inspector-routing-rules': AuthzUpgradeR003QualityInspectorRoutingRules,
+    // 2026-11-30 界面审计：撤掉财务的销售退货页面入口，保留 financeView 窄读。
+    'upgrade-r020-finance-sales-returns-page-revocation': AuthzUpgradeR020FinanceSalesReturnsPageRevocation,
   },
 });
 

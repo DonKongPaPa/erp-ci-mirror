@@ -10,9 +10,12 @@ import { formatTime } from './format.js';
 export function MessagesCard({
   messages,
   locale,
+  error,
 }: {
   readonly messages: readonly QualityMessage[];
   readonly locale: string;
+  /** 读不到时如实说明原因；有它就不显示「暂无消息」的空态。 */
+  readonly error?: string;
 }): ReactElement {
   const { t } = useTranslation();
   return (
@@ -46,7 +49,11 @@ export function MessagesCard({
               <p className='text-sm leading-6'>{message.content}</p>
             </li>
           ))}
-          {messages.length === 0 ? (
+          {error !== undefined ? (
+            <li role='alert' className='p-4 text-sm text-muted-foreground'>
+              {error}
+            </li>
+          ) : messages.length === 0 ? (
             <li className='p-4 text-sm text-muted-foreground'>
               {t('quality.messages.empty')}
             </li>

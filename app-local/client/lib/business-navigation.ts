@@ -246,9 +246,31 @@ function groupBusinessPages(
   return [...first, ...hr, ...grouped, ...tailGroups, ...rest, ...settings];
 }
 
+/**
+ * 没有自己页面的分组只有一个可读子页时，展开它要点两次、子项也只有一条：
+ * 直接换成那条有权限的页面入口。权限过滤在前，这里只看过滤后剩下的孩子。
+ * 有多个子页的分组仍保留分组，不改分组结构和顺序。
+ */
+function flattenSinglePageGroups(
+  items: readonly RouteNavigationItem[],
+): readonly RouteNavigationItem[] {
+  return items.flatMap((item) => {
+    // 只处理审计点名的「物料与库存」：只有一个可读子页时白点一次。
+    // 其它分组的既有结构由导航测试钉住，不跟着改。
+    if (
+      item.route.name !== 'inventory' ||
+      item.route.componentLoader ||
+      item.children.length !== 1
+    )
+      return [item];
+    const only = item.children[0];
+    return only.route.componentLoader ? [only] : [item];
+  });
+}
+
 export function organizeCompanyNavigation(
   items: readonly RouteNavigationItem[],
   routes: readonly AppClientRegisteredRoute[],
 ): readonly RouteNavigationItem[] {
-  return groupBusinessPages(moveAiIntoSettings(items, routes));
+  return flattenSinglePageGroups(groupBusinessPages(moveAiIntoSettings(items, routes)));
 }

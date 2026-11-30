@@ -384,7 +384,7 @@ function InspectionForm({
             <CellField invalid={Boolean(errors[`inspectionTypeCode-${line.key}`])}>
               <Select
                 items={typeChoices}
-                value={line.inspectionTypeCode || undefined}
+                value={line.inspectionTypeCode || null}
                 onValueChange={(value) =>
                   setLine(line.key, { inspectionTypeCode: value ?? 'full' })
                 }
@@ -448,6 +448,7 @@ function InspectionForm({
                 min={0}
                 step={1}
                 unit={line.unitCode || undefined}
+                className='min-w-6'
                 disabled={busy}
               />
             </CellField>
@@ -470,6 +471,7 @@ function InspectionForm({
                 min={0}
                 step={1}
                 unit={line.unitCode || undefined}
+                className='min-w-6'
                 disabled={busy}
               />
             </CellField>

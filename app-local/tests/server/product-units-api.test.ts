@@ -10,7 +10,7 @@ import type { Knex } from 'knex';
 import { expect } from 'vitest';
 
 import { createAppTest } from '../helpers/test-app.js';
-import { createEmployee, get, jsonOf, unique, write } from '../helpers/orders.js';
+import { createEmployee, get, jsonOf, makeRoleUser, unique, write } from '../helpers/orders.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
 /**
@@ -589,4 +589,86 @@ test('R-092: 无领料记录时 batches 是空数组；作废码不能再报工�
   expect([404, 405]).toContain((await admin.fetch(
     `/product-units/${(await codesOf(admin, fixture.workOrderId))[0]!.id}`,
     { method: 'DELETE', headers: { origin: 'http://localhost' } })).status);
+});
+
+test('R-006: 按原料批次反查成品，只回工单级五列；没有领料回空数组', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const planner = await makeUser(admin, testApp, 'r006batchplan', 'planning');
+  const shop = await makeUser(admin, testApp, 'r006batchshop', 'production');
+  // 反查端点的门槛是两张既有单据的读动作，不新授予任何人；夹具显式拿这两项。
+  const reader = await makeRoleUser(admin, testApp, 'r006batchreader', [
+    { resource: { type: 'composite', id: 'workOrders' }, actions: [{ action: 'view' }] },
+    { resource: { type: 'composite', id: 'inventory' }, actions: [{ action: 'stockView' }] },
+  ]);
+  const first = await newWorkOrder(admin, connection, 3);
+  const second = await newWorkOrder(admin, connection, 2);
+  await online(shop, first.workOrderId);
+  await online(shop, second.workOrderId);
+  const firstCodes = (await jsonOf(await generate(planner, first.workOrderId, 2))).codes as string[];
+  const secondCodes = (await jsonOf(await generate(planner, second.workOrderId, 1))).codes as string[];
+  expect(firstCodes).toHaveLength(2);
+  expect(secondCodes).toHaveLength(1);
+
+  const itemId = randomUUID();
+  const batchNo = `CL-R006-${unique('R')}`;
+  const knex = await connection.client<Knex>();
+  const now = new Date().toISOString();
+  // 一批料 → 两张工单各领一次 → 两张工单下的全部成品。领料按工单记，不按单台记。
+  for (const workOrderId of [first.workOrderId, second.workOrderId]) {
+    const issueId = randomUUID();
+    await knex('stock_docs').insert({
+      id: issueId, doc_no: `CK-${unique('R')}`, doc_type: 'out', reason: 'internal_use',
+      source_type: 'work_order', source_id: workOrderId,
+      created_by_id: 'r006-api-test', created_at: now, updated_at: now,
+    });
+    await knex('stock_doc_lines').insert({
+      id: randomUUID(), doc_id: issueId, item_id: itemId, warehouse_id: randomUUID(),
+      batch_no: batchNo, qty: 2,
+    });
+  }
+  // 成品自己的入库批次与领料批次是两回事：反查只回码表自己那一列。
+  await knex('product_units').where({ unit_code: firstCodes[0] })
+    .update({ batch_no: 'RK-R006-0001' });
+
+  const query = `itemId=${encodeURIComponent(itemId)}&batchNo=${encodeURIComponent(batchNo)}`;
+  const response = await reader.session.fetch(
+    `/product-units/trace-by-batch?${query}&page=1&pageSize=20`, get());
+  expect(response.status, `反查失败：${await response.clone().text()}`).toBe(200);
+  const body = await jsonOf(response);
+  expect(Object.keys(body).sort()).toEqual(['items', 'page', 'pageSize', 'total']);
+  expect(body.total).toBe(3);
+  const items = body.items as Row[];
+  expect(items).toHaveLength(3);
+  expect(items.map((row) => row.unitCode).sort()).toEqual([...firstCodes, ...secondCodes].sort());
+  for (const row of items) {
+    expect(Object.keys(row).sort()).toEqual([
+      'batchNo', 'status', 'unitCode', 'workOrderId', 'workOrderNo',
+    ]);
+    expect(row.status).toBe('generated');
+    expect(row.workOrderNo).toBeTruthy();
+    expect(row.batchNo === null || row.batchNo === 'RK-R006-0001').toBe(true);
+    expect(JSON.stringify(row)).not.toMatch(/email|employee|customer|qty|amount/u);
+  }
+  expect(items.filter((row) => row.batchNo === 'RK-R006-0001')).toHaveLength(1);
+  const byWorkOrder = new Map<string, string[]>();
+  for (const row of items) {
+    const codes = byWorkOrder.get(String(row.workOrderId)) ?? [];
+    codes.push(String(row.unitCode));
+    byWorkOrder.set(String(row.workOrderId), codes);
+  }
+  expect(byWorkOrder.get(first.workOrderId)?.sort()).toEqual([...firstCodes].sort());
+  expect(byWorkOrder.get(second.workOrderId)).toEqual(secondCodes);
+
+  const wrongBatch = await reader.session.fetch(
+    `/product-units/trace-by-batch?itemId=${encodeURIComponent(itemId)}&batchNo=CL-R006-NO-SUCH&page=1&pageSize=20`,
+    get());
+  expect(wrongBatch.status).toBe(200);
+  expect(await jsonOf(wrongBatch)).toMatchObject({ items: [], total: 0 });
+  const wrongItem = await reader.session.fetch(
+    `/product-units/trace-by-batch?itemId=${randomUUID()}&batchNo=${encodeURIComponent(batchNo)}&page=1&pageSize=20`,
+    get());
+  expect(wrongItem.status).toBe(200);
+  expect((await jsonOf(wrongItem)).items).toEqual([]);
 });

@@ -24,6 +24,8 @@ import { Input } from '#components/ui/input';
 import { Label } from '#components/ui/label';
 import { Skeleton } from '#components/ui/skeleton';
 
+import { useDesktopAutofocus } from '../../../hooks/use-desktop-autofocus.js';
+
 import { useSettingsData } from '../hooks.js';
 import {
   EmployeesClient,
@@ -142,6 +144,7 @@ export function HireDialog({
   readonly onDone: (detail: EmployeeDetail) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const firstInputRef = useDesktopAutofocus();
   const nameId = useId();
   const usernameId = useId();
   const hiredId = useId();
@@ -184,7 +187,7 @@ export function HireDialog({
         </DialogHeader>
         <div className='grid gap-3'>
           <Field label={t('employees.form.name')} htmlFor={nameId}>
-            <Input id={nameId} value={name} onChange={(e) => setName(e.target.value)} />
+            <Input ref={firstInputRef} id={nameId} value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label={t('employees.form.username')} htmlFor={usernameId}>
             <Input id={usernameId} value={username} onChange={(e) => setUsername(e.target.value)} />

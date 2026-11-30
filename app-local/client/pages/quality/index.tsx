@@ -36,7 +36,7 @@ import { RoutingRulesCard } from './RoutingRules.js';
 import { ScreeningsCard } from './Screenings.js';
 import { StatsRow } from './Stats.js';
 import { TicketsCard } from './Tickets.js';
-import { ticketErrorText } from './ticket-errors.js';
+import { isTicketPermissionDenied, ticketErrorText } from './ticket-errors.js';
 
 /**
  * 质量页（R-003 第九片）：只做装配。
@@ -62,6 +62,10 @@ export default function QualityPage(): ReactElement {
   const [tickets, setTickets] = useState<QualityTicket[]>([]);
   const [messages, setMessages] = useState<QualityMessage[]>([]);
   const [screenings, setScreenings] = useState<QualityScreening[]>([]);
+  // 消息与初筛各自可能有读不到的情况（部门主管的「查看」按 R-003 只有工单表）。
+  // 它们失败不能顶掉工单，也不能把「无权查看」伪装成空状态。
+  const [messagesError, setMessagesError] = useState<string>();
+  const [screeningsError, setScreeningsError] = useState<string>();
   // R-002 的「代填效果」：统计是只读的汇总数字。确认记录由初筛列表随行带
   // （派单也是确认的一种），页面不再自留一份本会话的副本。
   const [draftStats, setDraftStats] = useState<QualityDraftingStats>();
@@ -72,17 +76,32 @@ export default function QualityPage(): ReactElement {
   const [reloadToken, setReloadToken] = useState(0);
 
   const fetchAll = useCallback(async () => {
-    const [ticketResult, messageResult, screeningResult] = await Promise.all([
+    // 工单是整页的主数据：它失败才算整页失败。另外两份各自收口，
+    // 一张卡读不到不该让工单列表一起变 0（审计里部门主管就是这样）。
+    const settle = <T,>(promise: Promise<T>): Promise<{ value: T } | { error: unknown }> =>
+      promise.then((value) => ({ value }), (error: unknown) => ({ error }));
+    const [ticketResult, messageSettled, screeningSettled] = await Promise.all([
       client.listTickets({ pageSize: 50 }),
-      client.listMessages(),
-      client.listScreenings(),
+      settle(client.listMessages()),
+      settle(client.listScreenings()),
     ]);
+    const cardError = (
+      settled: { value?: unknown; error?: unknown },
+      deniedText: string,
+    ): string | undefined =>
+      'error' in settled && settled.error !== undefined
+        ? isTicketPermissionDenied(settled.error)
+          ? deniedText
+          : ticketErrorText(settled.error, t)
+        : undefined;
     return {
       tickets: ticketResult.items,
-      messages: messageResult.items,
-      screenings: screeningResult.items,
+      messages: 'value' in messageSettled ? messageSettled.value.items : [],
+      messagesError: cardError(messageSettled, t('quality.messages.unavailable')),
+      screenings: 'value' in screeningSettled ? screeningSettled.value.items : [],
+      screeningsError: cardError(screeningSettled, t('quality.screenings.unavailable')),
     };
-  }, [client]);
+  }, [client, t]);
 
   const fetchStats = useCallback(async () => {
     const to = new Date();
@@ -102,6 +121,8 @@ export default function QualityPage(): ReactElement {
         setTickets(data.tickets);
         setMessages(data.messages);
         setScreenings(data.screenings);
+        setMessagesError(data.messagesError);
+        setScreeningsError(data.screeningsError);
         setError(undefined);
         setLoading(false);
       },
@@ -234,10 +255,11 @@ export default function QualityPage(): ReactElement {
       </div>
 
       <div className='grid gap-4 lg:grid-cols-2'>
-        <MessagesCard messages={messages} locale={locale} />
+        <MessagesCard messages={messages} locale={locale} error={messagesError} />
 
         <ScreeningsCard
           screenings={screenings}
+          error={screeningsError}
           canHandle={handleAccess.can}
           handlePending={handleAccess.isPending}
           handleError={Boolean(handleAccess.error)}

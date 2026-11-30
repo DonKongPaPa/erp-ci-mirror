@@ -48,6 +48,22 @@ export interface TraceReport {
   readonly primary: boolean;
 }
 
+/** R-006 反查：只回这五个字段；领料按工单记，结果粒度到工单，不按单台记。 */
+export interface TraceByBatchRow {
+  readonly unitCode: string;
+  readonly workOrderId: string;
+  readonly workOrderNo: string | null;
+  readonly status: UnitStatus;
+  readonly batchNo: string | null;
+}
+
+export interface TraceByBatchQuery {
+  readonly itemId: string;
+  readonly batchNo: string;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
 export interface TraceResponse {
   readonly unitCode: string;
   readonly workOrder?: {
@@ -108,6 +124,12 @@ export class ProductUnitsClient {
   trace(code: string): Promise<TraceResponse> {
     return this.api.request<TraceResponse>({
       path: `product-units/${encodeURIComponent(code)}/trace`,
+    });
+  }
+
+  traceByBatch(query: TraceByBatchQuery): Promise<EntityPage<TraceByBatchRow>> {
+    return this.api.request<EntityPage<TraceByBatchRow>>({
+      path: `product-units/trace-by-batch?${searchOf(query)}`,
     });
   }
 }

@@ -33,6 +33,7 @@ import { Button } from '#components/ui/button';
 import { ProductUnitsClient, type ProductUnitRow, type TraceResponse } from './client.js';
 import { GenerateUnitsDialog } from './generate-dialog.js';
 import { PRODUCT_UNITS_RESOURCE } from './page-id.js';
+import { TraceByBatchPanel } from './trace-by-batch.js';
 
 const STATUSES = ['generated', 'reported', 'received', 'void'] as const;
 /**
@@ -77,6 +78,11 @@ export default function ProductUnitsPage(): ReactElement {
   const orderView = useCan({
     resource: { type: 'composite', id: 'workOrders' },
     action: 'view',
+  });
+  // R-006 反查入口与端点门槛一致：两张单据的读动作缺一不显示。
+  const stockView = useCan({
+    resource: { type: 'composite', id: 'inventory' },
+    action: 'stockView',
   });
   const list = useEntityList<ProductUnitRow>({
     path: 'product-units',
@@ -276,15 +282,17 @@ export default function ProductUnitsPage(): ReactElement {
     >
       <div className='flex flex-col gap-2 rounded-lg border border-border bg-card p-4'>
         <h2 className='text-sm font-medium'>{t('productUnits.trace.title')}</h2>
-        <ScanField
-          label={t('productUnits.trace.label')}
-          placeholder={t('productUnits.trace.placeholder')}
-          actionLabel={t('productUnits.trace.action')}
-          onCode={(code) => {
-            setTraceCode(code);
-            void runTrace(code);
-          }}
-        />
+        <div data-testid='trace-scan' className='w-full max-w-xs'>
+          <ScanField
+            label={t('productUnits.trace.label')}
+            placeholder={t('productUnits.trace.placeholder')}
+            actionLabel={t('productUnits.trace.action')}
+            onCode={(code) => {
+              setTraceCode(code);
+              void runTrace(code);
+            }}
+          />
+        </div>
         {traceError ? (
           <p role='alert' className='text-sm text-destructive'>
             {traceError}
@@ -334,6 +342,10 @@ export default function ProductUnitsPage(): ReactElement {
           </div>
         ) : null}
       </div>
+
+      {orderView.can && stockView.can ? (
+        <TraceByBatchPanel client={client} items={items.items ?? []} />
+      ) : null}
 
       {printing ? (
         <div className='flex flex-col gap-4'>

@@ -23,14 +23,19 @@ const root: AuthorizationSnapshot = { unrestricted: true, permissions: [] };
 
 const calls: ApiCall[] = [];
 let approvalsTotals = { tasks: 0, mine: 0 };
+const rowsOf = (count: number): readonly { id: string }[] =>
+  Array.from({ length: count }, (_, index) => ({ id: `row-${index}` }));
 // 缺省按 root 放行；要验证「没有授权就不渲染」的用例先把它换掉。
 let snapshot: AuthorizationSnapshot = root;
 
 function fetchAnswers(call: ApiCall) {
   calls.push(call);
   if (call.path === 'authorization/permissions') return { data: snapshot };
-  if (call.path === 'approvals/tasks') return { items: [], total: approvalsTotals.tasks };
-  if (call.path === 'approvals/mine') return { items: [], total: approvalsTotals.mine };
+  // 真接口只回 data 与 meta，没有顶层 total；卡片按 data 的行数显示。
+  if (call.path === 'approvals/tasks')
+    return { data: rowsOf(approvalsTotals.tasks) };
+  if (call.path === 'approvals/mine')
+    return { data: rowsOf(approvalsTotals.mine) };
   return new Response(null, { status: 404 });
 }
 
@@ -244,8 +249,10 @@ describe('home layout redesign', () => {
     expect(empty.querySelector('svg')).not.toBeNull();
     expect(within(empty).getByText(enUS.dashboard.reports.empty)).toBeVisible();
     // root 放行 reports.view：入口带图标指向报表中心。
+    // Button 以 Link 渲染时显式标了 nativeButton=false，无障碍角色是 button，
+    // 但它仍是带 href 的 <a>；这里按实际角色查，并继续核对 href 与图标。
     const entry = await within(empty).findByRole(
-      'link',
+      'button',
       { name: enUS.dashboard.reports.open },
       WAIT,
     );

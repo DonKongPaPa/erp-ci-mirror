@@ -628,7 +628,7 @@ export function DataTable<TData, TValue = unknown>({
         // phone's Filters button) and the phone's Sort button. Only transient actions such as Clear wrap below.
         <div
           data-slot='data-table-toolbar'
-          className='flex flex-wrap items-center gap-2'
+          className='flex flex-wrap items-center gap-2 [&_button]:min-h-[var(--tap-target-desktop)] [&_a]:min-h-[var(--tap-target-desktop)] max-md:[&_button]:min-h-[var(--tap-target)] max-md:[&_a]:min-h-[var(--tap-target)]'
         >
           {search !== undefined ? (
             <div className='flex min-w-0 flex-1 basis-40 md:max-w-sm'>
@@ -734,9 +734,12 @@ export function DataTable<TData, TValue = unknown>({
               ))}
             </ul>
           ) : null}
-          {/* On a phone the summary keeps its cells, in a one-row table under the cards. */}
+          {/* On a phone the summary keeps its cells as a stacked card under the cards, never a second wide table. */}
           {summaryRow != null && showRows ? (
-            <Table className='rounded-lg border bg-muted/50'>
+            <Table
+              data-slot='data-table-summary-card'
+              className='rounded-lg border bg-muted/50'
+            >
               <TableBody>
                 <TableRow>{summaryRow}</TableRow>
               </TableBody>

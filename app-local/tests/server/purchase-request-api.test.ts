@@ -148,7 +148,7 @@ test('正向：建草稿、提两行、提交、审批通过、转采购订单�
 
   // 附件先上传（ownerId 为空），建单时整组绑定。
   const form = new FormData();
-  form.append('file', new File(['附件内容'], '需求说明.pdf', { type: 'application/pdf' }));
+  form.append('file', new File([Buffer.from('%PDF-1.4\n附件内容')], '需求说明.pdf', { type: 'application/pdf' }));
   const file = await expectStatus(
     await planner.session.fetch('/doc-files', {
       method: 'POST',

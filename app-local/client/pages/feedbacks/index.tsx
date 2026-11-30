@@ -417,9 +417,20 @@ function FeedbackRowItem({
             <ul className='flex flex-wrap gap-3 text-sm'>
               {item.attachments.map((file) => (
                 <li key={file.id}>
-                  <a className='underline' href={file.url}>
-                    {file.filename}
-                  </a>
+                  {file.purgedAt ? (
+                    <span className='text-muted-foreground'>
+                      {file.filename} ·{' '}
+                      {t('feedbacks.attachmentPurged', {
+                        date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
+                          new Date(file.purgedAt),
+                        ),
+                      })}
+                    </span>
+                  ) : (
+                    <a className='underline' href={file.url}>
+                      {file.filename}
+                    </a>
+                  )}
                 </li>
               ))}
             </ul>

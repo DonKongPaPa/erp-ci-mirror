@@ -82,9 +82,9 @@ const CONFIRMATIONS_CODE_MODULE = /\/dev-confirmations\/(?:index|model)\.js$/u;
 const FEEDBACK_CODE_MODULE =
   /\/dev-feedback\/(?:index|model|panel|register)\.js$/u;
 
-/** R-101 列表搜索与密度打样的代码模块；词条表同样只由语言包在开发构建里并入。 */
+/** R-101 / R-015 打样页的代码模块；词条表同样只由语言包在开发构建里并入。 */
 const DESIGN_SAMPLES_CODE_MODULE =
-  /\/dev-design-samples\/(?:index|model|cards)\.js$/u;
+  /\/dev-design-samples\/(?:index|model|cards|assistant|chat-panel|picker|viewport|ai-demo|filter-chips|picker-labels|price-compare|price-compare-model|price-compare-view|price-compare-assistant)\.js$/u;
 
 /**
  * `check-dist.sh` 对 `dist/server` 全文断言零命中的标记。源码里带着它们的注释会被原样编进产物
@@ -291,6 +291,13 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
       '列表打样页的路由没有「非开发构建直接返回空」这道门。',
     ).toBeGreaterThan(-1);
     expect(pageImport, '列表打样页不是动态引入的。').toBeGreaterThan(gate);
+    const priceCompareImport = source.search(
+      /componentLoader:\s*\(\)\s*=>\s*import\(\s*['"]\.\/dev-design-samples\/price-compare\.js['"]/u,
+    );
+    expect(
+      priceCompareImport,
+      '比价打样页不是动态引入的：静态引入会把它带进生产构建的模块图。',
+    ).toBeGreaterThan(gate);
     for (const file of clientSources) {
       expect(
         staticImportSpecifiers(read(file)).filter((specifier) =>

@@ -35,7 +35,7 @@ const TIMEOUT = 30_000;
 
 const upload = (session: TestSession, name = 'doc.pdf'): Promise<Response> => {
   const form = new FormData();
-  form.append('file', new File(['附件内容'], name, { type: 'application/pdf' }));
+  form.append('file', new File([Buffer.from('%PDF-1.4\n附件内容')], name, { type: 'application/pdf' }));
   return session.fetch('/doc-files', {
     method: 'POST', headers: { origin: 'http://localhost' }, body: form,
   });

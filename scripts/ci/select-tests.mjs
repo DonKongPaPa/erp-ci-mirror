@@ -13,6 +13,9 @@
 // 改走同一份 filterTestsBySource 代码路径的 `vitest list --changed/related --filesOnly --json`）。
 // 闭包超过 preciseLimit（默认 40）就回落到 scripts/ci/test-modules.json 的模块映射。
 // 映射模式下遇到没有任何规则认得的非文档改动 → GATE_UNMAPPED_CHANGE 并非零退出，不许假绿。
+// S2：scripts/ci/source-test-registry.json 是显式「源文件 → 测试」登记，命中的测试与原选法取并集。
+// S1：命中规则/登记但派生 0 条测试 → GATE_ZERO_SELECTION 并非零退出，不再塞假测试名放过。
+// 未映射判红保持现行口径：只在回落到映射时检查，精确模式不查。
 
 import { spawnSync } from 'node:child_process';
 import {
@@ -266,6 +269,7 @@ function preciseTests(root, changed) {
 function mappedTests(root, changed, table, allTests) {
   const tests = new Set();
   const unmapped = [];
+  const matchedFiles = [];
   const sources = {};
   const contributions = [];
   const add = (test, file, ruleId, kind) => {
@@ -306,6 +310,7 @@ function mappedTests(root, changed, table, allTests) {
       unmapped.push(file);
       continue;
     }
+    if (!matchedFiles.includes(file)) matchedFiles.push(file);
     if (rule.allTests) addAll(file, rule);
     if (rule.group) addFixed(file, rule);
     if (rule.derive === 'testFile' && /\.(?:test|spec)\.(?:ts|tsx)$/u.test(relative)) {
@@ -319,6 +324,45 @@ function mappedTests(root, changed, table, allTests) {
   return {
     tests: [...tests].sort(),
     unmapped: [...new Set(unmapped)].sort(),
+    matchedFiles,
+    sources,
+    contributions,
+  };
+}
+
+/**
+ * S2：显式「源文件 → 测试」登记。登记命中的源文件一定选到登记的测试；
+ * 登记表之外仍走 test-modules.json 的旧规则（含派生），不砍已有覆盖。
+ */
+function registryTests(changed, registry, table, allTests) {
+  const tests = new Set();
+  const matchedFiles = [];
+  const sources = {};
+  const contributions = [];
+  const add = (test, file, entry) => {
+    if (!allTests.includes(test)) return;
+    tests.add(test);
+    (sources[test] ??= []).push(`registry:${entry.id}`);
+    let contribution = contributions.find(
+      (item) => item.file === file && item.rule === entry.id && item.kind === 'registry',
+    );
+    if (!contribution) {
+      contribution = { file, rule: entry.id, kind: 'registry', tests: [] };
+      contributions.push(contribution);
+    }
+    if (!contribution.tests.includes(test)) contribution.tests.push(test);
+  };
+  for (const file of changed) {
+    if (isDoc(file, table)) continue;
+    for (const entry of registry.entries ?? []) {
+      if (!matchesAny(file, entry.sources)) continue;
+      if (!matchedFiles.includes(file)) matchedFiles.push(file);
+      for (const test of entry.tests ?? []) add(test, file, entry);
+    }
+  }
+  return {
+    tests: [...tests].sort(),
+    matchedFiles,
     sources,
     contributions,
   };
@@ -366,6 +410,11 @@ function main() {
 
   const docOnly = changed.length > 0 && changed.every((file) => isDoc(file, table));
   const allTests = listTests(options.root, table);
+  const registryFile = path.join(options.root, 'scripts', 'ci', 'source-test-registry.json');
+  const registry = existsSync(registryFile)
+    ? JSON.parse(readFileSync(registryFile, 'utf8'))
+    : { entries: [] };
+  const registered = registryTests(changed, registry, table, allTests);
   let mode;
   let reason;
   let tests;
@@ -378,39 +427,56 @@ function main() {
   } else {
     const precise = preciseTests(options.root, changed);
     const limit = table.preciseLimit ?? 40;
-    if (precise.length === 0) {
-      const mapped = mappedTests(options.root, changed, table, allTests);
-      if (mapped.unmapped.length > 0) {
-        for (const file of mapped.unmapped) {
-          console.error(`[select-tests] GATE_UNMAPPED_CHANGE: ${file}`);
-        }
-        console.error('[select-tests] 没有规则认得这些非文档改动，先登记模块映射再跑快速档。');
-        process.exit(1);
+    const useMapping = precise.length === 0 || precise.length > limit;
+    let mapped = null;
+    let unmapped = [];
+    if (useMapping) {
+      mapped = mappedTests(options.root, changed, table, allTests);
+      // 登记表认得的源文件不算「没有规则认得」。
+      unmapped = mapped.unmapped.filter((file) => !registered.matchedFiles.includes(file));
+    }
+    // 未映射判红维持现行口径：只在回落到映射时检查，精确模式不查。
+    if (unmapped.length > 0) {
+      for (const file of unmapped) {
+        console.error(`[select-tests] GATE_UNMAPPED_CHANGE: ${file}`);
       }
+      console.error('[select-tests] 没有规则认得这些非文档改动，先登记模块映射再跑快速档。');
+      process.exit(1);
+    }
+    if (useMapping) {
       mode = 'mapping';
-      reason = `依赖集合为空，已回落到模块映射（${changed.length} 个改动文件）`;
+      reason =
+        precise.length === 0
+          ? `依赖集合为空，已回落到模块映射（${changed.length} 个改动文件）`
+          : `依赖集合过大，已回落到模块映射（${precise.length} 个测试文件 > 上限 ${limit}）`;
       tests = mapped.tests;
       sources = mapped.sources;
-      contributions = mapped.contributions;
-    } else if (precise.length > limit) {
-      const mapped = mappedTests(options.root, changed, table, allTests);
-      if (mapped.unmapped.length > 0) {
-        for (const file of mapped.unmapped) {
-          console.error(`[select-tests] GATE_UNMAPPED_CHANGE: ${file}`);
-        }
-        console.error('[select-tests] 没有规则认得这些非文档改动，先登记模块映射再跑快速档。');
-        process.exit(1);
-      }
-      mode = 'mapping';
-      reason = `依赖集合过大，已回落到模块映射（${precise.length} 个测试文件 > 上限 ${limit}）`;
-      tests = mapped.tests;
-      sources = mapped.sources;
-      contributions = mapped.contributions;
+      contributions = [...mapped.contributions];
     } else {
       mode = 'precise';
       reason = `依赖闭包 ${precise.length} 个测试文件，未超过上限 ${limit}`;
-      tests = precise.sort();
+      tests = [...precise].sort();
       for (const test of tests) sources[test] = ['precise'];
+    }
+    // S2：登记表与原有选法取并集，固定清单不取代派生出来的覆盖。
+    for (const [test, from] of Object.entries(registered.sources)) {
+      sources[test] = [...new Set([...(sources[test] ?? []), ...from])];
+    }
+    contributions.push(...registered.contributions);
+    tests = [...new Set([...tests, ...registered.tests])].sort();
+    // S1：命中规则/登记却派生出 0 条测试 —— 不再塞假测试名放过，直接判红。
+    const matchedFiles = [
+      ...new Set([...(mapped?.matchedFiles ?? []), ...registered.matchedFiles]),
+    ];
+    if (tests.length === 0 && matchedFiles.length > 0) {
+      for (const file of matchedFiles) {
+        console.error(`[select-tests] GATE_ZERO_SELECTION: ${file}`);
+      }
+      console.error('[select-tests] 规则或登记表命中但派生出 0 条测试，先补 source-test-registry.json 的登记。');
+      process.exit(1);
+    }
+    if (registered.matchedFiles.length > 0) {
+      reason += `；登记表命中 ${registered.matchedFiles.length} 个源文件`;
     }
   }
 
@@ -423,6 +489,7 @@ function main() {
     tests,
     count: tests.length,
     lintFiles: lintFiles(options.root, changed),
+    registryMatched: registered.matchedFiles,
     sources,
     contributions,
   };

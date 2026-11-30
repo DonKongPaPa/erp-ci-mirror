@@ -50,6 +50,8 @@ import {
   explainedFirst,
   isAnswered,
   topicCounts,
+  uploadedAttachments,
+  type AnswerAttachment,
   type ConfirmationItem,
   type ConfirmationSnapshot,
   type Draft,
@@ -105,6 +107,7 @@ function QuestionCardSlot({
   submit,
   skipToNext,
   clarify,
+  upload,
 }: {
   readonly item: ConfirmationItem;
   readonly busy: boolean;
@@ -118,6 +121,7 @@ function QuestionCardSlot({
   readonly submit: (item: ConfirmationItem, draft: Draft) => void;
   readonly skipToNext: (item: ConfirmationItem) => void;
   readonly clarify: (item: ConfirmationItem, note: string) => void;
+  readonly upload: (id: string, name: string, dataUrl: string) => Promise<AnswerAttachment>;
 }): ReactElement {
   // React 19 的 ref 可以作为普通 prop 传；ref 仍只绑这一道题，回调身份稳定。
   const handleRef = useRef<QuestionCardHandle | null>(null);
@@ -141,6 +145,10 @@ function QuestionCardSlot({
     (note: string) => clarify(item, note),
     [item, clarify],
   );
+  const uploadHere = useCallback(
+    (name: string, dataUrl: string) => upload(item.id, name, dataUrl),
+    [item.id, upload],
+  );
   return (
     <QuestionCard
       ref={setHandle}
@@ -152,6 +160,7 @@ function QuestionCardSlot({
       onSubmit={submitHere}
       onSkip={skipHere}
       onClarify={clarifyHere}
+      upload={uploadHere}
     />
   );
 }
@@ -327,6 +336,19 @@ export default function ConfirmationsPage(): ReactElement {
     [],
   );
 
+  /** 附图先落到本机 `.local`，回来的是相对路径；答复正文仍走原来的端点与校验。 */
+  const upload = useCallback(
+    (id: string, name: string, dataUrl: string): Promise<AnswerAttachment> =>
+      api
+        .request<{ data: AnswerAttachment }>({
+          path: `/dev/confirmations/${id}/attachments`,
+          method: 'POST',
+          json: { name, data: dataUrl },
+        })
+        .then((response) => response.data),
+    [api],
+  );
+
   const submit = useCallback(
     (item: ConfirmationItem, draft: Draft): void => {
       if (busy !== null || !isAnswered(draft)) return;
@@ -340,11 +362,17 @@ export default function ConfirmationsPage(): ReactElement {
       setSubmitFailed(false);
       // 「其他（自己写）」按固定的 OTHER 选项提交，自写内容进备注，仍满足单选校验。
       const { answer, note } = answerPayload(item, draft);
+      const attachments = uploadedAttachments(draft);
       void api
         .request<{ data: ConfirmationSnapshot }>({
           path: `/dev/confirmations/${item.id}/answers`,
           method: 'POST',
-          json: { answer, note },
+          json: {
+            answer,
+            note,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            ...(draft.links.length > 0 ? { links: draft.links } : {}),
+          },
         })
         .then((body) => {
           // 端点返回提交后的整份快照，直接用它，不再多发一次读取。
@@ -761,6 +789,7 @@ export default function ConfirmationsPage(): ReactElement {
                         submit={submit}
                         skipToNext={skipToNext}
                         clarify={clarify}
+                        upload={upload}
                       />
                     );
                   }

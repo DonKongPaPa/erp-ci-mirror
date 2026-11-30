@@ -4,12 +4,18 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import {
+  type AnswerAttachment,
   type ConfirmationQuestion,
   type ConfirmationState,
   emptyConfirmationState,
   parseQuestionList,
   parseStateFile,
 } from './confirmations.js';
+import {
+  asQuestionAttachment,
+  imageUploadError,
+  sanitizeAttachmentName,
+} from './confirmations-validation.mjs';
 
 /**
  * 两份文件的位置：清单在仓库里，状态在本机 `.local/`（不入库）。
@@ -126,4 +132,69 @@ export function mutateState<T>(
 
 export async function readConfirmationState(): Promise<ConfirmationState> {
   return withLock(readState);
+}
+
+/**
+ * 答复与参考图共用的本机附件盘：只在 `.local/` 下，不进业务附件表、不入库。
+ * 落盘名由服务端生成（uuid + 后缀），展示名是清洗过的原名，路径在 state / 清单里记相对路径。
+ */
+export class ConfirmationsAttachmentError extends Error {
+  constructor(readonly code: string) {
+    super(`附图不可用：${code}`);
+    this.name = 'ConfirmationsAttachmentError';
+  }
+}
+
+export function attachmentsDirectory(id: string): string {
+  return path.join(
+    resolveConfirmationsRepoRoot(),
+    '.local',
+    'confirmations',
+    'attachments',
+    id,
+  );
+}
+
+export async function saveAttachment(
+  id: string,
+  upload: { readonly name: string; readonly type: string; readonly size: number; readonly bytes: Uint8Array },
+): Promise<AnswerAttachment> {
+  const reason = imageUploadError(upload);
+  if (reason !== null) throw new ConfirmationsAttachmentError(reason);
+  const name = sanitizeAttachmentName(upload.name);
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  const stored = `${randomUUID()}.${ext}`;
+  const file = `.local/confirmations/attachments/${id}/${stored}`;
+  // asQuestionAttachment 是本模块与清单共用的路径判据；生成前先验一次，绝不写目录之外。
+  if (asQuestionAttachment({ file, name }, id) === undefined) {
+    throw new ConfirmationsAttachmentError('INVALID_PATH');
+  }
+  const directory = attachmentsDirectory(id);
+  await mkdir(directory, { recursive: true });
+  await writeFile(path.join(directory, stored), upload.bytes);
+  return { file, name, size: upload.size, at: new Date().toISOString() };
+}
+
+/** 读取内容时再验一次路径与题号，挡住 `..`、编码绕过和跨题读取。 */
+export async function readAttachment(
+  id: string,
+  storedName: string,
+): Promise<{ readonly bytes: Buffer; readonly contentType: string }> {
+  const file = `.local/confirmations/attachments/${id}/${storedName}`;
+  const checked = asQuestionAttachment({ file, name: storedName }, id);
+  if (checked === undefined) throw new ConfirmationsAttachmentError('INVALID_PATH');
+  const ext = storedName.slice(storedName.lastIndexOf('.') + 1).toLowerCase();
+  const contentType =
+    ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+  try {
+    return { bytes: await readFile(path.join(resolveConfirmationsRepoRoot(), file)), contentType };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') throw new ConfirmationsAttachmentError('FILE_NOT_FOUND');
+    // 超长文件名等文件系统错误是坏请求，不该漏成 500。
+    if (code === 'ENAMETOOLONG' || code === 'EISDIR' || code === 'EACCES') {
+      throw new ConfirmationsAttachmentError('INVALID_PATH');
+    }
+    throw error;
+  }
 }

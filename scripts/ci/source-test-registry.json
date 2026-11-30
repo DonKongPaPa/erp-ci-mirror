@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "note": "S2 显式「源文件 → 测试」登记：命中的源文件一定选到登记的测试；登记表之外仍走 test-modules.json 的旧 rules（含 moduleTokens/areaToken 派生）。只登记有固定测试组的路径：带 derive 的规则、dependencyManifest 的全量规则留在旧 rules 里，避免固定清单取代派生覆盖。",
+  "entries": [
+    {
+      "id": "pageTitles",
+      "sources": [
+        "app-local/client/routes.ts",
+        "app-local/client/pages/settings/page-permission-titles.ts"
+      ],
+      "tests": ["tests/client/page-permission-titles.test.ts"]
+    },
+    {
+      "id": "partnerPicker",
+      "sources": [
+        "app-local/client/components/erp/partner-search-select.tsx",
+        "app-local/client/components/erp/partner-filter.tsx"
+      ],
+      "tests": [
+        "tests/client/partner-search-select.test.tsx",
+        "tests/client/partner-filter.test.tsx",
+        "tests/client/reports-filters-page.test.tsx"
+      ]
+    },
+    {
+      "id": "optionChoices",
+      "sources": ["app-local/client/components/erp/options.ts"],
+      "tests": [
+        "tests/client/department-select.test.tsx",
+        "tests/client/person-select.test.tsx",
+        "tests/client/item-search-select.test.tsx",
+        "tests/client/partner-search-select.test.tsx",
+        "tests/client/work-order-select.test.tsx",
+        "tests/client/purchase-request-pages.test.tsx",
+        "tests/client/reports-filters-page.test.tsx"
+      ]
+    },
+    {
+      "id": "approvalTimeout",
+      "sources": [
+        "app-local/server/approval-timeout.ts",
+        "app-local/server/approval-notifications.ts",
+        "app-local/server/lifecycles/approvals-engine.ts"
+      ],
+      "tests": [
+        "tests/database/r017-timeout.test.ts",
+        "tests/database/r017-engine-concurrency.test.ts"
+      ]
+    },
+    {
+      "id": "sharedRegistry",
+      "sources": [
+        "app-local/server/providers/index.ts",
+        "app-local/server/routes/index.ts",
+        "app-local/server/*-resources.ts",
+        "app-local/server/providers/authorization-resources.ts",
+        "app-local/server/providers/codes.ts",
+        "app-local/cli/authz/index.ts"
+      ],
+      "tests": [
+        "tests/server/app-server.test.ts",
+        "tests/server/business-permission-sets.test.ts",
+        "tests/server/authorization-resources.test.ts",
+        "tests/server/codes.test.ts",
+        "tests/cli/authz-export-import.test.ts",
+        "tests/client/client-routes.test.ts",
+        "tests/client/settings-navigation.test.ts"
+      ]
+    },
+    {
+      "id": "locale",
+      "sources": [
+        "app-local/client/locales/**",
+        "app-local/server/locales/**",
+        "app-local/client/**/locales/**",
+        "app-local/server/**/locales/**"
+      ],
+      "tests": [
+        "tests/client/app-locale-coverage.test.ts",
+        "tests/client/layout-i18n.test.tsx",
+        "tests/client/auth-i18n.test.tsx",
+        "tests/server/approval-failure-copy.test.ts"
+      ]
+    },
+    {
+      "id": "seeds",
+      "sources": ["app-local/database/main/seeds/**"],
+      "tests": [
+        "tests/database/seeds-immutable.test.ts",
+        "tests/server/business-permission-sets.test.ts",
+        "tests/cli/authz-export-import.test.ts"
+      ]
+    },
+    {
+      "id": "routesOrder",
+      "sources": ["app-local/server/routes/**"],
+      "tests": ["tests/server/routes-order-guard.test.ts"]
+    },
+    {
+      "id": "confirmationsList",
+      "sources": ["HANDOFF/tasks/confirmations.json"],
+      "tests": ["tests/project/confirmations-list-valid.test.ts"]
+    }
+  ]
+}

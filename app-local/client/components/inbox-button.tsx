@@ -73,7 +73,7 @@ export function InboxButton({
             to={to}
             aria-current={current ? 'page' : undefined}
             className={cn(
-              'relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+              'relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:size-[var(--tap-target)]',
               // On the inbox itself: filled and outlined in the text color, apart from the plain buttons beside it.
               current
                 ? 'border-foreground/40 bg-accent text-foreground hover:bg-accent'
@@ -93,8 +93,8 @@ export function InboxButton({
             className={cn(
               // Anchored to the corner and pushed a third of its size out, whatever its width.
               'absolute top-0 right-0 flex h-4.5 min-w-4.5 translate-x-1/3 -translate-y-1/3 items-center justify-center rounded-full px-1 leading-none font-semibold tabular-nums ring-2 ring-background',
-              // "99+" in smaller type, so the badge stays a pill rather than covering the icon.
-              badge.text.length > 2 ? 'text-[9px]' : 'text-[11px]',
+              // 文案口径：角标字号不小于 12px（§3.3），99+ 不再缩小字号。
+              'text-xs',
               badge.kind === 'decisions'
                 ? 'bg-(--status-warning) text-(--status-warning-background)'
                 : 'bg-primary text-primary-foreground',

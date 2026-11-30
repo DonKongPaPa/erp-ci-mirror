@@ -58,7 +58,7 @@ async function renderHome() {
         }
         return {};
       }
-      if (call.path.startsWith('approvals/')) return { items: [], total: 0 };
+      if (call.path.startsWith('approvals/')) return { data: [] };
       return new Response(null, { status: 404 });
     }),
     services: (app) => {

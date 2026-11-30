@@ -6,6 +6,118 @@ export default {
   designSamples: {
     title: 'List search and density sample',
     menuEntry: 'List search and density sample',
+    priceCompare: {
+      title: 'Order BOM supplier comparison (sample)',
+      titleShort: 'BOM supplier comparison (sample)',
+      menuEntry: 'Open the comparison sample',
+      description:
+        'Development only: compare suppliers for each BOM line while costing an order BOM; batch performance accumulates by batch and new suppliers sit in their own section. Sample data, never written.',
+      demoBadge: 'Sample data, no writes',
+      bomLines: 'BOM lines',
+      unquotedLines: 'Lines without quotes',
+      estimatedSavings: 'Estimated savings',
+      neededQty: 'Needed {{qty}} {{unit}}',
+      benchmarkPrice: 'Benchmark purchase price ¥ {{price}}',
+      supplier: 'Supplier',
+      currentQuote: 'Current quote (with validity)',
+      validUntil: 'Quote validity',
+      validUntilValue: 'Until {{date}}',
+      noQuote: 'No quote',
+      weightedAvg: 'Weighted avg. purchase price',
+      batchPerformance: 'Batch performance (by batch)',
+      passRateValue: 'Pass rate {{rate}}',
+      onTimeRateValue: 'On-time rate {{rate}}',
+      batchCountValue: '{{count}} batches',
+      latestArrival: 'Latest arrival',
+      suggestionLabel: 'Suggestion (sample)',
+      sortLabel: 'Sort',
+      sortPrice: 'By price',
+      sortPerformance: 'By overall performance',
+      weightPending: 'Weights pending',
+      performanceRule:
+        'No single composite score; overall performance compares pass rate → on-time rate → batch count, pending the customer’s weights.',
+      establishedTitle: 'Established suppliers (enough samples)',
+      establishedHint: '{{count}} suppliers · {{sort}}',
+      establishedEmpty: 'No established suppliers match these filters',
+      newTitle: 'New suppliers (insufficient samples)',
+      newHint:
+        'Fewer than 3 batches (threshold pending); not ranked with established suppliers.',
+      newEmpty: 'No new suppliers match these filters',
+      newSupplier: 'New supplier',
+      emptyItemTitle: 'No supplier quotes for this line yet',
+      emptyItemDescription:
+        'Unquoted BOM lines are counted in the summary and skipped by the comparison.',
+      selectHint:
+        'Choose a supplier from the row menu, then apply it to the BOM line.',
+      selectThis: 'Choose this supplier',
+      selectedThis: 'Chosen',
+      batchDetails: 'Batch details',
+      selectedSupplier: 'Chosen: {{name}}',
+      costChange: 'Line cost ¥ {{before}} → ¥ {{after}}',
+      savings: 'Save ¥ {{amount}}',
+      increase: 'Increase by ¥ {{amount}}',
+      applyToBom: 'Apply to BOM line',
+      cancelSelection: 'Cancel',
+      appliedNote:
+        'Simulated apply to the BOM line: {{name}} (demo, no writes)',
+      undoApply: 'Undo',
+      batchTitle: '{{name}} · batch details',
+      batchDescription:
+        'Sample data accumulated by batch; source documents only look clickable and do not navigate.',
+      batchDate: 'Date',
+      batchNo: 'Batch no.',
+      batchOrderNo: 'Purchase order',
+      batchQty: 'Qty',
+      batchUnitPrice: 'Unit price',
+      batchVerdictLabel: 'Inspection result',
+      batchDeviation: 'Arrival deviation',
+      batchSourceDoc: 'Source document',
+      sourceDocAction: 'View source document {{no}}',
+      sourceDocDemo: 'Demo: the source document does not navigate.',
+      deviationOnTime: 'On time',
+      deviationEarly: '{{days}} days early',
+      deviationLate: '{{days}} days late',
+      close: 'Close',
+      cardPerformance:
+        'Pass {{pass}} · on-time {{onTime}} · {{batches}} batches',
+      suggestion: {
+        choose: 'Pick it',
+        backup: 'Backup',
+        insufficient: 'Insufficient sample',
+      },
+      batchVerdict: {
+        qualified: 'Qualified',
+        concession: 'Concession',
+        rejected: 'Rejected',
+      },
+      chip: {
+        quality100: 'Pass rate 100%',
+        minOnTime: 'On-time rate ≥ {{rate}}%',
+        onlyNew: 'New suppliers only',
+      },
+      ai: {
+        context: 'Order BOM supplier comparison',
+        questions: {
+          cheapestQualified:
+            'Which supplier is cheapest with a 100% pass rate?',
+          newSuppliers: 'Which suppliers are new?',
+          bestOnTime: 'Which supplier has the best on-time rate?',
+        },
+        answerCheapest:
+          'Pass rate 100%: {{names}}. Among established suppliers, {{best}} has the lowest current quote (¥ {{price}}); {{newCount}} new suppliers are cheaper but have insufficient samples.',
+        answerCheapestNoEstablished:
+          'Pass rate 100%: {{names}}, but all are new suppliers with insufficient samples.',
+        answerCheapestNone: 'No supplier on this line has a 100% pass rate.',
+        answerNew:
+          '{{count}} new suppliers: {{names}}; all have fewer than 3 batches (threshold pending).',
+        answerNewNone: 'This line has no new suppliers.',
+        answerOnTime:
+          'Highest on-time rate: {{name}}, {{rate}} ({{batches}} batches). {{note}}',
+        answerOnTimeNone: 'This line has no batch data yet.',
+        newNote:
+          'It is a new supplier with insufficient samples, so it is not ranked with established suppliers.',
+      },
+    },
     description:
       'Development only: one sample dataset, switch between Current and Sample to compare fuzzy search, the filter panel and phone cards. Not rolled out before review.',
     modeLabel: 'Comparison mode',

@@ -112,7 +112,12 @@ export function RowActions({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <Button variant='ghost' size='icon-sm' aria-label={label} />
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                aria-label={label}
+                className='min-h-[var(--tap-target-desktop)] min-w-[var(--tap-target-desktop)]'
+              />
             }
           >
             <EllipsisVerticalIcon />
@@ -139,7 +144,10 @@ export function RowActions({
         </DropdownMenu>
       ) : (
         // Keeps exposed buttons aligned with rows that also have a menu.
-        <span aria-hidden='true' className='size-7 shrink-0' />
+        <span
+          aria-hidden='true'
+          className='size-[var(--tap-target-desktop)] shrink-0'
+        />
       )}
     </div>
   );

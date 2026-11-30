@@ -1,4 +1,4 @@
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useClientApplication } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import {
   useCallback,
@@ -59,8 +59,12 @@ import {
 
 const NOW = new Date().toISOString();
 
-function attachmentUrl(id: string): string {
-  return `/api/dev/feedback/attachments/${encodeURIComponent(id)}`;
+/** 端点挂在应用的 basePath 下；<img> 不走 api.request，必须自己把挂载路径带上。 */
+function useAttachmentUrl(): (id: string) => string {
+  const { runtime } = useClientApplication();
+  const base = runtime.basename.replace(/\/$/u, '');
+  return (id: string) =>
+    `${base}/api/dev/feedback/attachments/${encodeURIComponent(id)}`;
 }
 
 function FeedbackDetail({
@@ -72,6 +76,7 @@ function FeedbackDetail({
 }): ReactElement {
   const { t } = useTranslation();
   const [note, setNote] = useState('');
+  const attachmentUrl = useAttachmentUrl();
   return (
     <div
       className='flex flex-col gap-3 text-sm'
@@ -151,6 +156,7 @@ function FeedbackBoard({
 }): ReactElement {
   const { t } = useTranslation();
   const [status, setStatus] = useState('all');
+  const attachmentUrl = useAttachmentUrl();
   const [kind, setKind] = useState('all');
   const [moduleFilter, setModuleFilter] = useState('all');
   const [selected, setSelected] = useState<string | null>(null);

@@ -521,7 +521,7 @@ function StockForm({
                       >
                         <Select
                           items={itemOpts}
-                          value={line.itemId || undefined}
+                          value={line.itemId || null}
                           onValueChange={(value) => {
                             const chosen = items?.find((item) => item.id === value);
                             setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '' });

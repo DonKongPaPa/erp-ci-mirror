@@ -21,7 +21,7 @@ import {
   buildSettingsCatalog,
   routeKey,
 } from '../../client/routing/route-navigation.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import EmployeesPage from '../../client/pages/settings/employees/index.js';
 import { employeeColumns } from '../../client/pages/settings/employees/columns.js';
@@ -37,6 +37,7 @@ import packageMetadata from '../../package.json' with { type: 'json' };
  */
 
 type Answer = unknown;
+const WAIT = { timeout: 15_000 };
 
 let permissions: AuthorizationSnapshot;
 let answer: (call: ApiCall) => Answer;
@@ -137,6 +138,18 @@ beforeEach(() => {
   permissions = employeeGrant('view', 'manage');
   answerList([employeeRow()]);
 });
+
+afterEach(() => vi.unstubAllGlobals());
+
+/** jsdom 没有布局：按查询串回答断点，桌面认 min-width，手机认 max-width。 */
+function viewport(width: number): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: width >= 768 ? !query.includes('max-width') : query.includes('max-width'),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
 
 /** 行操作入口：先开这一行的菜单，再点菜单项；测试只关心「点了哪个动作」。 */
 async function clickRowAction(label: string): Promise<void> {
@@ -361,6 +374,52 @@ describe('R-011 详情里的兼职部门', () => {
 });
 
 describe('R-011 入职与被拒', () => {
+  it('桌面入职对话框：焦点落在第一个必填文本框', async () => {
+    viewport(1024);
+    await renderAt();
+    await screen.findByRole('button', { name: enUS.employees.hire });
+    await userEvent.click(screen.getByRole('button', { name: enUS.employees.hire }));
+    const dialog = await screen.findByRole('dialog', { name: enUS.employees.hireTitle });
+    const name = await within(dialog).findByRole('textbox', { name: enUS.employees.form.name }, WAIT);
+    await waitFor(
+      () => expect(name, '桌面要标出被自动聚焦的首个必填文本框').toHaveAttribute('data-autofocus'),
+      WAIT,
+    );
+    await waitFor(() => expect(document.activeElement).toBe(name), WAIT);
+  });
+
+  it('手机入职对话框：不自动聚焦，避免键盘挡住正文', async () => {
+    viewport(375);
+    await renderAt();
+    await screen.findByRole('button', { name: enUS.employees.hire });
+    await userEvent.click(screen.getByRole('button', { name: enUS.employees.hire }));
+    const dialog = await screen.findByRole('dialog', { name: enUS.employees.hireTitle });
+    const name = await within(dialog).findByRole('textbox', { name: enUS.employees.form.name }, WAIT);
+    await waitFor(() => expect(dialog).toBeVisible(), WAIT);
+    // jsdom 里 Radix 自己也会聚焦首个可聚焦项；区分「我们的自动聚焦」只看标记。
+    expect(name, '手机不标自动聚焦').not.toHaveAttribute('data-autofocus');
+  });
+
+  it('调岗对话框以岗位单选按钮组开头，没有文本框就不聚焦', async () => {
+    viewport(1024);
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'employees' && call.method === 'GET')
+        return { data: [employeeRow()], meta: { total: 1 } };
+      if (call.path === 'positions')
+        return { data: [{ id: 'p1', title: 'Technician', active: true }] };
+      if (call.path === 'job-grades') return { data: [] };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt();
+    await screen.findByText('E000001');
+    await clickRowAction(enUS.employees.transfer);
+    const dialog = await screen.findByRole('dialog', { name: enUS.employees.transferTitle });
+    const group = await within(dialog).findByRole('group', { name: enUS.employees.columns.position }, WAIT);
+    expect(within(group).getAllByRole('button').length).toBeGreaterThan(0);
+    expect(dialog.querySelector('input')).toBeNull();
+  });
+
   it('入职成功发出 POST 并刷新列表', async () => {
     let post: ApiCall | undefined;
     answer = (call) => {

@@ -120,6 +120,34 @@ async function requireAction(context: ContextOf, resource: Resource, action: str
   if (decision.effect === 'deny') throw new AuthorizationDeniedError(decision);
 }
 
+/**
+ * R-006 反查：不新建整项「追溯 · 读」动作，拿两张单据各自的读动作当门槛。
+ * 缺任一项即 403 TRACE_FORBIDDEN，响应不带 items，与既有追溯入口的拒绝口径一致。
+ */
+async function requireTraceByBatch(context: ContextOf): Promise<void> {
+  const authz = context.get('authz');
+  const order = await authz.authorize({
+    resource: { type: 'composite', id: 'workOrders' },
+    action: 'view',
+  });
+  if (order.effect === 'deny') throw traceForbidden();
+  const stock = await authz.authorize({
+    resource: { type: 'composite', id: 'inventory' },
+    action: 'stockView',
+  });
+  if (stock.effect === 'deny') throw traceForbidden();
+}
+
+function traceForbidden(): ApiError {
+  return new ApiError({
+    status: 'PERMISSION_DENIED',
+    reason: 'TRACE_FORBIDDEN',
+    domain: 'productUnits',
+    message: 'You do not have permission to trace product units by material batch.',
+    httpStatus: 403,
+  });
+}
+
 function actorOf(context: ContextOf): string {
   const session = context.get('auth');
   if (session === null || session.user.id === undefined || session.user.id === null) {
@@ -149,6 +177,12 @@ export const ListQuery = z.object({
 export const LookupQuery = z.object({
   code: z.string().min(1).max(64),
 });
+export const TraceByBatchQuery = z.object({
+  itemId: z.string().min(1).max(64),
+  batchNo: z.string().min(1).max(64),
+  page,
+  pageSize,
+});
 
 const objectResponse = (schema: Parameters<typeof resolver>[0], description: string) => ({
   description,
@@ -164,6 +198,19 @@ const paged = objectResponse(
     items: z.array(unitSchema), total: z.number(), page: z.number(), pageSize: z.number(),
   }),
   'One page of product unit codes.',
+);
+const pagedBatch = objectResponse(
+  z.object({
+    items: z.array(z.object({
+      unitCode: z.string(),
+      workOrderId: z.string(),
+      workOrderNo: z.string().nullable(),
+      status: z.string(),
+      batchNo: z.string().nullable(),
+    })),
+    total: z.number(), page: z.number(), pageSize: z.number(),
+  }),
+  'One page of product units under work orders that issued the given material batch.',
 );
 
 /**
@@ -286,6 +333,33 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const row = await withMappedErrors(context, () =>
         units.lookup(context.req.valid('query').code));
       return context.json(row);
+    },
+  );
+
+  router.get(
+    '/product-units/trace-by-batch',
+    describeRoute({
+      tags: ['MES product units'],
+      summary: 'Trace which finished units were made under work orders that issued one material batch',
+      description:
+        'Requires both workOrders.view and inventory.stockView. Issue is recorded per work order, not per unit, so the result covers every unit under the work orders that used the batch. No reporter, customer, quantity or money is returned.',
+      operationId: 'traceProductUnitsByBatch',
+      responses: {
+        '200': pagedBatch, '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+        '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      await requireTraceByBatch(context);
+      await next();
+    },
+    apiValidator('query', TraceByBatchQuery),
+    async (context) => {
+      await requireTraceByBatch(context);
+      const query = context.req.valid('query');
+      const result = await units.traceByBatch(
+        query.itemId, query.batchNo, query.page, query.pageSize);
+      return context.json({ ...result, page: query.page, pageSize: query.pageSize });
     },
   );
 

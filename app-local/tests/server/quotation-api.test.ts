@@ -73,7 +73,7 @@ async function fixtures(testApp: Parameters<typeof signIn>[0], connection: Param
 
 const upload = (session: TestSession): Promise<Response> => {
   const form = new FormData();
-  form.append('file', new File(['附件测试内容'], 'quote.pdf', { type: 'application/pdf' }));
+  form.append('file', new File([Buffer.from('%PDF-1.4\n附件测试内容')], 'quote.pdf', { type: 'application/pdf' }));
   return session.fetch('/doc-files', {
     method: 'POST', headers: { origin: 'http://localhost' }, body: form,
   });
@@ -138,7 +138,7 @@ test('正向：建草稿 → 确定 → 转一张草稿销售订单，行、合�
   }
   expect(quote.files, '前置：详情必须真的带回刚绑定的附件').toHaveLength(1);
   expect(quote.files![0]).toEqual({
-    id: file.id, name: 'quote.pdf', contentType: 'application/pdf', size: 18,
+    id: file.id, name: 'quote.pdf', contentType: 'application/pdf', size: 27,
   });
   for (const attached of quote.files as Row[]) {
     expect(Object.keys(attached).sort()).toEqual(['contentType', 'id', 'name', 'size']);

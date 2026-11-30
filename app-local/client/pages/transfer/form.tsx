@@ -371,27 +371,38 @@ function TransferForm({
           ) : null}
           <DetailSection title={t('transfer.form.header')}>
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>
-              <SelectField
-                id={`${formId}-transferInWarehouseId`}
-                label={t('transfer.fields.warehouseIn')}
-                required
-                error={errors.transferInWarehouseId}
-                value={values.transferInWarehouseId}
-                onChange={(value) => set('transferInWarehouseId', value)}
-                options={warehouseOpts}
-                placeholder={t('transfer.form.choose')}
-                disabled={busy}
-              />
-              <SelectField
-                id={`${formId}-transferOutWarehouseId`}
-                label={t('transfer.fields.warehouseOut')}
-                error={errors.transferOutWarehouseId}
-                value={values.transferOutWarehouseId}
-                onChange={(value) => set('transferOutWarehouseId', value)}
-                options={warehouseOpts}
-                placeholder={t('transfer.form.choose')}
-                disabled={busy}
-              />
+              <div
+                role='group'
+                aria-label={t('transfer.form.warehouses')}
+                data-testid='transfer-warehouses'
+                className='flex flex-col gap-4 sm:col-span-2 sm:flex-row'
+              >
+                <div className='flex-1'>
+                  <SelectField
+                    id={`${formId}-transferInWarehouseId`}
+                    label={t('transfer.fields.warehouseIn')}
+                    required
+                    error={errors.transferInWarehouseId}
+                    value={values.transferInWarehouseId}
+                    onChange={(value) => set('transferInWarehouseId', value)}
+                    options={warehouseOpts}
+                    placeholder={t('transfer.form.choose')}
+                    disabled={busy}
+                  />
+                </div>
+                <div className='flex-1'>
+                  <SelectField
+                    id={`${formId}-transferOutWarehouseId`}
+                    label={t('transfer.fields.warehouseOut')}
+                    error={errors.transferOutWarehouseId}
+                    value={values.transferOutWarehouseId}
+                    onChange={(value) => set('transferOutWarehouseId', value)}
+                    options={warehouseOpts}
+                    placeholder={t('transfer.form.choose')}
+                    disabled={busy}
+                  />
+                </div>
+              </div>
               <PageField
                 id={`${formId}-docDate`}
                 label={t('transfer.fields.docDate')}
@@ -459,7 +470,7 @@ function TransferForm({
                       >
                         <Select
                           items={itemOpts}
-                          value={line.itemId || undefined}
+                          value={line.itemId || null}
                           onValueChange={(value) => {
                             const chosen = items?.find((item) => item.id === value);
                             setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '' });

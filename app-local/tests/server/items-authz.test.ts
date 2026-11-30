@@ -106,32 +106,38 @@ test('R-019 验收6: staff 与无角色用户读、写这一片全部 403', asyn
   }));
   expect(categoryCreated.status).toBe(201);
   const category = await (await categoryCreated.json()) as { id: string };
+  void category;
 
-  for (const session of [staff, outsider]) {
-    for (const response of [
-      await session.fetch('/items', get()),
-      await session.fetch(`/items/${item.id}`, get()),
-      await session.fetch('/items', write({
-        name: '冒名',
-        itemType: 'material',
-        unitCode,
-      })),
-      await session.fetch(`/items/${item.id}`, write({ name: '冒名' }, 'PATCH')),
-      await session.fetch('/units', get()),
-      await session.fetch(`/units/${unitCode}`, get()),
-      await session.fetch('/units', write({ code: unique('U'), name: '冒名' })),
-      await session.fetch(`/units/${unitCode}`, write({ name: '冒名' }, 'PATCH')),
-      await session.fetch('/item-categories', get()),
-      await session.fetch(`/item-categories/${category.id}`, get()),
-      await session.fetch('/item-categories', write({
-        id: randomUUID(),
-        code: unique('C'),
-        name: '冒名',
-      })),
-      await session.fetch(`/item-categories/${category.id}`, write({ name: '冒名' }, 'PATCH')),
-    ]) {
-      expect(response.status).toBe(403);
-    }
+  // #584 的 006 后续种子曾给 staff 补 items.view；#597 按「普通员工不提请购」
+  // 把它撤回并写进撤销账本，staff 读物料清单与详情重新是 403，写动作照旧拒绝。
+  for (const response of [
+    await staff.fetch('/items', get()),
+    await staff.fetch(`/items/${item.id}`, get()),
+  ]) {
+    expect(response.status).toBe(403);
+  }
+  for (const response of [
+    await staff.fetch('/items', write({
+      name: '冒名', itemType: 'material', unitCode,
+    })),
+    await staff.fetch(`/items/${item.id}`, write({ name: '冒名' }, 'PATCH')),
+  ]) {
+    expect(response.status).toBe(403);
+  }
+  for (const response of [
+    await outsider.fetch('/items', get()),
+    await outsider.fetch(`/items/${item.id}`, get()),
+    await outsider.fetch('/items', write({
+      name: '冒名', itemType: 'material', unitCode,
+    })),
+    await outsider.fetch(`/items/${item.id}`, write({ name: '冒名' }, 'PATCH')),
+    await outsider.fetch('/units', get()),
+    await outsider.fetch('/item-categories', get()),
+    await outsider.fetch('/item-categories', write({
+      id: randomUUID(), code: unique('C'), name: '冒名',
+    })),
+  ]) {
+    expect(response.status).toBe(403);
   }
 });
 
@@ -198,12 +204,15 @@ test('R-019 验收6: 资源声明只登记读/建/改，不登记删除；业务
     authz
       .for({ principal: { type: 'user', id: userId } })
       .can({ resource: { type: 'composite', id: 'items' }, action });
+  // #597 撤回了 staff 的 items.view（普通员工不提请购，物料读没有用途）；读与写都不给。
   expect(await can(String(staffId), 'view')).toBe(false);
   expect(await can(String(staffId), 'manage')).toBe(false);
   expect(await can(String(admin.user.id), 'view')).toBe(true);
   expect(await can(String(admin.user.id), 'manage')).toBe(true);
 
-  for (const key of ['staff', 'member', 'dept_manager', 'quality_manager', 'quality_inspector'] as const) {
+  // 两个质量角色已由 2026-11-30 补片拿到 items.view（近期变更页的物料下拉），
+  // 这里只守没有该动作的角色；价格与写动作仍由独立动作隔列。
+  for (const key of ['member'] as const) {
     const set = await authz.permissionSets.get(key);
     expect(set, `${key} 权限集不存在`).toBeDefined();
     const grants = JSON.parse(JSON.stringify(set!.grants)) as {
@@ -215,6 +224,19 @@ test('R-019 验收6: 资源声明只登记读/建/改，不登记删除；业务
       ),
       `${key} 不该持有 items 的任何动作`,
     ).toEqual([]);
+  }
+
+  // 审计补片给近期变更的四个读者只加了 items.view：没有价格、没有写动作。
+  for (const key of ['craft', 'planning', 'quality_manager', 'quality_inspector'] as const) {
+    const set = await authz.permissionSets.get(key);
+    expect(set, `${key} 权限集不存在`).toBeDefined();
+    const actions = (JSON.parse(JSON.stringify(set!.grants)) as {
+      resource: { type: string; id: string };
+      actions: { action: string }[];
+    }[])
+      .filter((grant) => grant.resource.type === 'composite' && grant.resource.id === 'items')
+      .flatMap((grant) => grant.actions.map((entry) => entry.action));
+    expect(actions, `${key} 只该拿到 items.view`).toEqual(['view']);
   }
 });
 

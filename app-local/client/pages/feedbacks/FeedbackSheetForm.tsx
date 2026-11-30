@@ -24,6 +24,13 @@ import { feedbackErrorText } from './reasons.js';
 
 const MAX_ATTACHMENTS = 10;
 
+/** S2b：没传上的文件留在面板上，带服务端原因码翻成的一句话与重试入口。 */
+interface FailedUpload {
+  readonly key: string;
+  readonly file: File;
+  readonly message: string;
+}
+
 export interface FeedbackFormValues {
   readonly channel: 'web' | 'proxy';
   readonly customerName?: string | null;
@@ -74,22 +81,51 @@ export function FeedbackSheetForm({
   const [content, setContent] = useState(feedback?.content ?? '');
   const [note, setNote] = useState(feedback?.note ?? '');
   const [files, setFiles] = useState<readonly UploadedFeedbackFile[]>(
-    feedback?.attachments.map(({ id, filename, mimeType, size }) => ({
+    feedback?.attachments.map(({ id, filename, mimeType, size, purgedAt }) => ({
       id,
       filename,
       mimeType,
       size,
+      purgedAt: purgedAt ?? null,
     })) ?? [],
   );
   const [uploading, setUploading] = useState(0);
+  const [failed, setFailed] = useState<readonly FailedUpload[]>([]);
   const [validationError, setValidationError] = useState<string>();
   const [serverError, setServerError] = useState<string>();
   const formRef = useRef<HTMLFormElement>(null);
+  const failureKeyRef = useRef(0);
 
   const submitLabel =
     mode === 'create' ? t('feedbacks.form.submit') : t('feedbacks.form.save');
   const proxy = channel === 'proxy';
   const busy = saving || uploading > 0;
+
+  /** 每个文件独立成败：一个失败不吞掉同批里其它上传，面板能逐个重试。 */
+  const sendOne = useCallback(
+    async (file: File): Promise<void> => {
+      try {
+        const uploaded = await client.upload(file);
+        setFiles((previous) => [...previous, uploaded]);
+      } catch (error) {
+        failureKeyRef.current += 1;
+        // key 必须在 updater 之外定：同一批失败时 updater 会延后执行，
+        // 在里面读 ref 会让多条拿到同一个值，移除一条就把别的也带走。
+        const key = `failed-${failureKeyRef.current}`;
+        const message = feedbackErrorText(error, t);
+        setFailed((previous) => [...previous, { key, file, message }]);
+      }
+    },
+    [client, t],
+  );
+
+  const retry = (item: FailedUpload): void => {
+    setFailed((previous) => previous.filter((entry) => entry.key !== item.key));
+    setUploading((count) => count + 1);
+    void sendOne(item.file).finally(() =>
+      setUploading((count) => Math.max(0, count - 1)),
+    );
+  };
 
   const upload = useCallback(
     async (picked: FileList | null) => {
@@ -102,18 +138,12 @@ export function FeedbackSheetForm({
       );
       setUploading((count) => count + accepted.length);
       try {
-        const uploaded = await Promise.all(
-          accepted.map((file) => client.upload(file)),
-        );
-        setFiles((previous) => [...previous, ...uploaded]);
-      } catch (error) {
-        // 413/415 等由 reasons.ts 映射成用户能看懂的一句话。
-        setServerError(feedbackErrorText(error, t));
+        await Promise.all(accepted.map(sendOne));
       } finally {
         setUploading((count) => Math.max(0, count - accepted.length));
       }
     },
-    [client, files.length, t],
+    [files.length, sendOne],
   );
 
   const fileSize = useCallback(
@@ -323,9 +353,19 @@ export function FeedbackSheetForm({
             <li key={file.id} className='flex items-center gap-2 text-sm'>
               <Paperclip className='size-4 shrink-0' />
               <span className='truncate'>{file.filename}</span>
-              <span className='text-xs text-muted-foreground'>
-                {fileSize(file.size)}
-              </span>
+              {file.purgedAt ? (
+                <span className='text-xs text-muted-foreground'>
+                  {t('feedbacks.attachmentPurged', {
+                    date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
+                      new Date(file.purgedAt),
+                    ),
+                  })}
+                </span>
+              ) : (
+                <span className='text-xs text-muted-foreground'>
+                  {fileSize(file.size)}
+                </span>
+              )}
               <Button
                 type='button'
                 variant='ghost'
@@ -342,6 +382,44 @@ export function FeedbackSheetForm({
             </li>
           ))}
         </ul>
+        {/* S2b：失败项单独一列，不混进已上传清单；文字说明原因，逐个可重试。 */}
+        {failed.length > 0 ? (
+          <ul data-testid='feedback-upload-failures' className='flex flex-col gap-1'>
+            {failed.map((item) => (
+              <li
+                key={item.key}
+                role='alert'
+                className='flex items-center gap-2 text-sm'
+              >
+                <span className='truncate'>{item.file.name}</span>
+                <span className='text-xs text-muted-foreground'>
+                  {t('feedbacks.form.uploadFailed')}: {item.message}
+                </span>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() => retry(item)}
+                >
+                  {t('feedbacks.form.retryUpload')}
+                </Button>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  aria-label={`${t('feedbacks.form.removeFailedUpload')} ${item.file.name}`}
+                  onClick={() =>
+                    setFailed((previous) =>
+                      previous.filter((entry) => entry.key !== item.key),
+                    )
+                  }
+                >
+                  <X className='size-4' />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
 
       {/* 定高的提示区：空态也占位，出错提示出现/消失不改变上方字段与下方按钮的坐标（R-026）。 */}

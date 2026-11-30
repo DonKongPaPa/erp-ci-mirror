@@ -40,7 +40,7 @@ const write = (body: unknown = {}, method = 'POST'): RequestInit => ({
 const get = (): RequestInit => ({ method: 'GET' });
 const upload = (session: TestSession): Promise<Response> => {
   const form = new FormData();
-  form.append('file', new File(['abc'], 'probe.pdf', { type: 'application/pdf' }));
+  form.append('file', new File([Buffer.from('%PDF-1.4\nabc')], 'probe.pdf', { type: 'application/pdf' }));
   return session.fetch('/doc-files', {
     method: 'POST', headers: { origin: ORIGIN }, body: form,
   });
@@ -89,7 +89,7 @@ test('仓管可建改读作废与过账，但不能结束盘点；财务可监�
   })));
   const detail = await jsonOf(await keeper.session.fetch(`/stocktakings/${String(created.id)}`, get()));
   expect(detail.files).toEqual([{
-    id: uploaded.id, name: 'probe.pdf', contentType: 'application/pdf', size: 3,
+    id: uploaded.id, name: 'probe.pdf', contentType: 'application/pdf', size: 12,
   }]);
   for (const key of ['createdById', 'storageKey', 'uploadedById', 'uploadedBy']) {
     expect(Object.keys(detail)).not.toContain(key);

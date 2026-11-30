@@ -131,7 +131,7 @@ export function SelectField({
     <PageField id={id} label={label} required={required} error={error} hint={hint}>
       <Select
         items={[...options]}
-        value={value || undefined}
+        value={value || null}
         onValueChange={(value) => onChange(value ?? '')}
         disabled={disabled}
       >

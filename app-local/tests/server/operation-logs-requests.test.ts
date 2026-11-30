@@ -529,7 +529,7 @@ test('同事务：业务写入在提交前失败，操作记录一行不留', as
 
   // 先把附件上传成自己的，再用重复 id 让 docFiles.bind 在事务里抛错。
   const form = new FormData();
-  form.append('file', new File(['附件内容'], '需求说明.pdf', { type: 'application/pdf' }));
+  form.append('file', new File([Buffer.from('%PDF-1.4\n附件内容')], '需求说明.pdf', { type: 'application/pdf' }));
   const file = await expectStatus(
     await planner.session.fetch('/doc-files', {
       method: 'POST',

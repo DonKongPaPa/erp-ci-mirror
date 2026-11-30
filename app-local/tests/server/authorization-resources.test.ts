@@ -882,7 +882,8 @@ test('R-013: quality roles view and handle as designed and may not intake', asyn
       }),
       {
         readsConfirmations: true,
-        readsRouting: name === 'r013manager',
+        // 2026-11-30 补片：质量员也拿到派单规则表的窄读，否则派单规则卡整块报错。
+        readsRouting: true,
       },
     );
     expectHandle(

@@ -32,10 +32,13 @@ const test = createAppTest({
 });
 const TIMEOUT = 30_000;
 const PASSWORD = 'R026-doc-files-123!';
+// S2b 文件头校验：既有夹具的假字节换成真 PDF 头，内容仍可逐字节回读。
+const PDF_TEXT = '%PDF-1.4\n附件测试内容';
+const PDF_BYTES = new TextEncoder().encode(PDF_TEXT);
 
 const upload = (session: TestSession, name = 'probe.txt'): Promise<Response> => {
   const form = new FormData();
-  form.append('file', new File(['附件测试内容'], name, { type: 'application/pdf' }));
+  form.append('file', new File([PDF_BYTES], name, { type: 'application/pdf' }));
   return session.fetch('/doc-files', {
     method: 'POST',
     headers: { origin: 'http://localhost' },
@@ -66,7 +69,7 @@ test('上传、绑定到采购订单草稿、详情回 files、持 view 的会�
   const uploaded = await upload(admin, 'contract.pdf');
   expect(uploaded.status, `上传失败：${await uploaded.clone().text()}`).toBe(201);
   const file = await jsonOf(uploaded);
-  expect(file).toMatchObject({ name: 'contract.pdf', contentType: 'application/pdf', size: 18 });
+  expect(file).toMatchObject({ name: 'contract.pdf', contentType: 'application/pdf', size: PDF_BYTES.byteLength });
   expect(Object.keys(file)).not.toContain('storageKey');
   expect(Object.keys(file)).not.toContain('createdById');
 
@@ -74,7 +77,7 @@ test('上传、绑定到采购订单草稿、详情回 files、持 view 的会�
     lines: [{ itemId: item, qty: 1 }], fileIds: [String(file.id)],
   });
   expect(order.files).toEqual([{
-    id: file.id, name: 'contract.pdf', contentType: 'application/pdf', size: 18,
+    id: file.id, name: 'contract.pdf', contentType: 'application/pdf', size: PDF_BYTES.byteLength,
   }]);
   const stored = await connection.repository<Row>('docFiles').findOne({ filter: { id: file.id } });
   expect(stored?.ownerType).toBe('purchase_order');
@@ -83,7 +86,7 @@ test('上传、绑定到采购订单草稿、详情回 files、持 view 的会�
   const buyer = await makeUser(admin, testApp, 'r021filebuyer', ['purchase']);
   const content = await buyer.fetch(`/doc-files/${String(file.id)}/content`, get());
   expect(content.status, `取内容失败：${await content.clone().text()}`).toBe(200);
-  expect(await content.text()).toBe('附件测试内容');
+  expect(await content.text()).toBe(PDF_TEXT);
   expect(content.headers.get('x-content-type-options')).toBe('nosniff');
   expect(content.headers.get('cache-control')).toBe('private, no-store');
   expect(content.headers.get('content-disposition')).toContain('attachment');

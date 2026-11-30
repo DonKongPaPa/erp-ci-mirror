@@ -79,6 +79,13 @@ export interface ProductUnitsReader {
   list(query: ProductUnitQuery): Promise<{ items: readonly Row[]; total: number }>;
   lookup(code: string): Promise<Row>;
   trace(code: string): Promise<Row>;
+  /** R-006：按领料批次反查工单下的单台码；粒度只到工单，不按单台记领料。 */
+  traceByBatch(
+    itemId: string,
+    batchNo: string,
+    page: number,
+    pageSize: number,
+  ): Promise<{ items: readonly Row[]; total: number }>;
 }
 
 export interface ProductUnitsMutations {
@@ -294,6 +301,57 @@ export class DatabaseProductUnitsService implements ProductUnitsReader, ProductU
       reports,
       batches,
       receipt,
+    };
+  }
+
+  public async traceByBatch(
+    itemId: string,
+    batchNo: string,
+    page: number,
+    pageSize: number,
+  ): Promise<{ items: readonly Row[]; total: number }> {
+    const knex = await this.database.connection().client<Knex>();
+    // 与正向追溯同一条路：领料出库单里 (物料, 批次) 的行属于哪张工单。
+    // 领料按工单记、不按单台记，所以结果只能到工单这一层。
+    const orders = await knex('stock_doc_lines as l')
+      .join('stock_docs as d', 'd.id', 'l.doc_id')
+      .distinct('d.source_id as workOrderId')
+      .where({
+        'd.doc_type': 'out',
+        'd.source_type': 'work_order',
+        'l.item_id': itemId,
+        'l.batch_no': batchNo,
+      })
+      .orderBy('d.source_id', 'asc') as Row[];
+    const workOrderIds = orders
+      .map((row) => text(row.workOrderId) ?? '')
+      .filter((workOrderId) => workOrderId !== '');
+    if (workOrderIds.length === 0) return { items: [], total: 0 };
+
+    const base = knex('product_units as pu')
+      .leftJoin('work_orders as wo', 'wo.id', 'pu.work_order_id')
+      .whereIn('pu.work_order_id', workOrderIds);
+    const totalRow = await base.clone().count('pu.id as count').first<{
+      count?: number | string;
+    }>();
+    const rows = await base.clone()
+      .select<Row[]>([
+        'pu.unit_code as unitCode', 'pu.work_order_id as workOrderId',
+        'wo.doc_no as workOrderNo', 'pu.status as status', 'pu.batch_no as batchNo',
+      ])
+      .orderBy('pu.created_at', 'desc')
+      .orderBy('pu.id', 'desc')
+      .limit(pageSize)
+      .offset((page - 1) * pageSize);
+    return {
+      items: rows.map((row) => ({
+        unitCode: text(row.unitCode) ?? '',
+        workOrderId: text(row.workOrderId) ?? '',
+        workOrderNo: text(row.workOrderNo) ?? null,
+        status: text(row.status) ?? '',
+        batchNo: text(row.batchNo) ?? null,
+      })),
+      total: Number(totalRow?.count ?? 0),
     };
   }
 

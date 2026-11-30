@@ -70,7 +70,7 @@ afterEach(() => {
 
 const upload = async (session: TestSession, name: string): Promise<string> => {
   const form = new FormData();
-  form.append('file', new File([SECRET], name, { type: 'application/pdf' }));
+  form.append('file', new File([Buffer.from(`%PDF-1.4\n${SECRET}`)], name, { type: 'application/pdf' }));
   const response = await session.fetch('/doc-files', {
     method: 'POST', headers: { origin: ORIGIN }, body: form,
   });

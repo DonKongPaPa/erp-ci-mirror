@@ -151,7 +151,7 @@ test('staff 只能看本人建的单：别人的单 404 且与不存在的编号
   ).toBe(403);
 }, TIMEOUT);
 
-test('planning 建改提交，purchase 只读与转单；purchase 不能建、staff 不能转，没有删除', async ({
+test('planning 建改提交与转单；purchase 建并提交本人单、看全部但不能改别人的；staff 不能转，没有删除', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -159,6 +159,7 @@ test('planning 建改提交，purchase 只读与转单；purchase 不能建、st
   const approver = await makeUser(admin, testApp, 'r021pr-appr', ['staff']);
   const buyer = await makeUser(admin, testApp, 'r021pr-buy', ['purchase']);
   await createEmployee(connection, planner.id);
+  await createEmployee(connection, buyer.id);
   const tag = unique('DEPT');
   const created = await admin.fetch('/departments', write({ title: `角色部${tag}`, code: tag, kind: 'department' }));
   const departmentId = String(((await jsonOf(created)).data as Row).id ?? '');
@@ -167,15 +168,25 @@ test('planning 建改提交，purchase 只读与转单；purchase 不能建、st
   const item = await createItem(connection);
   const id = await makeDraft(planner.session, departmentId);
 
-  expect((await buyer.session.fetch(PATH, write({ departmentId }))).status).toBe(403);
+  // 采购保留原来的「看全部 + 转订单」，写动作只给本人建的。
   expect((await buyer.session.fetch(`${PATH}/${id}`, get())).status).toBe(200);
   expect((await planner.session.fetch(`${PATH}/${id}/create-order`, write())).status).toBe(403);
+  expect((await approver.session.fetch(`${PATH}/${id}/create-order`, write())).status).toBe(403);
+  const buyerDraft = await buyer.session.fetch(PATH, write({ departmentId }));
+  expect(buyerDraft.status, '采购能提请购单').toBe(201);
+  const buyerId = String(((await jsonOf(buyerDraft)) as Row).id ?? '');
+  expect((await buyer.session.fetch(`${PATH}/${buyerId}/lines`, write({
+    lines: [{ itemId: item, qty: 1 }],
+  }))).status).toBe(200);
+  expect((await buyer.session.fetch(`${PATH}/${buyerId}/submit`, write())).status).toBe(200);
+  expect((await buyer.session.fetch(`${PATH}/${id}`,
+    write({ description: '改别人的' }, 'PATCH'))).status).toBe(404);
+  expect((await buyer.session.fetch(`${PATH}/${id}/void`, write())).status).toBe(404);
 
   await expect((await planner.session.fetch(`${PATH}/${id}/lines`, write({
     lines: [{ itemId: item, qty: 1 }],
   }))).status).toBe(200);
   expect((await planner.session.fetch(`${PATH}/${id}/submit`, write())).status).toBe(200);
-  expect((await buyer.session.fetch(`${PATH}/${id}/void`, write())).status).toBe(403);
 
   const removed = await admin.fetch(`${PATH}/${id}`, {
     method: 'DELETE', headers: { origin: 'http://localhost' },

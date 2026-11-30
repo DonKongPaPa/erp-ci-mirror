@@ -220,7 +220,7 @@ function ItemCard({
             </time>
           </span>
           {/* Then one line of particulars: whether it was handled, its kind and what it is about, and its sentence. */}
-          <span className='line-clamp-1 text-xs text-muted-foreground wrap-anywhere'>
+          <span className='line-clamp-2 sm:line-clamp-1 text-xs text-muted-foreground wrap-anywhere'>
             {settled
               ? `${t('inbox.resolved', { defaultValue: 'Handled' })} · `
               : null}

@@ -17,7 +17,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import CategoryEditPage from '../../client/pages/items/category-edit.js';
@@ -217,7 +217,38 @@ beforeEach(() => {
   answer = notFound;
 });
 
+afterEach(() => vi.unstubAllGlobals());
+
+/** jsdom 没有布局：按查询串回答断点，桌面认 min-width，手机认 max-width。 */
+function viewport(width: number): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: width >= 768 ? !query.includes('max-width') : query.includes('max-width'),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
 describe('R-019 物料页', () => {
+  it('桌面新建物料：焦点落在第一个必填文本框', async () => {
+    answer = withDictionaries(() => notFound());
+    viewport(1024);
+    await renderAt('/items/new', manager);
+    const name = await screen.findByRole('textbox', { name: 'Name' }, WAIT);
+    expect(name, '桌面要标出被自动聚焦的首个必填文本框').toHaveAttribute('data-autofocus');
+    await waitFor(() => expect(document.activeElement).toBe(name), WAIT);
+  });
+
+  it('手机新建物料：不自动聚焦，避免键盘挡住正文', async () => {
+    answer = withDictionaries(() => notFound());
+    viewport(375);
+    await renderAt('/items/new', manager);
+    const name = await screen.findByRole('textbox', { name: 'Name' }, WAIT);
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible(), WAIT);
+    // jsdom 里 Radix 自己也会聚焦首个可聚焦项；区分「我们的自动聚焦」只看标记。
+    expect(name, '手机不标自动聚焦').not.toHaveAttribute('data-autofocus');
+  });
+
   it('lists active items with the request the endpoint expects and names their unit and category', async () => {
     answer = withDictionaries((call) =>
       call.method === 'GET' && call.path === 'items'

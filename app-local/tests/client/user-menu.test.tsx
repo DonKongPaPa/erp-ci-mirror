@@ -78,3 +78,29 @@ it('R-032: puts the API keys entry in the account menu for every signed-in user'
   // 部署前缀由运行时给出，链接里只钉页面自己的地址。
   expect(entry.getAttribute('href')).toMatch(/\/account\/api-keys$/u);
 });
+
+it('keeps the account trigger at a 44px hit area on a phone', async () => {
+  await renderAuthenticatedClient(
+    <AppThemeProvider>
+      <UserMenu />
+    </AppThemeProvider>,
+  );
+  const trigger = screen.getByRole('button', { name: 'Open account menu' });
+  expect(trigger).toHaveClass('size-10');
+  expect(trigger).toHaveClass('max-md:size-[var(--tap-target)]');
+});
+
+it('keeps the language and theme submenu triggers at a 44px hit area on a phone', async () => {
+  await renderAuthenticatedClient(
+    <AppThemeProvider>
+      <UserMenu />
+    </AppThemeProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Open account menu' }));
+  for (const name of ['Language', 'Theme']) {
+    const item = await screen.findByRole('menuitem', { name: new RegExp(name) });
+    expect(item).toHaveAttribute('data-slot', 'dropdown-menu-sub-trigger');
+    expect(item).toHaveClass('max-md:min-h-[var(--tap-target)]');
+  }
+});

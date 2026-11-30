@@ -18,22 +18,31 @@ import {
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
 import { type Context, Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 
 import {
   answerError,
   appendAnswer,
   appendClarification,
+  asAnswerAttachment,
+  asConfirmationLink,
   buildSnapshot,
+  CONFIRMATION_ATTACHMENT_MAX_BYTES,
+  CONFIRMATION_LINK_TITLE_MAX,
+  CONFIRMATION_LINK_URL_MAX,
   InvalidConfirmationAnswer,
   InvalidConfirmationClarification,
   type ConfirmationSnapshot,
 } from '../dev-tools/confirmations.js';
 import {
+  ConfirmationsAttachmentError,
   ConfirmationsUnavailable,
   mutateState,
+  readAttachment,
   readConfirmationState,
   readQuestions,
+  saveAttachment,
 } from '../dev-tools/confirmations-files.js';
 import { isDevAccountSwitcherEnabled } from '../dev-tools/settings.js';
 
@@ -43,10 +52,26 @@ import { isDevAccountSwitcherEnabled } from '../dev-tools/settings.js';
  * 没有修改与删除端点：答复只能追加。这个模块只由 `server/dev-tools/register.ts` 动态引入（R-073）。
  */
 
+const AnswerAttachmentSchema = z.object({
+  file: z.string(),
+  name: z.string(),
+  size: z.number(),
+  at: z.string(),
+});
+const LinkSchema = z.object({
+  title: z.string().max(CONFIRMATION_LINK_TITLE_MAX),
+  url: z.string().max(CONFIRMATION_LINK_URL_MAX),
+});
+/** 手机粘贴拿到的是 File：浏览器读成 data URL 后走 JSON，不引第三方 multipart 库。 */
+const AttachmentUploadSchema = z.object({ name: z.string(), data: z.string() });
+
 const AnswerSchema = z.object({
   // 单选传字符串、多选传字符串数组；具体是否合法由 answerError 按题目判定。
   answer: z.union([z.string(), z.array(z.string())]),
   note: z.string().optional(),
+  // 形状再经 confirmations-validation.mjs 逐条验：路径、大小、时刻、链接协议都按同一份规则。
+  attachments: z.array(AnswerAttachmentSchema).optional(),
+  links: z.array(LinkSchema).optional(),
 });
 
 /** note 可空（「可不填」），非空时 1 到 2000 字。 */
@@ -69,8 +94,12 @@ const QuestionSchema = z.object({
       answer: z.union([z.string(), z.array(z.string())]),
       note: z.string(),
       at: z.string(),
+      attachments: z.array(AnswerAttachmentSchema).optional(),
+      links: z.array(LinkSchema).optional(),
     })
     .nullable(),
+  attachments: z.array(z.object({ file: z.string(), name: z.string() })).optional(),
+  links: z.array(LinkSchema).optional(),
   processed: z
     .object({
       id: z.string(),
@@ -127,6 +156,15 @@ function badClarification(reason: string): ApiError {
     reason,
     domain: 'devTools',
     message: 'The clarification request is not valid.',
+  });
+}
+
+function badAttachment(reason: string): ApiError {
+  return new ApiError({
+    status: 'INVALID_ARGUMENT',
+    reason,
+    domain: 'devTools',
+    message: 'The attachment is not valid.',
   });
 }
 
@@ -197,6 +235,111 @@ export function createConfirmationsRoutes(): AppApiRouteContribution<Application
       },
     );
 
+    // 附图上传与读取只走开发工具路由：管理员先过，才碰本机 `.local/` 里的文件。
+    // 与业务单据附件不同，这里不接任何单据授权，也不往业务附件表写一行。
+    // base64 比原图大约多三分之一，外层限制放宽到两倍；真正的 5 MiB 判据按解码后的字节数。
+    const ATTACHMENT_BODY_MAX = CONFIRMATION_ATTACHMENT_MAX_BYTES * 2 + 64 * 1024;
+
+    router.post(
+      '/dev/confirmations/:id/attachments',
+      describeRoute({
+        tags: ['Dev tools'],
+        summary: 'Upload one image attachment for a confirmation',
+        operationId: 'postDevConfirmationAttachment',
+        responses: {
+          '201': dataResponse(z.object({ file: z.string(), name: z.string(), size: z.number(), at: z.string() })),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+        },
+      }),
+      async (context, next) => {
+        await requireAdmin(context, authz);
+        await next();
+      },
+      bodyLimit({
+        maxSize: ATTACHMENT_BODY_MAX,
+        onError: (c: Context) =>
+          c.json(
+            {
+              error: {
+                status: 'INVALID_ARGUMENT',
+                reason: 'TOO_LARGE',
+                domain: 'devTools',
+                message: 'The attachment is too large.',
+              },
+            },
+            400,
+          ),
+      }),
+      apiValidator('json', AttachmentUploadSchema),
+      async (context) => {
+        await requireAdmin(context, authz);
+        const id = context.req.param('id');
+        const { name, data } = context.req.valid('json');
+        const matched = /^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/u.exec(
+          data,
+        );
+        if (!matched) throw badAttachment('INVALID_BODY');
+        const bytes = new Uint8Array(Buffer.from(matched[2] ?? '', 'base64'));
+        if (bytes.length > CONFIRMATION_ATTACHMENT_MAX_BYTES) {
+          throw badAttachment('TOO_LARGE');
+        }
+        const questions = await readQuestions();
+        if (!questions.some((question) => question.id === id)) {
+          throw badRequest('UNKNOWN_ID');
+        }
+        try {
+          const saved = await saveAttachment(id, {
+            name,
+            type: matched[1] ?? '',
+            size: bytes.length,
+            bytes,
+          });
+          return context.json({ data: saved }, 201);
+        } catch (error) {
+          if (error instanceof ConfirmationsAttachmentError) {
+            throw badAttachment(error.code);
+          }
+          throw error;
+        }
+      },
+    );
+
+    router.get(
+      '/dev/confirmations/:id/attachments/:name/content',
+      describeRoute({
+        tags: ['Dev tools'],
+        summary: 'Read one confirmation attachment',
+        responses: {
+          '200': { description: 'The image bytes.' },
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+        },
+      }),
+      async (context) => {
+        await requireAdmin(context, authz);
+        try {
+          const { bytes, contentType } = await readAttachment(
+            context.req.param('id'),
+            context.req.param('name'),
+          );
+          context.header('Cache-Control', 'private, no-store');
+          context.header('Content-Type', contentType);
+          context.header('Content-Length', String(bytes.length));
+          context.header('X-Content-Type-Options', 'nosniff');
+          context.header('Content-Security-Policy', "default-src 'none'");
+          return context.body(Uint8Array.from(bytes));
+        } catch (error) {
+          if (error instanceof ConfirmationsAttachmentError) {
+            throw badAttachment(error.code);
+          }
+          throw error;
+        }
+      },
+    );
+
     router.post(
       '/dev/confirmations/:id/answers',
       describeRoute({
@@ -234,9 +377,20 @@ export function createConfirmationsRoutes(): AppApiRouteContribution<Application
               : body.answer;
           const reason = answerError(question, answer);
           if (reason !== null) throw badRequest(reason);
+          // 附图与链接走服务端那一份校验：坏形状、跨题路径、非 http 链接一律 400。
+          const attachments = body.attachments?.map((entry) => {
+            const valid = asAnswerAttachment(entry, id);
+            if (valid === undefined) throw badAttachment('INVALID_ATTACHMENT');
+            return valid;
+          });
+          const links = body.links?.map((entry) => {
+            const valid = asConfirmationLink(entry);
+            if (valid === undefined) throw badAttachment('INVALID_LINK');
+            return valid;
+          });
           const at = new Date().toISOString();
           const state = await mutateState((current) => {
-            const next = appendAnswer(current, id, answer, note, at);
+            const next = appendAnswer(current, id, answer, note, at, attachments, links);
             return { state: next, result: next };
           });
           return context.json({ data: buildSnapshot(questions, state) }, 201);

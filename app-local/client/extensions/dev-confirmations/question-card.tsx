@@ -3,11 +3,19 @@ import {
   ArrowUp,
   Check,
   CircleCheck,
+  Image as ImageIcon,
   Info,
+  Link2,
   Pencil,
+  Plus,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { cn } from 'cn';
+import { resolveAppUrl } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
+import { Link } from 'react-router';
 import {
   memo,
   useCallback,
@@ -26,6 +34,7 @@ import { StatusBadge } from '#components/status-badge';
 import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
 import { Checkbox } from '#components/ui/checkbox';
+import { Dialog, DialogContent, DialogTitle } from '#components/ui/dialog';
 import {
   Empty,
   EmptyDescription,
@@ -40,6 +49,7 @@ import {
   FieldLabel,
   FieldTitle,
 } from '#components/ui/field';
+import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
 import { RadioGroup, RadioGroupItem } from '#components/ui/radio-group';
 import { Textarea } from '#components/ui/textarea';
@@ -58,11 +68,17 @@ import {
   firstSentence,
   hasExplanation,
   toneOf,
+  type AnswerAttachment,
+  type AttachmentProblem,
   type Choice,
   type ConfirmationItem,
   type Draft,
+  type DraftAttachment,
   type Explanation,
   isAnswered,
+  LINK_TITLE_MAX,
+  LINK_URL_MAX,
+  type ReferenceAttachment,
   type TopicTone,
 } from './model.js';
 import { noteCardRender } from './perf.js';
@@ -88,6 +104,56 @@ const STATUS_TONE: Readonly<Record<string, TopicTone>> = {
   withdrawn: 'neutral',
 };
 
+const IMAGE_MIME = ['image/png', 'image/jpeg', 'image/webp'];
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+
+/** 浏览器读本机附件的地址：与服务端 `/dev/confirmations/:id/attachments/:name/content` 对齐。 */
+function attachmentContentUrl(id: string, file: string): string {
+  const name = file.split('/').at(-1) ?? '';
+  return resolveAppUrl(
+    `/api/dev/confirmations/${encodeURIComponent(id)}/attachments/${encodeURIComponent(name)}/content`,
+  );
+}
+
+function httpLink(value: string): boolean {
+  try {
+    return ['http:', 'https:'].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/** 与服务端 asConfirmationLink 同一条规则：站内路径用 react-router 的 Link，不整页刷新。 */
+function isInternalLink(value: string): boolean {
+  return (
+    value.startsWith('/main/') &&
+    !value.includes('..') &&
+    !value.includes('\\') &&
+    !value.includes('://')
+  );
+}
+
+const LINK_CLASS =
+  'min-w-0 break-words text-sm text-primary underline-offset-4 hover:underline';
+
+/** 站内链接走应用内跳转，外链仍新窗口打开；两者外观一致。 */
+function ConfirmationLinkView({
+  link,
+}: {
+  readonly link: { readonly title: string; readonly url: string };
+}): ReactElement {
+  return isInternalLink(link.url) ? (
+    // 应用挂在 /main basename 上，Link 会自己加前缀；传入相对 basename 的路径才不会变成 /main/main/…。
+    <Link to={link.url.replace(/^\/main\//u, '/')} className={LINK_CLASS}>
+      {link.title}
+    </Link>
+  ) : (
+    <a href={link.url} target='_blank' rel='noreferrer' className={LINK_CLASS}>
+      {link.title}
+    </a>
+  );
+}
+
 /** 页面对一张卡的两个动作：数字键选磁贴、提交时读草稿。 */
 export interface QuestionCardHandle {
   readonly pick: (index: number) => void;
@@ -105,6 +171,8 @@ export interface QuestionCardProps {
   readonly onSkip: () => void;
   /** 发出一条补充说明请求；note 可空，页面负责 POST 与刷新快照。 */
   readonly onClarify: (note: string) => void;
+  /** 上传一张附图；页面挂会话，卡片只读成 data URL 后交给它。 */
+  readonly upload: (name: string, dataUrl: string) => Promise<AnswerAttachment>;
   /** React 19 的 ref 当普通 prop 传；页面据此在提交时读草稿、数字键选磁贴。 */
   readonly ref?: Ref<QuestionCardHandle>;
 }
@@ -413,6 +481,117 @@ function AwaitingCard({
   );
 }
 
+/** 题目参考：张数与链接数一行，缩略图点开进灯箱；窄屏整块换行，不横向溢出。 */
+function ReferenceBlock({
+  item,
+  onView,
+}: {
+  readonly item: ConfirmationItem;
+  readonly onView: (attachment: ReferenceAttachment) => void;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  const files = item.attachments ?? [];
+  const links = item.links ?? [];
+  if (files.length === 0 && links.length === 0) return null;
+  return (
+    <div className='flex min-w-0 flex-col gap-2 rounded-lg border border-border p-3'>
+      <p
+        data-testid={`reference-summary-${item.id}`}
+        className='text-xs text-muted-foreground'
+      >
+        {t('devTools.confirmations.referenceSummary', {
+          images: files.length,
+          links: links.length,
+        })}
+      </p>
+      {files.length > 0 ? (
+        <div className='flex min-w-0 flex-wrap gap-2'>
+          {files.map((file) => (
+            // ui-component-exception: 缩略图本身是可点开的图片盒，Button 的固定尺寸与内边距会改变图片布局
+            <button
+              key={file.file}
+              type='button'
+              className='min-w-0 rounded-md border border-border p-0.5'
+              aria-label={`${t('devTools.confirmations.viewReference')}: ${file.name}`}
+              onClick={() => onView(file)}
+            >
+              <img
+                src={attachmentContentUrl(item.id, file.file)}
+                alt={`Reference image: ${file.name}`}
+                className='h-20 max-w-full rounded object-contain'
+              />
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {links.length > 0 ? (
+        <div className='flex min-w-0 flex-col gap-1'>
+          {links.map((link) => (
+            <ConfirmationLinkView key={`${link.title}:${link.url}`} link={link} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** 手机上的看图：整屏浮层，图按容器缩放，按钮放大缩小，Esc 由对话框接管。 */
+function ImageLightbox({
+  itemId,
+  attachment,
+  onClose,
+}: {
+  readonly itemId: string;
+  readonly attachment: ReferenceAttachment;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const [scale, setScale] = useState(1);
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogContent
+        data-testid='image-lightbox'
+        className='flex max-w-4xl flex-col gap-3 overflow-hidden'
+      >
+        <DialogTitle className='truncate'>{attachment.name}</DialogTitle>
+        <div className='min-h-0 flex-1 overflow-auto'>
+          <img
+            src={attachmentContentUrl(itemId, attachment.file)}
+            alt={`Reference image: ${attachment.name}`}
+            style={{ transform: `scale(${scale})` }}
+            className='mx-auto max-h-full max-w-full object-contain'
+          />
+        </div>
+        <div className='flex shrink-0 justify-end gap-2'>
+          <Button
+            type='button'
+            size='icon'
+            variant='outline'
+            aria-label={t('devTools.confirmations.zoomOut')}
+            disabled={scale <= 1}
+            onClick={() => setScale((value) => Math.max(1, value - 0.25))}
+          >
+            <ZoomOut aria-hidden='true' />
+          </Button>
+          <Button
+            type='button'
+            size='icon'
+            variant='outline'
+            aria-label={t('devTools.confirmations.zoomIn')}
+            disabled={scale >= 3}
+            onClick={() => setScale((value) => Math.min(3, value + 0.25))}
+          >
+            <ZoomIn aria-hidden='true' />
+          </Button>
+          <Button type='button' variant='outline' onClick={onClose}>
+            {t('devTools.confirmations.closeImage')}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function QuestionCardBase({
   item,
   busy,
@@ -422,6 +601,7 @@ function QuestionCardBase({
   onSubmit,
   onSkip,
   onClarify,
+  upload,
   ref,
 }: QuestionCardProps): ReactElement {
   noteCardRender(item.id);
@@ -486,6 +666,96 @@ function QuestionCardBase({
     setClarifyOpen(false);
     setClarifyNote('');
   };
+  // 附图与链接跟草稿一起留在卡片里：打字和上传都不惊动页面。
+  const [lightbox, setLightbox] = useState<ReferenceAttachment | null>(null);
+  const [uploading, setUploading] = useState(0);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkTitle, setLinkTitle] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
+  const patchAttachment = useCallback(
+    (key: string, patch: (entry: DraftAttachment) => DraftAttachment) => {
+      change({
+        ...draftRef.current,
+        attachments: draftRef.current.attachments.map((entry) =>
+          entry.key === key ? patch(entry) : entry,
+        ),
+      });
+    },
+    [change],
+  );
+  /** 读图并上传；任何失败都留在列表里标红，用户可重试或移除，不再静默丢图。 */
+  const startUpload = useCallback(
+    (key: string, file: File) => {
+      const fail = (): void =>
+        patchAttachment(key, (entry) => ({ ...entry, error: 'failed' }));
+      const done = (): void => setUploading((count) => Math.max(0, count - 1));
+      setUploading((count) => count + 1);
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (dataUrl.length === 0) {
+          fail();
+          done();
+          return;
+        }
+        patchAttachment(key, (entry) => ({ ...entry, preview: dataUrl, error: undefined }));
+        void upload(file.name, dataUrl)
+          .then((descriptor) =>
+            patchAttachment(key, (entry) => ({ ...entry, uploaded: descriptor })),
+          )
+          .catch(fail)
+          .finally(done);
+      };
+      reader.onerror = () => {
+        fail();
+        done();
+      };
+      reader.readAsDataURL(file);
+    },
+    [patchAttachment, upload],
+  );
+  const addFiles = useCallback(
+    (files: readonly File[]) => {
+      for (const file of files) {
+        const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        let error: AttachmentProblem | undefined;
+        if (!IMAGE_MIME.includes(file.type.toLowerCase())) error = 'unsupported';
+        else if (file.size > IMAGE_MAX_BYTES) error = 'tooLarge';
+        change({
+          ...draftRef.current,
+          attachments: [
+            ...draftRef.current.attachments,
+            { key, name: file.name, preview: '', file, error },
+          ],
+        });
+        if (error === undefined) startUpload(key, file);
+      }
+    },
+    [change, startUpload],
+  );
+  const retryAttachment = (key: string): void => {
+    const entry = draftRef.current.attachments.find((candidate) => candidate.key === key);
+    if (entry?.file === undefined) return;
+    patchAttachment(key, (current) => ({
+      ...current,
+      error: undefined,
+      preview: '',
+      uploaded: undefined,
+    }));
+    startUpload(key, entry.file);
+  };
+  const addLink = (): void => {
+    const title = linkTitle.trim();
+    const url = linkUrl.trim();
+    if (title.length === 0 || !(httpLink(url) || isInternalLink(url))) return;
+    change({
+      ...draftRef.current,
+      links: [...draftRef.current.links, { title, url }],
+    });
+    setLinkTitle('');
+    setLinkUrl('');
+    setLinkOpen(false);
+  };
 
   if (item.group === 'awaiting')
     return (
@@ -531,6 +801,7 @@ function QuestionCardBase({
         />
       ))}
       <DefaultHint text={item.default} />
+      <ReferenceBlock item={item} onView={setLightbox} />
 
       {clarifyOpen && pending ? (
         <div
@@ -641,6 +912,169 @@ function QuestionCardBase({
             }
           />
         ) : null}
+        {/* 手机「粘贴图片」与相册选图都进同一条上传路径；缩略图就地可读，不溢出窄屏。 */}
+        <div
+          data-testid={`attachments-${item.id}`}
+          onPaste={(event) => {
+            // 手机版「粘贴图片」把图放进 clipboardData.files；与反馈面板同一条路径。
+            const files = Array.from(event.clipboardData?.files ?? []);
+            if (files.length === 0) return;
+            event.preventDefault();
+            addFiles(files);
+          }}
+          className='flex min-w-0 flex-col gap-2 rounded-lg border border-dashed border-border p-3'
+        >
+          <p className='text-xs text-muted-foreground'>
+            {t('devTools.confirmations.attachHint')}
+          </p>
+          <label className='inline-flex w-fit cursor-pointer items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-sm'>
+            <ImageIcon aria-hidden='true' className='size-4' />
+            <span>{t('devTools.confirmations.chooseImages')}</span>
+            {/* ui-component-exception: 浏览器选图必须用原生 input type=file，按钮只是它的可见触发口 */}
+            <input
+              type='file'
+              className='sr-only'
+              accept='image/png,image/jpeg,image/webp'
+              multiple
+              aria-label={t('devTools.confirmations.chooseImages')}
+              onChange={(event) => {
+                addFiles(Array.from(event.target.files ?? []));
+                event.target.value = '';
+              }}
+            />
+          </label>
+          {draft.attachments.length > 0 ? (
+            <div className='flex min-w-0 flex-wrap gap-2'>
+              {draft.attachments.map((entry) => (
+                <div key={entry.key} className='flex min-w-0 flex-col gap-1'>
+                  {entry.preview.length > 0 ? (
+                    <img
+                      src={entry.preview}
+                      alt={t('devTools.confirmations.attachedImageAlt', {
+                        name: entry.name,
+                      })}
+                      className={cn(
+                        'h-20 max-w-full rounded-md border object-contain',
+                        entry.error !== undefined ? 'border-destructive' : 'border-border',
+                      )}
+                    />
+                  ) : (
+                    <span className='text-xs text-muted-foreground'>
+                      {entry.name}
+                    </span>
+                  )}
+                  {entry.error !== undefined ? (
+                    <p role='alert' className='text-xs text-destructive break-words'>
+                      {entry.error === 'unsupported'
+                        ? t('devTools.confirmations.unsupportedType')
+                        : entry.error === 'tooLarge'
+                          ? t('devTools.confirmations.tooLargeImage')
+                          : t('devTools.confirmations.uploadFailed')}
+                    </p>
+                  ) : null}
+                  <div className='flex flex-wrap gap-1'>
+                    {entry.error === 'failed' && entry.file !== undefined ? (
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='xs'
+                        onClick={() => retryAttachment(entry.key)}
+                      >
+                        {t('devTools.confirmations.retry')}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      size='xs'
+                      aria-label={`${t('devTools.confirmations.removeAttachment')}: ${entry.name}`}
+                      onClick={() =>
+                        change({
+                          ...draftRef.current,
+                          attachments: draftRef.current.attachments.filter(
+                            (candidate) => candidate.key !== entry.key,
+                          ),
+                        })
+                      }
+                    >
+                      <Trash2 aria-hidden='true' />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <div className='flex min-w-0 flex-col gap-2'>
+            {linkOpen ? (
+              <div className='flex min-w-0 flex-col gap-2 sm:flex-row'>
+                <Input
+                  aria-label={t('devTools.confirmations.linkTitle')}
+                  placeholder={t('devTools.confirmations.linkTitle')}
+                  maxLength={LINK_TITLE_MAX}
+                  value={linkTitle}
+                  onChange={(event) => setLinkTitle(event.target.value)}
+                  className='min-w-0'
+                />
+                <Input
+                  aria-label={t('devTools.confirmations.linkUrl')}
+                  placeholder={t('devTools.confirmations.linkUrl')}
+                  maxLength={LINK_URL_MAX}
+                  value={linkUrl}
+                  onChange={(event) => setLinkUrl(event.target.value)}
+                  className='min-w-0'
+                />
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={
+                    linkTitle.trim().length === 0 ||
+                    !(httpLink(linkUrl.trim()) || isInternalLink(linkUrl.trim()))
+                  }
+                  onClick={addLink}
+                >
+                  <Plus data-icon='inline-start' aria-hidden='true' />
+                  {t('devTools.confirmations.saveLink')}
+                </Button>
+              </div>
+            ) : (
+              <Button
+                type='button'
+                variant='outline'
+                className='w-fit'
+                onClick={() => setLinkOpen(true)}
+              >
+                <Link2 aria-hidden='true' />
+                {t('devTools.confirmations.addLink')}
+              </Button>
+            )}
+          </div>
+          {draft.links.length > 0 ? (
+            <div className='flex min-w-0 flex-col gap-1'>
+              {draft.links.map((link) => (
+                <div key={`${link.title}:${link.url}`} className='flex min-w-0 items-center gap-2'>
+                  <Link2 aria-hidden='true' className='size-4 shrink-0 text-muted-foreground' />
+                  <ConfirmationLinkView link={link} />
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='xs'
+                    aria-label={`${t('devTools.confirmations.removeLink')}: ${link.title}`}
+                    onClick={() =>
+                      change({
+                        ...draftRef.current,
+                        links: draftRef.current.links.filter(
+                          (candidate) => candidate.url !== link.url,
+                        ),
+                      })
+                    }
+                  >
+                    <Trash2 aria-hidden='true' />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
         <div className='flex justify-end gap-2'>
           {pending ? (
             <Button
@@ -667,7 +1101,12 @@ function QuestionCardBase({
           ) : null}
           <Button
             type='button'
-            disabled={busy || !isAnswered(draft)}
+            disabled={
+              busy ||
+              uploading > 0 ||
+              !isAnswered(draft) ||
+              draft.attachments.some((entry) => entry.error !== undefined)
+            }
             onClick={onSubmit}
           >
             <ActionGlyph action='submit' />
@@ -681,6 +1120,13 @@ function QuestionCardBase({
           </Button>
         </div>
       </div>
+      {lightbox ? (
+        <ImageLightbox
+          itemId={item.id}
+          attachment={lightbox}
+          onClose={() => setLightbox(null)}
+        />
+      ) : null}
     </article>
   );
 }

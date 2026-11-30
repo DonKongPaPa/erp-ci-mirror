@@ -14,6 +14,7 @@ import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
 import { FormSelect } from '../items/form-parts.js';
+import { useDesktopAutofocus } from '../../hooks/use-desktop-autofocus.js';
 import type { CustomerDictionaries } from './dictionaries.js';
 import { customerOptions } from './dictionaries.js';
 import type { CustomerDetail } from './client.js';
@@ -38,6 +39,7 @@ export function CustomerFields({
   readonly options: CustomerDictionaries;
 }): ReactElement {
   const { t } = useTranslation();
+  const firstInputRef = useDesktopAutofocus();
   const values = form.values;
   const { groups, people } = customerOptions(
     options,
@@ -80,6 +82,7 @@ export function CustomerFields({
         >
           {(id, invalid) => (
             <Input
+              ref={firstInputRef}
               id={id}
               aria-invalid={invalid}
               value={values.name}

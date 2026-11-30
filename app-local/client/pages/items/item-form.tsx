@@ -18,6 +18,7 @@ import {
   type ItemDictionaries,
 } from './dictionaries.js';
 import { FormSelect, type FormOption } from './form-parts.js';
+import { useDesktopAutofocus } from '../../hooks/use-desktop-autofocus.js';
 import { itemTypeLabel, type ItemFormValues } from './model.js';
 
 /** 下拉框里「不选分类」的值：契约收的是 `categoryCode: null`。 */
@@ -58,6 +59,7 @@ export function ItemFields({
   readonly canViewSalesPrice?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
+  const firstInputRef = useDesktopAutofocus();
   const values = form.values;
   const unitOptions = activeOptions(
     dictionaryOptions(dictionaries.units, t),
@@ -93,6 +95,7 @@ export function ItemFields({
       >
         {(id, invalid) => (
           <Input
+            ref={firstInputRef}
             id={id}
             aria-invalid={invalid}
             value={values.name}

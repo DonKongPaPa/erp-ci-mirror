@@ -163,6 +163,28 @@ import initiatorScopeSeed, {
 import partnersPageRevocationSeed, {
   revokePartnersPageGrant,
 } from '../../database/main/seeds/202611300004_seed_partners_page_revocation.js';
+import deptManagerRequestsSeed, {
+  DEPT_MANAGER_GRANTS,
+  deptManagerPurchaseRequestGrant,
+} from '../../database/main/seeds/202611300005_seed_dept_manager_request_grants.js';
+import followupSeed, {
+  deptManagerFullGrant,
+  followupItemViewGrant,
+  FOLLOWUP_TARGETS,
+  purchaseWritesGrant,
+} from '../../database/main/seeds/202611300006_seed_followup_grants.js';
+import changesItemViewSeed, {
+  ITEM_VIEW_ROLES_FOR_CHANGES,
+  itemViewGrantForChanges,
+} from '../../database/main/seeds/202611300007_seed_process_doc_changes_item_view_grants.js';
+import inspectorRulesViewSeed, {
+  QUALITY_INSPECTOR_TARGET,
+  routingRulesViewGrant,
+} from '../../database/main/seeds/202611300008_seed_quality_inspector_routing_rules_view.js';
+import financeSalesReturnsRevocationSeed, {
+  revokeFinanceSalesReturnsPageGrant,
+  salesReturnsPageGrant,
+} from '../../database/main/seeds/202611300009_seed_finance_sales_returns_page_revocation.js';
 import stocktakingTransferSeed, {
   financeStocktakingGrant,
   persistStocktakingTransferGrants,
@@ -873,6 +895,29 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   },
   // R-096 第五片之二：新种子撤销旧页面的历史授权，期望形状由同一纯函数收窄。
   '202611300004_seed_partners_page_revocation': {},
+  // R017-07：新种子只给部门主管补请购写动作（仅本人）与请购单页面授权。
+  '202611300005_seed_dept_manager_request_grants': {
+    dept_manager: [...DEPT_MANAGER_GRANTS],
+  },
+  // R017-07 后续：部门主管详情只读、采购写动作、三个角色物料下拉只读。
+  '202611300006_seed_followup_grants': {
+    dept_manager: [deptManagerFullGrant, followupItemViewGrant],
+    purchase: [purchaseWritesGrant],
+    planning: [followupItemViewGrant],
+    staff: [followupItemViewGrant],
+  },
+  // 2026-11-30 界面审计：近期变更角色各补一条 items.view 窄读（planning 已由上一颗补过）。
+  '202611300007_seed_process_doc_changes_item_view_grants': Object.fromEntries(
+    ITEM_VIEW_ROLES_FOR_CHANGES.map((role) => [role, [itemViewGrantForChanges]]),
+  ),
+  // 2026-11-30 界面审计：质量员补一条 fqc.view(fqcRoutingRules) 窄读。
+  '202611300008_seed_quality_inspector_routing_rules_view': {
+    [QUALITY_INSPECTOR_TARGET]: [routingRulesViewGrant],
+  },
+  // 2026-11-30 界面审计：撤销财务的销售退货页面授权（只撤这一条）。
+  '202611300009_seed_finance_sales_returns_page_revocation': {},
+  // R017-07 撤回：010 只撤 staff 的 items.view，期望形状由上面的收窄处理。
+  '202611300010_seed_staff_item_view_revocation': {},
 };
 
 /** 基础种子里已有的角色取 expectedRoles；craft 由 022 建、planning 由 003 建、production 由 031 建。 */
@@ -889,9 +934,24 @@ const expectedGrantsFor = (role: string): PermissionGrant[] => {
   for (const seedName of seedNamesInOrder) {
     grants.push(...(SEED_ADDITIONS[seedName]![role] ?? []));
   }
+  // R017-07 后续：006 把 005 的四动作授权整条换成五动作，期望清单也要去掉旧形状。
+  if (role === 'dept_manager') {
+    const old = grants.findIndex((grant) =>
+      stableJson(grant.actions) === stableJson(deptManagerPurchaseRequestGrant.actions));
+    if (old >= 0) grants.splice(old, 1);
+  }
+  // R017-07 撤回：010 只撤 staff 的 items.view，其余角色照旧。
+  if (role === 'staff') {
+    const itemView = grants.findIndex((grant) =>
+      stableJson(grant) === stableJson(followupItemViewGrant));
+    if (itemView >= 0) grants.splice(itemView, 1);
+  }
   // 最后两颗是撤销种子：staff 的发起范围、所有角色的旧页面授权按同一纯函数收窄。
   const narrowed = revokePartnersPageGrant(grants).grants;
-  return role === 'staff' ? revokeInitiatorGrants(narrowed).grants : narrowed;
+  const final = role === 'finance'
+    ? revokeFinanceSalesReturnsPageGrant(narrowed).grants
+    : narrowed;
+  return role === 'staff' ? revokeInitiatorGrants(final).grants : final;
 };
 
 /** 键排序的稳定序列化：比较结构，不受对象字面量里键的先后影响。 */
@@ -1579,12 +1639,12 @@ test('发起范围收窄种子声明三条撤销，应用里 staff 只剩旧单�
     'create', 'update', 'view', 'void',
   ]);
   expect(actionsOf(staff, 'page', 'purchaseRequests')).toEqual([]);
-  // planning / purchase 的授权不动：计划能提请购，采购仍能转采购订单。
+  // planning / purchase 都能提请购；采购原有的看全部与转订单仍在。
   expect(actionsOf(await grantsOf('planning'), 'composite', 'purchaseRequests')).toEqual([
     'create', 'submit', 'update', 'view', 'void',
   ]);
   expect(actionsOf(await grantsOf('purchase'), 'composite', 'purchaseRequests')).toEqual([
-    'convert', 'view',
+    'convert', 'create', 'submit', 'update', 'view', 'void',
   ]);
   expect(actionsOf(await grantsOf('purchase'), 'composite', 'materialShortages')).toEqual([
     'convert', 'view',
@@ -3464,6 +3524,69 @@ test('R-004: the qualityAsk page grant is seeded only for quality_manager, idemp
   });
   expect(writes, '重跑不写').toHaveLength(1);
   expect(stored.has('dept_manager'), '不为不存在的角色建权限集').toBe(false);
+});
+
+/** R017-07：部门主管的请购权只由新种子声明，四个写动作按仅本人收窄，不给 convert。 */
+test('R017-07: the dept-manager purchase-request seed grants only own-record writes and the page', () => {
+  expect(deptManagerRequestsSeed.name).toBe('202611300005_seed_dept_manager_request_grants');
+  expect(deptManagerPurchaseRequestGrant.actions.map((entry) => entry.action)).toEqual([
+    'create', 'update', 'submit', 'void',
+  ]);
+  expect(DEPT_MANAGER_GRANTS).toHaveLength(2);
+  expect(DEPT_MANAGER_GRANTS.some((grant) => grant.resource.id === 'materialShortages')).toBe(false);
+});
+
+/** 2026-11-30 界面审计：两颗新种子各自只补一条窄读，不扩价格、写动作或其他角色。 */
+test('审计补片: the two new seeds declare only the narrow reads, on the expected roles', () => {
+  expect(changesItemViewSeed.name).toBe(
+    '202611300007_seed_process_doc_changes_item_view_grants',
+  );
+  expect(ITEM_VIEW_ROLES_FOR_CHANGES).toEqual([
+    'craft', 'quality_manager', 'quality_inspector',
+  ]);
+  expect(itemViewGrantForChanges).toEqual({
+    resource: { type: 'composite', id: 'items' },
+    actions: [{ action: 'view' }],
+  });
+  expect(inspectorRulesViewSeed.name).toBe(
+    '202611300008_seed_quality_inspector_routing_rules_view',
+  );
+  expect(QUALITY_INSPECTOR_TARGET).toBe('quality_inspector');
+  expect(routingRulesViewGrant).toEqual({
+    resource: { type: 'composite', id: 'fqc' },
+    actions: [{
+      action: 'view',
+      policy: { type: 'composite', scopes: { fqcRoutingRules: 'allRecords' } },
+    }],
+  });
+  expect(financeSalesReturnsRevocationSeed.name).toBe(
+    '202611300009_seed_finance_sales_returns_page_revocation',
+  );
+  expect(salesReturnsPageGrant).toEqual({
+    resource: { type: 'page', id: 'salesReturns' },
+    actions: [{ action: 'access' }],
+  });
+  expect(revokeFinanceSalesReturnsPageGrant([salesReturnsPageGrant]).changed).toBe(true);
+});
+
+/** R017-07 后续：新种子只补四处缺的授权，价格动作与页面 access 一行不碰。 */
+test('R017-07 followup: the seed grants own-record view, purchase writes and items view only', () => {
+  expect(followupSeed.name).toBe('202611300006_seed_followup_grants');
+  // view 必须并进同一条授权：另起一条会让上一片命令误判为「同资源不同形状」并整条跳过。
+  expect(deptManagerFullGrant.actions.map((entry) => entry.action)).toEqual([
+    'view', 'create', 'update', 'submit', 'void',
+  ]);
+  expect(purchaseWritesGrant.actions.map((entry) => entry.action)).toEqual([
+    'create', 'update', 'submit', 'void',
+  ]);
+  expect(followupItemViewGrant.actions).toEqual([{ action: 'view' }]);
+  expect(FOLLOWUP_TARGETS.map((target) => target.key)).toEqual([
+    'dept_manager', 'purchase', 'planning', 'staff',
+  ]);
+  expect(FOLLOWUP_TARGETS.some((target) =>
+    target.grants.some((grant) => grant.resource.type === 'page'))).toBe(false);
+  expect(FOLLOWUP_TARGETS.some((target) =>
+    target.grants.some((grant) => grant.resource.id === 'materialShortages'))).toBe(false);
 });
 
 /** R-096 第五片之二：撤销种子声明旧页面 id 与两个目标角色，重跑不写。 */

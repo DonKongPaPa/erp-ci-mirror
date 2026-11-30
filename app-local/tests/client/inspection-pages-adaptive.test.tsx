@@ -46,6 +46,20 @@ const SUMMARY = {
   updatedAt: AT,
 };
 
+/** 选单带出一行，才有数量框可量；数据编造。 */
+const ORDER_OPTION = {
+  id: 'po1',
+  orderNo: 'PO-0001',
+  orderDate: '2026-11-27',
+  supplier: { name: 'Sample Supplier' },
+  lines: [{
+    itemId: 'i1',
+    item: { code: 'P1', name: 'Sample Part', unitCode: 'PCS' },
+    purchaseQty: 10,
+    receivedRemainQty: 8,
+  }],
+};
+
 const grant = (id: string, actions: string[]) => ({ resource: { type: 'composite', id }, actions });
 const admin: AuthorizationSnapshot = { unrestricted: true, permissions: [] };
 const reader: AuthorizationSnapshot = {
@@ -195,6 +209,43 @@ describe('来料检验页面的内容自适应', () => {
       () => expect(screen.getByTestId('location')).toHaveTextContent('/inspections'),
       WAIT,
     );
+  });
+
+  it('检验数量与合格数量框不小于 24px，数量框 Tab 顺序连续', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET inspections/order-options': () => page(ORDER_OPTION),
+    };
+    await renderAt('/inspections/new', admin);
+    await user.click(await screen.findByRole('button', { name: L.actions.pickOrder }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: L.pickOrder.replace('{{orderNo}}', 'PO-0001') }, WAIT),
+    );
+    const received = await screen.findByRole(
+      'textbox', { name: L.fields.receivedQtyLine.replace('{{n}}', '1') }, WAIT,
+    );
+    const inspectionQty = screen.getByRole(
+      'textbox', { name: L.fields.inspectionQtyLine.replace('{{n}}', '1') },
+    );
+    const qualifiedQty = screen.getByRole(
+      'textbox', { name: L.fields.qualifiedQtyLine.replace('{{n}}', '1') },
+    );
+    // 两个被测数量框各自的最小宽度由 Tailwind 档位钉住（24px = min-w-6）。
+    expect(inspectionQty.closest('.min-w-6')).not.toBeNull();
+    expect(qualifiedQty.closest('.min-w-6')).not.toBeNull();
+
+    // Tab 次序与视觉次序一致：几个数量框都用默认 tabIndex，按 DOM 顺序连着走。
+    // jsdom 里主动 focus 会触发失焦校验重渲染，直接 user.tab 会把焦点丢回 body，
+    // 所以这里按可聚焦属性与文档顺序断言，等价覆盖「连续、不跳格」。
+    const ordered = [received, inspectionQty, qualifiedQty];
+    for (const input of ordered) expect(input.tabIndex).toBe(0);
+    for (let i = 1; i < ordered.length; i += 1)
+      expect(
+        ordered[i - 1]!.compareDocumentPosition(ordered[i]!) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        '下一个数量框在前一个之后',
+      ).toBeTruthy();
   });
 
   it('窄屏把列表渲染成卡片而不是表格', async () => {

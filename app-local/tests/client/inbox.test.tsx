@@ -92,3 +92,17 @@ it("lists the plugin's messages as notifications and marks one read when it is o
     }),
   );
 });
+
+it('clamps a summary to two lines on a phone and one line from 640px up', async () => {
+  await renderInbox();
+  await screen.findByRole('heading', { name: /Notifications/u });
+  const matches = await screen.findAllByText(
+    /The sales report for week 40 is ready/u,
+    {},
+    { timeout: 15_000 },
+  );
+  // The sentence appears in the list card's summary span and in the detail pane's paragraph.
+  const summary = matches.find((node) => node.tagName === 'SPAN');
+  expect(summary).toBeDefined();
+  expect(summary).toHaveClass('line-clamp-2', 'sm:line-clamp-1');
+});

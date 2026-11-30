@@ -18,6 +18,7 @@ import ReconciliationProvider from './reconciliation.js';
 import ReportEngineProvider from './report-engine.js';
 import EmployeeMutationsProvider from './employees.js';
 import FeedbackReminderProvider from './feedback-reminder.js';
+import FeedbackFileCleanupProvider from './feedback-file-cleanup.js';
 import ImportToolProvider from './import-tool.js';
 import InventoryProvider from './inventory.js';
 import ItemsProvider from './items.js';
@@ -76,6 +77,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   DocPrintProvider,
   // R-026：七天提醒，进程内每天一次的扫单任务。
   FeedbackReminderProvider,
+  // R-008 S3：未挂单文件清理，进程内每天一次的扫描任务。
+  FeedbackFileCleanupProvider,
   DepartmentProvider,
   DepartmentMutationsProvider,
   // R-011：读服务、内部服务与写服务。放在用户管理服务之后由容器按需解析，顺序无关。

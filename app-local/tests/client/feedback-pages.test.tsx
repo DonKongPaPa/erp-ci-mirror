@@ -391,10 +391,13 @@ describe('R-026 新建与编辑的门槛', () => {
         within(dialog).getByLabelText(enUS.feedbacks.form.attachments),
         new File(['abc'], 'photo.png', { type: 'image/png' }),
       );
+      // S2b：失败项带「Attachment not uploaded: <原因句>」前缀，单独列在失败清单里。
+      const message = enUS.feedbacks.errors[
+        key as keyof typeof enUS.feedbacks.errors
+      ] as string;
+      const failures = await within(dialog).findByTestId('feedback-upload-failures');
       expect(
-        await within(dialog).findByText(
-          enUS.feedbacks.errors[key as keyof typeof enUS.feedbacks.errors] as string,
-        ),
+        await within(failures).findByText((text) => text.includes(message)),
       ).toBeVisible();
     } finally {
       spy.mockRestore();
@@ -673,12 +676,16 @@ describe('R-026 附件上传（S4 契约）', () => {
         within(dialog).getByLabelText(enUS.feedbacks.form.attachments),
         png(),
       );
+      const message = enUS.feedbacks.errors[
+        key as keyof typeof enUS.feedbacks.errors
+      ] as string;
+      const failures = await within(dialog).findByTestId('feedback-upload-failures');
       expect(
-        await within(dialog).findByText(
-          enUS.feedbacks.errors[key as keyof typeof enUS.feedbacks.errors] as string,
-        ),
+        await within(failures).findByText((text) => text.includes(message)),
       ).toBeVisible();
-      expect(within(dialog).queryByText('photo.png')).not.toBeInTheDocument();
+      // S2b：失败文件留在失败清单里说明原因，但绝不能进「已上传」清单。
+      const uploadedList = within(dialog).getByTestId('feedback-attachment-list');
+      expect(within(uploadedList).queryByText('photo.png')).not.toBeInTheDocument();
 
       // 上传失败的文件绝不能被带进提交请求。
       await userEvent.type(
@@ -1138,5 +1145,47 @@ describe('R-026 失败提示按状态码给话', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('R-008 S4：内容已清除的附件显示说明与日期', () => {
+  it('详情与表单都显示「内容已按保留策略清除」与清除日期，不再是坏图链接', async () => {
+    permissions = fqcGrant('maintain');
+    const purgedAt = '2026-11-20T10:00:00.000Z';
+    const attachment = {
+      id: 'file-purged',
+      filename: 'purge.png',
+      mimeType: 'image/png',
+      size: 3,
+      url: '/api/quality/feedbacks/f-1/attachments/file-purged',
+      purgedAt,
+    };
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/f-1')
+        return { data: row({ status: 'open', attachments: [attachment] }) };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks/f-1');
+
+    const dated = new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(
+      new Date(purgedAt),
+    );
+    // 详情列表与编辑表单各显示一条说明与日期；都不是裸链接。
+    const notices = await screen.findAllByText((text) =>
+      text.includes('Content cleared under retention policy'),
+    );
+    expect(notices.length).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getAllByText(new RegExp(dated.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByRole('link', { name: 'purge.png' })).not.toBeInTheDocument();
+
+    const dialog = await screen.findByRole('dialog', { name: enUS.feedbacks.form.titleEdit });
+    const list = within(dialog).getByTestId('feedback-attachment-list');
+    expect(
+      within(list).getAllByText((text) => text.includes('Content cleared under retention policy'))
+        .length,
+    ).toBeGreaterThanOrEqual(1);
   });
 });

@@ -78,6 +78,12 @@ export async function resolveDocReadAccess(
   // 审批：申请人（approvals + applicantOwn）∪ 任一轮审批人（approvalRecords + assigneeOwn）。
   // 与 /approvals/mine、/approvals/tasks 同两张表、同两把范围键；两者都不命中 → 404。
   if (config.readMapping === 'approval') {
+    // 不受限的账号（管理员）天然可读所有单据：范围键是为收窄而设，root 没有范围键，
+    // 不能反过来把没有范围键当作「不是申请人也不是审批人」而 404。
+    // 与 reports.ts 同一取法；业务角色仍须走下面两把「仅本人」范围键。
+    const unrestricted = (await context.get('authz').snapshot()).unrestricted;
+    if (unrestricted) return allowed(config, undefined, true);
+
     const submit = await authorize(context, 'approval', 'submit');
     const applicantPolicy = narrowPolicy(submit, 'approvals');
     if (applicantPolicy !== undefined) {

@@ -55,7 +55,7 @@ const upload = (
   type = 'application/pdf',
 ): Promise<Response> => {
   const form = new FormData();
-  form.append('file', new File([content], name, { type }));
+  form.append('file', new File([Buffer.from(`%PDF-1.4\n${content}`)], name, { type }));
   return session.fetch('/doc-files', {
     method: 'POST',
     headers: { origin: ORIGIN },
@@ -161,7 +161,7 @@ test('R-067 验收2：版本递增、历史两行、旧版字节一致、唯一�
 
   const v1Download = await admin.fetch(`/process-documents/${String(v1.id)}/download`, get());
   expect(v1Download.status).toBe(200);
-  expect(await v1Download.text()).toBe('v1-bytes-工艺文件');
+  expect(await v1Download.text()).toBe('%PDF-1.4\nv1-bytes-工艺文件');
   expect(v1Download.headers.get('cache-control')).toBe('private, no-store');
   expect(v1Download.headers.get('x-content-type-options')).toBe('nosniff');
   expect(v1Download.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'");

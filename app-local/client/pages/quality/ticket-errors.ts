@@ -88,3 +88,11 @@ export function ticketErrorText(error: unknown, t: Translate): string {
   }
   return t('quality.ticketErrors.generic');
 }
+
+/** 读不到是权限造成的，还是别的故障：页面上前者说「无权查看」，后者照实报错。 */
+export function isTicketPermissionDenied(error: unknown): boolean {
+  return (
+    error instanceof ApiClientError &&
+    (error.reason === 'AUTHORIZATION_DENIED' || error.reason === 'READ_FORBIDDEN')
+  );
+}

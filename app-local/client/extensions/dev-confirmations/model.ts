@@ -33,6 +33,8 @@ export interface ConfirmationAnswer {
   readonly answer: string | readonly string[];
   readonly note: string;
   readonly at: string;
+  readonly attachments?: readonly AnswerAttachment[];
+  readonly links?: readonly AnswerLink[];
 }
 
 export interface ProcessedConfirmation {
@@ -57,6 +59,16 @@ export interface Explanation {
   readonly text: string;
 }
 
+/** 出题方挂在题目上的参考图与链接，来自入库清单；file 是仓库根下的相对路径。 */
+export interface ReferenceAttachment {
+  readonly file: string;
+  readonly name: string;
+}
+export interface ReferenceLink {
+  readonly title: string;
+  readonly url: string;
+}
+
 export interface ConfirmationItem {
   readonly id: string;
   readonly topic: string;
@@ -72,6 +84,37 @@ export interface ConfirmationItem {
   readonly group: ConfirmationGroup;
   readonly clarifications: readonly Clarification[];
   readonly explanations: readonly Explanation[];
+  readonly attachments?: readonly ReferenceAttachment[];
+  readonly links?: readonly ReferenceLink[];
+}
+
+/** 答复附的图：相对路径、原文件名、大小、上传时刻；不进业务附件表。 */
+export interface AnswerAttachment {
+  readonly file: string;
+  readonly name: string;
+  readonly size: number;
+  readonly at: string;
+}
+export interface AnswerLink {
+  readonly title: string;
+  readonly url: string;
+}
+
+export const LINK_TITLE_MAX = 200;
+export const LINK_URL_MAX = 2048;
+
+/** 附图没能进状态文件的三种原因；失败的条目保留在列表里，由用户重试或移除。 */
+export type AttachmentProblem = 'unsupported' | 'tooLarge' | 'failed';
+
+/** 草稿里的一张图：本地预览 + 服务端回执；上传没回来前不许提交。 */
+export interface DraftAttachment {
+  readonly key: string;
+  readonly name: string;
+  readonly preview: string;
+  /** 失败时保留原 File 供重试；成功后不再需要。 */
+  readonly file?: File;
+  readonly error?: AttachmentProblem;
+  readonly uploaded?: AnswerAttachment;
 }
 
 export interface ConfirmationSnapshot {
@@ -111,9 +154,24 @@ export interface Draft {
   readonly answer: string | readonly string[];
   readonly note: string;
   readonly own: string;
+  readonly attachments: readonly DraftAttachment[];
+  readonly links: readonly AnswerLink[];
 }
 
-export const emptyDraft: Draft = { answer: '', note: '', own: '' };
+export const emptyDraft: Draft = {
+  answer: '',
+  note: '',
+  own: '',
+  attachments: [],
+  links: [],
+};
+
+/** 一次答复真正带上的附图回执；还在上传的图不算，避免提交半截附件。 */
+export function uploadedAttachments(draft: Draft): readonly AnswerAttachment[] {
+  return draft.attachments.flatMap((entry) =>
+    entry.uploaded ? [entry.uploaded] : [],
+  );
+}
 
 /** 「自己写」要有自写内容才算答了；多选题要至少选一项；「按默认提交」与选了选项都算答了。 */
 export function isAnswered(draft: Draft): boolean {

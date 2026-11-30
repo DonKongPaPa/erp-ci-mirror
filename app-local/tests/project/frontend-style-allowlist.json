@@ -59,15 +59,6 @@
     "reason": "流程图节点标签的最大宽度占比，属于版式固定值。"
   },
   {
-    "file": "client/components/inbox-button.tsx",
-    "rule": "arbitrary-value",
-    "tokens": {
-      "text-[9px]": 1,
-      "text-[11px]": 1
-    },
-    "reason": "99+ 徽标要比 text-xs 更小才保持胶囊形，字号表没有这一档；属于 F7 的固定值。"
-  },
-  {
     "file": "client/components/loading.tsx",
     "rule": "arbitrary-value",
     "tokens": {
@@ -121,6 +112,14 @@
       "max-w-[calc(100%-2rem)]": 1
     },
     "reason": "路由浮层的视口上限，属于 F7 的固定值。"
+  },
+  {
+    "file": "client/extensions/dev-design-samples/price-compare-view.tsx",
+    "rule": "arbitrary-value",
+    "tokens": {
+      "max-h-[calc(100dvh-2rem)]": 1
+    },
+    "reason": "批次明细对话框的视口上限，按 app-local/.agents/rules/frontend.md 第 26 条的固定写法保留（F7 允许的固定值）。"
   },
   {
     "file": "client/extensions/nocobase-auth-methods/auth-methods.tsx",

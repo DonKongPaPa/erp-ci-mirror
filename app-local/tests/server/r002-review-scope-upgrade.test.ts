@@ -73,6 +73,36 @@ interface JsonGrant {
 const grantsOf = (set: { grants: unknown }): JsonGrant[] =>
   JSON.parse(JSON.stringify(set.grants)) as JsonGrant[];
 
+/**
+ * 升级的本职是给 fqc.view / fqc.handle 补上缺的 fqcScreeningReviews 范围；
+ * 别的动作在声明里没有这张表，写回时框架会把这个多余的键丢掉。
+ * 2026-11-30 的新种子又给质量员加了一条 fqc.view(fqcRoutingRules)，
+ * 它同样属于「缺这个键」的动作，升级后应当带着这个键，不是原样不动。
+ */
+const withReviewScope = (grant: JsonGrant): JsonGrant => {
+  if (grant.resource.type !== 'composite' || grant.resource.id !== 'fqc') return grant;
+  return {
+    ...grant,
+    actions: grant.actions.map((action) => {
+      const policy = action.policy;
+      if (policy?.type !== 'composite' || policy.scopes === undefined) return action;
+      const scopes = { ...policy.scopes };
+      const supportsReview =
+        action.action === 'view' || action.action === 'handle';
+      if (supportsReview) scopes.fqcScreeningReviews = 'allRecords';
+      else delete scopes.fqcScreeningReviews;
+      if (
+        Object.keys(scopes).length === Object.keys(policy.scopes).length &&
+        Object.entries(scopes).every(
+          ([key, value]) => policy.scopes![key] === value,
+        )
+      )
+        return action;
+      return { ...action, policy: { ...policy, scopes } };
+    }),
+  };
+};
+
 /** 模拟合并之前的环境：两个质量角色的 `fqc` 授权里没有确认记录表的范围键。 */
 const stripReviewScope = async (
   authz: AppAuthorization,
@@ -495,10 +525,13 @@ test('R-002 升级：给两个质量角色补知识库页面与档位，别的�
   for (const key of TARGETS) {
     const after = grantsOf((await authz.permissionSets.get(key))!);
     const before = key === 'quality_manager' ? beforeManager : beforeInspector;
-    // 只加页面与档位两样：原有的授权逐条原样保留、条数只多两条。
+    // 只加页面与档位两样：原有授权逐条保留，唯一允许的变化是升级补上的
+    // fqcScreeningReviews 范围键；条数只多两条。
     expect(after).toHaveLength(before.length + 2);
     for (const [index, grant] of before.entries()) {
-      expect(after[index], `${key} 已有的授权被改了`).toEqual(grant);
+      expect(after[index], `${key} 已有的授权被改了`).toEqual(
+        withReviewScope(grant),
+      );
     }
     // 行为断言：档位与 seed 给新环境的一致，质量主管管、质量员提案。
     expect(grantActions(after, 'page', 'knowledge')).toEqual(['access']);

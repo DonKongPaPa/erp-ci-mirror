@@ -135,4 +135,41 @@ describe('standard DataTable', () => {
       screen.queryByRole('button', { name: zhCN.dataTable.nextPage }),
     ).not.toBeInTheDocument();
   });
+
+  it('raises every toolbar button to a 44px hit area on a phone', async () => {
+    await renderWithApp(
+      <DataTable
+        columns={columns}
+        data={rows}
+        showSelectedCount={false}
+        toolbar={() => <button type='button'>Refresh</button>}
+      />,
+      { namespace, namespaces },
+    );
+    const toolbar = screen.getByRole('button', { name: 'Refresh' })
+      .parentElement!;
+    expect(toolbar).toHaveAttribute('data-slot', 'data-table-toolbar');
+    expect(toolbar).toHaveClass(
+      'max-md:[&_button]:min-h-[var(--tap-target)]',
+      'max-md:[&_a]:min-h-[var(--tap-target)]',
+    );
+  });
+
+  it('raises toolbar buttons to 32px on desktop, including the compact preset', async () => {
+    await renderWithApp(
+      <DataTable
+        columns={columns}
+        data={rows}
+        showSelectedCount={false}
+        toolbar={() => <button type='button'>Filter</button>}
+      />,
+      { namespace, namespaces },
+    );
+    const toolbar = screen.getByRole('button', { name: 'Filter' })
+      .parentElement!;
+    expect(toolbar).toHaveClass(
+      '[&_button]:min-h-[var(--tap-target-desktop)]',
+      '[&_a]:min-h-[var(--tap-target-desktop)]',
+    );
+  });
 });

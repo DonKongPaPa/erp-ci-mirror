@@ -7,6 +7,8 @@ import {
   type ServiceToken,
 } from '@nocobase/service-provider';
 
+import { type FeedbackFilesConfig } from '../config/feedback-files.js';
+import { matchesAttachmentMagic } from '../helpers/attachment-magic.js';
 import { type OperationLogCall } from '../helpers/operation-log-call.js';
 import { recordOperation } from '../helpers/record-operation.js';
 import { randomUUID } from 'node:crypto';
@@ -33,7 +35,7 @@ export const DOC_FILE_MAX_COUNT = 10;
 const OPLOG_FIELDS = ['size', 'contentType'] as const;
 const OPLOG_SENSITIVE = ['name'] as const;
 
-export type DocFileRuleCode = 'file-not-found' | 'file-unavailable' | 'file-too-many';
+export type DocFileRuleCode = 'file-not-found' | 'file-unavailable' | 'file-too-many' | 'type-mismatch';
 
 export class DocFileRuleError extends Error {
   public constructor(
@@ -57,6 +59,8 @@ export interface DocFileRecord {
   readonly contentType: string;
   readonly size: number;
   readonly storageKey: string;
+  /** 这一行在哪个盘；取内容按它选盘，不看上传时的配置。 */
+  readonly disk: string;
   readonly createdById: string;
   readonly createdAt: string | Date;
 }
@@ -76,6 +80,7 @@ interface DocFileRow {
   content_type: string;
   size: string | number;
   storage_key: string;
+  disk: string;
   created_by_id: string;
   created_at: string | Date;
 }
@@ -95,6 +100,7 @@ const record = (row: DocFileRow): DocFileRecord => ({
   contentType: row.content_type,
   size: Number(row.size),
   storageKey: row.storage_key,
+  disk: row.disk,
   createdById: row.created_by_id,
   createdAt: row.created_at,
 });
@@ -124,6 +130,7 @@ export class DatabaseDocFiles implements DocFiles {
   public constructor(
     private readonly database: DatabaseManager,
     private readonly drive: DriveLike,
+    private readonly storage: Pick<FeedbackFilesConfig, 'disk' | 'storagePrefix'>,
   ) {}
 
   public async upload(
@@ -141,9 +148,13 @@ export class DatabaseDocFiles implements DocFiles {
     if (DOC_FILE_TYPES[declared]?.includes(ext) !== true) {
       return fail('file-unavailable', 'file-type-not-allowed');
     }
+    // 与反馈附件共用同一套魔数判断；不写盘不写库就先拒。
+    if (!matchesAttachmentMagic(new Uint8Array(await file.arrayBuffer()), declared, ext)) {
+      return fail('type-mismatch', declared);
+    }
     const id = randomUUID();
-    const storageKey = `doc-files/${id}.${ext}`;
-    const disk = this.drive.use('local');
+    const storageKey = `${this.storage.storagePrefix}/${id}.${ext}`;
+    const disk = this.drive.use(this.storage.disk);
     await disk.putStream(storageKey, Readable.fromWeb(file.stream()), {
       contentType: declared,
       contentLength: file.size,
@@ -158,6 +169,7 @@ export class DatabaseDocFiles implements DocFiles {
         content_type: declared,
         size: file.size,
         storage_key: storageKey,
+        disk: this.storage.disk,
         created_by_id: uploaderId,
         created_at: new Date(),
       });
@@ -229,7 +241,8 @@ export class DatabaseDocFiles implements DocFiles {
   }
 
   public async content(row: DocFileRecord): Promise<Readable> {
-    const disk = this.drive.use('local');
+    // 行上的盘说了算：换盘之后旧文件仍从它写入时的盘读，不受当前配置影响。
+    const disk = this.drive.use(row.disk);
     if (!(await disk.exists(row.storageKey))) return fail('file-not-found', row.id);
     return await disk.getStream(row.storageKey);
   }
@@ -261,7 +274,11 @@ export default class DocFilesProvider extends ServiceProvider<Application> {
     this.app.container.singleton(docFilesToken, () => {
       const database = this.app.container.resolve(databaseManagerToken);
       const drive = this.app.container.resolve(driveManagerToken) as unknown as DriveManagerLike;
-      return new DatabaseDocFiles(database, drive);
+      const storage = this.app.config.get<FeedbackFilesConfig>('feedbackFiles');
+      if (storage === undefined) {
+        throw new Error('feedbackFiles config is not registered');
+      }
+      return new DatabaseDocFiles(database, drive, storage);
     });
   }
 }

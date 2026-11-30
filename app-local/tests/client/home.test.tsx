@@ -9,7 +9,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,11 +43,13 @@ const root: AuthorizationSnapshot = { unrestricted: true, permissions: [] };
 
 const calls: ApiCall[] = [];
 let permissions: AuthorizationSnapshot;
+/** 接口只回 data、没有 total：卡片必须按可见行数显示（R-审核 首页卡片）。 */
+let approvalsRows: Readonly<Record<string, readonly { id: string }[]>> = {};
 
 function fetchAnswers(call: ApiCall) {
   calls.push(call);
   if (call.path === 'authorization/permissions') return { data: permissions };
-  if (call.path.startsWith('approvals/')) return { items: [], total: 0 };
+  if (call.path.startsWith('approvals/')) return { data: approvalsRows[call.path] ?? [] };
   return new Response(null, { status: 404 });
 }
 
@@ -96,6 +98,7 @@ function renderControlledDashboard(snapshot: AuthorizationSnapshot, ui: ReactNod
 beforeEach(() => {
   localStorage.clear();
   calls.length = 0;
+  approvalsRows = {};
 });
 
 describe('home workbench (R-086)', () => {
@@ -108,6 +111,50 @@ describe('home workbench (R-086)', () => {
       screen.getByRole('heading', { name: enUS.dashboard.widgets.quickActions }),
     ).toBeVisible();
     expect(screen.queryByText(enUS.home.title)).not.toBeInTheDocument();
+  });
+
+  it('counts the rows in data when the approval endpoints return no total', async () => {
+    const tasks = Array.from({ length: 3 }, (_, index) => ({ id: `t${index}` }));
+    const mine = Array.from({ length: 5 }, (_, index) => ({ id: `m${index}` }));
+    approvalsRows = { 'approvals/tasks': tasks, 'approvals/mine': mine };
+    await renderHome(root);
+    const tiles = await screen.findByTestId('my-tasks-tiles', {}, WAIT);
+    const links = within(tiles).getAllByRole('link');
+    expect(links).toHaveLength(2);
+    expect(within(links[0]).getByText('3')).toBeVisible();
+    expect(within(links[1]).getByText('5')).toBeVisible();
+    // 回包里没有 total 这个键，防的是「测试夹具带 total 把 bug 盖住」。
+    expect(calls.filter((call) => call.path.startsWith('approvals/'))).toHaveLength(2);
+  });
+
+  /**
+   * 审计矩阵里 11 个演示账号的「我的申请 / 我的审批」列表条数。
+   * 端点按权限裁剪后只回 data，卡片必须逐账号和列表同数，不能恒为 0。
+   */
+  it.each([
+    ['quality_manager', 0, 0],
+    ['quality_inspector', 0, 0],
+    ['dept_manager', 0, 0],
+    ['staff', 5, 5],
+    ['warehouse', 0, 0],
+    ['purchase', 0, 0],
+    ['sales', 0, 0],
+    ['finance', 0, 0],
+    ['planning', 1, 0],
+    ['craft', 0, 0],
+    ['production', 0, 0],
+  ] as const)('shows the list row counts for demo account %s', async (_role, mine, tasks) => {
+    const rows = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `${_role}-${index}` }));
+    approvalsRows = {
+      'approvals/mine': rows(mine),
+      'approvals/tasks': rows(tasks),
+    };
+    await renderHome(root);
+    const tiles = await screen.findByTestId('my-tasks-tiles', {}, WAIT);
+    const links = within(tiles).getAllByRole('link');
+    // 两个数字分别等于该账号打开两个列表时看到的条数。
+    expect(within(links[0]).getByText(String(tasks))).toBeVisible();
+    expect(within(links[1]).getByText(String(mine))).toBeVisible();
   });
 
   it('renders only quick actions the viewer is authorized to use', async () => {

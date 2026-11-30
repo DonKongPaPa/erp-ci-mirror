@@ -31,6 +31,16 @@ const PAGE_SIZE = 100;
 const PERSON_PAGE_SIZE = 20;
 const MAX_PAGES = 10;
 
+/** 按 value 去重：`department-options` 这类端点没有 total，重键兜底在选项层做。 */
+function uniqueChoices(choices: readonly OptionChoice[]): OptionChoice[] {
+  const seen = new Set<string>();
+  return choices.filter((choice) => {
+    if (seen.has(choice.value)) return false;
+    seen.add(choice.value);
+    return true;
+  });
+}
+
 /** 把一个列表端点按页读完；`enabled` 为假时不发请求。 */
 export function useOptionPage<T>(
   path: string,
@@ -57,7 +67,13 @@ export function useOptionPage<T>(
           signal: controller.signal,
         });
         collected.push(...chunk.items);
-        if (chunk.items.length === 0 || collected.length >= chunk.total) break;
+        // 没有 total 的端点一次回全部，按单页处理；否则 undefined 让判停条件永假，重复拼页会重键。
+        if (
+          chunk.items.length === 0 ||
+          chunk.total === undefined ||
+          collected.length >= chunk.total
+        )
+          break;
       }
       if (!controller.signal.aborted) setResult({ path, data: collected });
     };
@@ -104,9 +120,11 @@ export function useDictEntries(
 export function dictChoices(
   entries: readonly DictEntry[] | undefined,
 ): OptionChoice[] {
-  return [...(entries ?? [])]
-    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.sort - b.sort)
-    .map((entry) => ({ value: entry.code, label: entry.name }));
+  return uniqueChoices(
+    [...(entries ?? [])]
+      .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.sort - b.sort)
+      .map((entry) => ({ value: entry.code, label: entry.name })),
+  );
 }
 
 /** 默认税率：有「设常用」的取它，否则取 sort 最小的一条（R-072 不变量 2）。 */
@@ -131,10 +149,12 @@ export function usePersonOptions(enabled: boolean): OptionPage<PersonOption> {
 export function personChoices(
   people: readonly PersonOption[] | undefined,
 ): OptionChoice[] {
-  return (people ?? []).map((person) => ({
-    value: person.userId,
-    label: person.name,
-  }));
+  return uniqueChoices(
+    (people ?? []).map((person) => ({
+      value: person.userId,
+      label: person.name,
+    })),
+  );
 }
 
 /**
@@ -194,8 +214,10 @@ export function useDepartmentOptions(
 export function departmentChoices(
   departments: readonly DepartmentOption[] | undefined,
 ): OptionChoice[] {
-  return (departments ?? []).map((one) => ({
-    value: one.id,
-    label: one.name,
-  }));
+  return uniqueChoices(
+    (departments ?? []).map((one) => ({
+      value: one.id,
+      label: one.name,
+    })),
+  );
 }

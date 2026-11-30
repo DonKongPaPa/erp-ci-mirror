@@ -180,7 +180,7 @@ test('正向：建 → 提交 → 审批通过 → 转一张支出记录草稿�
   await createDictEntry(connection, 'project', project);
 
   const form = new FormData();
-  form.append('file', new File(['附件内容'], '凭证.pdf', { type: 'application/pdf' }));
+  form.append('file', new File([Buffer.from('%PDF-1.4\n附件内容')], '凭证.pdf', { type: 'application/pdf' }));
   const file = await expectStatus(
     await staff.session.fetch('/doc-files', {
       method: 'POST', headers: { origin: 'http://localhost' }, body: form,

@@ -152,3 +152,45 @@ test('R-092: 追溯分段裁列；没有 workOrders.view 的会话 403 且无 it
   expect(denied.status).toBe(403);
   expect(Object.prototype.hasOwnProperty.call(await jsonOf(denied), 'items')).toBe(false);
 });
+
+test('R-006: 反查端点要同时有 workOrders.view 与 inventory.stockView，缺一项 403 且无 items', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const both = await makeRoleUser(admin, testApp, 'r006azboth', [
+    { resource: { type: 'composite', id: 'workOrders' }, actions: [{ action: 'view' }] },
+    { resource: { type: 'composite', id: 'inventory' }, actions: [{ action: 'stockView' }] },
+  ]);
+  const orderOnly = await makeRoleUser(admin, testApp, 'r006azorder', [
+    { resource: { type: 'composite', id: 'workOrders' }, actions: [{ action: 'view' }] },
+  ]);
+  const stockOnly = await makeRoleUser(admin, testApp, 'r006azstock', [
+    { resource: { type: 'composite', id: 'inventory' }, actions: [{ action: 'stockView' }] },
+  ]);
+  const neither = await makeRoleUser(admin, testApp, 'r006aznone', [
+    { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'view' }] },
+  ]);
+  const query = `itemId=${randomUUID()}&batchNo=CL-R006-AUTHZ&page=1&pageSize=20`;
+  const ok = await both.session.fetch(`/product-units/trace-by-batch?${query}`, get());
+  expect(ok.status, `同时持两项读动作应当 200：${await ok.clone().text()}`).toBe(200);
+  const body = await jsonOf(ok);
+  expect(Object.keys(body).sort()).toEqual(['items', 'page', 'pageSize', 'total']);
+  expect(body.items).toEqual([]);
+  expect(body.total).toBe(0);
+
+  const deniedSessions: readonly [string, TestSession][] = [
+    ['缺 inventory.stockView', orderOnly.session],
+    ['缺 workOrders.view', stockOnly.session],
+    ['两项都没有', neither.session],
+  ];
+  for (const [label, session] of deniedSessions) {
+    const response = await session.fetch(`/product-units/trace-by-batch?${query}`, get());
+    expect(response.status, `${label} 应当 403`).toBe(403);
+    const denied = await jsonOf(response);
+    expect(denied.error?.reason).toBe('TRACE_FORBIDDEN');
+    expect(Object.prototype.hasOwnProperty.call(denied, 'items')).toBe(false);
+  }
+  // 授权先于参数校验：无权限加坏参数仍然 403，不借 400 泄露接口形状。
+  const bad = await orderOnly.session.fetch('/product-units/trace-by-batch?page=abc', get());
+  expect(bad.status).toBe(403);
+});

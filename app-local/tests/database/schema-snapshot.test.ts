@@ -64,6 +64,10 @@ const BUSINESS_TABLES = [
   'materialReturnDocs', 'materialReturnLines',
   // R-080 一期第二片：迁移 202611260043_document_corrections 新建的申请表。
   'documentCorrections',
+  // R011-01：迁移 202611300006_staff_baseline_ledger 新建的 staff 基线账本。
+  'staffBaselineLedger',
+  // R017-07 撤回：迁移 202611300010_grant_revocation_ledger 新建的撤销账本。
+  'grantRevocationLedger',
 ].sort();
 
 const physicalName = (collection: string): string =>

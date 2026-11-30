@@ -300,6 +300,53 @@ it('审批：范围只许收窄——两个动作都没有或范围外的人一�
   expect((await jsonOf(response)).error?.reason).toBe('OPLOG_NOT_FOUND');
 }, TIMEOUT);
 
+it('审批：不受限管理员没有范围键，作为申请人兼审批人也读得到 200', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const approvalId = await seedDoc(connection, 'approvals', { applicant_id: admin.user.id });
+  const roundId = await seedDoc(connection, 'approvalRounds', { approval_id: approvalId });
+  await seedDoc(connection, 'approvalRecords', { round_id: roundId, assignee_id: admin.user.id });
+  const requestId = await addLog(admin, 'approval', approvalId, [
+    { field: 'status', before: 'draft', after: 'submitted' },
+  ]);
+
+  const response = await admin.fetch(`/operation-logs/doc/approval/${approvalId}`, { method: 'GET' });
+  expect(response.status, `管理员是申请人兼审批人应可读：${await response.clone().text()}`).toBe(200);
+  expect((await itemsOf(response)).map((row) => row.requestId)).toContain(requestId);
+}, TIMEOUT);
+
+it('审批：只有审批权限（带仅本人范围键）的业务角色 200', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const reviewer = await makeUser(admin, testApp, 'r079onlyrv', [
+    grant('approval', ['review'], { type: 'composite', scopes: { approvalRecords: APPROVAL_ASSIGNEE_OWN } }),
+  ]);
+  const approvalId = await seedDoc(connection, 'approvals', { applicant_id: admin.user.id });
+  const roundId = await seedDoc(connection, 'approvalRounds', { approval_id: approvalId });
+  await seedDoc(connection, 'approvalRecords', { round_id: roundId, assignee_id: reviewer.user.id });
+  const requestId = await addLog(admin, 'approval', approvalId, [
+    { field: 'status', before: 'draft', after: 'submitted' },
+  ]);
+
+  const response = await reviewer.fetch(`/operation-logs/doc/approval/${approvalId}`, { method: 'GET' });
+  expect(response.status, `只有审批权限的业务角色应可读：${await response.clone().text()}`).toBe(200);
+  expect((await itemsOf(response)).map((row) => row.requestId)).toContain(requestId);
+}, TIMEOUT);
+
+it('审批：无关的人仍 404，错误形状不变', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const stranger = await makeUser(admin, testApp, 'r079out', [grant('operationLogs', ['query'])]);
+  const approvalId = await seedDoc(connection, 'approvals', { applicant_id: admin.user.id });
+  const requestId = await addLog(admin, 'approval', approvalId, [
+    { field: 'status', before: 'draft', after: 'submitted' },
+  ]);
+
+  const response = await stranger.fetch(`/operation-logs/doc/approval/${approvalId}`, { method: 'GET' });
+  expect(response.status, '无关的人 404').toBe(404);
+  const body = await jsonOf(response);
+  expect(body.error?.reason).toBe('OPLOG_NOT_FOUND');
+  expect(JSON.stringify(body)).not.toContain(requestId);
+  expect(body).not.toHaveProperty('items');
+}, TIMEOUT);
+
 it('往来单位：客户查看者读客户记录 200，读供应商记录 404', async ({ testApp, connection }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const customerReader = await makeUser(admin, testApp, 'r079cu', [grant('customers', ['view'])]);

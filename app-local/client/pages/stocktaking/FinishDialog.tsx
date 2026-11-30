@@ -66,7 +66,7 @@ export function FinishDialog({
               {t('stocktaking.fields.supervisor')}
             </Label>
             <Select
-              value={supervisor || undefined}
+              value={supervisor || null}
               onValueChange={(value) => setSupervisor(value ?? '')}
               disabled={busy}
             >

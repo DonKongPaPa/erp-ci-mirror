@@ -176,9 +176,12 @@ test('只补 items.view：价格与写动作 deny/403，响应不含价格；本
     expect(Object.keys(picked!)).not.toContain('baseSalesPrice');
   }
 
-  // 本来没有 items.view 的角色（质量员）仍是 403。
-  const outsider = (await makeUser(admin, testApp, 'quality_inspector')).session;
-  const denied = await outsider.fetch('/items', get());
+  // 本来没有 items.view 的角色仍是 403。质量员与 staff 分别由本片和 006 后续种子
+  // 拿到物料下拉只读，这里换一个仍未拿到的角色守门。
+  const outsiderUser = await makeUser(admin, testApp, 'finance');
+  const authzForRevoke = app.container.resolve(authorizationToken);
+  await authzForRevoke.permissionSets.revoke(`user:${outsiderUser.userId}:staff`);
+  const denied = await outsiderUser.session.fetch('/items', get());
   expect(denied.status).toBe(403);
   expect((await jsonOf(denied)).items).toBeUndefined();
 });

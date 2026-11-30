@@ -54,6 +54,8 @@ import {
   recordOperation,
   type ChangeEntry,
 } from '../helpers/record-operation.js';
+import { matchesAttachmentMagic } from '../helpers/attachment-magic.js';
+import { uploadGate } from '../helpers/upload-gate.js';
 
 import {
   ApproveScreeningBody,
@@ -105,6 +107,7 @@ import {
   peopleQueryServiceToken,
 } from '../providers/departments.js';
 import type { QualityConfig } from '../config/quality.js';
+import type { FeedbackFilesConfig } from '../config/feedback-files.js';
 import {
   AskServiceError,
   computeTicketStats,
@@ -176,14 +179,13 @@ const UNKNOWN_ACTOR_NAME = '—';
  * R-026 S4：附件的上传与取内容。
  *
  * 只调插件的服务端文件仓储，不登记它的 HTTP 路由：公开的内容路由根本不存在。
- * 盘用应用配好的私有 `local`，对象前缀 `fqc-feedback`；单个文件上限比盘级上限小。
- * 类型收在声明的 MIME 与扩展名对得上的四种，插件不做内容嗅探，所以这里也不声称做过。
+ * 盘与对象前缀取 feedbackFiles 配置（默认私有盘 local、前缀 fqc-feedback）；
+ * 单个文件上限比盘级上限小。类型收在声明的 MIME 与扩展名对得上的四种，
+ * 插件不做内容嗅探，所以这里也不声称做过。
  */
 const FEEDBACK_FILE_MAX_BYTES = 10 * 1024 * 1024;
 // multipart 的边界与头部开销；按请求长度先挡住明显过大的体，精确大小在解析后按文件判。
 const FEEDBACK_FILE_BODY_SLACK = 64 * 1024;
-const FEEDBACK_FILE_DISK = 'local';
-const FEEDBACK_FILE_STORAGE_PREFIX = 'fqc-feedback';
 // 只用于构造仓储（getUrl 的地址形态），本应用从不登记这条路由。
 const FEEDBACK_FILE_ACCESS_PATH = '/quality/feedback-files-private';
 const FEEDBACK_FILE_TYPES: Readonly<Record<string, readonly string[]>> = {
@@ -857,17 +859,23 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const feedbackFileRepository = (
       ownerId: string,
       transaction?: DatabaseConnection,
-    ) =>
-      app.container
+    ) => {
+      // 盘与前缀只从配置取：换盘是部署改配置，不是改这里的代码。
+      const storage = app.config.get<FeedbackFilesConfig>('feedbackFiles');
+      if (storage === undefined) {
+        throw new Error('feedbackFiles config is not registered');
+      }
+      return app.container
         .resolve(serverFileRepositoryManagerToken)
         .repository('fqcFeedbackFiles', {
           connection: 'main',
-          disk: FEEDBACK_FILE_DISK,
-          storagePrefix: FEEDBACK_FILE_STORAGE_PREFIX,
+          disk: storage.disk,
+          storagePrefix: storage.storagePrefix,
           accessPath: FEEDBACK_FILE_ACCESS_PATH,
           policy: feedbackFileUploadPolicy(ownerId),
           ...(transaction === undefined ? {} : { transaction }),
         });
+    };
 
     /**
      * 照插件内容路由的做法自己拼响应头：类型与扩展名取记录里的值，文件名先 NFC 化、去控制字符
@@ -877,6 +885,16 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       context: Context<AuthEnv & AuthorizationEnv>,
       record: Record<string, unknown>,
     ) {
+      // R-008 S4：内容已按保留策略清除的行不读盘，两个取内容端点统一回 410。
+      if (record.purgedAt !== null && record.purgedAt !== undefined) {
+        throw new ApiError({
+          status: 'FAILED_PRECONDITION',
+          reason: 'ATTACHMENT_PURGED',
+          domain: 'quality',
+          message: `Attachment ${String(record.id)} content was purged.`,
+          httpStatus: 410,
+        });
+      }
       const key = String(record.key);
       const disk = app.container.resolve(driveManagerToken).use(String(record.disk));
       if (!(await disk.exists(key))) {
@@ -1165,6 +1183,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             filename: String(file.filename),
             mimeType: String(file.mimeType),
             size: Number(file.size),
+            // R-008 S4：清单不变，另带清除时间；页面据此显示「内容已清除」，不给坏图链接。
+            purgedAt: file.purgedAt ?? null,
             url: maintain
               ? `/api/quality/feedbacks/${id}/attachments/${String(file.id)}`
               : `/api/quality/feedbacks/mine/${id}/attachments/${String(file.id)}`,
@@ -3616,29 +3636,59 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       // 先授权再读请求体：没有 submit 的人一律 403，坏请求体也不会先得到 400。
-      // Hono 的 bodyLimit 信任 content-length；谎报或缺失的客户端会绕过解析前预检，
-      // 所以在挂硬闸之前把该头去掉，让 bodyLimit 走按字节计数的流式分支。
+      // 两道新闸也在授权之后、碰请求体之前判；并发名额用 try/finally 覆盖整个下游链，
+      // 响应或抛错都释放。Hono 的 bodyLimit 信任 content-length；谎报或缺失的客户端
+      // 会绕过解析前预检，所以在挂硬闸之前把该头去掉。
       async (context, next) => {
         await authorizeFqc(context, 'submit');
         const session = context.get('auth');
         if (!session?.user?.id) {
           throw principalRequired();
         }
-        uploadOwner.set(context, String(session.user.id));
-        const length = context.req.header('content-length');
-        if (
-          length !== undefined &&
-          Number(length) > FEEDBACK_FILE_MAX_BYTES + FEEDBACK_FILE_BODY_SLACK
-        ) {
-          throw fileError(
-            'INVALID_ARGUMENT',
-            'FILE_TOO_LARGE',
-            413,
-            `A feedback attachment may be at most ${FEEDBACK_FILE_MAX_BYTES} bytes.`,
-          );
+        const actorId = String(session.user.id);
+        uploadOwner.set(context, actorId);
+        const storage = app.config.get<FeedbackFilesConfig>('feedbackFiles');
+        if (storage === undefined) {
+          throw new Error('feedbackFiles config is not registered');
         }
-        context.req.raw.headers.delete('content-length');
-        await next();
+        const knex = await database.connection().client<Knex>();
+        const rows = await knex('fqc_feedback_files')
+          .where({ owner_id: actorId }).whereNull('feedback_id')
+          .count<{ count: string | number }[]>({ count: '*' });
+        if (Number(rows[0].count) >= storage.orphanLimitPerUser) {
+          throw new ApiError({
+            status: 'RESOURCE_EXHAUSTED',
+            reason: 'ATTACHMENT_QUOTA_EXCEEDED',
+            domain: 'quality',
+            message: 'Too many unattached feedback attachments.',
+          });
+        }
+        if (!uploadGate.acquire(storage.uploadConcurrency)) {
+          throw new ApiError({
+            status: 'RESOURCE_EXHAUSTED',
+            reason: 'UPLOAD_BUSY',
+            domain: 'quality',
+            message: 'Too many uploads are in progress; try again shortly.',
+          });
+        }
+        try {
+          const length = context.req.header('content-length');
+          if (
+            length !== undefined &&
+            Number(length) > FEEDBACK_FILE_MAX_BYTES + FEEDBACK_FILE_BODY_SLACK
+          ) {
+            throw fileError(
+              'INVALID_ARGUMENT',
+              'FILE_TOO_LARGE',
+              413,
+              `A feedback attachment may be at most ${FEEDBACK_FILE_MAX_BYTES} bytes.`,
+            );
+          }
+          context.req.raw.headers.delete('content-length');
+          await next();
+        } finally {
+          uploadGate.release();
+        }
       },
       // 解析期硬闸：即使请求头谎报或分块传输，也在读完之前中断并回 413。
       bodyLimit({
@@ -3711,6 +3761,15 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             `Attachment type ${declared} with extension "${ext}" is not allowed.`,
           );
         }
+        // 魔数校验只多一道闸：前四个响应头照旧，不靠内容嗅探放行任何类型。
+        if (!matchesAttachmentMagic(new Uint8Array(await file.arrayBuffer()), declared, ext)) {
+          throw fileError(
+            'INVALID_ARGUMENT',
+            'ATTACHMENT_TYPE_MISMATCH',
+            400,
+            'The attachment bytes do not match the declared type.',
+          );
+        }
         const actor = actorOf(context);
         const { record } = await database.connection().transaction(async (transaction) => {
           const uploaded = await feedbackFileRepository(actorId, transaction).uploadOne({ file });
@@ -3754,6 +3813,14 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '404': apiErrorResponse(404),
+          '410': {
+            description: 'The attachment content was purged under the retention policy.',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ApiErrorBody' },
+              },
+            },
+          },
           '500': apiErrorResponse(500),
         },
       }),
@@ -3802,6 +3869,14 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '404': apiErrorResponse(404),
+          '410': {
+            description: 'The attachment content was purged under the retention policy.',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ApiErrorBody' },
+              },
+            },
+          },
           '500': apiErrorResponse(500),
         },
       }),

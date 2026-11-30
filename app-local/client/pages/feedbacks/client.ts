@@ -7,6 +7,8 @@ export interface FeedbackAttachment {
   readonly size: number;
   /** 取内容的端点地址；页面只把它作为链接，不自己拼地址。 */
   readonly url: string;
+  /** 内容被清除的时间；非空时只显示说明与日期，不再给会 410 的链接。 */
+  readonly purgedAt?: string | null;
 }
 
 export interface FeedbackScreening {
@@ -99,6 +101,8 @@ export interface UploadedFeedbackFile {
   readonly filename: string;
   readonly mimeType: string;
   readonly size: number;
+  /** 已清除的旧附件带这个值；新上传的没有。 */
+  readonly purgedAt?: string | null;
 }
 
 function toList(payload: {

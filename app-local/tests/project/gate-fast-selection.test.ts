@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
 import {
+  existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -109,6 +111,24 @@ const MAPPING = {
   ],
 };
 
+// S2：显式「源文件 → 测试」登记表；临时仓库自带一份，不读真仓库的表。
+const REGISTRY = {
+  version: 1,
+  note: 'S2 回放夹具',
+  entries: [
+    {
+      id: 'pageTitles',
+      sources: ['app-local/client/routes.ts'],
+      tests: ['tests/client/page-titles-guard.test.ts'],
+    },
+    {
+      id: 'sharedRegistry',
+      sources: ['app-local/server/providers/index.ts'],
+      tests: ['tests/server/app-server.test.ts'],
+    },
+  ],
+};
+
 function makeRepo(): { root: string; base: string } {
   const root = mkdtempSync(path.join(tmpdir(), 'r084-select-'));
   temporary = root;
@@ -130,6 +150,7 @@ function makeRepo(): { root: string; base: string } {
     ].join('\n'),
   );
   write(root, 'scripts/ci/test-modules.json', `${JSON.stringify(MAPPING, null, 2)}\n`);
+  write(root, 'scripts/ci/source-test-registry.json', `${JSON.stringify(REGISTRY, null, 2)}\n`);
   write(
     root,
     'app-local/tests/baseline.test.ts',
@@ -257,7 +278,12 @@ describe('R-084 快速档选测试', () => {
   });
 
   it('验收 5：lint 清单只含改动的 JS/TS，闸门 fast 档按清单限定 lint 范围', () => {
-    const { root, base } = makeRepo();
+    const { root } = makeRepo();
+    // S1 之后零选判红：给两个源文件各留一条名字派生的测试，让改动仍能正常选到东西。
+    // 测试夹具先提交，lint 清单才只含本幕真正改的两个源文件。
+    testFile(root, 'server/touched.test.ts');
+    testFile(root, 'client/touched.test.tsx');
+    const base = commitAll(root);
     write(root, 'app-local/server/touched.ts', 'export const touched = 1;\n');
     write(root, 'app-local/client/touched.tsx', 'export const touched = 2;\n');
     write(root, 'app-local/README.md', '# doc\n');
@@ -439,7 +465,10 @@ describe('R-084 快速档选测试', () => {
     // 2026-11-28：Git 默认把非 ASCII 路径转义成带引号的八进制，带引号的名字匹配不上文档规则，
     // 快速档把改了设计文档的合并请求全拦下了（MES 基础设置那一片第一次撞上）。
     // 精确模式不查未登记的改动，所以配一个没有测试引用的源文件，让选测试回落到模块映射。
-    const { root, base } = makeRepo();
+    const { root } = makeRepo();
+    // 先钉一条名字派生的测试，S1 之后「选中 0 条」不再算通过。
+    testFile(root, 'server/orphan-api.test.ts');
+    const base = commitAll(root);
     write(root, 'app-local/server/orphan.ts', 'export const orphan = 1;\n');
     // 仓库根下的中文名文档：*.md 是文档规则；不放 wiki/ 这类镜像守门看守的目录（它静态扫描测试源码）。
     write(root, '变更说明.md', '# 说明\n');
@@ -449,5 +478,86 @@ describe('R-084 快速档选测试', () => {
     expect(result.status, `${result.output}`).toBe(0);
     expect(result.output).not.toContain('GATE_UNMAPPED_CHANGE');
     expect(result.selection.mode, `${result.output}`).toBe('mapping');
+  });
+
+  it('S1：规则命中但派生 0 条测试判红，不再塞假测试名', () => {
+    const { root, base } = makeRepo();
+    // 没有任何测试 import 它；serverModule 规则认得这个路径，但词干派生不出测试。
+    write(root, 'app-local/server/orphan.ts', 'export const orphan = 1;\n');
+    const result = runSelector(root, ['--base', base]);
+    expect(result.status, `${result.output}`).not.toBe(0);
+    expect(result.output, `${result.output}`).toContain('GATE_ZERO_SELECTION');
+    expect(result.output, `${result.output}`).toContain('app-local/server/orphan.ts');
+    expect(result.output, `${result.output}`).not.toContain('__r084_no_tests__');
+  });
+
+  it('S1：未命中规则保持现行口径 —— 精确模式放过，映射模式判红', () => {
+    const { root, base } = makeRepo();
+    // 精确闭包认得它：即便没有规则，现行口径也不在精确模式查未映射，保持不动。
+    const chosen = testFile(root, 'server/loose.test.ts', '../../src/loose');
+    write(root, 'app-local/src/loose.ts', 'export const loose = 1;\n');
+    git(root, ['add', '-A']);
+    const precise = runSelector(root, ['--base', base]);
+    expect(precise.status, `${precise.output}`).toBe(0);
+    expect(precise.selection.mode, `${precise.output}`).toBe('precise');
+    expect(precise.selection.tests, `${precise.output}`).toContain(chosen);
+
+    // 提交掉第一幕的夹具，让精确闭包为空，才走「未映射判红」的既有路径。
+    const secondBase = commitAll(root);
+    write(root, 'app-local/src/unknown.ts', 'export const unknown = 2;\n');
+    const mapped = runSelector(root, ['--base', secondBase]);
+    expect(mapped.status, `${mapped.output}`).not.toBe(0);
+    expect(mapped.output, `${mapped.output}`).toContain('GATE_UNMAPPED_CHANGE');
+    expect(mapped.output, `${mapped.output}`).toContain('app-local/src/unknown.ts');
+  });
+
+  it('S2：登记表命中的源文件选到登记的测试，不受停止词影响', () => {
+    const { root } = makeRepo();
+    const guard = testFile(root, 'client/page-titles-guard.test.ts');
+    const decoy = testFile(root, 'client/unrelated.test.ts');
+    // 先提交测试夹具，避免它们作为未提交改动被精确闭包直接选上。
+    const base = commitAll(root);
+    write(root, 'app-local/client/routes.ts', 'export const routes = [];\n');
+    const result = runSelector(root, ['--base', base]);
+    expect(result.status, `${result.output}`).toBe(0);
+    expect(result.selection.tests, `${result.output}`).toContain(guard);
+    expect(result.selection.tests, `${result.output}`).not.toContain(decoy);
+    expect(result.selection.sources[guard], `${result.output}`).toContain('registry:pageTitles');
+  });
+
+  it('S2：登记表未命中的改动仍走旧 rules 回退路径', () => {
+    const { root, base } = makeRepo();
+    const chosen = testFile(root, 'server/iqc-api.test.ts');
+    write(root, 'app-local/server/iqc-resources.ts', 'export const iqc = 1;\n');
+    const result = runSelector(root, ['--base', base]);
+    expect(result.status, `${result.output}`).toBe(0);
+    expect(result.selection.tests, `${result.output}`).toEqual([chosen]);
+  });
+
+  it('S2：真仓库登记表里的源文件与测试文件都必须存在', () => {
+    const registryFile = path.join(
+      repoRoot,
+      'scripts',
+      'ci',
+      'source-test-registry.json',
+    );
+    const registry = JSON.parse(readFileSync(registryFile, 'utf8'));
+    expect(registry.entries.length, '登记表不能为空').toBeGreaterThan(0);
+    for (const entry of registry.entries) {
+      expect(entry.id, `${entry.id} 要有 sources`).toBeTruthy();
+      expect(entry.tests.length, `${entry.id} 至少要登记一条测试`).toBeGreaterThan(0);
+      for (const source of entry.sources) {
+        expect(
+          globSync(source, { cwd: repoRoot }).length,
+          `${entry.id} 的源文件不存在：${source}`,
+        ).toBeGreaterThan(0);
+      }
+      for (const test of entry.tests) {
+        expect(
+          existsSync(path.join(repoRoot, 'app-local', test)),
+          `${entry.id} 登记的测试不存在：${test}`,
+        ).toBe(true);
+      }
+    }
   });
 });

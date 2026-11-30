@@ -107,7 +107,9 @@ function fileError(error: unknown): never {
       ? 'FILE_NOT_FOUND'
       : error.code === 'file-unavailable'
         ? 'FILE_UNAVAILABLE'
-        : 'FILE_TOO_MANY',
+        : error.code === 'type-mismatch'
+          ? 'ATTACHMENT_TYPE_MISMATCH'
+          : 'FILE_TOO_MANY',
     domain: 'docFiles',
     message: error.message,
     ...(status === 'FAILED_PRECONDITION' ? { httpStatus: 422 as const } : {}),

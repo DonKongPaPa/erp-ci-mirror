@@ -163,6 +163,66 @@ describe('反馈视图用夹具渲染', () => {
   });
 });
 
+describe('截图附件走真实应用端点', () => {
+  // 1x1 PNG，与服务端测试同一张图；数据编造，不碰本机 .local/。
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
+    'base64',
+  );
+
+  it('图片地址带应用挂载路径，请求回 200 与图片类型', async () => {
+    let attachmentId = '';
+    const view = await renderAuthenticatedClient(<FeedbackPage />, {
+      route: '/dev/feedback',
+      env: { NODE_ENV: 'development' },
+      config: { devTools: { accountSwitcher: { enabled: true } } },
+      prepare: async (server, session) => {
+        const uploaded = await server.request('/dev/feedback/attachments', {
+          method: 'POST',
+          headers: {
+            cookie: session.cookie,
+            origin: 'http://localhost',
+            'content-type': 'image/png',
+          },
+          body: PNG,
+        });
+        expect(uploaded.status).toBe(201);
+        const body = (await uploaded.json()) as {
+          data: { attachmentId: string };
+        };
+        attachmentId = body.data.attachmentId;
+      },
+      afterResponse: async (request, response) => {
+        const pathname = new URL(request.url).pathname;
+        if (request.method === 'GET' && pathname.endsWith('/dev/feedback')) {
+          return json({
+            ...snapshot,
+            items: snapshot.items.map((item) =>
+              item.id === 'FB-002' ? { ...item, screenshot: attachmentId } : item,
+            ),
+          });
+        }
+        return response;
+      },
+    });
+    fireEvent.click(
+      await screen.findByTestId('feedback-card-FB-002', {}, { timeout: 15_000 }),
+    );
+    const image = await screen.findByTestId(
+      'screenshot-FB-002',
+      {},
+      { timeout: 15_000 },
+    );
+    const src = image.getAttribute('src') ?? '';
+    expect(src).toBe(
+      `${view.server.publicBasePath.replace(/\/$/u, '')}/api/dev/feedback/attachments/${attachmentId}`,
+    );
+    const response = await fetch(new URL(src, 'http://localhost'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/png');
+  }, 90_000);
+});
+
 describe('功能登记视图用夹具渲染', () => {
   it('有反馈、看过没意见、未反馈三组分开，未反馈显示天数', async () => {
     await renderPage({

@@ -74,17 +74,26 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'import',
     'upgrade-r002',
     'upgrade-r003',
+    // 2026-11-30 界面审计：质量员派单规则窄读。
+    'upgrade-r003-quality-inspector-routing-rules',
     'upgrade-r014',
     'upgrade-r014-page',
     'upgrade-r017-assign',
+    // R017-07：给 dept_manager 补请购写动作（仅本人）与请购单页面授权。
+    'upgrade-r017-dept-manager-requests',
+    // R017-07 后续：部门主管详情只读、采购写动作、三个角色物料下拉只读。
+    'upgrade-r017-followup-grants',
     // 发起范围收窄：只撤 staff 的请购写、缺料转请购与请购单页面授权。
     'upgrade-r017-initiator-scope',
+    // R017-07 撤回：撤 staff 的物料只读并记撤销账本。
+    'upgrade-r017-revoke-staff-item-view',
     'upgrade-r019-bom',
     'upgrade-r019-bom-pages',
     'upgrade-r019-page',
     'upgrade-r019-price',
     'upgrade-r019-shortage',
     'upgrade-r020',
+    'upgrade-r020-finance-sales-returns-page-revocation',
     'upgrade-r020-page',
     'upgrade-r020-receive',
     'upgrade-r020-returns',
@@ -107,6 +116,7 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r065-pages',
     'upgrade-r065-reconcile',
     'upgrade-r066',
+    'upgrade-r067-process-doc-changes-item-view',
     'upgrade-r067-process-docs',
     'upgrade-r070-ipqc-fqc',
     'upgrade-r070-iqc',

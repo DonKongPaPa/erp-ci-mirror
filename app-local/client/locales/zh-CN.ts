@@ -328,6 +328,8 @@ const zhCN: AppResource = {
       description: '客户原始消息，AI 不改写。',
       unknownSender: '未知',
       empty: '暂无消息',
+      // 窄授权角色读不到消息表：如实说无权，不冒充空状态。
+      unavailable: '无权查看客户消息。',
     },
     screenings: {
       title: '初筛明细',
@@ -335,6 +337,8 @@ const zhCN: AppResource = {
       confidence: '置信 {{value}}',
       ownerAndModel: '建议归属：{{owner}} · 模型：{{model}}',
       empty: '暂无初筛记录',
+      // 窄授权角色读不到初筛表：如实说无权，不冒充空状态。
+      unavailable: '无权查看初筛明细。',
       // R-003：草稿唯一的动作「确认并派单」，表单里四项都能改；单独的「确认」没有入口。
       reviewDispatch: '确认并派单',
       // R-002：每份草稿的出处 —— 哪个引擎出的，模型为什么没跑或回落。
@@ -523,6 +527,9 @@ const zhCN: AppResource = {
       attachmentHint:
         '支持 JPG、PNG、WebP、PDF，单个不超过 10 MB，最多 10 个；能否上传由服务端判定。',
       uploading: '正在上传附件',
+      uploadFailed: '附件没传上',
+      retryUpload: '重试上传',
+      removeFailedUpload: '移除',
       removeAttachment: '移除附件',
       submit: '提交反馈',
       save: '保存修改',
@@ -548,6 +555,7 @@ const zhCN: AppResource = {
       ticket: '工单 {{code}}',
       goConfirm: '去质量工单确认',
     },
+    attachmentPurged: '内容已按保留策略清除（{{date}}）',
     errors: {
       generic: '操作没成功，请刷新后再试；仍有问题请联系管理员。',
       customerRequired: '提交前请填写客户。',
@@ -561,6 +569,9 @@ const zhCN: AppResource = {
       notFound: '这张反馈单已不存在。',
       fileTooLarge: '附件太大，上限是 10 MB。',
       fileType: '不允许这种附件类型。',
+      quotaExceeded: '未挂单附件已达上限，请先提交或移除一个再上传。',
+      uploadBusy: '上传请求太多，服务器正忙，请稍后重试。',
+      typeMismatch: '文件内容与声明的类型不符，请重新选择文件。',
       fileRequired: '请选择要上传的文件。',
       forbidden: '你没有这个操作的权限。',
       principalRequired: '没有可识别的登录身份，请重新登录后再试。',
@@ -3549,6 +3560,7 @@ const zhCN: AppResource = {
     },
     form: {
       header: '表头',
+      warehouses: '调拨仓库',
       choose: '请选择',
       linesEmpty: '至少加一行物料。',
       notEditable: '只有草稿状态才能编辑。',
@@ -4461,6 +4473,19 @@ const zhCN: AppResource = {
       receipt: '入库单',
       noPermission: '没有权限查看',
       notFound: '没有找到这个单台码，请核对码文本。',
+    },
+    traceBatch: {
+      title: '按原料批次反查成品',
+      description: '领料按工单记、不按单台记：结果只到工单这一层，列出用过这批料的所有工单下的全部成品；答不了「这一台用的是哪一批」。',
+      item: '原料物料',
+      itemPlaceholder: '选择原料物料',
+      batchNo: '原料批次号',
+      batchPlaceholder: '输入领料批次号',
+      action: '反查成品',
+      columns: { code: '单台码', workOrder: '工单号', status: '状态', batchNo: '入库批次' },
+      empty: '没有找到用过这批料的工单，也就没有可列出的成品码。',
+      invalid: '请选择原料物料并填写批次号。',
+      error: '反查失败，请稍后重试或检查权限。',
     },
     generate: {
       title: '生成单台码',
