@@ -169,6 +169,24 @@ export interface AddressUpdateInput {
   readonly status?: 'active' | 'inactive';
 }
 
+/** R-096 第二批：客户详情窄读的一行，与服务端 CustomerLedgerEntrySchema 一致 —— 恰好四列。 */
+export interface CustomerLedgerEntry {
+  readonly docNo: string;
+  readonly date: string;
+  readonly amount: number;
+  readonly remark: string;
+}
+
+/** 出库记录页签用到的那几列（列表行的子集）。 */
+export interface StockLedgerRow {
+  readonly id: string;
+  readonly docNo: string;
+  readonly docDate?: string | null;
+  readonly payableTotal?: number | null;
+  readonly handler: { readonly userId: string; readonly name: string } | null;
+  readonly warehouses?: readonly { readonly id: string; readonly name: string }[];
+}
+
 /** 编码不进请求体（服务端剥掉）；客户也没有 status，停用不是客户的概念。 */
 export class CustomersClient {
   constructor(private readonly api: ApiClient) {}

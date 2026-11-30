@@ -125,6 +125,9 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // R-096 第五片之二：撤销旧往来单位页授权的新种子，排在 030003 之后；随本片入库后不可改。
   '202611300004_seed_partners_page_revocation.ts':
     '358cf8fc5e570fb5c1b411e5c4c99a241c5e4c7a62eefcbbd645c5ab80961a2b',
+  // R-096 复刻补齐（第二批）：销售补客户详情开票 / 收款窄读的新种子，排在 202611300011 之后；随本片入库后不可改。
+  '202612010001_seed_customer_finance_ledger_grant.ts':
+    'a0ad0e82a968877488ddf8e0471f69421517aa656d2ade8f2a0bb81e6399675e',
 };
 
 const RULE =

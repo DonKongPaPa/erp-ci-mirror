@@ -36,6 +36,7 @@ import {
   ItemListSchema,
   ItemOptionsQuery,
   ItemOptionsSchema,
+  ItemRelationsSchema,
   ItemSchema,
   UpdateItemBody,
 } from './schemas.js';
@@ -198,6 +199,19 @@ export async function hasStockView(context: ItemsContext): Promise<boolean> {
   const decision = await context.get('authz').authorize({
     resource: { type: 'composite', id: 'inventory' },
     action: 'stockView',
+  });
+  return decision.effect !== 'deny';
+}
+
+/** 往来四段各自的读动作；没有就回 false，端点回空数组而不是 403。 */
+export async function hasCompositeAction(
+  context: ItemsContext,
+  resource: 'purchaseOrders' | 'salesOrders' | 'boms',
+  action: 'view' | 'viewPrice',
+): Promise<boolean> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: resource },
+    action,
   });
   return decision.effect !== 'deny';
 }
@@ -378,6 +392,39 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         return context.json(
           visibleItem(row, visible.canPurchase, visible.canSales, canStock),
         );
+      },
+    );
+
+    router.get(
+      '/items/:id/relations',
+      describeRoute({
+        tags: ['Items'],
+        summary: 'Read the four relation summaries of one item',
+        description:
+          'Requires items.view. Each section is filled only when the caller also holds the matching action (purchaseOrders.view / salesOrders.view / inventory.stockView / boms.view); otherwise that section is an empty array, never 403. Summaries carry order numbers, dates, quantities and amounts only; no partner names or contact details.',
+        operationId: 'readItemRelations',
+        responses: {
+          '200': objectResponse(ItemRelationsSchema, 'Four relation summaries'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context) => {
+        await authorizeItems(context, 'view');
+        const options = {
+          purchases: await hasCompositeAction(context, 'purchaseOrders', 'view'),
+          purchasesPrice: await hasCompositeAction(context, 'purchaseOrders', 'viewPrice'),
+          sales: await hasCompositeAction(context, 'salesOrders', 'view'),
+          salesPrice: await hasCompositeAction(context, 'salesOrders', 'viewPrice'),
+          stockTransactions: await hasStockView(context),
+          boms: await hasCompositeAction(context, 'boms', 'view'),
+        };
+        const row = await reader.relations(context.req.param('id'), options);
+        if (row === undefined) throw missingItem(context, 'item-not-found');
+        return context.json(row);
       },
     );
 

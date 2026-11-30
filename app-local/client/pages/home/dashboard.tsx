@@ -35,10 +35,12 @@ export interface DashboardProps {
 /**
  * 每个部件在 12 栏栅格里的跨栏（R-093 第 1 节）：窄屏整行，md 到 xl 之间半行或整行，
  * xl 起按 8/4 分栏。库存快捷入口单独显示时与快捷入口同宽；并入时占不到这一格。
+ * 手机上各部件整行堆叠，「待我处理」用 order 排到最前（常用操作之前），待办先看；
+ * md 起回到清单里的顺序。只动显示，调整面板与保存的偏好不变。
  */
 const CELL_SPANS: Readonly<Record<WidgetId, string>> = {
   quickActions: 'col-span-12 xl:col-span-8',
-  myTasks: 'col-span-12 md:col-span-6 xl:col-span-4',
+  myTasks: 'order-first col-span-12 md:order-none md:col-span-6 xl:col-span-4',
   deliveryReminders: 'col-span-12 xl:col-span-8',
   favoriteReports: 'col-span-12 md:col-span-6 xl:col-span-4',
   inventoryShortcuts: 'col-span-12 xl:col-span-8',

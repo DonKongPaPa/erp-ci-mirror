@@ -5,7 +5,7 @@ import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { X as XIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
+import { useLocation, useNavigate, useParams, useResolvedPath, useSearchParams } from 'react-router';
 
 import { AmountField } from '#components/erp/amount-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
@@ -39,7 +39,7 @@ import { ReconField } from './fields.js';
 import type { DocKind } from './kinds.js';
 import { RECEIVABLE_RECONS_RESOURCE, RECON_LIST_KEYS } from './page-id.js';
 import {
-  docFieldErrors, docFormOf, docInputOf, emptyDocForm, emptyLine,
+  docFieldErrors, docFormOf, docInputOf, emptyLine, presetDocForm,
   financeErrorText, validateDoc, type DocFormValues, type DocLineDraft,
 } from './model.js';
 import { ReceivableOrderPicker, ReconPicker } from './pickers.js';
@@ -66,6 +66,34 @@ export function DocFormPage({ kind, editing }: {
   const allowed = editing ? update.can : create.can;
   const pending = editing ? update.isPending || view.isPending : create.isPending;
   const record = useRecord<DocRecord>(`${kind.api}/${encodeURIComponent(id)}`, editing && view.can);
+  // R-022 第 8 条：新建页的两个可选预填参数（只在新建时读）。
+  const [search] = useSearchParams();
+  const presetCustomerId = editing ? '' : (search.get('customerId') ?? '');
+  const presetOrderId = editing ? '' : (search.get('salesOrderId') ?? '');
+  const [orderPreset, setOrderPreset] = useState<DocFormValues | null | undefined>(
+    presetOrderId ? undefined : null,
+  );
+  useEffect(() => {
+    if (!presetOrderId) return;
+    const controller = new AbortController();
+    void api.request<{ orderNo?: string; customerId?: string | null }>({
+      path: `sales-orders/${encodeURIComponent(presetOrderId)}`, signal: controller.signal,
+    })
+      .then((order) => {
+        if (!controller.signal.aborted) setOrderPreset(presetDocForm({
+          customerId: order.customerId ?? presetCustomerId,
+          salesOrderId: presetOrderId, upstreamNo: order.orderNo,
+        }));
+      })
+      // 读不到订单（没有窄读、或订单不存在）就只带订单标识进表单，由表单里按标识补单号。
+      .catch(() => {
+        if (!controller.signal.aborted) setOrderPreset(presetDocForm({ customerId: presetCustomerId, salesOrderId: presetOrderId }));
+      });
+    return () => controller.abort();
+  }, [api, presetOrderId, presetCustomerId]);
+  const fresh = useMemo(() => orderPreset === undefined
+    ? undefined
+    : orderPreset ?? presetDocForm({ customerId: presetCustomerId }), [orderPreset, presetCustomerId]);
   const types = useDictEntries(kind.typeDict, dictView.can);
   const funds = useDictEntries('fund_account', dictView.can);
   const projects = useDictEntries('project', dictView.can);
@@ -98,7 +126,7 @@ export function DocFormPage({ kind, editing }: {
       <PageContainer><PageHeader title={title} />{children}</PageContainer>
     </RouteChildPage>
   );
-  if (pending) return shell(<p role='status'>{t('status.loading')}</p>);
+  if (pending || fresh === undefined) return shell(<p role='status'>{t('status.loading')}</p>);
   if (!allowed) return shell(<p role='status'>{t('erp.form.noWrite')}</p>);
   if (editing && record.data === undefined)
     return shell(!view.can ? (
@@ -114,7 +142,7 @@ export function DocFormPage({ kind, editing }: {
       key={record.data?.updatedAt}
       kind={kind}
       client={client}
-      initial={record.data ? docFormOf(record.data) : emptyDocForm()}
+      initial={record.data ? docFormOf(record.data) : fresh}
       record={record.data}
       types={types.items}
       funds={funds.items}
@@ -402,14 +430,13 @@ function DocForm({
                   </SelectContent>
                 </Select>
               </ReconField>
-              {values.bindMode === 'sales_order' ? (
-                <ReconField id={`${formId}-customerId`} label={t('reconciliation.customer')} error={errors.customerId}>
-                  <Select items={partnerChoices} value={values.customerId || null} onValueChange={(next) => set('customerId', next ?? '')}>
-                    <SelectTrigger id={`${formId}-customerId`} className='w-full'><SelectValue placeholder={t('erp.partyPick.customer')} /></SelectTrigger>
-                    <SelectContent>{partnerChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-                  </Select>
-                </ReconField>
-              ) : null}
+              {/* R-096 第二批：三种绑定方式下都能选客户；不绑单据时靠它把客户带上。 */}
+              <ReconField id={`${formId}-customerId`} label={t('reconciliation.customer')} error={errors.customerId}>
+                <Select items={partnerChoices} value={values.customerId || null} onValueChange={(next) => set('customerId', next ?? '')}>
+                  <SelectTrigger id={`${formId}-customerId`} className='w-full'><SelectValue placeholder={t('erp.partyPick.customer')} /></SelectTrigger>
+                  <SelectContent>{partnerChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+                </Select>
+              </ReconField>
               <ReconField id={`${formId}-projectCode`} label={t('reconciliation.project')}>
                 <Select items={projectChoices} value={values.projectCode || null} onValueChange={(next) => set('projectCode', next ?? '')}>
                   <SelectTrigger id={`${formId}-projectCode`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>

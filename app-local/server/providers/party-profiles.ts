@@ -156,6 +156,7 @@ export interface CustomerDetailView {
   readonly sharedWithSupplier?: boolean;
   /** 同侧详情也回这个布尔：只说明这家实体是否另有供应商档案，不带另一侧任何字段。 */
   readonly alsoSupplier: boolean;
+  readonly nextContactDate: string | null;
 }
 
 export interface SupplierListRow {
@@ -213,6 +214,8 @@ export interface CustomerListQuery {
   readonly followUpStatusCode?: string;
   readonly contactFrom?: string;
   readonly contactTo?: string;
+  readonly nextContactFrom?: string;
+  readonly nextContactTo?: string;
   readonly page: number;
   readonly pageSize: number;
 }
@@ -334,6 +337,7 @@ interface CustomerRow {
   readonly followUpStatusCode: string | null;
   readonly customFields: readonly { readonly name: string; readonly value: string }[] | null;
   readonly lastContactAt: string | Date | null;
+  readonly nextContactDate: string | Date | null;
   readonly primaryContactId: string | null;
   readonly createdById: string | null;
   readonly createdAt: string | Date;
@@ -666,9 +670,17 @@ function pageOf(query: { page: number; pageSize: number }): { start: number; tak
   return { start: (query.page - 1) * query.pageSize, take: query.pageSize };
 }
 
-/** 只给日期不给时间时，to 取当天末端，否则当天 00:00 之后的行会被漏掉。 */
-const upperBound = (value: string): string =>
-  /^\d{4}-\d{2}-\d{2}$/u.test(value) ? `${value}T23:59:59.999Z` : value;
+/**
+ * 日期筛选的日界按 Asia/Shanghai 自然日算（与「今日 / 本月」一致）：
+ * 起取当天 00:00+08:00，止取次日 00:00+08:00 前 1 毫秒，两者都换成 UTC 串。
+ */
+const DAY_ONLY = /^\d{4}-\d{2}-\d{2}$/u;
+const dayStart = (value: string): string =>
+  DAY_ONLY.test(value) ? new Date(`${value}T00:00:00+08:00`).toISOString() : value;
+const dayEnd = (value: string): string =>
+  DAY_ONLY.test(value)
+    ? new Date(new Date(`${value}T00:00:00+08:00`).getTime() + 86_400_000 - 1).toISOString()
+    : value;
 
 interface DictNameRow {
   readonly dict_type: string;
@@ -766,10 +778,16 @@ class CustomerService {
       void base.where('c.follow_up_status_code', query.followUpStatusCode);
     }
     if (query.contactFrom !== undefined) {
-      void base.where('c.last_contact_at', '>=', query.contactFrom);
+      void base.where('c.last_contact_at', '>=', dayStart(query.contactFrom));
     }
     if (query.contactTo !== undefined) {
-      void base.where('c.last_contact_at', '<=', upperBound(query.contactTo));
+      void base.where('c.last_contact_at', '<=', dayEnd(query.contactTo));
+    }
+    if (query.nextContactFrom !== undefined) {
+      void base.where('c.next_contact_date', '>=', dayStart(query.nextContactFrom));
+    }
+    if (query.nextContactTo !== undefined) {
+      void base.where('c.next_contact_date', '<=', dayEnd(query.nextContactTo));
     }
     termFilters(base, { name: 'e', code: 'c' }, query.q);
     return base;
@@ -938,6 +956,10 @@ class CustomerService {
       lastContactAt: row.customer.lastContactAt === null || row.customer.lastContactAt === undefined
         ? null
         : iso(row.customer.lastContactAt),
+      nextContactDate: row.customer.nextContactDate === null ||
+        row.customer.nextContactDate === undefined
+        ? null
+        : iso(row.customer.nextContactDate),
       contacts: contacts.map(contactRecord),
       addresses: addresses.map(addressRecord),
       createdAt: iso(row.customer.createdAt),

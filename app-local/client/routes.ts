@@ -19,6 +19,11 @@ import { SALES_ORDERS_PAGE_ID } from './pages/sales-orders/page-id.js';
 import { QUOTATIONS_PAGE_ID } from './pages/quotations/page-id.js';
 import { ORDER_LEDGER_PAGE_ID } from './pages/order-ledger/page-id.js';
 import { CUSTOMERS_PAGE_ID } from './pages/customers/page-id.js';
+import {
+  CONTACT_RECORD_REPORTS_PAGE_ID,
+  CONTACT_RECORDS_PAGE_ID,
+  FOLLOW_UPS_PAGE_ID,
+} from './pages/contact-records/page-id.js';
 import { SUPPLIERS_PAGE_ID } from './pages/suppliers/page-id.js';
 import { SHIFTS_PAGE_ID } from './pages/shifts/page-id.js';
 import {
@@ -61,6 +66,7 @@ import {
   Contact,
   ClipboardPenLine,
   Clock,
+  CalendarClock,
   Cog,
   Cpu,
   CircleDollarSign,
@@ -231,6 +237,46 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         ],
       },
     ],
+  },
+  {
+    // R-071 第 3 条：客户联系记录。页面授权单独一轮种子（customerContacts），
+    // 列表用 customerContactRecords.view；新增入口在客户详情页签里。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: CONTACT_RECORDS_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'navigation.contactRecords' },
+    componentLoader: () => import('./pages/contact-records/index.js'),
+    name: 'contactRecords',
+    navigation: { title: 'navigation.contactRecords', icon: ClipboardList },
+    path: '/contact-records',
+  },
+  {
+    // R-071 第 3 条：今日拟跟进 / 今日已跟进。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: FOLLOW_UPS_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'navigation.followUps' },
+    componentLoader: () => import('./pages/contact-records/follow-ups.js'),
+    name: 'followUps',
+    navigation: { title: 'navigation.followUps', icon: ClipboardCheck },
+    path: '/follow-ups',
+  },
+  {
+    // R-071 第 3 条：客户联系记录报表（十列，添加人 / 销售员只回姓名）。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: CONTACT_RECORD_REPORTS_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'navigation.contactRecordReports' },
+    componentLoader: () => import('./pages/contact-records/report.js'),
+    name: 'contactRecordReports',
+    navigation: { title: 'navigation.contactRecordReports', icon: ChartColumn },
+    path: '/contact-record-reports',
   },
   {
     // R-096 第四片：供应商管理的供应商页。页面授权 `suppliers` 默认只给采购；
@@ -1523,6 +1569,33 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
           kind: 'dialog',
           title: 'mesSettings.operationPrices.form.newTitle',
         },
+      },
+    ],
+  },
+  {
+    // 复刻补齐 第 4 条：轻MES 工作时间设置页，沿用 mesSettings.view 的只读授权。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'mesSettings' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.mesWorkTimes' },
+    componentLoader: () => import('./pages/mes/work-times/index.js'),
+    name: 'mesWorkTimes',
+    navigation: { title: 'navigation.mesWorkTimes', icon: CalendarClock },
+    path: '/mes/work-times',
+    children: [
+      {
+        componentLoader: () => import('./pages/mes/work-times/new.js'),
+        name: 'mesWorkTimeNew',
+        path: 'new',
+        presentation: { kind: 'dialog', title: 'workTimes.form.newTitle' },
+      },
+      {
+        componentLoader: () => import('./pages/mes/work-times/edit.js'),
+        name: 'mesWorkTimeEdit',
+        path: ':entryId/edit',
+        presentation: { kind: 'dialog', title: 'workTimes.form.editTitle' },
       },
     ],
   },

@@ -143,6 +143,16 @@ const enUS = {
       'employee-no-exhausted': 'All employee numbers up to E999999 are used; no more can be issued.',
     },
   },
+  // R-071 item 3: contact record rule messages.
+  contactRecords: {
+    errors: {
+      invalid: 'The contact record is not valid: {{reason}}.',
+      notFound: 'That contact record does not exist.',
+      customerNotFound: 'That customer does not exist.',
+      methodInvalid: 'That contact method is not an active dictionary entry: {{reason}}.',
+    },
+  },
+
   // R-072: business dictionary type labels and rule-code messages.
   bizDict: {
     types: {
@@ -466,6 +476,9 @@ const enUS = {
       itemNotFound: 'That item does not exist or is inactive.',
       fileNotFound: 'That attachment does not exist.',
       fileUnavailable: 'That attachment cannot be attached here.',
+      // R-019 replication item 3: BOM operation area rule codes.
+      operationInvalid: 'The operation must reference an active catalog operation.',
+      operationStepTaken: 'Step numbers cannot repeat within one BOM.',
     },
   },
   // R-019 波 3 加片二：缺料查询规则码文案；端点在缺键时用英文原句兜底。

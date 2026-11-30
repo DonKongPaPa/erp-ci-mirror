@@ -639,6 +639,29 @@ describe('finance list and form adaptation', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
+  it('recon list shows upstream document numbers and split reconciliation statuses', async () => {
+    answer = (call) => (call.path === 'payable-recons'
+      ? pageOf([recon({
+          ...payableRecon,
+          sourceDocNos: ['RK-20261128-0001'],
+          paidStatus: 'partial', invoiceStatus: 'settled',
+        })])
+      : lookups(call));
+    await renderAt('/payable-recons', finance());
+    for (const name of [
+      enUS.reconciliation.sourceDocNos,
+      enUS.reconciliation.paidStatus,
+      enUS.reconciliation.invoiceStatus,
+    ]) {
+      expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
+    }
+    const docCell = await screen.findByText('RK-20261128-0001', {}, WAIT);
+    const row = docCell.closest('tr');
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent(String(enUS.reconciliation.reconStatusValues.partial));
+    expect(row).toHaveTextContent(String(enUS.reconciliation.reconStatusValues.settled));
+  });
+
   it('shows the supplier name in the payable list column and on the phone card', async () => {
     answer = (call) => (call.path === 'payable-recons' ? pageOf([payableRecon]) : lookups(call));
     await renderAt('/payable-recons', finance());

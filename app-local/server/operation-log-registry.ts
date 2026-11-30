@@ -92,6 +92,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['PATCH', '/api/customers/:id/addresses/:addressId'],
   ['PATCH', '/api/customers/:id/contacts/:contactId'],
   ['PATCH', '/api/defect-items/:id'],
+  ['PATCH', '/api/work-time-settings/:id'],
   ['PATCH', '/api/departments/:id'],
   ['PATCH', '/api/employees/:userId'],
   ['PATCH', '/api/expenses/:id'],
@@ -229,7 +230,9 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/customers'],
   ['POST', '/api/customers/:id/addresses'],
   ['POST', '/api/customers/:id/contacts'],
+  ['POST', '/api/customers/:id/contact-records'],
   ['POST', '/api/defect-items'],
+  ['POST', '/api/work-time-settings'],
   ['POST', '/api/departments'],
   ['POST', '/api/departments/:id/activate'],
   ['POST', '/api/departments/:id/deactivate'],
@@ -1024,6 +1027,21 @@ const SUPPLIERS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['PATCH /api/suppliers/:id/contacts/:contactId', wiredRow('suppliers', 'update_contact', CUSTOMER_CONTACT_WHITELIST, CUSTOMER_CONTACT_SENSITIVE)],
 ]);
 
+/** 复刻补齐第 4 条：工作时间设置的两条写端点。 */
+const REPL_WORK_TIME_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/work-time-settings/:id', wiredRow('workTimeSetting', 'update', ['code', 'workdays', 'workTime', 'active'], [])],
+  ['POST /api/work-time-settings', wiredRow('workTimeSetting', 'create', ['code', 'workdays', 'workTime', 'active'], [])],
+]);
+
+/** R-071 第 3 条：联系记录一条写端点，记在客户名下（docType 沿用 customers）。 */
+const CUSTOMER_CONTACT_RECORD_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/customers/:id/contact-records', wiredRow(
+    'customers', 'add_contact_record',
+    ['contactAt', 'nextContactAt', 'methodCode', 'contactPerson', 'content'],
+    ['contactPerson'],
+  )],
+]);
+
 const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   FINANCE_WIRED,
   STOCK_WIRED,
@@ -1039,6 +1057,8 @@ const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   ASK_WIRED,
   CUSTOMERS_WIRED,
   SUPPLIERS_WIRED,
+  REPL_WORK_TIME_WIRED,
+  CUSTOMER_CONTACT_RECORD_WIRED,
 ];
 
 /** 各批次表的行数，顺序同 WIRED_BATCHES；守门测试用它查同一个端点被两批接入。 */

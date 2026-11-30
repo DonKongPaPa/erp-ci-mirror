@@ -60,6 +60,24 @@ export function emptyDocForm(): DocFormValues {
   };
 }
 
+/**
+ * 新建页的预填（R-096 第二批 / R-022 第 8 条）：带 `customerId` 进来就预选客户、默认不绑单据；
+ * 带 `salesOrderId` 就绑那张订单；两个都带时以订单的客户为准，由页面读到订单后补上。
+ */
+export function presetDocForm(preset: {
+  readonly customerId?: string; readonly salesOrderId?: string; readonly upstreamNo?: string;
+}): DocFormValues {
+  const base = emptyDocForm();
+  if (preset.salesOrderId)
+    return {
+      ...base,
+      ...(preset.customerId ? { customerId: preset.customerId } : {}),
+      lines: [{ ...emptyLine(), salesOrderId: preset.salesOrderId, upstreamNo: preset.upstreamNo ?? '' }],
+    };
+  if (preset.customerId) return { ...base, customerId: preset.customerId, bindMode: 'none' };
+  return base;
+}
+
 export function docFormOf(record: DocRecord): DocFormValues {
   return {
     date: record.date,
@@ -125,9 +143,9 @@ export function docInputOf(values: DocFormValues, kind: DocKind, register = fals
             ...(text(line.note) ? { note: text(line.note) } : {}),
           })),
         }),
-    ...(values.bindMode === 'sales_order' && values.customerId
-      ? { customerId: values.customerId }
-      : {}),
+    // R-096 第二批：三种绑定方式下，选了客户就随请求体发送（`none` 也落库，
+    // 客户详情的收款记录页签按客户过滤才看得到）；绑了单据时服务端以单据上的客户为准。
+    ...(values.customerId ? { customerId: values.customerId } : {}),
     ...(kind.id === 'income' && values.fundAccountCode
       ? { fundAccountCode: values.fundAccountCode }
       : {}),

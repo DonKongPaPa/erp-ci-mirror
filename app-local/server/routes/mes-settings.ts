@@ -52,6 +52,7 @@ const RULE_STATUS: Readonly<
 > = {
   'not-found': { status: 'NOT_FOUND' },
   'code-taken': { status: 'ALREADY_EXISTS' },
+  'work-time-code-taken': { status: 'ALREADY_EXISTS' },
   'empty-patch': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'in-use': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'invalid-value': { status: 'INVALID_ARGUMENT' },
@@ -66,6 +67,7 @@ const RULE_STATUS: Readonly<
 const RULE_REASON: Readonly<Record<MesRuleCode, string>> = {
   'not-found': 'MES_NOT_FOUND',
   'code-taken': 'MES_CODE_TAKEN',
+  'work-time-code-taken': 'WORK_TIME_CODE_TAKEN',
   'empty-patch': 'MES_EMPTY_PATCH',
   'in-use': 'MES_SETTING_IN_USE',
   'invalid-value': 'MES_INVALID_VALUE',
@@ -192,6 +194,17 @@ export const CreateMesBody = z.object({
   productId: optionalId,
 });
 
+/** 复刻补齐 第 4 条：工作时间没有 name 列，单独一套 body。 */
+export const CreateWorkTimeBody = z.object({
+  code: z.string().min(1).max(64),
+  workdays: z.string().max(128).nullable().optional(),
+  workTime: z.string().max(256).nullable().optional(),
+  active: z.boolean().optional(),
+});
+export const UpdateWorkTimeBody = CreateWorkTimeBody.partial()
+  .extend({ active: z.boolean().optional() })
+  .passthrough();
+
 /** passthrough：路由要先看见不可改的 code/docNo，不能让 zod 静默剥掉。 */
 export const UpdateMesBody = CreateMesBody.partial()
   .extend({ active: z.boolean().optional() })
@@ -236,7 +249,7 @@ const UPDATE_KEYS: Readonly<Record<MesSettingKind, readonly string[]>> = {
     'currentReportLimit', 'previousReportLimit', 'displayStatus', 'active',
   ],
   processRoutes: ['name', 'productId', 'active'],
-  defectItems: ['name', 'active'],
+  defectItems: ['name', 'active'],  workTimeSettings: ['code', 'workdays', 'workTime', 'active'],
 };
 
 const objectResponse = (schema: Parameters<typeof resolver>[0], description: string) => ({
@@ -291,6 +304,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       '/operations', '/operations/*',
       '/process-routes', '/process-routes/*',
       '/defect-items', '/defect-items/*',
+      '/work-time-settings', '/work-time-settings/*',
       '/report-rules', '/report-rules/*',
       '/operation-prices', '/operation-prices/*',
     ]) {
@@ -302,6 +316,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       path: string,
       tag: string,
       operationPrefix: string,
+      bodySchema: typeof CreateMesBody | typeof CreateWorkTimeBody = CreateMesBody,
+      updateSchema: typeof UpdateMesBody | typeof UpdateWorkTimeBody = UpdateMesBody,
     ) => {
       router.get(
         path,
@@ -351,7 +367,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           await authorizeMes(context, 'maintain');
           await next();
         },
-        apiValidator('json', CreateMesBody),
+        apiValidator('json', bodySchema as typeof CreateMesBody),
         async (context) => {
           await authorizeMes(context, 'maintain');
           const body = context.req.valid('json') as MesRow;
@@ -384,7 +400,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           await authorizeMes(context, 'maintain');
           await next();
         },
-        apiValidator('json', UpdateMesBody),
+        apiValidator('json', updateSchema as typeof UpdateMesBody),
         async (context) => {
           await authorizeMes(context, 'maintain');
           const body = context.req.valid('json') as MesRow;
@@ -416,6 +432,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     registerCrud('operations', '/operations', 'MES operations', 'MesOperation');
     registerCrud('processRoutes', '/process-routes', 'MES process routes', 'MesProcessRoute');
     registerCrud('defectItems', '/defect-items', 'MES defect items', 'MesDefectItem');
+    registerCrud('workTimeSettings', '/work-time-settings', 'MES work time settings', 'MesWorkTimeSetting', CreateWorkTimeBody, UpdateWorkTimeBody);
 
     // 工艺路线步骤：页面按 /process-routes/:routeId/steps 整单读写。
     // 上面 /process-routes/* 的鉴权中间件已覆盖这两条；handler 第一行再按窄动作授权。

@@ -6,6 +6,7 @@ import ApprovalsProvider from '../approvals-service.js';
 import AuthorizationResourcesProvider from './authorization-resources.js';
 import BizDictProvider from './biz-dict.js';
 import CodesProvider from './codes.js';
+import ContactRecordsProvider from './contact-records.js';
 import DocFilesProvider from './doc-files.js';
 import DocPrintProvider from './doc-print.js';
 import DepartmentMutationsProvider from './department-mutations.js';
@@ -21,6 +22,7 @@ import FeedbackReminderProvider from './feedback-reminder.js';
 import FeedbackFileCleanupProvider from './feedback-file-cleanup.js';
 import ImportToolProvider from './import-tool.js';
 import InventoryProvider from './inventory.js';
+import StockDetailProvider from './stock-detail.js';
 import ItemsProvider from './items.js';
 import BomsProvider from './boms.js';
 import BomExplodeProvider from './bom-explode.js';
@@ -67,6 +69,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   SubmissionProvider,
   // R-016：统一发号器，内部服务；没有页面与端点，顺序无关。
   CodesProvider,
+  // R-071 第 3 条：客户联系记录的读写服务。
+  ContactRecordsProvider,
   // R-080 一期第二片：审批人解析的共享服务；请购与更正申请共用，顺序无关。
   ApproverResolutionProvider,
   // R-080 一期第二片：更正申请读写服务；审批终态回写挂在 lifecycle 回调上，顺序无关。
@@ -108,6 +112,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   ProcessDocumentNotificationsProvider,
   // R-020：仓库、单据、现存量与流水的读服务与写服务；过账在写服务里取行锁。
   InventoryProvider,
+  // R-020 复刻补齐第二批：库存明细查询，六类口径读时算；依赖 BOM 展开，顺序无关。
+  StockDetailProvider,
   // R-070：采购检验单的读写服务；入库挂点在库存写服务里按需调用，顺序无关。
   IqcProvider,
   // R-020 波 1：盘点与调拨复用库存过账，登记顺序无关。

@@ -34,10 +34,12 @@ import { codeServiceToken, type CodeService } from './codes.js';
  */
 
 export const MES_SETTING_KINDS = [
-  'workCenters', 'operations', 'processRoutes', 'defectItems',
+  'workCenters', 'operations', 'processRoutes', 'defectItems', 'workTimeSettings',
 ] as const;
 export type MesSettingKind = (typeof MES_SETTING_KINDS)[number];
 export type MesListKind = MesSettingKind | 'reportRules';
+/** 工作时间页用的集合名（与迁移中的 collection 同名）。 */
+export type WorkTimeKind = 'workTimeSettings';
 
 /** R-079 接入批次⑥b：报表规则只记规则值（非敏感业务字段）。 */
 const OPLOG_FIELDS = ['value'] as const;
@@ -47,6 +49,7 @@ const textOrNull = (value: unknown): string | null =>
 export type MesRuleCode =
   | 'not-found'
   | 'code-taken'
+  | 'work-time-code-taken'
   | 'empty-patch'
   | 'in-use'
   | 'invalid-value'
@@ -163,6 +166,11 @@ const LOGGED_KINDS: Readonly<Record<string, {
     whitelist: ['itemId', 'operationId', 'note'],
     sensitiveFields: ['unitPrice'],
   },
+  workTimeSettings: {
+    verb: 'work_time_setting',
+    whitelist: ['code', 'workdays', 'workTime', 'active'],
+    sensitiveFields: [],
+  },
 };
 
 /** docType 按实体集合名区分，动作码只写动词（与全局查询页的动作词条一致）。 */
@@ -172,6 +180,7 @@ const DOC_TYPE_OF: Readonly<Record<string, string>> = {
   processRoutes: 'processRoutes',
   processRouteSteps: 'processRouteSteps',
   operationPrices: 'operationPrices',
+  workTimeSettings: 'workTimeSetting',
 };
 
 async function logWired(
@@ -226,6 +235,7 @@ const COLUMNS: Readonly<Record<MesListKind, readonly string[]>> = {
   ],
   processRoutes: ['id', 'docNo', 'name', 'productId', 'active', 'createdAt', 'updatedAt'],
   defectItems: ['id', 'code', 'name', 'active', 'createdAt'],
+  workTimeSettings: ['id', 'code', 'workdays', 'workTime', 'active', 'createdAt', 'updatedAt'],
   reportRules: ['id', 'code', 'value', 'updatedAt'],
 };
 
@@ -238,6 +248,7 @@ const WRITE_KEYS: Readonly<Record<MesSettingKind, readonly string[]>> = {
   ],
   processRoutes: ['name', 'productId', 'active'],
   defectItems: ['name', 'active'],
+  workTimeSettings: ['code', 'workdays', 'workTime', 'active'],
 };
 
 const HAS_UPDATED_AT: Readonly<Record<MesSettingKind, boolean>> = {
@@ -245,6 +256,7 @@ const HAS_UPDATED_AT: Readonly<Record<MesSettingKind, boolean>> = {
   operations: true,
   processRoutes: true,
   defectItems: false,
+  workTimeSettings: true,
 };
 
 const CODE_FIELD: Readonly<Record<MesSettingKind, string>> = {
@@ -252,6 +264,7 @@ const CODE_FIELD: Readonly<Record<MesSettingKind, string>> = {
   operations: 'code',
   processRoutes: 'docNo',
   defectItems: 'code',
+  workTimeSettings: 'code',
 };
 
 /** 服务端发号的两类：不良品项 BL、工艺流程 GY。 */
@@ -367,7 +380,8 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
         if (typeof code !== 'string' || code.trim() === '') {
           fail('invalid-value', codeField);
         }
-        if (typeof input.name !== 'string' || input.name.trim() === '') {
+        if (kind !== 'workTimeSettings' &&
+            (typeof input.name !== 'string' || input.name.trim() === '')) {
           fail('invalid-value', 'name');
         }
         if (kind === 'processRoutes' &&
@@ -377,8 +391,8 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
         const values: Record<string, unknown> = {
           id: randomUUID(),
           [codeField]: code,
-          name: input.name,
-          ...(kind === 'defectItems' ? {} : { createdById: actorId }),
+          ...(kind === 'workTimeSettings' ? {} : { name: input.name }),
+          ...(kind === 'defectItems' || kind === 'workTimeSettings' ? {} : { createdById: actorId }),
           createdAt: now,
           ...(HAS_UPDATED_AT[kind] ? { updatedAt: now } : {}),
         };
@@ -410,6 +424,11 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
         if (kind === 'defectItems') {
           values.active = true;
         }
+        if (kind === 'workTimeSettings') {
+          values.workdays = input.workdays ?? null;
+          values.workTime = input.workTime ?? null;
+          values.active = input.active !== false;
+        }
         const { record } = await tx.repository<MesRow>(kind).createOne({ values: values as never });
         const logKind = LOGGED_KINDS[kind];
         if (logKind !== undefined) {
@@ -434,11 +453,13 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
             'create', changed, logKind.whitelist, logKind.sensitiveFields);
         }
         if (kind === 'defectItems') {
+          // 上面对非工作时间类别已经校验过 name 是字符串；这里显式收窄，避免跨条件窄化丢失。
+          const name = typeof input.name === 'string' ? input.name.trim() : '';
           await logOperation(await tx.client<Knex>(), op, {
             docType: 'defectItems', docId: String(record.id), action: 'create',
             changeSummary: { changed: [
               { field: 'code', after: code },
-              { field: 'name', after: input.name.trim() },
+              { field: 'name', after: name },
               { field: 'active', after: true },
             ] },
           });
@@ -447,7 +468,11 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
       });
     } catch (error) {
       if (isUniqueConstraintViolation(error)) {
-        fail('code-taken', CODE_FIELD[kind]);
+        // 设计契约：工作时间重复 code 回 409 WORK_TIME_CODE_TAKEN，与其它设置的 MES_CODE_TAKEN 区分。
+        fail(
+          kind === 'workTimeSettings' ? 'work-time-code-taken' : 'code-taken',
+          CODE_FIELD[kind],
+        );
       }
       throw error;
     }

@@ -64,17 +64,32 @@ function bomLine(overrides: Raw = {}): Raw {
   };
 }
 
+const OPERATION = { id: 'op-1', code: 'OP-01', name: 'Turning' };
+const WORK_CENTER = { id: 'wc-1', code: 'WC-01', name: 'Lathe cell' };
+const OWNER = { userId: 'u-1', name: 'Zhang San' };
+
+function bomOperation(overrides: Raw = {}): Raw {
+  return {
+    id: 'bop-1', stepNo: 1, operationId: OPERATION.id,
+    operationCode: OPERATION.code, name: OPERATION.name,
+    unitWorkload: 1.5, workCenterId: WORK_CENTER.id,
+    workCenter: { ...WORK_CENTER }, owner: { userId: OWNER.userId, name: OWNER.name },
+    unitPrice: 12.5, note: 'Snapshot note', sourceKey: 'SRC-A', files: [],
+    ...overrides,
+  };
+}
+
 function rawBom(overrides: Raw = {}): Raw {
   return {
     id: 'b1', docNo: 'BOM-20261128-0001', version: 'A',
     product: { id: PRODUCT.id, code: PRODUCT.code, name: PRODUCT.name, spec: null, unitCode: PRODUCT.unitCode },
     isDefault: true, effectiveFrom: '2026-01-01', effectiveTo: null,
     dailyOutput: null, status: 'active', remark: '', createdAt: NOW, updatedAt: NOW,
-    lines: [bomLine()], files: [], ...overrides,
+    lines: [bomLine()], operations: [bomOperation()], files: [], ...overrides,
   };
 }
 const listRow = (overrides: Raw = {}): Raw => {
-  const { lines: _lines, files: _files, ...rest } = rawBom(overrides);
+  const { lines: _lines, operations: _operations, files: _files, ...rest } = rawBom(overrides);
   return rest;
 };
 
@@ -182,6 +197,8 @@ beforeEach(() => {
     'GET boms': () => page(listRow()),
     'GET boms/b1': () => rawBom(),
     'GET boms/explode': () => explodeResult(),
+    'GET operations': () => page(OPERATION),
+    'GET work-centers': () => page(WORK_CENTER),
   };
 });
 
@@ -267,6 +284,7 @@ describe('R-019 波 2 BOM 页面', () => {
       effectiveFrom: '2026-01-01',
       effectiveTo: '2026-12-31',
       lines: [{ itemId: STEEL.id, qty: 2, lossRate: 0, note: null }],
+      operations: [],
     });
     for (const key of ['docNo', 'status', 'id', 'createdAt', 'createdById'])
       expect(stored.created, `${key} 不该由页面提交`).not.toHaveProperty(key);
@@ -348,6 +366,80 @@ describe('R-019 波 2 BOM 页面', () => {
     ]);
     expect(stored.updated).not.toHaveProperty('productId');
     expect(stored.updated).not.toHaveProperty('status');
+  });
+
+  it('编辑页的工序区能加一行、选工序与工作中心、填加工单价并保存', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'PATCH boms/b1': (call) => {
+        stored.updated = call.json;
+        return rawBom(call.json as Raw);
+      },
+    };
+    await renderAt('/boms/b1/edit', admin);
+
+    expect(await screen.findByText(L.sections.operations, {}, WAIT)).toBeVisible();
+    // 已保存的工序回填：编号与名称是快照，不重新去目录里查。
+    expect(
+      await screen.findByRole('textbox', {
+        name: L.fields.operationCodeInRow.replace('{{row}}', '1'),
+      }, WAIT),
+    ).toHaveValue('OP-01');
+
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.addOperation }, WAIT),
+    );
+    await choose(
+      user,
+      L.fields.operationInRow.replace('{{row}}', '2'),
+      `${OPERATION.code} ${OPERATION.name}`,
+    );
+    await choose(
+      user,
+      L.fields.workCenterInRow.replace('{{row}}', '2'),
+      `${WORK_CENTER.code} ${WORK_CENTER.name}`,
+    );
+    const price = await screen.findByRole('textbox', {
+      name: L.fields.unitPriceInRow.replace('{{row}}', '2'),
+    }, WAIT);
+    const stepNo = await screen.findByRole('textbox', {
+      name: L.fields.stepNoInRow.replace('{{row}}', '2'),
+    }, WAIT);
+    const save = await screen.findByRole('button', { name: L.actions.save }, WAIT);
+    // 顺序号留空时保存禁用；填回后恢复。
+    await user.clear(stepNo);
+    await waitFor(() => expect(save).toBeDisabled(), WAIT);
+    await user.type(stepNo, '2');
+    await waitFor(() => expect(save).toBeEnabled(), WAIT);
+    await user.clear(price);
+    await user.type(price, '99');
+    await waitFor(() => expect(save).toBeEnabled(), WAIT);
+    await user.click(save);
+
+    await waitFor(() => expect(stored.updated).toBeDefined(), WAIT);
+    const operations = (stored.updated as Raw).operations as Raw[];
+    expect(operations).toHaveLength(2);
+    expect(operations[1]).toMatchObject({
+      stepNo: 2,
+      operationId: OPERATION.id,
+      operationCode: OPERATION.code,
+      name: OPERATION.name,
+      workCenterId: WORK_CENTER.id,
+      unitPrice: 99,
+    });
+    // 已保存那行的来源键随表单原样带回，保持导入稳定键。
+    expect(operations[0]).toMatchObject({ sourceKey: 'SRC-A' });
+  });
+
+  it('详情按 stepNo 显示工序快照、工作中心与负责人名称', async () => {
+    await renderAt('/boms/b1', admin);
+    expect(await screen.findByText(L.sections.operations, {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('OP-01', {}, WAIT)).toBeVisible();
+    expect(screen.getByText(WORK_CENTER.name)).toBeVisible();
+    expect(screen.getByText(OWNER.name)).toBeVisible();
+    expect(screen.getByText(/12\.50/u)).toBeVisible();
   });
 
   it.each([

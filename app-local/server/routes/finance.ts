@@ -208,6 +208,7 @@ interface Body {
 interface Query {
   status?: 'draft' | 'confirmed' | 'void'; supplierId?: string; expenseTypeCode?: string; fundAccountCode?: string;
   invoiceTypeCode?: string; invoiceNo?: string; projectCode?: string;
+  initiatorUserId?: string;
   from?: string; to?: string; q?: string; page: number; pageSize: number;
 }
 

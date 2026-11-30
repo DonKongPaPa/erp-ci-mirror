@@ -16,7 +16,7 @@ import {
 } from '../helpers/record-operation.js';
 
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
-import { anyPartnerRefs, partnerNameSubquery, partnerRef } from './partner-refs.js';
+import { anyPartnerRefs, partnerNameSubquery, partnerReasonsOfSide, partnerRef } from './partner-refs.js';
 import type { LineViolation } from './line-violations.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
@@ -197,13 +197,34 @@ export interface SnapshotLine {
   readonly reconId: string;
   readonly side: 'out' | 'return' | 'in';
   readonly sourceDocId: string;
+  readonly sourceDocNo: string;
   readonly itemId: string;
-  readonly item: { readonly id: string; readonly code: string; readonly name: string; readonly spec: string | null; readonly unitCode: string };
+  readonly item: {
+    readonly id: string; readonly code: string; readonly name: string;
+    readonly spec: string | null; readonly unitCode: string;
+    readonly barcode: string | null; readonly categoryCode: string | null;
+  };
   readonly qty: number;
   readonly taxRate: number | null;
   readonly taxIncludedPrice: number | null;
   readonly taxIncludedAmount: number | null;
   readonly note: string | null;
+  readonly warehouse: { readonly id: string; readonly name: string } | null;
+  readonly docDate: string | null;
+  readonly projectCode: string | null;
+  readonly baseUnitCode: string | null;
+  readonly baseQty: number | null;
+  readonly unitRelation: string | null;
+  readonly batchNo: string | null;
+  readonly productionDate: string | null;
+  readonly expiryDate: string | null;
+  readonly taxAmount: number | null;
+  readonly taxExcludedPrice: number | null;
+  readonly taxExcludedAmount: number | null;
+  readonly englishName: string | null;
+  readonly brand: string | null;
+  readonly manufacturerModel: string | null;
+  readonly serialNo: null;
 }
 
 export interface ReconRecord {
@@ -214,6 +235,12 @@ export interface ReconRecord {
   readonly periodAmount: number;
   readonly status: 'draft' | 'confirmed' | 'void';
   readonly reconStatus: ReconStatus;
+  /** 列表：快照来源单据的单号（去重、按单号排序）。 */
+  readonly sourceDocNos?: readonly string[];
+  /** 分列核销状态：金额为 0 → unsettled；到齐（容差 0.005）→ settled；其余 partial。 */
+  readonly incomeStatus?: ReconStatus;
+  readonly paidStatus?: ReconStatus;
+  readonly invoiceStatus?: ReconStatus;
   readonly reconciledIncomeAmount?: number;
   readonly reconciledInvoiceAmount?: number;
   readonly reconciledPaidAmount?: number;
@@ -256,6 +283,35 @@ export interface SourceDoc {
   readonly reason: string;
   readonly status: string;
   readonly totalQty: number | null;
+}
+
+/** 窄读只 select 的四列；日期列名随单据类型变（income_date / invoice_date），按索引取。 */
+interface CustomerLedgerRow {
+  readonly doc_no: unknown;
+  readonly total_amount: unknown;
+  readonly remark: string | null;
+  readonly [key: string]: unknown;
+}
+
+/** R-096 第二批：客户详情窄读的一行 —— 恰好四列，没有标识、经办人、客户与明细。 */
+export interface CustomerLedgerEntry {
+  readonly docNo: string;
+  readonly date: string;
+  readonly amount: number;
+  readonly remark: string;
+}
+
+/** R-096 第二批：出库记录的窄读行 —— 四键 + 该单明细涉及的仓库（去重），不带经办人与客户。 */
+export interface CustomerOutboundEntry extends CustomerLedgerEntry {
+  readonly warehouses: readonly { readonly id: string; readonly name: string }[];
+}
+
+export interface OutboundHeaderRow {
+  readonly id: string;
+  readonly doc_no: string;
+  readonly doc_date: string | Date | null;
+  readonly payable_total: string | number | null;
+  readonly remark: string | null;
 }
 
 export interface ReconOption {
@@ -364,8 +420,12 @@ const RECON_CONFIG: Readonly<Record<ReconKind, {
 const num = (value: unknown): number => Number(value);
 const iso = (value: string | Date | null | undefined): string | null =>
   value === null || value === undefined ? null : value instanceof Date ? value.toISOString() : String(value);
-const day = (value: string | Date): string =>
-  typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10);
+const day = (value: string | Date): string => {
+  if (typeof value === 'string') return value.slice(0, 10);
+  // date 列在 pg 里是本地零点的 Date；用本地年月日，toISOString 在 UTC+8 下会少一天。
+  const pad = (part: number): string => String(part).padStart(2, '0');
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+};
 const nullableNum = (value: unknown): number | null =>
   value === null || value === undefined ? null : num(value);
 
@@ -451,6 +511,13 @@ interface SnapshotRow {
   unit_code: string; qty: string | number; tax_rate: string | number | null;
   tax_included_price: string | number | null; tax_included_amount: string | number | null;
   note: string | null;
+  warehouse_id: string | null; doc_date: string | Date | null; project_code: string | null;
+  base_unit_code: string | null; base_qty: string | number | null; unit_relation: string | null;
+  batch_no: string | null; production_date: string | Date | null; expiry_date: string | Date | null;
+  tax_amount: string | number | null; tax_excluded_price: string | number | null;
+  tax_excluded_amount: string | number | null; category_code: string | null;
+  barcode: string | null; english_name: string | null; brand: string | null;
+  manufacturer_model: string | null; serial_no: string | null;
 }
 
 export class DatabaseReconciliationReader {
@@ -492,6 +559,89 @@ export class DatabaseReconciliationReader {
     const items: DocRecord[] = [];
     for (const row of rows) items.push(await this.docView(kind, knex, row, [], false));
     return { items, total };
+  }
+
+  /**
+   * R-096 第二批：销售在客户详情里看开票与收款的窄读。按客户过滤、按日期倒序，
+   * 每行恰好单号、日期、金额、备注四列；经办人、类型、付款方、客户摘要都不读。
+   */
+  public async listCustomerLedger(
+    kind: DocKind, customerId: string, query: { readonly page: number; readonly pageSize: number },
+  ): Promise<{ items: CustomerLedgerEntry[]; total: number }> {
+    const config = DOC_CONFIG[kind];
+    const knex = await this.knex();
+    const base = knex(config.headerTable).where('customer_id', customerId);
+    const total = await countOf(base);
+    const rows = (await base.clone()
+      .select('doc_no', config.date, 'total_amount', 'remark')
+      .orderBy(config.date, 'desc').orderBy('id', 'asc')
+      .limit(query.pageSize).offset((query.page - 1) * query.pageSize)) as CustomerLedgerRow[];
+    return {
+      items: rows.map((row) => ({
+        docNo: String(row.doc_no),
+        date: day(row[config.date] as string | Date),
+        amount: num(row.total_amount),
+        remark: String(row.remark ?? ''),
+      })),
+      total,
+    };
+  }
+
+
+  /**
+   * R-096 第二批：销售在客户详情里看出库记录（窄读）。四键 + 仓库摘要，
+   * 不带经办人、客户与明细，也不需要库存读授权。
+   */
+  public async listCustomerOutbound(
+    customerId: string, query: { readonly page: number; readonly pageSize: number },
+  ): Promise<{ items: CustomerOutboundEntry[]; total: number }> {
+    const knex = await this.knex();
+    const base = knex<OutboundHeaderRow>('stock_docs')
+      .where('doc_type', 'out')
+      .where('partner_id', customerId)
+      // 只认客户侧的出库原因：other_out 之类是供应商侧，不能按客户回出来。
+      .whereIn('reason', partnerReasonsOfSide('customers'));
+    const total = await countOf(base);
+    const rows = await base.clone()
+      .select('id', 'doc_no', 'doc_date', 'payable_total', 'remark')
+      .orderBy('doc_date', 'desc').orderBy('id', 'asc')
+      .limit(query.pageSize).offset((query.page - 1) * query.pageSize);
+    const warehouses = await this.warehousesByDoc(knex, rows.map((row) => row.id));
+    return {
+      items: rows.map((row) => ({
+        docNo: String(row.doc_no),
+        date: row.doc_date === null ? '' : day(row.doc_date),
+        amount: num(row.payable_total),
+        remark: String(row.remark ?? ''),
+        warehouses: warehouses.get(row.id) ?? [],
+      })),
+      total,
+    };
+  }
+
+  /** 一张出库单明细涉及的仓库，去重，按仓名排序；只回标识与名称。 */
+  private async warehousesByDoc(
+    knex: Knex, docIds: readonly string[],
+  ): Promise<Map<string, { id: string; name: string }[]>> {
+    const byDoc = new Map<string, { id: string; name: string }[]>();
+    if (docIds.length === 0) return byDoc;
+    const lines = await knex<{ doc_id: string; warehouse_id: string }>('stock_doc_lines')
+      .select('doc_id', 'warehouse_id')
+      .whereIn('doc_id', [...docIds])
+      .distinct();
+    const ids = [...new Set(lines.map((line) => line.warehouse_id))];
+    const named = ids.length === 0
+      ? []
+      : await knex<{ id: string; name: string }>('warehouses').select('id', 'name').whereIn('id', ids);
+    const refs = new Map(ids.map((id) => [id, { id, name: named.find((row) => row.id === id)?.name ?? id }]));
+    for (const line of lines) {
+      const list = byDoc.get(line.doc_id) ?? [];
+      list.push(refs.get(line.warehouse_id) ?? { id: line.warehouse_id, name: line.warehouse_id });
+      byDoc.set(line.doc_id, list);
+    }
+    for (const list of byDoc.values())
+      list.sort((left, right) => left.name.localeCompare(right.name));
+    return byDoc;
   }
 
   public async detailDoc(kind: DocKind, id: string, knexArg?: Knex): Promise<DocRecord | undefined> {
@@ -573,6 +723,17 @@ export class DatabaseReconciliationReader {
     };
   }
 
+  private statusesOf(row: ReconHeaderRow, kind: ReconKind): Pick<ReconRecord,
+  'incomeStatus' | 'paidStatus' | 'invoiceStatus'> {
+    const period = num(row.period_amount);
+    const split = (amount: number): ReconStatus =>
+      amount <= 0 ? 'unsettled' : amount >= period - 0.005 ? 'settled' : 'partial';
+    const invoiceStatus = split(num(row.reconciled_invoice_amount ?? 0));
+    return kind === 'receivable'
+      ? { incomeStatus: split(num(row.reconciled_income_amount ?? 0)), invoiceStatus }
+      : { paidStatus: split(num(row.reconciled_paid_amount ?? 0)), invoiceStatus };
+  }
+
   public async listRecons(kind: ReconKind, query: PageQuery) {
     const knex = await this.knex();
     const config = RECON_CONFIG[kind];
@@ -599,8 +760,32 @@ export class DatabaseReconciliationReader {
     const total = await countOf(base);
     const rows = (await base.clone().orderBy('recon_date', 'desc').orderBy('id', 'asc')
       .limit(query.pageSize).offset((query.page - 1) * query.pageSize)) as ReconHeaderRow[];
+    const reconIds = rows.map((row) => row.id);
+    const snapshots = reconIds.length === 0 ? [] : await knex<{ recon_id: string; source_doc_id: string }>(
+      'recon_snapshot_lines',
+    ).select('recon_id', 'source_doc_id').whereIn('recon_id', reconIds);
+    const docIds = [...new Set(snapshots.map((line) => line.source_doc_id))];
+    const docNos = new Map<string, string>();
+    if (docIds.length > 0) {
+      const docs = await knex<{ id: string; doc_no: string }>('stock_docs')
+        .select('id', 'doc_no').whereIn('id', docIds);
+      for (const doc of docs) docNos.set(doc.id, doc.doc_no);
+    }
+    const nosByRecon = new Map<string, string[]>();
+    for (const line of snapshots) {
+      const list = nosByRecon.get(line.recon_id) ?? [];
+      const docNo = docNos.get(line.source_doc_id);
+      if (docNo !== undefined) list.push(docNo);
+      nosByRecon.set(line.recon_id, list);
+    }
     const items: ReconRecord[] = [];
-    for (const row of rows) items.push(await this.reconView(kind, knex, row, false));
+    for (const row of rows) {
+      const record = await this.reconView(kind, knex, row, false);
+      items.push({
+        ...record,
+        sourceDocNos: [...new Set(nosByRecon.get(row.id) ?? [])].sort(),
+      });
+    }
     return { items, total };
   }
 
@@ -682,21 +867,59 @@ export class DatabaseReconciliationReader {
     withDetail: boolean, snapshots: readonly SnapshotRow[] = [],
   ): Promise<ReconRecord> {
     const partnerId = kind === 'receivable' ? row.customer_id : row.supplier_id;
+    const sourceDocIds = [...new Set(snapshots.map((line) => line.source_doc_id))];
+    const docNos = new Map<string, string>();
+    if (sourceDocIds.length > 0) {
+      const docs = await knex<{ id: string; doc_no: string }>('stock_docs')
+        .select('id', 'doc_no').whereIn('id', sourceDocIds);
+      for (const doc of docs) docNos.set(doc.id, doc.doc_no);
+    }
+    const warehouseIds = [...new Set(snapshots
+      .map((line) => line.warehouse_id)
+      .filter((id): id is string => id !== null && id !== undefined))];
+    const warehouseNames = new Map<string, string>();
+    if (warehouseIds.length > 0) {
+      const warehouses = await knex<{ id: string; name: string }>('warehouses')
+        .select('id', 'name').whereIn('id', warehouseIds);
+      for (const warehouse of warehouses) warehouseNames.set(warehouse.id, warehouse.name);
+    }
     const snapshotLines: SnapshotLine[] = snapshots.map((line) => ({
       id: line.id,
       reconId: line.recon_id,
       side: line.side,
       sourceDocId: line.source_doc_id,
+      sourceDocNo: docNos.get(line.source_doc_id) ?? '',
       itemId: line.item_id,
       item: {
         id: line.item_id, code: line.item_code, name: line.item_name,
         spec: line.item_spec, unitCode: line.unit_code,
+        barcode: line.barcode, categoryCode: line.category_code,
       },
       qty: num(line.qty),
       taxRate: nullableNum(line.tax_rate),
       taxIncludedPrice: nullableNum(line.tax_included_price),
       taxIncludedAmount: nullableNum(line.tax_included_amount),
       note: line.note,
+      warehouse: line.warehouse_id === null || line.warehouse_id === undefined
+        ? null
+        : { id: line.warehouse_id, name: warehouseNames.get(line.warehouse_id) ?? '' },
+      docDate: line.doc_date === null || line.doc_date === undefined ? null : day(line.doc_date),
+      projectCode: line.project_code,
+      baseUnitCode: line.base_unit_code,
+      baseQty: nullableNum(line.base_qty),
+      unitRelation: line.unit_relation,
+      batchNo: line.batch_no,
+      productionDate: line.production_date === null || line.production_date === undefined
+        ? null : day(line.production_date),
+      expiryDate: line.expiry_date === null || line.expiry_date === undefined
+        ? null : day(line.expiry_date),
+      taxAmount: nullableNum(line.tax_amount),
+      taxExcludedPrice: nullableNum(line.tax_excluded_price),
+      taxExcludedAmount: nullableNum(line.tax_excluded_amount),
+      englishName: line.english_name,
+      brand: line.brand,
+      manufacturerModel: line.manufacturer_model,
+      serialNo: null,
     }));
     const common = {
       id: row.id,
@@ -706,6 +929,7 @@ export class DatabaseReconciliationReader {
       periodAmount: num(row.period_amount),
       status: row.status as ReconRecord['status'],
       reconStatus: row.recon_status as ReconStatus,
+      ...this.statusesOf(row, kind),
       customer: kind === 'receivable' ? await partnerOf(knex, 'customers', partnerId) : null,
       supplier: kind === 'payable' ? await partnerOf(knex, 'suppliers', partnerId) : null,
       contactName: row.contact_name,
@@ -1237,19 +1461,34 @@ export class DatabaseReconciliationMutations {
     }
     for (const [side, ids] of groups) {
       if (ids === undefined || ids.length === 0) continue;
-      const docs = await knex<{ id: string; doc_type: string; status: string }>('stock_docs')
-        .select('id', 'doc_type', 'status').whereIn('id', ids);
+      const docs = await knex<{
+        id: string; doc_type: string; status: string;
+        doc_date: string | Date | null; project_code: string | null;
+      }>('stock_docs')
+        .select('id', 'doc_type', 'status', 'doc_date', 'project_code').whereIn('id', ids);
       const expected = side === 'out' ? 'out' : 'in';
       if (docs.length !== ids.length || docs.some((doc) => doc.doc_type !== expected || doc.status !== 'posted')) {
         return fail('source-invalid');
       }
+      const docById = new Map(docs.map((doc) => [doc.id, doc]));
       const lines = await knex<{
         id: string; doc_id: string; item_id: string; qty: string | number;
         tax_rate: string | number | null; tax_included_price: string | number | null;
         tax_included_amount: string | number | null; note: string | null;
+        warehouse_id: string | null; batch_no: string | null;
+        production_date: string | Date | null; expiry_date: string | Date | null;
+        tax_amount: string | number | null; tax_excluded_price: string | number | null;
+        tax_excluded_amount: string | number | null;
       }>('stock_doc_lines').whereIn('doc_id', ids).orderBy('id', 'asc');
-      const items = await knex<{ id: string; code: string; name: string; spec: string | null; unit_code: string }>('items')
-        .select('id', 'code', 'name', 'spec', 'unit_code')
+      const items = await knex<{
+        id: string; code: string; name: string; spec: string | null; unit_code: string;
+        category_code: string | null; barcode: string | null; english_name: string | null;
+        brand: string | null; manufacturer_model: string | null;
+      }>('items')
+        .select(
+          'id', 'code', 'name', 'spec', 'unit_code', 'category_code',
+          'barcode', 'english_name', 'brand', 'manufacturer_model',
+        )
         .whereIn('id', [...new Set(lines.map((line) => line.item_id))]);
       const itemById = new Map(items.map((item) => [item.id, item]));
       for (const line of lines) {
@@ -1270,6 +1509,24 @@ export class DatabaseReconciliationMutations {
           tax_included_price: line.tax_included_price,
           tax_included_amount: line.tax_included_amount,
           note: line.note,
+          warehouse_id: line.warehouse_id,
+          doc_date: docById.get(line.doc_id)?.doc_date ?? null,
+          project_code: docById.get(line.doc_id)?.project_code ?? null,
+          base_unit_code: item.unit_code,
+          base_qty: null,
+          unit_relation: null,
+          batch_no: line.batch_no,
+          production_date: line.production_date,
+          expiry_date: line.expiry_date,
+          tax_amount: line.tax_amount,
+          tax_excluded_price: line.tax_excluded_price,
+          tax_excluded_amount: line.tax_excluded_amount,
+          category_code: item.category_code,
+          barcode: item.barcode,
+          english_name: item.english_name,
+          brand: item.brand,
+          manufacturer_model: item.manufacturer_model,
+          serial_no: null,
         });
       }
     }

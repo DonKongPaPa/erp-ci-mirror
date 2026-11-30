@@ -338,11 +338,25 @@ export function partnerSummaryPermissions(side: PartnerArchiveSide): {
   return { archive, entity };
 }
 
+/** 客户详情窄读能读的字段：收入记录与销售开票记录各四列。 */
+const ledgerIncome = defineDatabasePermission((permission) =>
+  permission
+    .collection('incomeRecords')
+    .title({ key: 'authorization.incomeRecords.tables.records', ns: NAMESPACE })
+    .read(['docNo', 'incomeDate', 'totalAmount', 'remark']),
+);
+const ledgerInvoice = defineDatabasePermission((permission) =>
+  permission
+    .collection('saleInvoiceRecords')
+    .title({ key: 'authorization.saleInvoiceRecords.tables.records', ns: NAMESPACE })
+    .read(['docNo', 'invoiceDate', 'totalAmount', 'remark']),
+);
+
 /** 客户与供应商同形不同名：动作名一致，授权的对象不同。 */
 const definePartnerResource = (id: 'customers' | 'suppliers') =>
   defineCompositeResource(id, (resource) => {
     const side = id === 'customers';
-    return resource
+    const base = resource
       .title({ key: `authorization.${id}.title`, ns: NAMESPACE })
       .action('view', (action) =>
         action
@@ -369,6 +383,17 @@ const definePartnerResource = (id: 'customers' | 'suppliers') =>
           .grant('partnerContacts', writeContacts)
           .grant('partnerAddresses', updateAddresses),
       );
+    // R-096 第二批：只有客户有这个窄读 —— 销售在客户详情里看本客户的开票与收款。
+    // 框架要求每个动作至少授一条；这里只授两张单据表的四列（单号、日期、金额、备注），
+    // 不授经办人、付款方、发票号码、明细与客户；端点另按客户过滤。
+    return side
+      ? base.action('financeLedgerView', (action) =>
+          action
+            .title({ key: `authorization.${id}.actions.financeLedgerView`, ns: NAMESPACE })
+            .grant('incomeRecords', ledgerIncome)
+            .grant('saleInvoiceRecords', ledgerInvoice),
+        )
+      : base;
   });
 
 export const customers = definePartnerResource('customers');

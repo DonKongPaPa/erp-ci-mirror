@@ -129,6 +129,8 @@ export const CustomerListQuery = z.object({
   followUpStatusCode: z.string().min(1).max(32).optional(),
   contactFrom: isoDateOnly.optional(),
   contactTo: isoDateOnly.optional(),
+  nextContactFrom: isoDateOnly.optional(),
+  nextContactTo: isoDateOnly.optional(),
   page,
   pageSize,
 });
@@ -177,6 +179,7 @@ export const CustomerDetailSchema = z.object({
   followUpStatusCode: z.string().nullable(),
   customFields: z.array(customField).nullable(),
   lastContactAt: z.string().nullable(),
+  nextContactDate: z.string().nullable(),
   contacts: z.array(partyContact),
   addresses: z.array(partyAddress),
   createdAt: z.string(),
@@ -191,6 +194,27 @@ export const CustomerDetailSchema = z.object({
 });
 
 export const CustomerOptionsSchema = paged(partyOption);
+
+/**
+ * R-096 第二批：客户详情的开票 / 收款窄读。一行恰好四列 —— 没有标识，所以不能拿它去读单据详情；
+ * 也没有经办人、客户摘要、付款方与类型。
+ */
+export const CustomerLedgerQuery = z.object({
+  kind: z.enum(['income', 'invoice', 'out']),
+  page,
+  pageSize,
+});
+
+export const CustomerLedgerEntrySchema = z.object({
+  docNo: z.string(),
+  date: z.string(),
+  amount: z.number(),
+  remark: z.string(),
+  /** 出库窄读才有：该单明细涉及的仓库（去重）。 */
+  warehouses: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+});
+
+export const CustomerLedgerSchema = paged(CustomerLedgerEntrySchema);
 
 export const CreateCustomerBody = z.object({
   ...createPartyBody,

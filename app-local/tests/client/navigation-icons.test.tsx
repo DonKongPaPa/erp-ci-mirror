@@ -374,6 +374,7 @@ describe('生产分组的导航图标', () => {
       mesReportRules: 'SlidersHorizontal',
       processDocChanges: 'History',
       mesOperationPrices: 'CircleDollarSign',
+    mesWorkTimes: 'CalendarClock',
       productionBoard: 'ChartGantt',
       productionStats: 'ChartPie',
       workReports: 'HardHat',
@@ -414,6 +415,7 @@ describe('生产分组的导航图标', () => {
       'mesReportRules',
       'processDocChanges',
       'mesOperationPrices',
+      'mesWorkTimes',
       'workOrders',
       'workReports',
       // R-091：两个只读看板排在工单与报工之后（页面集成分支定的页序）。

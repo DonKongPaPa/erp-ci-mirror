@@ -1,7 +1,7 @@
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
-import { useMemo, type ReactElement } from 'react';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
   Link,
   Outlet,
@@ -18,13 +18,21 @@ import {
   TypeBadge,
 } from '#components/erp/detail';
 import { RecordRoute } from '#components/erp/form-route';
+import { errorText } from '#components/erp/messages';
 import { useRecord } from '#components/erp/record';
 import { Button } from '#components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
 
 import { PROCESS_DOC_RESOURCE } from '#lib/process-documents';
 
-import { ItemsClient, type Item } from './client.js';
+import {
+  ItemsClient,
+  type Item,
+  type ItemBomRelation,
+  type ItemRelationOrder,
+  type ItemRelations,
+  type ItemStockTransaction,
+} from './client.js';
 import {
   categoryLabel,
   unitLabel,
@@ -125,7 +133,68 @@ function ItemDrawer({
   const { t } = useTranslation();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'processDocs' ? 'processDocs' : 'info';
+  const TAB_KEYS = ['info', 'relations', 'stock', 'boms', 'print', 'processDocs'] as const;
+  type ItemTab = (typeof TAB_KEYS)[number];
+  const rawTab = params.get('tab') ?? '';
+  const tab: ItemTab = (TAB_KEYS as readonly string[]).includes(rawTab)
+    ? (rawTab as ItemTab)
+    : 'info';
+  // 四段往来各看各的动作；缺权只影响那一段，不挡 items.view 的详情主流程。
+  const canPurchases = useCan({
+    resource: { type: 'composite', id: 'purchaseOrders' },
+    action: 'view',
+  });
+  const canSales = useCan({
+    resource: { type: 'composite', id: 'salesOrders' },
+    action: 'view',
+  });
+  // 金额是订单的独立只读动作：有订单读、没有 viewPrice 时不画金额列。
+  const canPurchasesPrice = useCan({
+    resource: { type: 'composite', id: 'purchaseOrders' },
+    action: 'viewPrice',
+  });
+  const canSalesPrice = useCan({
+    resource: { type: 'composite', id: 'salesOrders' },
+    action: 'viewPrice',
+  });
+  const canStock = useCan({
+    resource: { type: 'composite', id: 'inventory' },
+    action: 'stockView',
+  });
+  const canBoms = useCan({
+    resource: { type: 'composite', id: 'boms' },
+    action: 'view',
+  });
+  const permissionsPending =
+    canPurchases.isPending || canSales.isPending ||
+    canPurchasesPrice.isPending || canSalesPrice.isPending ||
+    canStock.isPending || canBoms.isPending;
+  const [relations, setRelations] = useState<ItemRelations>();
+  const [relationsError, setRelationsError] = useState<string>();
+  const needsRelations =
+    tab === 'relations'
+      ? canPurchases.can || canSales.can
+      : tab === 'stock'
+        ? canStock.can
+        : tab === 'boms'
+          ? canBoms.can
+          : false;
+  useEffect(() => {
+    // 没有那一段的授权就不发请求：页签直接显示「无权查看」，不用整体请求再丢掉。
+    if (!needsRelations || permissionsPending || relations !== undefined) return;
+    let live = true;
+    void client.relations(item.id).then(
+      (data) => {
+        if (live) setRelations(data);
+      },
+      (cause: unknown) => {
+        if (live) setRelationsError(errorText(cause, t));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [needsRelations, permissionsPending, relations, client, item.id, t]);
   const base = `/items/${encodeURIComponent(item.id)}`;
   const active = item.status === 'active';
   const { dialog, ask, activate } = useStatusChange<Item>({
@@ -183,6 +252,18 @@ function ItemDrawer({
         <TabsList variant='line'>
           <TabsTrigger value='info' className='px-3'>
             {t('erp.detail.basic')}
+          </TabsTrigger>
+          <TabsTrigger value='relations' className='px-3'>
+            {t('items.tabs.relations')}
+          </TabsTrigger>
+          <TabsTrigger value='stock' className='px-3'>
+            {t('items.tabs.stockTransactions')}
+          </TabsTrigger>
+          <TabsTrigger value='boms' className='px-3'>
+            {t('items.tabs.boms')}
+          </TabsTrigger>
+          <TabsTrigger value='print' className='px-3'>
+            {t('items.tabs.printLabel')}
           </TabsTrigger>
           <TabsTrigger value='processDocs' className='px-3'>
             {t('processDocs.tab')}
@@ -242,13 +323,251 @@ function ItemDrawer({
           ]}
         />
         </DetailSection>
-      ) : (
+      ) : tab === 'processDocs' ? (
         <ProcessDocumentsPanel
           itemId={item.id}
           canMaintain={canMaintainProcessDocs}
         />
+      ) : tab === 'print' ? (
+        <PrintLabelTab />
+      ) : (
+        <RelationsTab
+          tab={tab}
+          canPurchases={canPurchases.can}
+          canSales={canSales.can}
+          showPurchaseAmount={canPurchasesPrice.can}
+          showSalesAmount={canSalesPrice.can}
+          canStock={canStock.can}
+          canBoms={canBoms.can}
+          relations={relations}
+          error={relationsError}
+        />
       )}
       {dialog}
     </RecordDrawer>
+  );
+}
+
+function numberText(locale: string, value: number): string {
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(value);
+}
+
+function moneyText(locale: string, value: number): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: 'CNY',
+    minimumFractionDigits: 2,
+  }).format(value);
+}
+
+function NoPermission(): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <p role='status' className='text-sm text-muted-foreground'>
+      {t('items.relations.noPermission')}
+    </p>
+  );
+}
+
+function Loading(): ReactElement {
+  const { t } = useTranslation();
+  return <p role='status'>{t('status.loading')}</p>;
+}
+
+function OrderList({
+  rows,
+  locale,
+  showAmount,
+}: {
+  readonly rows: readonly ItemRelationOrder[];
+  readonly locale: string;
+  readonly showAmount: boolean;
+}): ReactElement {
+  const { t } = useTranslation();
+  if (rows.length === 0) {
+    return <p className='text-sm text-muted-foreground'>{t('items.relations.empty')}</p>;
+  }
+  return (
+    <ul className='flex flex-col divide-y divide-border'>
+      {rows.map((row) => (
+        <li
+          key={`${row.orderNo}-${row.orderDate}-${row.qty}-${row.amount ?? 'null'}`}
+          className={`grid gap-1 py-2 text-sm ${showAmount ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}
+        >
+          <span className='font-medium tabular-nums'>{row.orderNo}</span>
+          <span>{row.orderDate}</span>
+          <span className='tabular-nums'>{numberText(locale, row.qty)}</span>
+          {showAmount ? (
+            <span className='tabular-nums'>
+              {row.amount === null
+                ? t('items.relations.none')
+                : moneyText(locale, row.amount)}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function StockList({
+  rows,
+  locale,
+}: {
+  readonly rows: readonly ItemStockTransaction[];
+  readonly locale: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  if (rows.length === 0) {
+    return <p className='text-sm text-muted-foreground'>{t('items.stockTransactions.empty')}</p>;
+  }
+  return (
+    <ul className='flex flex-col divide-y divide-border'>
+      {rows.map((row) => (
+        <li
+          key={`${row.docNo}-${row.at}-${row.qtyDelta}-${row.balanceAfter}`}
+          className='grid gap-1 py-2 text-sm sm:grid-cols-4'
+        >
+          <span className='font-medium tabular-nums'>{row.docNo}</span>
+          <span>{row.at.slice(0, 10)}</span>
+          <span className='tabular-nums'>{numberText(locale, row.qtyDelta)}</span>
+          <span className='tabular-nums'>{numberText(locale, row.balanceAfter)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function BomList({
+  rows,
+  locale,
+}: {
+  readonly rows: readonly ItemBomRelation[];
+  readonly locale: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  if (rows.length === 0) {
+    return <p className='text-sm text-muted-foreground'>{t('items.boms.empty')}</p>;
+  }
+  return (
+    <ul className='flex flex-col divide-y divide-border'>
+      {rows.map((row) => (
+        <li
+          key={row.docNo}
+          className='grid gap-1 py-2 text-sm sm:grid-cols-4'
+        >
+          <span className='font-medium tabular-nums'>{row.docNo}</span>
+          <span>{row.version}</span>
+          <span>{row.isDefault ? t('items.boms.yes') : t('items.boms.no')}</span>
+          <span className='tabular-nums'>
+            {row.dailyOutput === null
+              ? t('items.boms.none')
+              : numberText(locale, row.dailyOutput)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RelationsTab({
+  tab,
+  canPurchases,
+  canSales,
+  showPurchaseAmount,
+  showSalesAmount,
+  canStock,
+  canBoms,
+  relations,
+  error,
+}: {
+  readonly tab: 'relations' | 'stock' | 'boms';
+  readonly canPurchases: boolean;
+  readonly canSales: boolean;
+  readonly showPurchaseAmount: boolean;
+  readonly showSalesAmount: boolean;
+  readonly canStock: boolean;
+  readonly canBoms: boolean;
+  readonly relations?: ItemRelations;
+  readonly error?: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  const { locale } = useLocale();
+  if (error !== undefined) {
+    return (
+      <p role='alert' className='text-sm text-destructive'>
+        {error}
+      </p>
+    );
+  }
+  if (tab === 'relations') {
+    return (
+      <>
+        <DetailSection title={t('items.relations.purchases')}>
+          {canPurchases
+            ? relations
+              ? (
+                  <OrderList
+                    rows={relations.purchases}
+                    locale={locale}
+                    showAmount={showPurchaseAmount}
+                  />
+                )
+              : <Loading />
+            : <NoPermission />}
+        </DetailSection>
+        <DetailSection title={t('items.relations.sales')}>
+          {canSales
+            ? relations
+              ? (
+                  <OrderList
+                    rows={relations.sales}
+                    locale={locale}
+                    showAmount={showSalesAmount}
+                  />
+                )
+              : <Loading />
+            : <NoPermission />}
+        </DetailSection>
+      </>
+    );
+  }
+  if (tab === 'stock') {
+    return (
+      <DetailSection title={t('items.tabs.stockTransactions')}>
+        {canStock
+          ? relations
+            ? <StockList rows={relations.stockTransactions} locale={locale} />
+            : <Loading />
+          : <NoPermission />}
+      </DetailSection>
+    );
+  }
+  return (
+    <DetailSection title={t('items.tabs.boms')}>
+      {canBoms
+        ? relations
+          ? <BomList rows={relations.boms} locale={locale} />
+          : <Loading />
+        : <NoPermission />}
+    </DetailSection>
+  );
+}
+
+/** 标签打印本轮只留入口：按钮不调任何端点，点击给出「未开通」说明。 */
+function PrintLabelTab(): ReactElement {
+  const { t } = useTranslation();
+  const [notice, setNotice] = useState(false);
+  return (
+    <DetailSection title={t('items.tabs.printLabel')}>
+      <Button type='button' variant='outline' onClick={() => setNotice(true)}>
+        {t('items.printLabel.button')}
+      </Button>
+      {notice ? (
+        <p role='status' className='text-sm text-muted-foreground'>
+          {t('items.printLabel.unavailable')}
+        </p>
+      ) : null}
+    </DetailSection>
   );
 }

@@ -464,9 +464,9 @@ export class DatabaseReportEngine {
       const withPrice = await allows('purchaseOrders.viewPrice');
       const categoryById = await loadCategoryIds();
       const itemInfo = await loadItemInfo();
-      const orders = await allPages((page) => orderReader.list('purchase', {
+      const orders = (await allPages((page) => orderReader.list('purchase', {
         ...purchaseOrderQuery(filters), page,
-      }, withPrice));
+      }, withPrice))).filter((order) => order.status !== 'draft' && order.status !== 'cancelled');
       const rows: SourceRow[] = [];
       for (const order of orders) {
         const detail = await orderReader.detail('purchase', order.id, withPrice);
@@ -504,9 +504,9 @@ export class DatabaseReportEngine {
       const withPrice = await allows('salesOrders.viewPrice');
       const categoryById = await loadCategoryIds();
       const itemInfo = await loadItemInfo();
-      const orders = await allPages((page) => orderReader.list('sales', {
+      const orders = (await allPages((page) => orderReader.list('sales', {
         ...purchaseOrderQuery(filters), page,
-      }, withPrice));
+      }, withPrice))).filter((order) => order.status !== 'draft' && order.status !== 'cancelled');
       const rows: SourceRow[] = [];
       for (const order of orders) {
         const detail = await orderReader.detail('sales', order.id, withPrice);
@@ -542,9 +542,9 @@ export class DatabaseReportEngine {
       const kind = purchase ? 'purchase' : 'sales';
       const withPrice = await allows(`${kind === 'purchase' ? 'purchaseOrders' : 'salesOrders'}.viewPrice`);
       // 已出库 / 已入库、已收 / 已付、已开票全部取业务单据的回写列，不在报表里另算一套。
-      const orders = await allPages((page) => orderReader.list(kind, {
+      const orders = (await allPages((page) => orderReader.list(kind, {
         ...purchaseOrderQuery(filters), page,
-      }, withPrice));
+      }, withPrice))).filter((order) => order.status !== 'draft' && order.status !== 'cancelled');
       const returns = await allPages((page) => returnsReader.list(kind, { page, pageSize: 1000 }));
       const returnsByOrder = new Map<string, number>();
       for (const doc of returns) {

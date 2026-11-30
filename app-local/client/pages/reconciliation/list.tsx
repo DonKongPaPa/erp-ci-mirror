@@ -34,6 +34,10 @@ interface ListRow {
   readonly currencyCode?: string | null;
   readonly handler?: { readonly userId: string; readonly name: string } | null;
   readonly reconStatus?: 'unsettled' | 'partial' | 'settled';
+  readonly sourceDocNos?: readonly string[];
+  readonly incomeStatus?: 'unsettled' | 'partial' | 'settled';
+  readonly paidStatus?: 'unsettled' | 'partial' | 'settled';
+  readonly invoiceStatus?: 'unsettled' | 'partial' | 'settled';
   readonly totalAmount?: number;
   readonly periodAmount?: number;
   readonly status: string;
@@ -134,10 +138,25 @@ export function ReconciliationListPage({ kind }: {
       },
     ];
     if (kind.group === 'recon')
-      cols.push({
-        id: 'reconStatus', header: t('reconciliation.reconStatus'),
-        cell: ({ row }) => row.original.reconStatus ? <ReconStatusBadge status={row.original.reconStatus} /> : <Dash />,
-      });
+      cols.push(
+        {
+          id: 'sourceDocNos', header: t('reconciliation.sourceDocNos'),
+          cell: ({ row }) => row.original.sourceDocNos?.join(' / ') || <Dash />,
+        },
+        {
+          id: kind.id === 'receivable' ? 'incomeStatus' : 'paidStatus',
+          header: t(kind.id === 'receivable' ? 'reconciliation.incomeStatus' : 'reconciliation.paidStatus'),
+          cell: ({ row }) => {
+            const status = kind.id === 'receivable' ? row.original.incomeStatus : row.original.paidStatus;
+            return status ? <ReconStatusBadge status={status} /> : <Dash />;
+          },
+        },
+        {
+          id: 'invoiceStatus', header: t('reconciliation.invoiceStatus'),
+          cell: ({ row }) => row.original.invoiceStatus
+            ? <ReconStatusBadge status={row.original.invoiceStatus} /> : <Dash />,
+        },
+      );
     if (writable)
       cols.push({
         id: 'actions', header: () => <span className='sr-only'>{t('erp.fields.actions')}</span>,

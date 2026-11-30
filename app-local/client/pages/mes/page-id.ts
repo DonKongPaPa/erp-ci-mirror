@@ -8,6 +8,7 @@ export const MES_PATHS = {
   defectItems: '/mes/defect-items',
   reportRules: '/mes/report-rules',
   operationPrices: '/mes/operation-prices',
+  workTimes: '/mes/work-times',
 } as const;
 
 export type MesPathKey = keyof typeof MES_PATHS;
@@ -29,6 +30,7 @@ export const MES_ENDPOINTS: Readonly<Record<MesPathKey, string>> = {
   defectItems: 'defect-items',
   reportRules: 'report-rules',
   operationPrices: 'operation-prices',
+  workTimes: 'work-time-settings',
 };
 
 /** 四个报工规则的固定键；值只由这里的下拉给，服务端只收 value。 */
@@ -94,4 +96,5 @@ export const MES_NAV_PAGES: readonly string[] = [
   'mesDefectItems',
   'mesReportRules',
   'mesOperationPrices',
+  'mesWorkTimes',
 ];

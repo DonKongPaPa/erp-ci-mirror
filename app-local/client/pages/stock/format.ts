@@ -18,6 +18,14 @@ export function formatQty(value: number, locale: string): string {
   );
 }
 
+/** 金额：至少两位小数、最多四位（基准价是 decimal(18,4)），带千分位。 */
+export function formatAmount(value: number, locale: string): string {
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  }).format(value);
+}
+
 const DAY = /^\d{4}-\d{2}-\d{2}$/u;
 
 function localDate(text: string): Date | undefined {

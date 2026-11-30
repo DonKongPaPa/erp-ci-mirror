@@ -14,6 +14,7 @@ import { apiRoutes as productionDashboardRoutes } from './production-dashboard.j
 import { apiRoutes as qualityRoutes } from './quality.js';
 import { apiRoutes as departmentRoutes } from './departments.js';
 import { apiRoutes as employeeRoutes } from './employees.js';
+import { apiRoutes as contactRecordRoutes } from './contact-records.js';
 import { apiRoutes as customerRoutes } from './customers.js';
 import { apiRoutes as supplierRoutes } from './suppliers.js';
 import { apiRoutes as shiftRoutes } from './shifts.js';
@@ -60,6 +61,8 @@ const routes: readonly AppRouteContribution<Application>[] = [
   qualityRoutes,
   departmentRoutes,
   employeeRoutes,
+  // R-071 第 3 条：联系记录端点；/customers/follow-ups 必须在 customers 的 /:id 之前。
+  contactRecordRoutes,
   // R-096 第二片：CRM 与供应商管理两组新端点。
   customerRoutes,
   supplierRoutes,

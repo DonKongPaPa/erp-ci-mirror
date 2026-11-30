@@ -50,11 +50,14 @@ export const objectResponse = (
   content: { 'application/json': { schema: resolver(schema) } },
 });
 
+/** 客户与供应商资源上的动作；financeLedgerView 只有客户有（R-096 第二批）。 */
+export type PartyAction = 'view' | 'create' | 'update' | 'financeLedgerView';
+
 /** 授权只问本侧资源；没有动作的人 403，回包不含内容。 */
 export async function authorizeParty(
   context: PartyContext,
   domain: PartyDomain,
-  action: 'view' | 'create' | 'update',
+  action: PartyAction,
 ): Promise<void> {
   const decision = await context.get('authz').authorize({
     resource: { type: 'composite', id: domain },

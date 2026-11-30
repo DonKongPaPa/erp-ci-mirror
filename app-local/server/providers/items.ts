@@ -246,11 +246,53 @@ export interface UpdateCategoryInput {
   readonly sort?: number;
 }
 
+/** R-019 复刻补齐 第 2 条：物品详情的四段往来摘要；没权限的段由端点回空数组，不报 403。 */
+export interface ItemRelationOrder {
+  readonly orderNo: string;
+  readonly orderDate: string;
+  readonly qty: number;
+  readonly amount: number | null;
+}
+
+export interface ItemStockTransaction {
+  readonly docNo: string;
+  readonly at: string;
+  readonly qtyDelta: number;
+  readonly balanceAfter: number;
+}
+
+export interface ItemBomSummary {
+  readonly docNo: string;
+  readonly version: string;
+  readonly isDefault: boolean;
+  readonly dailyOutput: number | null;
+}
+
+export interface ItemRelationOptions {
+  readonly purchases: boolean;
+  readonly purchasesPrice: boolean;
+  readonly sales: boolean;
+  readonly salesPrice: boolean;
+  readonly stockTransactions: boolean;
+  readonly boms: boolean;
+}
+
+export interface ItemRelations {
+  readonly purchases: readonly ItemRelationOrder[];
+  readonly sales: readonly ItemRelationOrder[];
+  readonly stockTransactions: readonly ItemStockTransaction[];
+  readonly boms: readonly ItemBomSummary[];
+}
+
 export interface ItemsReader {
   list(query: ItemQuery): Promise<Page<ItemRecord>>;
   /** 搜索下拉专用：q 只匹配编码与名称，unit 是单位名（取不到时退回编码）。 */
   options(query: ItemOptionsQuery): Promise<Page<ItemOption>>;
   detail(id: string): Promise<ItemRecord | undefined>;
+  relations(
+    id: string,
+    options: ItemRelationOptions,
+  ): Promise<ItemRelations | undefined>;
   listUnits(query: DictionaryQuery): Promise<Page<UnitRecord>>;
   unitDetail(code: string): Promise<UnitRecord | undefined>;
   listCategories(query: DictionaryQuery): Promise<Page<CategoryRecord>>;
@@ -498,6 +540,22 @@ function matches(row: Record<string, unknown>, q: string | undefined): boolean {
   });
 }
 
+/** 摘要端点每段最多回 50 条，按时间倒序；设计没有分页，超过的部分不在这里翻。 */
+const RELATION_LIMIT = 50;
+
+function dayText(value: string | Date): string {
+  return typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10);
+}
+
+function timeText(value: string | Date): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+function amountOf(qty: number, price: number | string | null | undefined): number | null {
+  if (price === null || price === undefined) return null;
+  return Math.round(qty * Number(price) * 10_000) / 10_000;
+}
+
 export class DatabaseItemsReader implements ItemsReader {
   public constructor(private readonly database: DatabaseManager) {}
 
@@ -581,6 +639,114 @@ export class DatabaseItemsReader implements ItemsReader {
     if (row === undefined) return undefined;
     const qty = balances.reduce((sum, balance) => sum + Number(balance.qty ?? 0), 0);
     return viewItem(withStock(row, new Map([[id, qty]])));
+  }
+
+  public async relations(
+    id: string,
+    options: ItemRelationOptions,
+  ): Promise<ItemRelations | undefined> {
+    const item = await this.database.repository<ItemRecord>('items').findOne({
+      filter: { id },
+    });
+    if (item === undefined) return undefined;
+    const [purchases, sales, stockTransactions, boms] = await Promise.all([
+      options.purchases
+        ? this.orderRelations('purchaseOrders', 'purchaseOrderLines', id, options.purchasesPrice)
+        : [],
+      options.sales
+        ? this.orderRelations('salesOrders', 'salesOrderLines', id, options.salesPrice)
+        : [],
+      options.stockTransactions ? this.stockRelations(id) : [],
+      options.boms ? this.bomRelations(id) : [],
+    ]);
+    return { purchases, sales, stockTransactions, boms };
+  }
+
+  private async orderRelations(
+    orderCollection: 'purchaseOrders' | 'salesOrders',
+    lineCollection: 'purchaseOrderLines' | 'salesOrderLines',
+    itemId: string,
+    showAmount: boolean,
+  ): Promise<readonly ItemRelationOrder[]> {
+    const lines = await this.database
+      .repository<{
+        orderId: string;
+        itemId: string;
+        qty: number | string;
+        price: number | string | null;
+      }>(lineCollection)
+      .findMany({ filter: { itemId } });
+    if (lines.length === 0) return [];
+    const orders = await this.database
+      .repository<{ id: string; orderNo: string; orderDate: string | Date }>(orderCollection)
+      .findMany();
+    const byId = new Map(orders.map((order) => [order.id, order]));
+    return lines
+      .flatMap((line) => {
+        const order = byId.get(line.orderId);
+        if (order === undefined) return [];
+        const qty = Number(line.qty ?? 0);
+        return [{
+          orderNo: order.orderNo,
+          orderDate: dayText(order.orderDate),
+          qty,
+          // 与订单详情一致：价格与金额只在持有该订单的 viewPrice 时出现；
+          // 这里按主会话口径仍保留 amount 键，但没有授权时回 null。
+          amount: showAmount ? amountOf(qty, line.price) : null,
+        }];
+      })
+      .sort((left, right) =>
+        left.orderDate < right.orderDate ? 1 : left.orderDate > right.orderDate ? -1 : 0,
+      )
+      .slice(0, RELATION_LIMIT);
+  }
+
+  private async stockRelations(itemId: string): Promise<readonly ItemStockTransaction[]> {
+    const rows = await this.database
+      .repository<{
+        itemId: string;
+        docNo: string;
+        qtyDelta: number | string;
+        balanceAfter: number | string;
+        at: string | Date;
+      }>('stockTransactions')
+      .findMany({ filter: { itemId } });
+    return rows
+      .sort((left, right) => (String(left.at) < String(right.at) ? 1 : -1))
+      .slice(0, RELATION_LIMIT)
+      .map((row) => ({
+        docNo: row.docNo,
+        at: timeText(row.at),
+        qtyDelta: Number(row.qtyDelta),
+        balanceAfter: Number(row.balanceAfter),
+      }));
+  }
+
+  private async bomRelations(productId: string): Promise<readonly ItemBomSummary[]> {
+    const rows = await this.database
+      .repository<{
+        productId: string;
+        docNo: string;
+        version: string;
+        isDefault: boolean;
+        dailyOutput: number | string | null;
+      }>('boms')
+      .findMany({ filter: { productId } });
+    return rows
+      .sort((left, right) => {
+        if (left.isDefault !== right.isDefault) return left.isDefault ? -1 : 1;
+        return left.docNo < right.docNo ? 1 : left.docNo > right.docNo ? -1 : 0;
+      })
+      .slice(0, RELATION_LIMIT)
+      .map((row) => ({
+        docNo: row.docNo,
+        version: row.version,
+        isDefault: row.isDefault,
+        dailyOutput:
+          row.dailyOutput === null || row.dailyOutput === undefined
+            ? null
+            : Number(row.dailyOutput),
+      }));
   }
 
   public async listUnits(query: DictionaryQuery): Promise<Page<UnitRecord>> {

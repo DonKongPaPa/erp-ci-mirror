@@ -48,7 +48,7 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
     titleKey: 'navigation.businessSales',
     // 首选 ReceiptText 与第一个子页「销售订单」重复；取调研给的备选。
     icon: Handshake,
-    pages: ['salesOrders', 'quotations', 'orderLedger'],
+    pages: ['salesOrders', 'quotations', 'orderLedger', 'contactRecords', 'followUps', 'contactRecordReports'],
   },
   {
     name: 'businessFinance',
@@ -90,6 +90,7 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
       // R-067：近期变更排在五个 MES 设置页之后、窄读的工价页之前。
       'processDocChanges',
       'mesOperationPrices',
+      'mesWorkTimes',
       // W3-3 工单与 W3-4 报工：排在 MES 设置页之后，先工单后报工。
       'workOrders',
       'workReports',

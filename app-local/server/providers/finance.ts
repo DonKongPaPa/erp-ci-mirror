@@ -140,6 +140,8 @@ export interface FinancePageQuery {
   readonly projectCode?: string;
   readonly fundAccountCode?: string;
   readonly handlerUserId?: string;
+  /** 发起人 = 建单人；只作筛选，不在列表响应里回名称。 */
+  readonly initiatorUserId?: string;
   readonly currencyCode?: string;
   readonly from?: string;
   readonly to?: string;
@@ -457,6 +459,7 @@ export class DatabaseFinanceReader implements FinanceReader {
       if (query.projectCode !== undefined) void builder.where('project_code', query.projectCode);
       if (query.fundAccountCode !== undefined) void builder.where('fund_account_code', query.fundAccountCode);
       if (query.handlerUserId !== undefined) void builder.where('handler_user_id', query.handlerUserId);
+      if (query.initiatorUserId !== undefined) void builder.where('created_by_id', query.initiatorUserId);
       if (query.currencyCode !== undefined) void builder.where('currency_code', query.currencyCode);
       if (query.invoiceNo !== undefined) void builder.whereILike('invoice_no', `%${query.invoiceNo}%`);
       if (query.from !== undefined) void builder.where(config.date, '>=', query.from);

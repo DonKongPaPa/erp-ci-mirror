@@ -79,6 +79,10 @@ export interface ReconRecord {
   readonly periodAmount: number;
   readonly status: DocStatus;
   readonly reconStatus: ReconStatus;
+  readonly sourceDocNos?: readonly string[];
+  readonly incomeStatus?: ReconStatus;
+  readonly paidStatus?: ReconStatus;
+  readonly invoiceStatus?: ReconStatus;
   readonly reconciledIncomeAmount?: number;
   readonly reconciledInvoiceAmount?: number;
   readonly reconciledPaidAmount?: number;

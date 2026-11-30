@@ -38,6 +38,8 @@ import {
   DocListQuery,
   StockDocListSchema,
   StockDocSchemaOut,
+  StockDetailListQuery,
+  StockDetailListSchema,
   TransactionListQuery,
   TransactionListSchema,
   UpdateStockDocBody,
@@ -46,6 +48,7 @@ import {
   WarehouseListSchema,
 } from './inventory-schemas.js';
 import { VoidReasonBody } from './schemas.js';
+import { stockDetailToken } from '../providers/stock-detail.js';
 import { DocFileRuleError } from '../providers/doc-files.js';
 import { IqcRuleError } from '../providers/iqc.js';
 import { OutsourceRuleError } from '../providers/outsourcing-rules.js';
@@ -59,6 +62,18 @@ import {
   stockReaderToken,
   type StockRuleCode,
 } from '../providers/inventory.js';
+
+/** 物品的两个价格动作：库存明细的基准价与参考金额跟着它们走（与物品列表同两把锁）。 */
+type ItemPriceAction = 'viewPurchasePrice' | 'viewSalesPrice';
+
+async function hasItemPriceAction(context: InventoryContext, action: ItemPriceAction): Promise<boolean> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: 'items' },
+    action,
+  });
+  // 与 items.ts 的 hasItemsAction 同口径：root 的判定是 conditional，只有 deny 才算没有。
+  return decision.effect !== 'deny';
+}
 
 type InventoryAction =
   | 'warehouseView'
@@ -334,11 +349,13 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const authz = app.container.resolve(authorizationToken);
     const reader = app.container.resolve(stockReaderToken);
     const mutations = app.container.resolve(stockMutationsToken);
+    const stockDetail = app.container.resolve(stockDetailToken);
 
     for (const base of [
       '/warehouses',
       '/warehouses/*',
       '/stock/balances',
+      '/stock/detail',
       '/stock/transactions',
       '/stock-docs',
       '/stock-docs/*',
@@ -467,6 +484,39 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await authorizeInventory(context, 'stockView');
         const query = context.req.valid('query');
         const result = await reader.listBalances(query);
+        return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+      },
+    );
+
+    router.get(
+      '/stock/detail',
+      describeRoute({
+        tags: ['Inventory'],
+        summary: 'Stock detail by item',
+        description:
+          'Requires inventory.stockView, the same grant as GET /stock/balances. One row per item; quantities are computed when read (on-hand, sales occupied, production occupied, available, purchase in transit, in production, projected available) and per-warehouse on-hand. basePurchasePrice and referenceAmount appear only with items.viewPurchasePrice, baseSalesPrice only with items.viewSalesPrice. Sorted by item code ascending.',
+        operationId: 'listStockDetail',
+        responses: {
+          '200': objectResponse(StockDetailListSchema, 'One page of stock detail rows'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeInventory(context, 'stockView');
+        await next();
+      },
+      apiValidator('query', StockDetailListQuery),
+      async (context) => {
+        await authorizeInventory(context, 'stockView');
+        const query = context.req.valid('query');
+        const withPrice: { purchase: boolean; sales: boolean } = {
+          purchase: await hasItemPriceAction(context, 'viewPurchasePrice'),
+          sales: await hasItemPriceAction(context, 'viewSalesPrice'),
+        };
+        const result = await stockDetail.list(query, withPrice);
         return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },
     );

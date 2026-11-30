@@ -101,6 +101,7 @@ export interface FinanceListQuery {
   readonly typeCode?: string;
   readonly fundAccountCode?: string;
   readonly handlerUserId?: string;
+  readonly initiatorUserId?: string;
   readonly projectCode?: string;
   readonly currencyCode?: string;
   readonly from?: string;

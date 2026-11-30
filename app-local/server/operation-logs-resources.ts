@@ -440,7 +440,7 @@ export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocTyp
   mesSettings: {
     docType: 'mesSettings', resource: 'mesSettings', action: 'view',
     collection: 'workCenters', table: 'work_centers', useRecordAccess: false,
-    tables: ['work_centers', 'operations', 'process_routes', 'process_route_steps', 'defect_items', 'operation_prices'],
+    tables: ['work_centers', 'operations', 'process_routes', 'process_route_steps', 'defect_items', 'operation_prices', 'work_time_settings'],
     notFoundReason: 'MES_NOT_FOUND', priceActions: [],
   },
   // 下面七类写在既有 composite 的 view 之下，按其详情端点所用读动作登记，
@@ -473,6 +473,11 @@ export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocTyp
   defectItems: {
     docType: 'defectItems', resource: 'mesSettings', action: 'view',
     collection: 'defectItems', table: 'defect_items', useRecordAccess: false,
+    notFoundReason: 'MES_NOT_FOUND', priceActions: [],
+  },
+  workTimeSetting: {
+    docType: 'workTimeSetting', resource: 'mesSettings', action: 'view',
+    collection: 'workTimeSettings', table: 'work_time_settings', useRecordAccess: false,
     notFoundReason: 'MES_NOT_FOUND', priceActions: [],
   },
   operationPrices: {

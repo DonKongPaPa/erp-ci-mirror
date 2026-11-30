@@ -19,10 +19,15 @@ import { RecordLink } from '#components/record-link';
 import { Button } from '#components/ui/button';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
-import { BomsClient, type Bom, type BomLine } from './client.js';
+import {
+  BomsClient,
+  type Bom,
+  type BomLine,
+  type BomOperation,
+} from './client.js';
 import { ExplodeDialog } from './explode-dialog.js';
 import { BomStatusBadge } from './fields.js';
-import { qtyText } from './format.js';
+import { moneyText, qtyText } from './format.js';
 import { BOMS_LIST_KEYS, BOMS_RESOURCE } from './page-id.js';
 
 /** 一张 BOM 的详情：表头 + 配件行 + 创建子 BOM + 展开结构；维护入口按业务动作显隐。 */
@@ -136,6 +141,70 @@ export default function BomDetailPage(): ReactElement {
     [t, locale, create.can],
   );
 
+  // 工序区：工序编号与名称是保存时的快照；工作中心与负责人只显示名称，不画标识。
+  const operationColumns = useMemo<ColumnDef<BomOperation>[]>(
+    () => [
+      {
+        id: 'stepNo',
+        header: t('boms.fields.stepNo'),
+        cell: ({ row }) => row.original.stepNo,
+      },
+      {
+        id: 'operation',
+        header: t('boms.fields.operation'),
+        cell: ({ row }) => (
+          <span className='flex min-w-0 flex-col'>
+            <span className='font-medium tabular-nums'>
+              {row.original.operationCode}
+            </span>
+            <span className='wrap-anywhere'>{row.original.name}</span>
+          </span>
+        ),
+      },
+      {
+        id: 'unitWorkload',
+        header: t('boms.fields.unitWorkload'),
+        cell: ({ row }) =>
+          row.original.unitWorkload === null
+            ? t('boms.fields.none')
+            : qtyText(row.original.unitWorkload, locale),
+      },
+      {
+        id: 'workCenter',
+        header: t('boms.fields.workCenter'),
+        cell: ({ row }) =>
+          row.original.workCenter?.name ?? t('boms.fields.none'),
+      },
+      {
+        id: 'owner',
+        header: t('boms.fields.owner'),
+        cell: ({ row }) => row.original.owner?.name ?? t('boms.fields.none'),
+      },
+      {
+        id: 'unitPrice',
+        header: t('boms.fields.unitPrice'),
+        cell: ({ row }) =>
+          row.original.unitPrice === null
+            ? t('boms.fields.none')
+            : moneyText(row.original.unitPrice, locale),
+      },
+      {
+        id: 'note',
+        header: t('boms.fields.note'),
+        cell: ({ row }) => row.original.note ?? '',
+      },
+      {
+        id: 'files',
+        header: t('boms.fields.attachments'),
+        cell: ({ row }) =>
+          row.original.files.length === 0
+            ? t('boms.fields.none')
+            : row.original.files.map((file) => file.name).join('、'),
+      },
+    ],
+    [t, locale],
+  );
+
   const headerFields = useMemo(
     () =>
       bom
@@ -197,6 +266,14 @@ export default function BomDetailPage(): ReactElement {
             rows={bom.lines}
             getRowId={(line) => line.id}
             emptyMessage={t('boms.linesEmpty')}
+          />
+        </DocumentSection>
+        <DocumentSection title={t('boms.sections.operations')}>
+          <LinesTable
+            columns={operationColumns}
+            rows={bom.operations}
+            getRowId={(operation) => operation.id}
+            emptyMessage={t('boms.operationsEmpty')}
           />
         </DocumentSection>
       </>

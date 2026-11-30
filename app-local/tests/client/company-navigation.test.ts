@@ -77,6 +77,8 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       // R-067：近期变更紧接五个 MES 设置页，排在窄读的工价页之前。
       'processDocChanges',
       'mesOperationPrices',
+      // R-023 复刻补齐：工作时间页签排在生产设置页之后。
+      'mesWorkTimes',
       // 侧栏按路由登记次序排列：两个只读看板在工单与报工之前，委外与两张单据收在最后。
       'workOrders',
       'workReports',
@@ -239,6 +241,7 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       // R-067：近期变更紧接五个 MES 设置页，排在窄读的工价页之前。
       'processDocChanges',
       'mesOperationPrices',
+      'mesWorkTimes',
       'workOrders',
       'workReports',
       'productionBoard',

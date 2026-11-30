@@ -157,6 +157,35 @@ function searchOf(query: DictionaryListQuery): string {
   return search.toString();
 }
 
+/** 复刻补齐 第 2 条：物品详情的四段往来摘要；没授权的段服务端回空数组。 */
+export interface ItemRelationOrder {
+  readonly orderNo: string;
+  readonly orderDate: string;
+  readonly qty: number;
+  readonly amount: number | null;
+}
+
+export interface ItemStockTransaction {
+  readonly docNo: string;
+  readonly at: string;
+  readonly qtyDelta: number;
+  readonly balanceAfter: number;
+}
+
+export interface ItemBomRelation {
+  readonly docNo: string;
+  readonly version: string;
+  readonly isDefault: boolean;
+  readonly dailyOutput: number | null;
+}
+
+export interface ItemRelations {
+  readonly purchases: readonly ItemRelationOrder[];
+  readonly sales: readonly ItemRelationOrder[];
+  readonly stockTransactions: readonly ItemStockTransaction[];
+  readonly boms: readonly ItemBomRelation[];
+}
+
 /** R-019 的十二个端点。端点直接回一条记录或一页，没有 `{ data }` 外层；没有删除，停用代替。 */
 export class ItemsClient {
   constructor(private readonly api: ApiClient) {}
@@ -170,6 +199,12 @@ export class ItemsClient {
   get(id: string): Promise<Item> {
     return this.api.request<Item>({
       path: `items/${encodeURIComponent(id)}`,
+    });
+  }
+
+  relations(id: string): Promise<ItemRelations> {
+    return this.api.request<ItemRelations>({
+      path: `items/${encodeURIComponent(id)}/relations`,
     });
   }
 

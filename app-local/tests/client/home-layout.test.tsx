@@ -97,6 +97,10 @@ describe('home layout redesign', () => {
     expect(cell(container, 'myTasks')?.className).toContain('col-span-12');
     expect(cell(container, 'myTasks')?.className).toContain('md:col-span-6');
     expect(cell(container, 'myTasks')?.className).toContain('xl:col-span-4');
+    // 手机上各部件整行堆叠：待我处理排到最前（常用操作之前），桌面与偏好里的顺序不变。
+    expect(cell(container, 'myTasks')?.className).toContain('order-first');
+    expect(cell(container, 'myTasks')?.className).toContain('md:order-none');
+    expect(cell(container, 'quickActions')?.className).not.toContain('order-first');
     expect(cell(container, 'deliveryReminders')?.className).toContain('col-span-12');
     expect(cell(container, 'deliveryReminders')?.className).toContain('xl:col-span-8');
     expect(cell(container, 'favoriteReports')?.className).toContain('col-span-12');

@@ -6,6 +6,7 @@ export const FINANCE_LIST_KEYS = [
   'status',
   'supplierId',
   'type',
+  'initiatorUserId',
   'from',
   'to',
   ...TABLE_URL_KEYS,

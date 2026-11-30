@@ -71,6 +71,7 @@ const commonList = {
   supplierId: id.optional(),
   projectCode: code.optional(),
   handlerUserId: id.optional(),
+  initiatorUserId: id.optional(),
   currencyCode: code.optional(),
   from: day.optional(),
   to: day.optional(),

@@ -34,8 +34,9 @@ import {
   useInventoryLookup,
 } from './lookup.js';
 import { INVENTORY_RESOURCE } from '../warehouses/page-id.js';
+import StockDetailTab from './detail-tab.js';
 
-type StockView = 'balance' | 'ledger';
+type StockView = 'balance' | 'ledger' | 'detail';
 /** 换标签就是换一组数据：搜索、筛选、页码都清掉，只留标签。 */
 const TAB_RESET_KEYS = [
   'view',
@@ -44,6 +45,7 @@ const TAB_RESET_KEYS = [
   'pageSize',
   'itemId',
   'warehouseId',
+  'categoryId',
   'from',
   'to',
 ] as const;
@@ -55,6 +57,7 @@ const docPath = (entry: Transaction): string =>
 /**
  * 库存查询（`/stock`，R-020）：现存量、流水两个标签，只读 —— 库存只随入库单、出库单过账而变动。
  * 读要 inventory.stockView。现存量按物料、仓库筛，搜索框只搜批次号；流水按物料、仓库、时间范围筛。
+ * 第三个标签「库存明细查询」（复刻补齐第二批）按物品一行带占用、在途、在产与可用，自带名单与仓名。
  */
 export default function StockPage(): ReactElement {
   const { t } = useTranslation();
@@ -66,7 +69,8 @@ export default function StockPage(): ReactElement {
     action: 'warehouseView',
   });
   const [params, setParams] = useSearchParams();
-  const view: StockView = params.get('view') === 'ledger' ? 'ledger' : 'balance';
+  const viewKey = params.get('view');
+  const view: StockView = viewKey === 'ledger' ? 'ledger' : viewKey === 'detail' ? 'detail' : 'balance';
   const canRead = stockView.can;
   const lookup = useInventoryLookup({
     items: canRead && itemView.can,
@@ -77,14 +81,14 @@ export default function StockPage(): ReactElement {
   const balances = useEntityList<Balance>({
     path: 'stock/balances',
     filterKeys: ['itemId', 'warehouseId'],
-    enabled: canRead,
+    enabled: canRead && view !== 'detail',
     pending: waiting,
   });
   const ledger = useEntityList<Transaction>({
     path: 'stock/transactions',
     searchable: false,
     filterKeys: ['itemId', 'warehouseId', 'from', 'to'],
-    enabled: canRead,
+    enabled: canRead && view !== 'detail',
     pending: waiting,
   });
   const list = view === 'ledger' ? ledger : balances;
@@ -268,30 +272,44 @@ export default function StockPage(): ReactElement {
   const tabs: readonly ListTab[] = [
     { key: 'balance', label: t('stock.tabs.balance') },
     { key: 'ledger', label: t('stock.tabs.ledger') },
+    { key: 'detail', label: t('stock.tabs.detail') },
   ];
+  const tabsElement = (
+    <ListTabs
+      items={tabs}
+      value={view}
+      onChange={(key) =>
+        setParams(
+          (old) => {
+            const next = new URLSearchParams(old);
+            for (const reset of TAB_RESET_KEYS) next.delete(reset);
+            next.set('view', key);
+            return next;
+          },
+          { replace: true },
+        )
+      }
+    />
+  );
+  // 库存明细是另一组列与另一份数据，单独一个部件；换到这个标签才挂上、才发请求。
+  if (view === 'detail') {
+    return (
+      <StockDetailTab
+        tabs={tabsElement}
+        description={t('stock.detailNote')}
+        canRead={canRead}
+        canViewItems={itemView.can}
+        warehouseOptions={warehouseOptions}
+      />
+    );
+  }
   const applied = Object.values(list.filters).filter(Boolean).length;
   const skeleton = list.skeleton;
   return (
     <ListPage
       title={t('stock.title')}
       description={t('stock.description')}
-      tabs={
-        <ListTabs
-          items={tabs}
-          value={view}
-          onChange={(key) =>
-            setParams(
-              (old) => {
-                const next = new URLSearchParams(old);
-                for (const reset of TAB_RESET_KEYS) next.delete(reset);
-                next.set('view', key);
-                return next;
-              },
-              { replace: true },
-            )
-          }
-        />
-      }
+      tabs={tabsElement}
     >
       {stockView.can && !lookup.pending && (!itemView.can || !warehouseView.can) ? (
         <p role='status' className='mb-3 text-sm text-muted-foreground'>

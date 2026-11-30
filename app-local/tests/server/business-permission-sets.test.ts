@@ -143,6 +143,14 @@ import purchaseRequestPageGrantsSeed, {
   purchaseRequestPagePermissionSets,
 } from '../../database/main/seeds/202611280012_seed_purchase_request_page_grants.js';
 import { qualityAskPageGrant } from '../../database/main/seeds/202611290001_seed_quality_ask_page.js';
+import customerFinanceLedgerSeed, {
+  CUSTOMER_FINANCE_LEDGER_TARGETS,
+  customerFinanceLedgerGrant,
+  persistCustomerFinanceLedgerGrant,
+} from '../../database/main/seeds/202612010001_seed_customer_finance_ledger_grant.js';
+import {
+  contactRecordGrants,
+} from '../../database/main/seeds/202611300013_seed_contact_record_grants.js';
 import customersPageGrantsSeed, {
   CUSTOMERS_PAGE_TARGETS,
   customersPageGrant,
@@ -926,6 +934,14 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   // 2026-11-30 夜间复核：质量主管补一条 fqc.view(fqcRoutingRules) 窄读。
   '202611300011_seed_quality_manager_routing_rules_view': {
     [QUALITY_MANAGER_TARGET]: [managerRoutingRulesViewGrant],
+  },
+  // R-096 复刻补齐（第二批）：销售补一条客户详情的开票 / 收款窄读，别的角色不碰。
+  '202612010001_seed_customer_finance_ledger_grant': {
+    sales: [customerFinanceLedgerGrant],
+  },
+  // R-071 第 3 条：新种子只给销售补联系记录资源与三个页面授权。
+  '202611300013_seed_contact_record_grants': {
+    sales: [...contactRecordGrants],
   },
 };
 
@@ -3736,4 +3752,56 @@ test('本片: the new seed declares only items.view for warehouse and production
       set.key === 'purchase' || set.key === 'sales',
     );
   }
+});
+
+/** R-096 复刻补齐（第二批）：客户详情窄读只由新种子声明且只给销售；重跑不写、角色不存在就跳过。 */
+test('R-096 第二批: the customer finance ledger grant is seeded only for sales, idempotently', async () => {
+  expect(customerFinanceLedgerSeed.name).toBe('202612010001_seed_customer_finance_ledger_grant');
+  expect(typeof customerFinanceLedgerSeed.run).toBe('function');
+  expect(CUSTOMER_FINANCE_LEDGER_TARGETS).toEqual(['sales']);
+  expect(customerFinanceLedgerGrant).toEqual({
+    resource: { type: 'composite', id: 'customers' },
+    actions: [{ action: 'financeLedgerView' }],
+  });
+  // 窄读只授两张单据表的四列：没有经办人、付款方、发票号码、明细与客户。
+  expect(customerFinanceLedgerGrant).not.toHaveProperty('actions.0.policy');
+  const stored = new Map<string, string>([
+    ['sales', JSON.stringify([{ resource: { type: 'composite', id: 'customers' }, actions: [{ action: 'view' }] }])],
+  ]);
+  const writes: string[] = [];
+  const query = {
+    selectFrom: () => ({
+      select: () => ({
+        where: (_column: string, _op: string, key: string) => ({
+          executeTakeFirst: async () => {
+            const value = stored.get(key);
+            return value === undefined ? undefined : { key, grants: value };
+          },
+        }),
+      }),
+    }),
+    updateTable: () => ({
+      set: (value: { grants: string }) => ({
+        where: (_column: string, _op: string, key: string) => ({
+          execute: async () => {
+            writes.push(key);
+            stored.set(key, value.grants);
+          },
+        }),
+      }),
+    }),
+  } as unknown as QueryAdapter;
+  expect(await persistCustomerFinanceLedgerGrant(query)).toEqual({ granted: ['sales'], skipped: [] });
+  // 已有的授权留在前面、不重排；新的一条追加在后面。
+  expect(JSON.parse(stored.get('sales') ?? '[]')).toEqual([
+    { resource: { type: 'composite', id: 'customers' }, actions: [{ action: 'view' }] },
+    customerFinanceLedgerGrant,
+  ]);
+  expect(writes).toEqual(['sales']);
+  expect(await persistCustomerFinanceLedgerGrant(query)).toEqual({ granted: [], skipped: ['sales'] });
+  expect(writes, '重跑不写').toHaveLength(1);
+  // 角色不存在（fresh 库里没有这个 key）就跳过，不建角色。
+  stored.delete('sales');
+  expect(await persistCustomerFinanceLedgerGrant(query)).toEqual({ granted: [], skipped: ['sales'] });
+  expect(writes).toHaveLength(1);
 });

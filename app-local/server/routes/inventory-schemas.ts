@@ -143,6 +143,46 @@ export const BalanceListQuery = z.object({
   pageSize,
 });
 
+/**
+ * R-020 复刻补齐第二批：库存明细查询。`q` 搜物品编码 / 名称 / 条码；`categoryId` 按类目 id 筛
+ * （items 上存的是类目编码，服务端换算）；`warehouseId` 只回在该仓有库存或占用的物品。
+ */
+export const StockDetailListQuery = z.object({
+  q: z.string().max(64).optional(),
+  categoryId: z.string().min(1).max(64).optional(),
+  warehouseId: z.string().min(1).max(64).optional(),
+  page,
+  pageSize,
+});
+
+const StockDetailRowSchema = z.object({
+  // 物品摘要七键，不带两个基准价。
+  item: z.object({
+    id: z.string(),
+    code: z.string(),
+    name: z.string(),
+    spec: z.string().nullable(),
+    unitCode: z.string(),
+    barcode: z.string().nullable(),
+    categoryCode: z.string().nullable(),
+  }),
+  qty: z.number(),
+  salesOccupiedQty: z.number(),
+  productionOccupiedQty: z.number(),
+  availableQty: z.number(),
+  purchaseInTransitQty: z.number(),
+  productionQty: z.number(),
+  projectedAvailableQty: z.number(),
+  // 三键只在会话持物品的价格动作时出现；键不出现、不是 null（基准价本身可为 null）。
+  basePurchasePrice: z.number().nullable().optional(),
+  baseSalesPrice: z.number().nullable().optional(),
+  referenceAmount: z.number().optional(),
+  byWarehouse: z.array(z.object({
+    warehouse: z.object({ id: z.string(), name: z.string() }),
+    qty: z.number(),
+  })),
+});
+
 export const TransactionListQuery = z.object({
   itemId: z.string().min(1).max(64).optional(),
   warehouseId: z.string().min(1).max(64).optional(),
@@ -253,6 +293,10 @@ const paged = <T extends z.ZodTypeAny>(item: T) =>
 
 export const WarehouseListSchema = paged(WarehouseSchema);
 export const StockDocSchemaOut = StockDocSchema;
-export const StockDocListSchema = paged(StockDocSchema.omit({ lines: true }));
+/** R-022 第 8 条：列表行比详情多一个仓库数组（该单明细涉及的仓库，去重）。 */
+export const StockDocListSchema = paged(StockDocSchema.omit({ lines: true }).extend({
+  warehouses: z.array(z.object({ id: z.string(), name: z.string() })),
+}));
 export const BalanceListSchema = paged(BalanceSchema);
+export const StockDetailListSchema = paged(StockDetailRowSchema);
 export const TransactionListSchema = paged(TransactionSchema);

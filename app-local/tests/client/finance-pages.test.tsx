@@ -659,33 +659,42 @@ describe('复刻补齐：财务列表的资金账户/经办人/项目/币种', (
     fundAccountCode: 'BANK-A', fundAccountLabel: 'Bank A',
     projectCode: 'PRJ-1', projectLabel: 'Project One',
     handler: { userId: 'u1', name: 'Sam Finance' },
-    currencyCode: 'USD',
+    currencyCode: 'USD', remark: 'Replica note',
   });
 
-  it('支出列表显示四列，展开筛选后出现四个筛选项', async () => {
+  it('支出列表显示备注列，展开筛选后出现发起人并可筛选', async () => {
     answer = (call) => {
-      if (call.path.startsWith('expenses?')) return pageOf([replicaRecord()]);
+      if (call.path === 'expenses' || call.path.startsWith('expenses?')) return pageOf([replicaRecord()]);
       return lookups(call);
     };
     const user = userEvent.setup();
     await renderAt('/expenses', finance());
-    for (const name of ['Fund account', 'Handler', 'Project', 'Currency']) {
+    for (const name of ['Fund account', 'Handler', 'Project', 'Currency', enUS.erp.fields.note]) {
       expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
     }
     await user.click(await screen.findByRole('button', { name: enUS.erp.list.filters }, WAIT));
-    for (const name of ['Fund account', 'Handler', 'Project']) {
+    for (const name of ['Fund account', 'Handler', 'Project', 'Initiator']) {
       expect(await screen.findByRole('combobox', { name }, WAIT)).toBeVisible();
     }
     expect(await screen.findByRole('textbox', { name: 'Currency' }, WAIT)).toBeVisible();
+    expect(await screen.findByText('Replica note', {}, WAIT)).toBeVisible();
+
+    await user.click(await screen.findByRole('combobox', { name: 'Initiator' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Sam Finance' }, WAIT));
+    await waitFor(
+      () => expect(requestUrls.some((url) => url.includes('initiatorUserId=u1'))).toBe(true),
+      WAIT,
+    );
   });
 
-  it('到票列表也显示经办人、项目与币种列', async () => {
+  it('到票列表也显示经办人、项目、币种与备注列', async () => {
     answer = (call) => {
-      if (call.path.startsWith('invoice-receipts?')) return pageOf([replicaRecord()]);
+      if (call.path === 'invoice-receipts' || call.path.startsWith('invoice-receipts?'))
+        return pageOf([replicaRecord()]);
       return lookups(call);
     };
     await renderAt('/invoice-receipts', finance());
-    for (const name of ['Handler', 'Project', 'Currency']) {
+    for (const name of ['Handler', 'Project', 'Currency', enUS.erp.fields.note]) {
       expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
     }
   });

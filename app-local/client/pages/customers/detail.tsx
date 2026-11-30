@@ -15,9 +15,13 @@ import { RecordRoute } from '#components/erp/form-route';
 import { useRecord } from '#components/erp/record';
 import { RowActions } from '#components/row-actions';
 import { Button } from '#components/ui/button';
+import { HandCoinsIcon } from 'lucide-react';
 
+import { CONTACT_RECORDS_RESOURCE } from '../contact-records/page-id.js';
+import { CustomerDetailTabs } from './customer-ledger.js';
 import type { Contact, CustomerDetail } from './client.js';
 import { useCustomerGroupName } from './dictionaries.js';
+import { LEDGER_PERMISSIONS } from './ledger-model.js';
 import { CUSTOMERS_RESOURCE } from './page-id.js';
 import { SALES_ORDERS_RESOURCE } from '../sales-orders/page-id.js';
 
@@ -29,8 +33,10 @@ const OPERATION_LOG_RESOURCE = {
 const DASH = <span className='text-muted-foreground'>—</span>;
 
 /**
- * 客户详情抽屉（`/customers/:customerId`）：实体信息、档案字段、两张小表、关联订单与操作记录。
- * 关联订单只在有 salesOrders.view 时画；操作记录只在有 operationLogs.query 时画。
+ * 客户详情抽屉（`/customers/:customerId`）：一行页签——详细信息（实体信息、档案字段、两张小表、
+ * 关联订单与操作记录）、报价记录、出库记录、开票记录、收款记录（R-096 第二批）。
+ * 关联订单只在有 salesOrders.view 时画；操作记录只在有 operationLogs.query 时画；
+ * 「收款」只在有 incomeRecords.create 时画。
  */
 export default function CustomerDetailPage(): ReactElement {
   const { customerId = '' } = useParams();
@@ -39,7 +45,11 @@ export default function CustomerDetailPage(): ReactElement {
   const update = useCan({ resource: CUSTOMERS_RESOURCE, action: 'update' });
   const orderView = useCan({ resource: SALES_ORDERS_RESOURCE, action: 'view' });
   const logView = useCan({ resource: OPERATION_LOG_RESOURCE, action: 'query' });
-  const pending = view.isPending || orderView.isPending || logView.isPending;
+  const incomeCreate = useCan(LEDGER_PERMISSIONS.incomeCreate);
+  const contactView = useCan({ resource: CONTACT_RECORDS_RESOURCE, action: 'view' });
+  const contactCreate = useCan({ resource: CONTACT_RECORDS_RESOURCE, action: 'create' });
+  const pending = view.isPending || orderView.isPending || logView.isPending ||
+    contactView.isPending;
   const record = useRecord<CustomerDetail>(
     `customers/${encodeURIComponent(customerId)}`,
     !pending && view.can,
@@ -55,6 +65,9 @@ export default function CustomerDetailPage(): ReactElement {
             canUpdate={update.can}
             canViewOrders={orderView.can}
             canViewLogs={logView.can}
+            canCreateIncome={!incomeCreate.isPending && incomeCreate.can}
+            canViewContactRecords={contactView.can}
+            canCreateContactRecords={contactCreate.can}
           />
         )}
       </RecordRoute>
@@ -67,15 +80,22 @@ function CustomerDrawer({
   canUpdate,
   canViewOrders,
   canViewLogs,
+  canCreateIncome,
+  canViewContactRecords,
+  canCreateContactRecords,
 }: {
   readonly detail: CustomerDetail;
   readonly canUpdate: boolean;
   readonly canViewOrders: boolean;
   readonly canViewLogs: boolean;
+  readonly canCreateIncome: boolean;
+  readonly canViewContactRecords: boolean;
+  readonly canCreateContactRecords: boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const location = useLocation();
   const base = `/customers/${encodeURIComponent(detail.id)}`;
+  const receiveTo = `/income-records/new?customerId=${encodeURIComponent(detail.id)}`;
   const groupName = useCustomerGroupName(detail.group, detail.group !== null);
 
   const contactColumns = useMemo<ColumnDef<Contact>[]>(() => {
@@ -132,16 +152,33 @@ function CustomerDrawer({
       description={t('customers.codeLabel', { code: detail.code })}
       wide
       footer={
-        canUpdate ? (
-          <Button
-            nativeButton={false}
-            render={<Link to={`${base}/edit${location.search}`} />}
-          >
-            {t('erp.actions.edit')}
-          </Button>
+        canUpdate || canCreateIncome ? (
+          <>
+            {/* 收款跟 incomeRecords.create 走：收入记录是财务的单据，客户页不替它放宽。 */}
+            {canCreateIncome ? (
+              <Button
+                variant={canUpdate ? 'outline' : 'default'}
+                nativeButton={false}
+                render={<Link to={receiveTo} />}
+                data-testid='customer-receive-button'
+              >
+                <HandCoinsIcon data-icon='inline-start' aria-hidden='true' />
+                {t('customers.ledger.receive')}
+              </Button>
+            ) : null}
+            {canUpdate ? (
+              <Button
+                nativeButton={false}
+                render={<Link to={`${base}/edit${location.search}`} />}
+              >
+                {t('erp.actions.edit')}
+              </Button>
+            ) : null}
+          </>
         ) : undefined
       }
     >
+      <CustomerDetailTabs customerId={detail.id} canViewContactRecords={canViewContactRecords} canCreateContactRecords={canCreateContactRecords}>
       <DetailSection title={t('customers.entity.title')}>
         <DetailFields
           fields={[
@@ -233,6 +270,7 @@ function CustomerDrawer({
           <OperationLogPanel docType='customers' docId={detail.id} />
         </DetailSection>
       ) : null}
+      </CustomerDetailTabs>
     </RecordDrawer>
   );
 }

@@ -59,6 +59,10 @@ const BUSINESS_TABLES = [
   // R-023 W3-3/W3-4：迁移 202611260036_work_orders 与 202611260037_work_reports 新建的五张表。
   'internalProductionOrderLines', 'internalProductionOrders', 'workOrderOperations',
   'workOrders', 'workReports',
+  // R-023 复刻补齐 第 4 条：迁移 202611300018_add_work_time_settings 新建的设置表。
+  'workTimeSettings',
+  // R-019 复刻补齐 第 3 条：迁移 202611300023_add_bom_operations 新建的 BOM 工序区表。
+  'bomOperations',
   // R-020 复刻波 3：迁移 202611260038_production_material_docs 的四张新表。
   'productionIssueDocs', 'productionIssueLines',
   'materialReturnDocs', 'materialReturnLines',
@@ -71,6 +75,8 @@ const BUSINESS_TABLES = [
   // R-068 工具片二 A：迁移 202611300014_legacy_migration_schema 新建的五张迁移档案表。
   'legacyCodeMappings', 'legacyValueMaps', 'legacyDocLinks',
   'legacyImportBatches', 'legacyImportIssues',
+  // R-071 第 3 条：迁移 202611300026_customer_contact_records 新建的联系记录表。
+  'customerContactRecords',
 ].sort();
 
 const physicalName = (collection: string): string =>

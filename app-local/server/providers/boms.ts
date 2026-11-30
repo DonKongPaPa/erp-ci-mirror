@@ -41,7 +41,9 @@ export type BomRuleCode =
   | 'bom-inactive'
   | 'item-not-found'
   | 'file-not-found'
-  | 'file-unavailable';
+  | 'file-unavailable'
+  | 'operation-invalid'
+  | 'operation-step-taken';
 
 export class BomRuleError extends Error {
   public constructor(
@@ -118,6 +120,31 @@ function isoTime(value: string | Date): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+/** 工序区的空串与缺省都按 null 落库；读回时也按 null 出键。 */
+function nullableText(value: string | null | undefined): string | null {
+  return value === null || value === undefined || value === '' ? null : value;
+}
+
+function nullableNumber(value: number | string | null | undefined): number | null {
+  return value === null || value === undefined ? null : Number(value);
+}
+
+/** 工序行落库的列映射；stepNo 与 sourceKey 的唯一性由服务层先校验、数据库兜底。 */
+function operationRow(operation: BomOperationInput): Record<string, unknown> {
+  return {
+    step_no: operation.stepNo,
+    operation_id: operation.operationId ?? null,
+    operation_code: operation.operationCode,
+    name: operation.name,
+    unit_workload: operation.unitWorkload ?? null,
+    work_center_id: operation.workCenterId ?? null,
+    owner_user_id: operation.ownerUserId ?? null,
+    unit_price: operation.unitPrice ?? null,
+    note: operation.note ?? null,
+    source_key: operation.sourceKey ?? null,
+  };
+}
+
 export interface BomHeader {
   readonly id: string;
   readonly docNo: string;
@@ -188,6 +215,38 @@ export interface BomLineView {
   };
 }
 
+/** BOM 自带的工序区：operationCode / name 是保存时的快照，sourceKey 是导入稳定键。 */
+export interface BomOperationRecord {
+  readonly id: string;
+  readonly bomId: string;
+  readonly stepNo: number;
+  readonly operationId: string | null;
+  readonly operationCode: string;
+  readonly name: string;
+  readonly unitWorkload: number | string | null;
+  readonly workCenterId: string | null;
+  readonly ownerUserId: string | null;
+  readonly unitPrice: number | string | null;
+  readonly note: string | null;
+  readonly sourceKey: string | null;
+}
+
+export interface BomOperationView {
+  readonly id: string;
+  readonly stepNo: number;
+  readonly operationId: string | null;
+  readonly operationCode: string;
+  readonly name: string;
+  readonly unitWorkload: number | null;
+  readonly workCenterId: string | null;
+  readonly workCenter: { readonly id: string; readonly code: string; readonly name: string } | null;
+  readonly owner: { readonly userId: string; readonly name: string } | null;
+  readonly unitPrice: number | null;
+  readonly note: string | null;
+  readonly sourceKey: string | null;
+  readonly files: readonly DocFileView[];
+}
+
 export interface BomView {
   readonly id: string;
   readonly docNo: string;
@@ -208,6 +267,7 @@ export interface BomView {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lines: readonly BomLineView[];
+  readonly operations: readonly BomOperationView[];
   readonly files: readonly DocFileView[];
 }
 
@@ -228,6 +288,20 @@ export interface BomLineInput {
   readonly note?: string | null;
 }
 
+export interface BomOperationInput {
+  readonly stepNo: number;
+  readonly operationId?: string | null;
+  readonly operationCode: string;
+  readonly name: string;
+  readonly unitWorkload?: number | null;
+  readonly workCenterId?: string | null;
+  readonly ownerUserId?: string | null;
+  readonly unitPrice?: number | null;
+  readonly note?: string | null;
+  readonly sourceKey?: string | null;
+  readonly fileIds?: readonly string[];
+}
+
 export interface CreateBomInput {
   readonly version: string;
   readonly productId: string;
@@ -238,6 +312,7 @@ export interface CreateBomInput {
   readonly remark?: string;
   readonly fileIds?: readonly string[];
   readonly lines: readonly BomLineInput[];
+  readonly operations?: readonly BomOperationInput[];
 }
 
 export interface UpdateBomInput {
@@ -250,6 +325,7 @@ export interface UpdateBomInput {
   readonly remark?: string;
   readonly fileIds?: readonly string[];
   readonly lines?: readonly BomLineInput[];
+  readonly operations?: readonly BomOperationInput[];
 }
 
 /** 展开的递归实现只读这张窄接口，版本选取也只有这一处。 */
@@ -391,6 +467,18 @@ export class DatabaseBomsReader implements BomsReader {
       });
   }
 
+  public async operations(bomId: string): Promise<readonly BomOperationRecord[]> {
+    return await this.database.repository<BomOperationRecord>('bomOperations')
+      .findMany({
+        filter: { bomId },
+        sort: {
+          kind: 'sort',
+          version: 1,
+          items: [{ kind: 'field', path: ['stepNo'], direction: 'asc' }],
+        },
+      });
+  }
+
   public async item(id: string): Promise<BomItem | undefined> {
     return await this.database.repository<BomItem>('items').findOne({ filter: { id } });
   }
@@ -428,6 +516,7 @@ export class DatabaseBomsReader implements BomsReader {
       if (item === undefined) return fail('item-not-found');
       return item;
     }));
+    const operations = await this.operations(header.id);
     return {
       id: header.id,
       docNo: header.docNo,
@@ -445,8 +534,53 @@ export class DatabaseBomsReader implements BomsReader {
       createdAt: isoTime(header.createdAt),
       updatedAt: isoTime(header.updatedAt),
       lines: lines.map((line, index) => lineView(line, items[index])),
+      operations: await Promise.all(
+        operations.map(async (operation) => await this.operationView(operation)),
+      ),
       files: await this.files(header.id),
     };
+  }
+
+  /** 工序区读模型：负责人与工作中心只回标识与名称，附件按 owner 绑定取。 */
+  private async operationView(operation: BomOperationRecord): Promise<BomOperationView> {
+    const workCenterId = nullableText(operation.workCenterId);
+    const ownerUserId = nullableText(operation.ownerUserId);
+    const knex = await this.database.connection().client<Knex>();
+    return {
+      id: operation.id,
+      stepNo: operation.stepNo,
+      operationId: nullableText(operation.operationId),
+      operationCode: operation.operationCode,
+      name: operation.name,
+      unitWorkload: nullableNumber(operation.unitWorkload),
+      workCenterId,
+      workCenter: workCenterId === null ? null : await this.workCenterSummary(workCenterId),
+      owner: ownerUserId === null ? null : await this.ownerSummary(ownerUserId),
+      unitPrice: nullableNumber(operation.unitPrice),
+      note: operation.note,
+      sourceKey: operation.sourceKey,
+      files: await this.docFiles.filesOf(knex, 'bom_operation', operation.id),
+    };
+  }
+
+  private async ownerSummary(userId: string): Promise<{ userId: string; name: string }> {
+    const user = await this.database
+      .repository<{ readonly id: string; readonly name?: string | null }>('user')
+      .findOne({ filter: { id: userId } as never });
+    return { userId, name: user?.name ?? userId };
+  }
+
+  private async workCenterSummary(
+    id: string,
+  ): Promise<{ id: string; code: string; name: string } | null> {
+    const row = await this.database
+      .repository<{ readonly id: string; readonly code?: string | null; readonly name?: string | null }>(
+        'workCenters',
+      )
+      .findOne({ filter: { id } as never });
+    return row === undefined
+      ? null
+      : { id, code: String(row.code ?? ''), name: String(row.name ?? '') };
   }
 }
 
@@ -509,6 +643,12 @@ export class DatabaseBomsMutations implements BomsMutations {
           throw error;
         });
       await this.replaceLines(tx, row.record.id, lines);
+      await this.replaceOperations(
+        tx,
+        row.record.id,
+        await this.validateOperations(tx, input.operations ?? []),
+        actorId,
+      );
       await logOperation(await this.knex(tx), op, {
         docType: 'boms', docId: row.record.id, action: 'create', changeSummary: { changed: [
           { field: 'docNo', after: docNo },
@@ -592,6 +732,14 @@ export class DatabaseBomsMutations implements BomsMutations {
           throw error;
         });
       if (lines !== undefined) await this.replaceLines(tx, id, lines);
+      if (input.operations !== undefined) {
+        await this.replaceOperations(
+          tx,
+          id,
+          await this.validateOperations(tx, input.operations),
+          String(current.createdById),
+        );
+      }
       const actorId = String(current.createdById);
       if (input.fileIds !== undefined) {
         await this.docFiles.bind(
@@ -605,6 +753,7 @@ export class DatabaseBomsMutations implements BomsMutations {
           { field: 'remark', before: current.remark, after: remark },
           { field: 'isDefault', before: current.isDefault, after: isDefault },
           ...(input.lines === undefined ? [] : [{ field: 'lines', after: 'replaced' }]),
+          ...(input.operations === undefined ? [] : [{ field: 'operations', after: 'replaced' }]),
         ] },
       });
     });
@@ -724,6 +873,154 @@ export class DatabaseBomsMutations implements BomsMutations {
         filter: { id: row.id },
         values: { isDefault: false, updatedAt: new Date() },
       });
+    }
+  }
+
+  private async validateOperations(
+    tx: DatabaseConnection,
+    operations: readonly BomOperationInput[],
+  ): Promise<readonly BomOperationInput[]> {
+    const steps = new Set<number>();
+    const sources = new Set<string>();
+    const normalized: BomOperationInput[] = [];
+    for (const operation of operations) {
+      const stepNo = operation.stepNo;
+      if (!Number.isInteger(stepNo) || stepNo < 1) {
+        return fail('invalid-input', 'stepNo');
+      }
+      if (steps.has(stepNo)) return fail('operation-step-taken', String(stepNo));
+      steps.add(stepNo);
+      const operationCode = text(operation.operationCode, 'operationCode', 64);
+      const name = text(operation.name, 'name', 128);
+      const operationId = nullableText(operation.operationId);
+      if (operationId !== null) {
+        // 只能引用在用工序；停用与不存在都按同一规则码回，不暴露目录细节。
+        const row = await tx.repository<{ readonly active?: boolean | null }>('operations')
+          .findOne({ filter: { id: operationId } as never });
+        if (row === undefined || row.active !== true) {
+          return fail('operation-invalid', operationId);
+        }
+      }
+      const workCenterId = nullableText(operation.workCenterId);
+      if (workCenterId !== null) text(workCenterId, 'workCenterId', 64);
+      const ownerUserId = nullableText(operation.ownerUserId);
+      if (ownerUserId !== null) text(ownerUserId, 'ownerUserId', 64);
+      const sourceKey = nullableText(operation.sourceKey);
+      if (sourceKey !== null) {
+        text(sourceKey, 'sourceKey', 64);
+        if (sources.has(sourceKey)) return fail('operation-invalid', sourceKey);
+        sources.add(sourceKey);
+      }
+      const unitWorkload = operation.unitWorkload === undefined || operation.unitWorkload === null
+        ? null
+        : nonNegative(operation.unitWorkload, 'unitWorkload');
+      const unitPrice = operation.unitPrice === undefined || operation.unitPrice === null
+        ? null
+        : nonNegative(operation.unitPrice, 'unitPrice');
+      const note = operation.note === undefined || operation.note === null
+        ? null
+        : text(operation.note, 'note', 500);
+      normalized.push({
+        stepNo,
+        operationId,
+        operationCode,
+        name,
+        unitWorkload,
+        workCenterId,
+        ownerUserId,
+        unitPrice,
+        note,
+        sourceKey,
+        ...(operation.fileIds === undefined ? {} : { fileIds: operation.fileIds }),
+      });
+    }
+    return normalized;
+  }
+
+  /**
+   * 整单替换工序区，但带 sourceKey 的行按 (bomId, sourceKey) 更新而不是删了重插：
+   * 旧系统导入与页面再次保存都靠这个稳定键保住行身份。没有 sourceKey 的行不参与匹配。
+   */
+  private async replaceOperations(
+    tx: DatabaseConnection,
+    bomId: string,
+    operations: readonly BomOperationInput[],
+    actorId: string,
+  ): Promise<void> {
+    const knex = await tx.client<Knex>();
+    const existing = (await knex('bom_operations')
+      .where({ bom_id: bomId })
+      .select('id', 'source_key')) as unknown as {
+        readonly id: string;
+        readonly source_key: string | null;
+      }[];
+    const bySource = new Map<string, string>();
+    for (const row of existing) {
+      if (row.source_key !== null && row.source_key !== '') {
+        bySource.set(String(row.source_key), String(row.id));
+      }
+    }
+    const updates: { id: string; operation: BomOperationInput }[] = [];
+    const inserts: { id: string; operation: BomOperationInput }[] = [];
+    const keep = new Set<string>();
+    for (const operation of operations) {
+      const sourceKey = nullableText(operation.sourceKey);
+      const matched = sourceKey === null ? undefined : bySource.get(sourceKey);
+      if (matched !== undefined && !keep.has(matched)) {
+        keep.add(matched);
+        updates.push({ id: matched, operation });
+      } else {
+        const id = randomId();
+        keep.add(id);
+        inserts.push({ id, operation });
+      }
+    }
+    const removed = existing
+      .map((row) => String(row.id))
+      .filter((id) => !keep.has(id));
+    if (removed.length > 0) {
+      await knex('bom_operations').whereIn('id', removed).delete();
+      // 工序行删掉后解除附件绑定，避免 doc_files 指向不存在的 owner。
+      await knex('doc_files')
+        .where({ owner_type: 'bom_operation' })
+        .whereIn('owner_id', removed)
+        .update({ owner_id: null });
+    }
+    // 两段更新：先把保留行挪到临时负号，避免同单内互换 stepNo 时撞唯一约束。
+    for (const [index, entry] of updates.entries()) {
+      await knex('bom_operations')
+        .where({ id: entry.id })
+        .update({ step_no: -(index + 1) });
+    }
+    const now = new Date();
+    try {
+      for (const { id, operation } of updates) {
+        await knex('bom_operations')
+          .where({ id })
+          .update({ ...operationRow(operation), updated_at: now });
+        if (operation.fileIds !== undefined) {
+          await this.docFiles.bind(
+            knex, 'bom_operation', id, operation.fileIds, actorId,
+          );
+        }
+      }
+      for (const { id, operation } of inserts) {
+        await knex('bom_operations').insert({
+          id,
+          bom_id: bomId,
+          ...operationRow(operation),
+          created_at: now,
+          updated_at: now,
+        });
+        if (operation.fileIds !== undefined) {
+          await this.docFiles.bind(
+            knex, 'bom_operation', id, operation.fileIds, actorId,
+          );
+        }
+      }
+    } catch (error: unknown) {
+      if (isUniqueConstraintViolation(error)) return fail('operation-step-taken');
+      throw error;
     }
   }
 

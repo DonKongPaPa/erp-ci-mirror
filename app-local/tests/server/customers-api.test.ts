@@ -856,6 +856,10 @@ test('复刻补齐第 2 条：来源 / 级别 / 跟进状态 / 联系日期按�
   // 历史值在字典里查不到时回码，不把行丢掉。
   await knex('customers').where({ id: customerC.id })
     .update({ source_code: 'GHOST_CODE' });
+  await knex('customers').where({ id: customerA.id })
+    .update({ next_contact_date: '2026-12-05T10:00:00.000Z' });
+  await knex('customers').where({ id: customerB.id })
+    .update({ next_contact_date: '2026-11-25T10:00:00.000Z' });
 
   const list = async (query: string): Promise<Row[]> =>
     (await jsonOf(await admin.fetch(`/customers?${query}&pageSize=100`, get()))).items as Row[];
@@ -881,6 +885,29 @@ test('复刻补齐第 2 条：来源 / 级别 / 跟进状态 / 联系日期按�
     .toEqual([customerA.id]);
   expect((await list('contactFrom=2026-11-01&contactTo=2026-11-30')).map((one) => one.id))
     .toEqual([customerB.id]);
+  // 下次联系日期筛选同样含端点。
+  expect((await list('nextContactFrom=2026-12-05&nextContactTo=2026-12-05')).map((one) => one.id))
+    .toEqual([customerA.id]);
+  expect((await list('nextContactTo=2026-11-30')).map((one) => one.id))
+    .toEqual([customerB.id]);
+
+  // 日界按 Asia/Shanghai 自然日：上海 12-01 00:30（UTC 11-30 16:30）属于 12-01。
+  const customerD = await create(admin, { name: uniqueName('跨日客户丁') });
+  const customerE = await create(admin, { name: uniqueName('跨日客户戊') });
+  const customerF = await create(admin, { name: uniqueName('跨日客户己') });
+  await knex('customers').where({ id: customerD.id })
+    .update({ last_contact_at: '2026-11-30T16:30:00.000Z' });
+  await knex('customers').where({ id: customerE.id })
+    .update({ next_contact_date: '2026-12-07T15:30:00.000Z' });
+  await knex('customers').where({ id: customerF.id })
+    .update({ next_contact_date: '2026-12-07T16:30:00.000Z' });
+  const boundaryContact = await list('contactFrom=2026-12-01&contactTo=2026-12-01');
+  expect(boundaryContact.map((one) => one.id)).toContain(customerD.id);
+  // 上海 12-07 23:30 在 12-07 里；上海 12-08 00:30 不在。
+  expect((await list('nextContactFrom=2026-12-07&nextContactTo=2026-12-07'))
+    .map((one) => one.id)).toEqual([customerE.id]);
+  expect((await list('nextContactFrom=2026-12-08&nextContactTo=2026-12-08'))
+    .map((one) => one.id)).toEqual([customerF.id]);
 
   const ghost = await list('sourceCode=GHOST_CODE');
   expect(ghost.map((one) => one.id)).toEqual([customerC.id]);

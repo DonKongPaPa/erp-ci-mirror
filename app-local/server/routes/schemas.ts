@@ -1050,6 +1050,34 @@ export const ItemSchema = z.object({
   stockStatus: z.enum(['belowMin', 'aboveMax', 'normal']).optional(),
 });
 
+/** 复刻补齐 第 2 条：物品详情的四段往来摘要；没授权的段是空数组，不是 403。 */
+export const ItemRelationsSchema = z.object({
+  purchases: z.array(z.object({
+    orderNo: z.string(),
+    orderDate: z.string(),
+    qty: z.number(),
+    amount: z.number().nullable(),
+  })),
+  sales: z.array(z.object({
+    orderNo: z.string(),
+    orderDate: z.string(),
+    qty: z.number(),
+    amount: z.number().nullable(),
+  })),
+  stockTransactions: z.array(z.object({
+    docNo: z.string(),
+    at: z.string(),
+    qtyDelta: z.number(),
+    balanceAfter: z.number(),
+  })),
+  boms: z.array(z.object({
+    docNo: z.string(),
+    version: z.string(),
+    isDefault: z.boolean(),
+    dailyOutput: z.number().nullable(),
+  })),
+});
+
 export const UnitSchema = z.object({
   code: unitCodeValue,
   name: unitName,
@@ -1261,6 +1289,29 @@ export const BomLineSchema = z.object({
   }),
 });
 
+const BomFileSchema = z.object({
+  id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
+});
+
+/** BOM 工序区：operationCode / name 是保存时的快照；负责人只回标识与姓名。 */
+export const BomOperationSchema = z.object({
+  id: z.string(),
+  stepNo: z.number().int(),
+  operationId: z.string().nullable(),
+  operationCode: z.string(),
+  name: z.string(),
+  unitWorkload: z.number().nullable(),
+  workCenterId: z.string().nullable(),
+  workCenter: z.object({
+    id: z.string(), code: z.string(), name: z.string(),
+  }).nullable(),
+  owner: z.object({ userId: z.string(), name: z.string() }).nullable(),
+  unitPrice: z.number().nullable(),
+  note: z.string().nullable(),
+  sourceKey: z.string().nullable(),
+  files: z.array(BomFileSchema),
+});
+
 export const BomBriefSchema = z.object({
   bomId: z.string(),
   docNo: z.string(),
@@ -1288,9 +1339,8 @@ export const BomSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   lines: z.array(BomLineSchema),
-  files: z.array(z.object({
-    id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
-  })),
+  operations: z.array(BomOperationSchema),
+  files: z.array(BomFileSchema),
 });
 export const BomListSchema = z.object({
   items: z.array(BomSchema),
@@ -1358,6 +1408,21 @@ const bomLineBody = z.object({
   note: bomNullableText(500),
 });
 
+/** 工序区请求体；createdById / createdAt 不在 schema 里，传了也会被剥掉。 */
+const bomOperationBody = z.object({
+  stepNo: z.number().int().min(1),
+  operationId: bomId.nullable().optional(),
+  operationCode: z.string().min(1).max(64),
+  name: z.string().min(1).max(128),
+  unitWorkload: z.number().nullable().optional(),
+  workCenterId: bomId.nullable().optional(),
+  ownerUserId: bomId.nullable().optional(),
+  unitPrice: z.number().nullable().optional(),
+  note: bomNullableText(500),
+  sourceKey: z.string().max(64).nullable().optional(),
+  fileIds: z.array(z.string().min(1)).max(10).optional(),
+});
+
 /** docNo 由发号器写，请求体里给了也剥掉；version 由请求体给。 */
 export const CreateBomBody = z.object({
   version: z.string().min(1).max(16),
@@ -1369,6 +1434,7 @@ export const CreateBomBody = z.object({
   remark: z.string().max(1000).optional(),
   fileIds: z.array(z.string().min(1)).max(10).optional(),
   lines: z.array(bomLineBody),
+  operations: z.array(bomOperationBody).optional(),
 });
 export type CreateBomBodyInput = z.infer<typeof CreateBomBody>;
 
@@ -1382,6 +1448,7 @@ export const UpdateBomBody = z.object({
   remark: z.string().max(1000).optional(),
   fileIds: z.array(z.string().min(1)).max(10).optional(),
   lines: z.array(bomLineBody).optional(),
+  operations: z.array(bomOperationBody).optional(),
 });
 export type UpdateBomBodyInput = z.infer<typeof UpdateBomBody>;
 

@@ -8,6 +8,10 @@ import {
   APPROVAL_RESOURCE,
 } from '../approvals-resources.js';
 import {
+  CONTACT_RECORD_COLLECTIONS,
+  customerContactRecords as customerContactRecordsResource,
+} from '../contact-records-resources.js';
+import {
   BIZ_DICT_COLLECTIONS,
   bizDict as bizDictResource,
   bizOptions as bizOptionsResource,
@@ -196,6 +200,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       ...PRODUCTION_MATERIAL_COLLECTIONS,
       // R-078：报表定义表只读（四个入口动作各挂同一条窄读）。
       ...REPORT_COLLECTIONS,
+      // R-071 第 3 条：客户联系记录表，动作只有 read / create。
+      ...CONTACT_RECORD_COLLECTIONS,
     ]) {
       authz.database.collections.add(collection);
     }
@@ -273,6 +279,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     authz.compositeResources.define(reportsResource);
     // R-091：看板只有一个只读动作，不做 ui.place —— 本片没有页面。
     authz.compositeResources.define(productionDashboards);
+    // R-071 第 3 条：客户联系记录只声明 view / create，不做 ui.place（页面走页面授权）。
+    authz.compositeResources.define(customerContactRecordsResource);
     const departmentService = this.app.container.resolve(
       departmentServiceToken,
     );

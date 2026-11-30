@@ -22,6 +22,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import {
+  Fragment,
   type ReactElement,
   type ReactNode,
   isValidElement,
@@ -145,6 +146,13 @@ export interface DataTableProps<TData, TValue = unknown> {
     row: Row<TData>,
     card: DataTableCardParts,
   ) => ReactNode;
+  /**
+   * With `expandedRowIds`, a table row whose id is in the set renders this content in an extra row directly below it.
+   * The host owns the toggle; phones keep the card view and do not render expanded rows.
+   */
+  readonly renderExpandedRow?: (row: Row<TData>) => ReactNode;
+  /** The row ids whose expanded content is open (see `renderExpandedRow`). */
+  readonly expandedRowIds?: ReadonlySet<string>;
   /**
    * The id of the row actions column, `'actions'` by default, whose cell each
    * phone card shows as well (see `renderCard`). `null` leaves the cards
@@ -440,6 +448,8 @@ export function DataTable<TData, TValue = unknown>({
   summary,
   getColumnLabel,
   renderCard,
+  renderExpandedRow,
+  expandedRowIds,
   actionsColumnId = 'actions',
   selectionColumnId = 'select',
   sortableColumns,
@@ -809,21 +819,29 @@ export function DataTable<TData, TValue = unknown>({
               ) : null}
               {showRows
                 ? rows.map((row) => (
-                    <TableRow
-                      key={row.id}
-                      data-state={row.getIsSelected() ? 'selected' : undefined}
-                      className={onRowClick ? 'cursor-pointer' : undefined}
-                      onClick={onRowClick ? () => onRowClick(row) : undefined}
-                    >
-                      {row.getVisibleCells().map((cell) => (
-                        <TableCell key={cell.id}>
-                          {flexRender(
-                            cell.column.columnDef.cell,
-                            cell.getContext(),
-                          )}
-                        </TableCell>
-                      ))}
-                    </TableRow>
+                    <Fragment key={row.id}>
+                      <TableRow
+                        data-state={row.getIsSelected() ? 'selected' : undefined}
+                        className={onRowClick ? 'cursor-pointer' : undefined}
+                        onClick={onRowClick ? () => onRowClick(row) : undefined}
+                      >
+                        {row.getVisibleCells().map((cell) => (
+                          <TableCell key={cell.id}>
+                            {flexRender(
+                              cell.column.columnDef.cell,
+                              cell.getContext(),
+                            )}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                      {renderExpandedRow !== undefined && expandedRowIds?.has(row.id) ? (
+                        <TableRow data-slot='data-table-expanded-row'>
+                          <TableCell colSpan={feedbackColumnCount} className='bg-muted/40'>
+                            {renderExpandedRow(row)}
+                          </TableCell>
+                        </TableRow>
+                      ) : null}
+                    </Fragment>
                   ))
                 : null}
             </TableBody>

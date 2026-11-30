@@ -142,17 +142,30 @@ const commonDoc = {
 export const DocSchema = z.object(commonDoc);
 export const ItemSnapshot = z.object({
   id: z.string(), code: z.string(), name: z.string(), spec: z.string().nullable(), unitCode: z.string(),
+  barcode: z.string().nullable(), categoryCode: z.string().nullable(),
 });
 export const SnapshotLineSchema = z.object({
   id: z.string(), reconId: z.string(), side: z.enum(['out', 'return', 'in']),
-  sourceDocId: z.string(), itemId: z.string(), item: ItemSnapshot,
+  sourceDocId: z.string(), sourceDocNo: z.string(), itemId: z.string(), item: ItemSnapshot,
   qty: z.number(), taxRate: z.number().nullable(),
   taxIncludedPrice: z.number().nullable(), taxIncludedAmount: z.number().nullable(),
   note: z.string().nullable(),
+  warehouse: z.object({ id: z.string(), name: z.string() }).nullable(),
+  docDate: z.string().nullable(), projectCode: z.string().nullable(),
+  baseUnitCode: z.string().nullable(), baseQty: z.number().nullable(), unitRelation: z.string().nullable(),
+  batchNo: z.string().nullable(), productionDate: z.string().nullable(), expiryDate: z.string().nullable(),
+  taxAmount: z.number().nullable(), taxExcludedPrice: z.number().nullable(),
+  taxExcludedAmount: z.number().nullable(), englishName: z.string().nullable(),
+  brand: z.string().nullable(), manufacturerModel: z.string().nullable(),
+  serialNo: z.null(),
 });
 export const ReconSchema = z.object({
   id: z.string(), docNo: z.string(), reconDate: z.string(), expectedPayDate: z.string().nullable(),
   periodAmount: z.number(), status, reconStatus: z.enum(['unsettled', 'partial', 'settled']),
+  sourceDocNos: z.array(z.string()).optional(),
+  incomeStatus: z.enum(['unsettled', 'partial', 'settled']).optional(),
+  paidStatus: z.enum(['unsettled', 'partial', 'settled']).optional(),
+  invoiceStatus: z.enum(['unsettled', 'partial', 'settled']).optional(),
   reconciledIncomeAmount: z.number().optional(), reconciledInvoiceAmount: z.number().optional(),
   reconciledPaidAmount: z.number().optional(),
   customer: partner.nullable(), supplier: partner.nullable(),

@@ -94,6 +94,8 @@ const ADDED = [
   'warehouses', 'workCenters', 'operations', 'processRoutes', 'processRouteSteps',
   'defectItems', 'operationPrices', 'approval', 'partners', 'documentCorrections',
   'customers', 'suppliers',
+  // R-023 复刻补齐 第 4 条：工作时间设置只有写登记（创建 / 更新），没有单据详情端点。
+  'workTimeSetting',
 ];
 
 interface ColumnInfo {

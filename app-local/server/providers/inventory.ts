@@ -236,6 +236,8 @@ export interface StockDocRecord {
   readonly stocktakingId?: string;
   readonly transferDocId?: string;
   readonly returnDocId?: string;
+  /** R-022 第 8 条：列表行带该单明细涉及的仓库（去重，只有标识与名称）；详情与行上没有这个键。 */
+  readonly warehouses?: readonly WarehouseRef[];
   /** R-094：委外生成的单据才带这个键；普通单据没有。 */
   readonly outsourcingOrderId?: string;
   readonly workOrderId?: string | null;
@@ -482,6 +484,11 @@ async function countOf(base: Knex.QueryBuilder): Promise<number> {
     | { count?: string | number }
     | undefined;
   return Number(row?.count ?? 0);
+}
+
+export interface WarehouseRef {
+  readonly id: string;
+  readonly name: string;
 }
 
 interface WarehouseRow {
@@ -757,6 +764,32 @@ function docView(
 }
 
 /** 列表行不带明细：详情才带。两处视图不共用，免得列表无意间把明细也带出来。 */
+/** 列表行上的仓库：该单明细涉及的仓库，去重，按标识排序；只回标识与名称。 */
+async function warehousesOf(
+  knex: Knex, rows: readonly DocRow[],
+): Promise<Map<string, WarehouseRef[]>> {
+  const byDoc = new Map<string, WarehouseRef[]>();
+  if (rows.length === 0) return byDoc;
+  const lines = await knex<{ doc_id: string; warehouse_id: string }>('stock_doc_lines')
+    .select('doc_id', 'warehouse_id')
+    .whereIn('doc_id', rows.map((row) => row.id))
+    .distinct()
+    .orderBy('warehouse_id', 'asc');
+  const warehouseIds = [...new Set(lines.map((line) => line.warehouse_id))];
+  const named = warehouseIds.length === 0
+    ? []
+    : await knex<{ id: string; name: string }>('warehouses').select('id', 'name').whereIn('id', warehouseIds);
+  const nameOf = new Map(named.map((row) => [row.id, row.name]));
+  for (const line of lines) {
+    const list = byDoc.get(line.doc_id) ?? [];
+    if (!list.some((one) => one.id === line.warehouse_id)) {
+      list.push({ id: line.warehouse_id, name: nameOf.get(line.warehouse_id) ?? '' });
+    }
+    byDoc.set(line.doc_id, list);
+  }
+  return byDoc;
+}
+
 function docSummaryView(row: DocRow, refs: Refs, withPrice: boolean): Omit<StockDocRecord, 'lines'> {
   const { lines: _lines, ...summary } = docView(row, [], refs, withPrice);
   return summary;
@@ -1178,7 +1211,14 @@ export class DatabaseStockReader implements StockReader {
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize)) as DocRow[];
     const refs = await refsOf(knex, rows);
-    return { items: rows.map((row) => docSummaryView(row, refs, withPrice)), total };
+    const warehouses = await warehousesOf(knex, rows);
+    return {
+      items: rows.map((row) => ({
+        ...docSummaryView(row, refs, withPrice),
+        warehouses: warehouses.get(row.id) ?? [],
+      })),
+      total,
+    };
   }
 
   public async detailDoc(id: string, withPrice = false): Promise<StockDocRecord | undefined> {

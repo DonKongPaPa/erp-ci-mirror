@@ -16,6 +16,8 @@ export const CUSTOMERS_LIST_KEYS = [
   'followUpStatusCode',
   'contactFrom',
   'contactTo',
+  'nextContactFrom',
+  'nextContactTo',
   'group',
   'salesperson',
 ] as const;

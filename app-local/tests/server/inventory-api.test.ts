@@ -684,3 +684,72 @@ test('R-096: 无类型的往来单位按单据方向取档案编码（入库供�
   expect((inboundDetail.partner as Row).code, '入库回供应商编码').toBe(supplierCode);
   expect((outboundDetail.partner as Row).code, '出库回客户编码').toBe(customerCode);
 });
+
+/** R-022 第 8 条 / R-096 第二批：列表行带仓库，按客户过滤；没有 stockPriceView 就没有金额键。 */
+test('出库列表行带去重后的仓库，按 customerId 过滤；无 stockPriceView 的会话回包没有金额键', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const first = await createWarehouse(admin);
+  const second = await createWarehouse(admin);
+  const itemId = await createItem(connection);
+  const customer = await createPartner(admin, { isCustomer: true });
+  const other = await createPartner(admin, { isCustomer: true });
+  const makeOrder = async (owner: Row): Promise<Row> => {
+    const order = await createOrder(admin, 'sales', {
+      customerId: owner.id, lines: [{ itemId, qty: 100 }],
+    });
+    expect((await admin.fetch(`/sales-orders/${String(order.id)}/submit`, write())).status).toBe(200);
+    return order;
+  };
+  const mine = await makeOrder(customer);
+  const theirs = await makeOrder(other);
+  // customerId 过滤比的是单据上的 partner_id（建单时显式给的），这里照界面建单的写法带上。
+  const issue = async (order: Row, owner: Row, lines: Row[]): Promise<Row> => {
+    const response = await admin.fetch('/stock-docs', write({
+      docType: 'out', reason: 'sales_issue', sourceType: 'sales_order', sourceId: String(order.id),
+      partnerId: owner.id,
+      lines,
+    }));
+    expect(response.status, `建出库单失败：${await response.clone().text()}`).toBe(201);
+    return await jsonOf(response);
+  };
+  // 一张两个仓库、三行（同一仓库重复）的出库单：仓库两项，不重复。
+  const twoWarehouses = await issue(mine, customer, [
+    { itemId, warehouseId: first.id, qty: 1 },
+    { itemId, warehouseId: second.id, qty: 1 },
+    { itemId, warehouseId: first.id, qty: 1 },
+  ]);
+  await issue(theirs, other, [{ itemId, warehouseId: second.id, qty: 1 }]);
+
+  const list = await jsonOf(await admin.fetch(
+    `/stock-docs?docType=out&reason=sales_issue&customerId=${encodeURIComponent(String(customer.id))}&page=1&pageSize=50`,
+    get(),
+  ));
+  expect(list.items.map((row: Row) => row.id), '按客户过滤只回该客户的出库单').toEqual([twoWarehouses.id]);
+  const row: Row = list.items[0]!;
+  expect((row.warehouses as Row[]).map((one) => one.id).sort()).toEqual(
+    [String(first.id), String(second.id)].sort(),
+  );
+  for (const one of row.warehouses as Row[]) {
+    expect(Object.keys(one).sort(), '仓库只有标识与名称').toEqual(['id', 'name']);
+  }
+  expect((row.warehouses as Row[]).find((one) => one.id === first.id)?.name).toBe(first.name);
+  const detail = await jsonOf(await admin.fetch(`/stock-docs/${String(twoWarehouses.id)}`, get()));
+  expect(detail, '详情行上没有这个键').not.toHaveProperty('warehouses');
+
+  // 只持 stockView 的会话：看得到仓库，回包里没有金额键。
+  const { session: noPrice } = await makeRoleUser(admin, testApp, 'r022noprice', [
+    { resource: { type: 'composite', id: 'inventory' }, actions: [{ action: 'stockView' }] },
+  ]);
+  const narrow = await jsonOf(await noPrice.fetch(
+    `/stock-docs?docType=out&reason=sales_issue&customerId=${encodeURIComponent(String(customer.id))}&page=1&pageSize=50`,
+    get(),
+  ));
+  const narrowRow: Row = narrow.items[0]!;
+  expect(narrowRow.id).toBe(twoWarehouses.id);
+  expect(Object.keys(narrowRow.warehouses as Row[]).length).toBeGreaterThan(0);
+  for (const key of ['taxIncludedTotal', 'taxExcludedTotal', 'taxTotal', 'payableTotal', 'discountAmount']) {
+    expect(narrowRow, `${key} 不该出现`).not.toHaveProperty(key);
+  }
+}, 30_000);

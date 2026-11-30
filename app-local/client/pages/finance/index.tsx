@@ -73,7 +73,7 @@ export function FinanceListPage({
 
   const list = useEntityList<FinanceRecord>({
     path: kind.api,
-    filterKeys: ['status', 'supplierId', 'type', 'fundAccountCode', 'handlerUserId', 'projectCode', 'currencyCode', 'from', 'to'],
+    filterKeys: ['status', 'supplierId', 'type', 'fundAccountCode', 'handlerUserId', 'initiatorUserId', 'projectCode', 'currencyCode', 'from', 'to'],
     enabled: view.can,
     pending: view.isPending,
   });
@@ -84,6 +84,7 @@ export function FinanceListPage({
     list.filters.type,
     list.filters.fundAccountCode,
     list.filters.handlerUserId,
+    list.filters.initiatorUserId,
     list.filters.projectCode,
     list.filters.currencyCode,
     list.filters.from,
@@ -152,6 +153,11 @@ export function FinanceListPage({
               : ''}
           </span>
         ),
+      },
+      {
+        id: 'remark',
+        header: t('erp.fields.note'),
+        cell: ({ row }) => row.original.remark || <Dash />,
       },
       {
         id: 'status',
@@ -262,6 +268,12 @@ export function FinanceListPage({
                 value={list.filters.handlerUserId ?? ''}
                 options={personChoices(people.items)}
                 onChange={(value) => list.setFilter('handlerUserId', value)}
+              />
+              <SelectFilter
+                label={t('finance.initiator')}
+                value={list.filters.initiatorUserId ?? ''}
+                options={personChoices(people.items)}
+                onChange={(value) => list.setFilter('initiatorUserId', value)}
               />
               <SelectFilter
                 label={t('finance.project')}

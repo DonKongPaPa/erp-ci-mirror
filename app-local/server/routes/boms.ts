@@ -70,6 +70,8 @@ const RULE_STATUS: Readonly<
   'item-not-found': { status: 'NOT_FOUND' },
   'file-not-found': { status: 'NOT_FOUND' },
   'file-unavailable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'operation-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'operation-step-taken': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 const REASON: Readonly<Record<BomRuleCode, string>> = {
@@ -84,6 +86,8 @@ const REASON: Readonly<Record<BomRuleCode, string>> = {
   'item-not-found': 'ITEM_NOT_FOUND',
   'file-not-found': 'FILE_NOT_FOUND',
   'file-unavailable': 'FILE_UNAVAILABLE',
+  'operation-invalid': 'BOM_OPERATION_INVALID',
+  'operation-step-taken': 'BOM_OPERATION_STEP_TAKEN',
 };
 
 const camelOf = (code: BomRuleCode): string =>

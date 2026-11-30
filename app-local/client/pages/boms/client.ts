@@ -40,6 +40,22 @@ export interface BomFile {
   readonly size: number;
 }
 
+export interface BomOperation {
+  readonly id: string;
+  readonly stepNo: number;
+  readonly operationId: string | null;
+  readonly operationCode: string;
+  readonly name: string;
+  readonly unitWorkload: number | null;
+  readonly workCenterId: string | null;
+  readonly workCenter: { readonly id: string; readonly code: string; readonly name: string } | null;
+  readonly owner: { readonly userId: string; readonly name: string } | null;
+  readonly unitPrice: number | null;
+  readonly note: string | null;
+  readonly sourceKey: string | null;
+  readonly files: readonly BomFile[];
+}
+
 export interface Bom {
   readonly id: string;
   readonly docNo: string;
@@ -54,11 +70,12 @@ export interface Bom {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lines: readonly BomLine[];
+  readonly operations: readonly BomOperation[];
   readonly files: readonly BomFile[];
 }
 
-/** 列表行不带配件行与附件。 */
-export type BomSummary = Omit<Bom, 'lines' | 'files'>;
+/** 列表行不带配件行、工序区与附件。 */
+export type BomSummary = Omit<Bom, 'lines' | 'operations' | 'files'>;
 
 export interface BomListQuery {
   readonly productId?: string;
@@ -75,6 +92,20 @@ export interface BomLineInput {
   readonly note?: string | null;
 }
 
+export interface BomOperationInput {
+  readonly stepNo: number;
+  readonly operationId?: string | null;
+  readonly operationCode: string;
+  readonly name: string;
+  readonly unitWorkload?: number | null;
+  readonly workCenterId?: string | null;
+  readonly ownerUserId?: string | null;
+  readonly unitPrice?: number | null;
+  readonly note?: string | null;
+  readonly sourceKey?: string | null;
+  readonly fileIds?: readonly string[];
+}
+
 export interface CreateBomInput {
   readonly version: string;
   readonly productId: string;
@@ -85,6 +116,7 @@ export interface CreateBomInput {
   readonly remark?: string;
   readonly fileIds?: readonly string[];
   readonly lines: readonly BomLineInput[];
+  readonly operations?: readonly BomOperationInput[];
 }
 
 export interface UpdateBomInput {
@@ -97,6 +129,7 @@ export interface UpdateBomInput {
   readonly remark?: string;
   readonly fileIds?: readonly string[];
   readonly lines?: readonly BomLineInput[];
+  readonly operations?: readonly BomOperationInput[];
 }
 
 export interface ExplodeNode {

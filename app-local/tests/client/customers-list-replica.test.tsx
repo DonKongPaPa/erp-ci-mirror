@@ -171,12 +171,12 @@ describe('客户列表复刻补齐第 2 条', () => {
     for (const label of [
       'Source', 'Level', 'Group', 'Follow-up status',
       'Contact date from', 'Contact date to', 'Salesperson',
-      'Next contact date',
+      'Next contact date from', 'Next contact date to',
     ])
       expect(await within(panel).findByText(label, {}, WAIT)).toBeVisible();
-    // 账号权限（不做）与展示状态（客户没有在用状态，换了做法）不画；只有下次联系日期
-    // 等第 3 条加列前先标「未复刻」。
-    expect(within(panel).getAllByText('Not replicated')).toHaveLength(1);
+    // 账号权限（不做）与展示状态（客户没有在用状态，换了做法）不画；下次联系日期
+    // 已按第 3 条加上的客户列接上筛选，不再有「未复刻」占位。
+    expect(within(panel).queryByText('Not replicated')).toBeNull();
     expect(within(panel).queryByText('Account permission')).toBeNull();
     expect(within(panel).queryByText('Display status')).toBeNull();
 

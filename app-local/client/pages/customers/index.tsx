@@ -270,21 +270,26 @@ export default function CustomersPage(): ReactElement {
                 }))}
                 onChange={(value) => list.setFilter('salesperson', value)}
               />
-              {([
-                'nextContactDate',
-              ] as const).map((key) => (
-                // 账号权限（旧系统给客户开子账号的权限）本应用不做；展示状态按
-                // 「客户没有在用状态」换了做法 —— 这两项不画，不留给用户空列。
-                // 下次联系日期等第 3 条给客户表加列后再接上筛选，先明确标「未复刻」。
-                <div key={key} className='flex w-48 flex-col gap-1.5'>
-                  <span className='text-sm font-medium'>
-                    {t(`customers.filters.${key}`)}
-                  </span>
-                  <span className='text-sm text-muted-foreground'>
-                    {t('customers.notReplicated')}
-                  </span>
-                </div>
-              ))}
+              <div className='flex w-44 flex-col gap-1.5'>
+                <span className='text-sm font-medium'>
+                  {t('customers.filters.nextContactFrom')}
+                </span>
+                <DateField
+                  ariaLabel={t('customers.filters.nextContactFrom')}
+                  value={list.filters.nextContactFrom ?? ''}
+                  onChange={(value) => list.setFilter('nextContactFrom', value)}
+                />
+              </div>
+              <div className='flex w-44 flex-col gap-1.5'>
+                <span className='text-sm font-medium'>
+                  {t('customers.filters.nextContactTo')}
+                </span>
+                <DateField
+                  ariaLabel={t('customers.filters.nextContactTo')}
+                  value={list.filters.nextContactTo ?? ''}
+                  onChange={(value) => list.setFilter('nextContactTo', value)}
+                />
+              </div>
             </FilterRow>
           ) : undefined
         }

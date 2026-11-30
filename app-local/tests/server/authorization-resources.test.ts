@@ -1412,6 +1412,8 @@ test('R-013: booting the authorization resources provider twice registers once',
     'materialReturnDocs', 'materialReturnLines',
     // R-078：报表定义表（四个入口动作各挂同一条窄读）。
     'reportDefinitions',
+    // R-071 第 3 条：客户联系记录表，动作只有 read / create。
+    'customerContactRecords',
   ]);
   // R-023 W3-3/4：三份资源只声明动作，没有删除、撤销与改数；也不进角色编辑器。
   const productionActions = (name: string): readonly string[] =>

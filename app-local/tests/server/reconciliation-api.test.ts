@@ -506,3 +506,203 @@ test('页面窄读：已过账出入库单与客户/供应商下拉只给财务�
     expect((await outsider.fetch(path, get())).status).toBe(403);
   }
 }, TIMEOUT);
+
+/** R-096 第二批验收 3：三种绑定方式下收入记录都带客户，按客户过滤都查得到。 */
+test('收入记录三种绑定方式都带客户：不绑单据时请求体的 customerId 落库，按客户过滤三条都查得到', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const customer = await createPartner(admin, { isCustomer: true });
+  const other = await createPartner(admin, { isCustomer: true });
+  const customerId = String(customer.id);
+  const order = await saleOrder(admin, connection, customerId);
+  const posted = await postedDoc(connection, admin, 'out', 1);
+  const recon = await expectStatus(await finance.fetch('/receivable-recons', write({
+    reconDate: '2026-11-28', expectedPayDate: '2026-12-28',
+    customerId, periodAmount: 100, outStockDocIds: [posted.id],
+    contactName: '编造联系人', phone: '000-0000',
+  })), 201);
+
+  expect((await finance.fetch(`/receivable-recons/${String(recon.id)}/confirm`, write())).status).toBe(200);
+  const unbound = await expectStatus(await finance.fetch('/income-records', write({
+    incomeDate: '2026-11-28', bindMode: 'none', amount: 8, customerId, remark: '不绑单据',
+  })), 201);
+  const byOrder = await expectStatus(await finance.fetch('/income-records', write({
+    incomeDate: '2026-11-28', bindMode: 'sales_order', customerId,
+    lines: [{ salesOrderId: order.id, amount: 30 }],
+  })), 201);
+  const byRecon = await expectStatus(await finance.fetch('/income-records', write({
+    incomeDate: '2026-11-28', bindMode: 'receivable_recon', customerId,
+    lines: [{ receivableReconId: recon.id, amount: 20 }],
+  })), 201);
+  // 另一客户的一条，证明过滤是真的在筛。
+  const stranger = await expectStatus(await finance.fetch('/income-records', write({
+    incomeDate: '2026-11-28', bindMode: 'none', amount: 5, customerId: String(other.id),
+  })), 201);
+  expect([unbound, byOrder, byRecon].map((row) => row.bindMode)).toEqual(['none', 'sales_order', 'receivable_recon']);
+
+  // 从库里读回：三条的 customer_id 都是这个客户（回包的 customerId 是同一列的投影）。
+  for (const row of [unbound, byOrder, byRecon]) {
+    const raw = await connection.query
+      .selectFrom('incomeRecords').selectAll().where('id', '=', String(row.id)).executeTakeFirstOrThrow();
+    const record = raw as unknown as Record<string, unknown>;
+    expect(record.customerId ?? record.customer_id, `${row.bindMode} 落库的客户`).toBe(customerId);
+  }
+  expect(unbound.remark, '不绑单据时备注照旧落库').toBe('不绑单据');
+  const page = await expectStatus(await finance.fetch(
+    `/income-records?customerId=${encodeURIComponent(customerId)}&page=1&pageSize=50`, get(),
+  ), 200);
+  const ids = page.items.map((row: Row) => String(row.id));
+  for (const row of [unbound, byOrder, byRecon]) {
+    expect(ids, `${row.bindMode} 的那条要能按客户查到`).toContain(String(row.id));
+  }
+  expect(ids, '别客户的收入记录不出现').not.toContain(String(stranger.id));
+}, TIMEOUT);
+
+test('对账列表：上游单号与分列核销状态（收款 / 付款、开票 / 到票）', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const supplier = await createPartner(admin, { isSupplier: true });
+  await createDictEntry(connection, 'invoice_type', 'VAT-LIST2');
+  const posted = await postedDoc(connection, admin, 'in', 2);
+  const postedTwo = await postedDoc(connection, admin, 'in', 1);
+  const docRows = await connection.query.selectFrom('stock_docs')
+    .select(['doc_no']).where('id', 'in', [posted.id, postedTwo.id]).execute();
+  const expectedDocNos = docRows.map((row) => String(row.doc_no)).sort();
+
+  const recon = await expectStatus(await finance.fetch('/payable-recons', write({
+    reconDate: '2026-11-28', supplierId: supplier.id, periodAmount: 100,
+    purchaseStockDocIds: [posted.id, postedTwo.id], invoiceTypeCode: 'VAT-LIST2',
+  })), 201);
+  await finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write());
+  const expense = await expectStatus(await finance.fetch('/expenses', write({
+    expenseDate: '2026-11-28', bindMode: 'payable_recon',
+    lines: [{ payableReconId: recon.id, amount: 70 }],
+  })), 201);
+  await finance.fetch(`/expenses/${String(expense.id)}/confirm`, write());
+
+  let list = await jsonOf(await finance.fetch('/payable-recons?pageSize=100', get()));
+  let row = (list.items as Row[]).find((item) => item.id === recon.id)!;
+  expect(row.sourceDocNos).toEqual(expectedDocNos);
+  expect(row.paidStatus).toBe('partial');
+  expect(row.invoiceStatus).toBe('unsettled');
+
+  const more = await expectStatus(await finance.fetch('/expenses', write({
+    expenseDate: '2026-11-28', bindMode: 'payable_recon',
+    lines: [{ payableReconId: recon.id, amount: 30 }],
+  })), 201);
+  await finance.fetch(`/expenses/${String(more.id)}/confirm`, write());
+  list = await jsonOf(await finance.fetch('/payable-recons?pageSize=100', get()));
+  row = (list.items as Row[]).find((item) => item.id === recon.id)!;
+  expect(row.paidStatus).toBe('settled');
+  expect(row.invoiceStatus).toBe('unsettled');
+}, TIMEOUT);
+
+test('应收对账列表：收款与开票分列状态独立推进', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const customer = await createPartner(admin, { isCustomer: true });
+  const posted = await postedDoc(connection, admin, 'out', 1);
+  const docRow = await connection.query.selectFrom('stock_docs')
+    .select('doc_no').where('id', '=', posted.id).executeTakeFirstOrThrow();
+  const recon = await expectStatus(await finance.fetch('/receivable-recons', write({
+    reconDate: '2026-11-28', customerId: customer.id, periodAmount: 100,
+    outStockDocIds: [posted.id],
+  })), 201);
+  await finance.fetch(`/receivable-recons/${String(recon.id)}/confirm`, write());
+
+  const income = async (amount: number): Promise<void> => {
+    const doc = await expectStatus(await finance.fetch('/income-records', write({
+      incomeDate: '2026-11-28', bindMode: 'receivable_recon',
+      lines: [{ receivableReconId: recon.id, amount }],
+    })), 201);
+    await finance.fetch(`/income-records/${String(doc.id)}/confirm`, write());
+  };
+  const listRow = async (): Promise<Row> => {
+    const list = await jsonOf(await finance.fetch('/receivable-recons?pageSize=100', get()));
+    return (list.items as Row[]).find((item) => item.id === recon.id)!;
+  };
+
+  await income(70);
+  let row = await listRow();
+  expect(row.sourceDocNos).toEqual([docRow.doc_no]);
+  expect(row.incomeStatus).toBe('partial');
+  expect(row.invoiceStatus).toBe('unsettled');
+
+  await income(30);
+  row = await listRow();
+  expect(row.incomeStatus).toBe('settled');
+  expect(row.invoiceStatus).toBe('unsettled');
+
+  const invoice = await expectStatus(await finance.fetch('/sale-invoice-records', write({
+    invoiceDate: '2026-11-28', bindMode: 'receivable_recon',
+    lines: [{ receivableReconId: recon.id, amount: 100 }],
+  })), 201);
+  await finance.fetch(`/sale-invoice-records/${String(invoice.id)}/confirm`, write());
+  row = await listRow();
+  expect(row.incomeStatus).toBe('settled');
+  expect(row.invoiceStatus).toBe('settled');
+}, TIMEOUT);
+
+test('快照行带旧系统明细列：从来源入库单与物品主档复制', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const supplier = await createPartner(admin, { isSupplier: true });
+  await createDictEntry(connection, 'invoice_type', 'VAT-SNAP');
+  const posted = await postedDoc(connection, admin, 'in', 1);
+  await connection.query.updateTable('items').set({
+    spec: 'SPEC-SNAP', unitCode: 'PCS', categoryCode: 'CAT-1', barcode: 'BAR-1',
+    englishName: 'Snap Item', brand: 'BRAND-1', manufacturerModel: 'MODEL-1',
+  }).where('id', '=', posted.itemId).execute();
+  await connection.query.updateTable('stock_docs').set({
+    docDate: '2026-12-31',
+  }).where('id', '=', posted.id).execute();
+  await connection.query.updateTable('stock_doc_lines').set({
+    batchNo: 'BATCH-1', productionDate: '2026-11-01', expiryDate: '2027-11-01',
+    taxAmount: 11.5, taxExcludedPrice: 17.7, taxExcludedAmount: 88.5,
+  }).where('docId', '=', posted.id).execute();
+
+  const recon = await expectStatus(await finance.fetch('/payable-recons', write({
+    reconDate: '2026-11-28', supplierId: supplier.id, periodAmount: 100,
+    purchaseStockDocIds: [posted.id], invoiceTypeCode: 'VAT-SNAP',
+  })), 201);
+  const detail = await jsonOf(await finance.fetch(`/payable-recons/${String(recon.id)}`, get()));
+  const line = (detail.snapshotLines as Row[])[0]!;
+  expect(line.sourceDocNo).toMatch(/^RK-/u);
+  expect(line.warehouse).toMatchObject({ name: expect.any(String) });
+  expect(line.docDate).toBe('2026-12-31'); // 月末 + 年末
+  expect(line.projectCode).toBeNull();
+  expect(line.baseUnitCode).toBe('PCS');
+  expect(line.baseQty).toBeNull();
+  expect(line.unitRelation).toBeNull();
+  expect(line.batchNo).toBe('BATCH-1');
+  expect(line.productionDate).toBe('2026-11-01');
+  expect(line.expiryDate).toBe('2027-11-01');
+  expect(line.taxAmount).toBe(11.5);
+  expect(line.taxExcludedPrice).toBe(17.7);
+  expect(line.taxExcludedAmount).toBe(88.5);
+  expect(line.englishName).toBe('Snap Item');
+  expect(line.brand).toBe('BRAND-1');
+  expect(line.manufacturerModel).toBe('MODEL-1');
+  expect(line.serialNo).toBeNull();
+  expect(line.item).toMatchObject({ code: expect.any(String), barcode: 'BAR-1', categoryCode: 'CAT-1' });
+
+  // 建快照后改源单据与物料主档：快照不变（设计验收 3）。
+  await connection.query.updateTable('stock_docs').set({
+    docDate: '2027-01-31', remark: '来源单改过',
+  }).where('id', '=', posted.id).execute();
+  await connection.query.updateTable('stock_doc_lines').set({
+    qty: 99, batchNo: 'BATCH-CHANGED',
+  }).where('docId', '=', posted.id).execute();
+  await connection.query.updateTable('items').set({
+    name: 'Changed Item', spec: 'SPEC-CHANGED',
+  }).where('id', '=', posted.itemId).execute();
+  const again = await jsonOf(await finance.fetch(`/payable-recons/${String(recon.id)}`, get()));
+  const sameLine = (again.snapshotLines as Row[])[0]!;
+  expect(sameLine.sourceDocNo).toBe(line.sourceDocNo);
+  expect(sameLine.docDate).toBe('2026-12-31');
+  expect(sameLine.qty).toBe(5);
+  expect(sameLine.batchNo).toBe('BATCH-1');
+  expect(sameLine.item).toMatchObject({ name: '测试物料', spec: 'SPEC-SNAP' });
+}, TIMEOUT);

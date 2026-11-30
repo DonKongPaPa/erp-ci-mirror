@@ -210,6 +210,10 @@ describe('app client routes', () => {
       { name: 'customerNew', authorizedAs: 'customers' },
       { name: 'customerDetail', authorizedAs: 'customers' },
       { name: 'customerEdit', authorizedAs: 'customers' },
+      // R-071 第 3 条：联系记录、客户跟进与报表三张页面，各一条页面授权。
+      { name: 'contactRecords', authorizedAs: 'customerContacts' },
+      { name: 'followUps', authorizedAs: 'followUps' },
+      { name: 'contactRecordReports', authorizedAs: 'contactRecordReports' },
       // R-096 第四片：供应商管理页；新建与详情对话框继承列表页的页面授权。
       { name: 'suppliers', authorizedAs: 'suppliers' },
       { name: 'supplierNew', authorizedAs: 'suppliers' },
@@ -359,6 +363,9 @@ describe('app client routes', () => {
       { name: 'processDocChanges', authorizedAs: 'composite:processDocuments' },
       { name: 'mesOperationPrices', authorizedAs: 'composite:mesSettings' },
       { name: 'mesOperationPriceNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkTimes', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkTimeNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkTimeEdit', authorizedAs: 'composite:mesSettings' },
       // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
       // R-023 W3-4：报工列表与三个子页继承同一个业务资源授权。
       { name: 'workOrders', authorizedAs: 'composite:workOrders' },
@@ -493,6 +500,10 @@ describe('app client routes', () => {
       { name: 'customerNew', authorizedAs: 'customers' },
       { name: 'customerDetail', authorizedAs: 'customers' },
       { name: 'customerEdit', authorizedAs: 'customers' },
+      // R-071 第 3 条：联系记录、客户跟进与报表三张页面，各一条页面授权。
+      { name: 'contactRecords', authorizedAs: 'customerContacts' },
+      { name: 'followUps', authorizedAs: 'followUps' },
+      { name: 'contactRecordReports', authorizedAs: 'contactRecordReports' },
       // R-096 第四片：供应商管理页；新建与详情对话框继承列表页的页面授权。
       { name: 'suppliers', authorizedAs: 'suppliers' },
       { name: 'supplierNew', authorizedAs: 'suppliers' },
@@ -642,6 +653,9 @@ describe('app client routes', () => {
       { name: 'processDocChanges', authorizedAs: 'composite:processDocuments' },
       { name: 'mesOperationPrices', authorizedAs: 'composite:mesSettings' },
       { name: 'mesOperationPriceNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkTimes', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkTimeNew', authorizedAs: 'composite:mesSettings' },
+      { name: 'mesWorkTimeEdit', authorizedAs: 'composite:mesSettings' },
       // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
       // R-023 W3-4：报工列表与三个子页继承同一个业务资源授权。
       { name: 'workOrders', authorizedAs: 'composite:workOrders' },

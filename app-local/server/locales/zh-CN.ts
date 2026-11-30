@@ -139,6 +139,16 @@ const zhCN: AppServerResource = {
       'employee-no-exhausted': '工号已用到 E999999，无法继续发号。',
     },
   },
+  // R-071 第 3 条：联系记录的规则码文案。
+  contactRecords: {
+    errors: {
+      invalid: '联系记录不合法：{{reason}}。',
+      notFound: '这条联系记录不存在。',
+      customerNotFound: '这个客户不存在。',
+      methodInvalid: '沟通方式不是字典里在用的取值：{{reason}}。',
+    },
+  },
+
   // R-072：业务字典的类型名称与规则码文案。
   bizDict: {
     types: {
@@ -464,6 +474,9 @@ const zhCN: AppServerResource = {
       itemNotFound: '这个物料不存在或已停用。',
       fileNotFound: '这个附件不存在。',
       fileUnavailable: '这个附件不能挂到这里。',
+      // R-019 复刻补齐 第 3 条：BOM 工序区的两个规则码。
+      operationInvalid: '这道工序必须引用在用的目录工序。',
+      operationStepTaken: '同一张 BOM 里顺序号不能重复。',
     },
   },
   // R-019 波 3 加片二：缺料查询规则码文案；端点在缺键时用英文原句兜底。

@@ -1,4 +1,4 @@
-import { useApiClient } from '@nocobase/app-client';
+import { createUuid, useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { PlusIcon, SaveIcon, XIcon } from 'lucide-react';
@@ -13,9 +13,13 @@ import { useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { ConfirmDialog } from '#components/erp/confirm';
 import { DateField } from '#components/erp/date-field';
+import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { NumberField } from '#components/erp/number-field';
 import { errorText, serverMessage } from '#components/erp/messages';
 import { FormRoute } from '#components/erp/form-route';
+import { useOptionPage } from '#components/erp/options';
+import { PersonSelect } from '#components/erp/person-select';
+import { archiveSelectLabels } from '#components/erp/select-labels';
 import { FeedbackForm } from '#components/feedback-form';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -35,7 +39,10 @@ import {
 import {
   BomsClient,
   type Bom,
+  type BomFile,
   type BomLineInput,
+  type BomOperation,
+  type BomOperationInput,
 } from './client.js';
 import { itemChoices, useReferencePage, type Item } from '../orders/reference.js';
 import { BOMS_RESOURCE } from './page-id.js';
@@ -65,6 +72,54 @@ interface LineDraft {
 
 const newLine = (key: string): LineDraft => ({
   key, itemId: '', qty: '', lossRate: '0', childBomId: '', note: '',
+});
+
+interface OperationDraft {
+  readonly key: string;
+  stepNo: string;
+  operationId: string;
+  operationCode: string;
+  name: string;
+  unitWorkload: string;
+  workCenterId: string;
+  ownerUserId: string;
+  unitPrice: string;
+  note: string;
+  sourceKey: string;
+  fileIds: readonly string[];
+  files: readonly BomFile[];
+}
+
+const newOperation = (stepNo: number): OperationDraft => ({
+  key: createUuid(),
+  stepNo: String(stepNo),
+  operationId: '',
+  operationCode: '',
+  name: '',
+  unitWorkload: '',
+  workCenterId: '',
+  ownerUserId: '',
+  unitPrice: '',
+  note: '',
+  sourceKey: '',
+  fileIds: [],
+  files: [],
+});
+
+const operationDraft = (operation: BomOperation): OperationDraft => ({
+  key: operation.id,
+  stepNo: String(operation.stepNo),
+  operationId: operation.operationId ?? '',
+  operationCode: operation.operationCode,
+  name: operation.name,
+  unitWorkload: operation.unitWorkload === null ? '' : String(operation.unitWorkload),
+  workCenterId: operation.workCenterId ?? '',
+  ownerUserId: operation.owner?.userId ?? '',
+  unitPrice: operation.unitPrice === null ? '' : String(operation.unitPrice),
+  note: operation.note ?? '',
+  sourceKey: operation.sourceKey ?? '',
+  fileIds: operation.files.map((file) => file.id),
+  files: operation.files,
 });
 
 function Field({
@@ -110,6 +165,7 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
   const [dailyOutput, setDailyOutput] = useState('');
   const [remark, setRemark] = useState('');
   const [lines, setLines] = useState<readonly LineDraft[]>([]);
+  const [operations, setOperations] = useState<readonly OperationDraft[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [loaded, setLoaded] = useState(!editing);
@@ -118,7 +174,7 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
 
   const current = {
     version, productId, isDefault, effectiveFrom, effectiveTo,
-    dailyOutput, remark, lines,
+    dailyOutput, remark, lines, operations,
   };
   const [saved, setSaved] = useState(current);
   const dirty = JSON.stringify(current) !== JSON.stringify(saved);
@@ -150,6 +206,7 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
             childBomId: line.childBomId ?? '',
             note: line.note ?? '',
           })),
+          operations: bom.operations.map(operationDraft),
         };
         setSaved(restored);
         setDocNo(bom.docNo);
@@ -161,6 +218,7 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
         setDailyOutput(restored.dailyOutput);
         setRemark(restored.remark);
         setLines(restored.lines);
+        setOperations(restored.operations);
         setLoaded(true);
       },
       (cause: unknown) => {
@@ -180,6 +238,18 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
     () => (boms.items ?? []).map((bom) => ({ value: bom.id, label: bom.docNo })),
     [boms.items],
   );
+  // 工序与工作中心来自轻MES 设置；目录工序只提供下拉与快照，不复制成本表数据。
+  const operationOptions = useOptionPage<{
+    readonly id: string;
+    readonly code: string;
+    readonly name: string;
+    readonly active?: boolean;
+  }>('operations', permission.can);
+  const workCenterOptions = useOptionPage<{
+    readonly id: string;
+    readonly code: string;
+    readonly name: string;
+  }>('work-centers', permission.can);
 
   const patchLine = (key: string, patch: Partial<LineDraft>): void => {
     setLines((current) =>
@@ -193,6 +263,31 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
     setLines((current) => current.filter((line) => line.key !== key));
   };
 
+  const patchOperation = (key: string, patch: Partial<OperationDraft>): void => {
+    setOperations((current) =>
+      current.map((operation) =>
+        operation.key === key ? { ...operation, ...patch } : operation,
+      ),
+    );
+  };
+  const chooseOperation = (key: string, operationId: string): void => {
+    const chosen = (operationOptions.items ?? []).find(
+      (operation) => operation.id === operationId,
+    );
+    patchOperation(key, {
+      operationId,
+      ...(chosen === undefined
+        ? {}
+        : { operationCode: chosen.code, name: chosen.name }),
+    });
+  };
+  const addOperation = (): void => {
+    setOperations((current) => [...current, newOperation(current.length + 1)]);
+  };
+  const removeOperation = (key: string): void => {
+    setOperations((current) => current.filter((operation) => operation.key !== key));
+  };
+
   const submit = async (): Promise<void> => {
     setBusy(true);
     setError(undefined);
@@ -203,12 +298,28 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
       note: line.note === '' ? null : line.note,
       ...(line.childBomId ? { childBomId: line.childBomId } : {}),
     }));
+    const bodyOperations: BomOperationInput[] = operations.map((operation) => ({
+      stepNo: Number(operation.stepNo),
+      ...(operation.operationId ? { operationId: operation.operationId } : {}),
+      operationCode: operation.operationCode,
+      name: operation.name,
+      ...(operation.unitWorkload === ''
+        ? {}
+        : { unitWorkload: Number(operation.unitWorkload) }),
+      ...(operation.workCenterId ? { workCenterId: operation.workCenterId } : {}),
+      ...(operation.ownerUserId ? { ownerUserId: operation.ownerUserId } : {}),
+      ...(operation.unitPrice === '' ? {} : { unitPrice: Number(operation.unitPrice) }),
+      note: operation.note === '' ? null : operation.note,
+      ...(operation.sourceKey ? { sourceKey: operation.sourceKey } : {}),
+      fileIds: [...operation.fileIds],
+    }));
     const base = {
       ...(isDefault ? { isDefault: true } : {}),
       ...(effectiveTo ? { effectiveTo } : {}),
       ...(dailyOutput ? { dailyOutput: Number(dailyOutput) } : {}),
       ...(remark ? { remark } : {}),
       lines: bodyLines,
+      operations: bodyOperations,
     };
     try {
       const saved = editing
@@ -422,10 +533,190 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
           </Button>
         </fieldset>
 
+        <fieldset className='flex flex-col gap-3' disabled={busy}>
+          <legend className='text-sm font-semibold'>
+            {t('boms.sections.operations')}
+          </legend>
+          {operations.map((operation, index) => {
+            const row = index + 1;
+            return (
+              <div
+                key={operation.key}
+                className='grid items-end gap-3 rounded-lg border border-border p-3 sm:grid-cols-4'
+              >
+                <Field label={t('boms.fields.stepNoInRow', { row })}>
+                  <NumberField
+                    label={t('boms.fields.stepNoInRow', { row })}
+                    value={operation.stepNo}
+                    onChange={(value) => patchOperation(operation.key, { stepNo: value })}
+                    min={1}
+                    step={1}
+                    precision={0}
+                  />
+                </Field>
+                <Field label={t('boms.fields.operationInRow', { row })}>
+                  <Select
+                    value={operation.operationId || 'none'}
+                    onValueChange={(value) =>
+                      chooseOperation(
+                        operation.key,
+                        (value ?? '') === 'none' ? '' : (value ?? ''),
+                      )
+                    }
+                  >
+                    <SelectTrigger
+                      className='w-full'
+                      aria-label={t('boms.fields.operationInRow', { row })}
+                    >
+                      <SelectValue placeholder={t('boms.form.choose')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value='none'>{t('boms.fields.none')}</SelectItem>
+                      {(operationOptions.items ?? [])
+                        .filter((item) => item.active !== false)
+                        .map((item) => (
+                          <SelectItem key={item.id} value={item.id}>
+                            {`${item.code} ${item.name}`}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label={t('boms.fields.operationCodeInRow', { row })}>
+                  <Input
+                    aria-label={t('boms.fields.operationCodeInRow', { row })}
+                    value={operation.operationCode}
+                    onChange={(event) =>
+                      patchOperation(operation.key, { operationCode: event.target.value })
+                    }
+                  />
+                </Field>
+                <Field label={t('boms.fields.operationNameInRow', { row })}>
+                  <Input
+                    aria-label={t('boms.fields.operationNameInRow', { row })}
+                    value={operation.name}
+                    onChange={(event) =>
+                      patchOperation(operation.key, { name: event.target.value })
+                    }
+                  />
+                </Field>
+                <Field label={t('boms.fields.unitWorkloadInRow', { row })}>
+                  <NumberField
+                    label={t('boms.fields.unitWorkloadInRow', { row })}
+                    value={operation.unitWorkload}
+                    onChange={(value) =>
+                      patchOperation(operation.key, { unitWorkload: value })
+                    }
+                    min={0}
+                    step={1}
+                    precision={4}
+                  />
+                </Field>
+                <Field label={t('boms.fields.workCenterInRow', { row })}>
+                  <Select
+                    value={operation.workCenterId || 'none'}
+                    onValueChange={(value) =>
+                      patchOperation(operation.key, {
+                        workCenterId:
+                          (value ?? '') === 'none' ? '' : (value ?? ''),
+                      })
+                    }
+                  >
+                    <SelectTrigger
+                      className='w-full'
+                      aria-label={t('boms.fields.workCenterInRow', { row })}
+                    >
+                      <SelectValue placeholder={t('boms.form.choose')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value='none'>{t('boms.fields.none')}</SelectItem>
+                      {(workCenterOptions.items ?? []).map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          {`${item.code} ${item.name}`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label={t('boms.fields.ownerInRow', { row })}>
+                  <PersonSelect
+                    id={`bom-operation-owner-${operation.key}`}
+                    value={operation.ownerUserId}
+                    onChange={(value) =>
+                      patchOperation(operation.key, { ownerUserId: value })
+                    }
+                    labels={archiveSelectLabels(
+                      t,
+                      t('boms.fields.ownerInRow', { row }),
+                    )}
+                  />
+                </Field>
+                <Field label={t('boms.fields.unitPriceInRow', { row })}>
+                  <NumberField
+                    label={t('boms.fields.unitPriceInRow', { row })}
+                    value={operation.unitPrice}
+                    onChange={(value) =>
+                      patchOperation(operation.key, { unitPrice: value })
+                    }
+                    min={0}
+                    step={1}
+                    precision={2}
+                  />
+                </Field>
+                <div className='flex items-end gap-2 sm:col-span-3'>
+                  <Field label={t('boms.fields.noteInRow', { row })}>
+                    <Input
+                      aria-label={t('boms.fields.noteInRow', { row })}
+                      value={operation.note}
+                      onChange={(event) =>
+                        patchOperation(operation.key, { note: event.target.value })
+                      }
+                    />
+                  </Field>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon'
+                    aria-label={t('boms.actions.removeOperation', { row })}
+                    onClick={() => removeOperation(operation.key)}
+                  >
+                    <XIcon aria-hidden='true' />
+                  </Button>
+                </div>
+                <div className='sm:col-span-4'>
+                  <DocFilesPanel
+                    files={operation.files}
+                    ids={operation.fileIds}
+                    disabled={busy}
+                    onChange={(ids) =>
+                      patchOperation(operation.key, { fileIds: [...ids] })
+                    }
+                  />
+                </div>
+              </div>
+            );
+          })}
+          <Button type='button' variant='outline' onClick={addOperation}>
+            <PlusIcon aria-hidden='true' />
+            {t('boms.actions.addOperation')}
+          </Button>
+        </fieldset>
+
         <div className='flex items-center gap-3'>
           <Button
             type='submit'
-            disabled={busy || !version || !effectiveFrom || (!editing && !productId)}
+            disabled={
+              busy ||
+              !version ||
+              !effectiveFrom ||
+              (!editing && !productId) ||
+              operations.some(
+                (operation) =>
+                  operation.stepNo === '' ||
+                  operation.operationCode === '' ||
+                  operation.name === '',
+              )
+            }
           >
             <SaveIcon data-icon='inline-start' aria-hidden='true' />
             {t('boms.actions.save')}

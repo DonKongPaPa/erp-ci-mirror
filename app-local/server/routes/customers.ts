@@ -23,6 +23,7 @@ import { Hono } from 'hono';
 import {
   authorizeParty,
   missingParty,
+  type PartyAction,
   objectResponse,
   operationOf,
   partyApiError,
@@ -33,6 +34,8 @@ import {
   CreateContactBody,
   CreateCustomerBody,
   CustomerDetailSchema,
+  CustomerLedgerQuery,
+  CustomerLedgerSchema,
   CustomerListQuery,
   CustomerListSchema,
   CustomerOptionsQuery,
@@ -43,6 +46,7 @@ import {
   UpdateCustomerBody,
 } from './party-schemas.js';
 import { customerServiceToken } from '../providers/party-profiles.js';
+import { reconciliationReaderToken } from '../providers/reconciliation.js';
 
 /**
  * R-096 第二片：CRM 组的客户端点（第三片的页面用）。
@@ -61,13 +65,14 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const auth = app.container.resolve(authenticationToken);
     const authz = app.container.resolve(authorizationToken);
     const service = app.container.resolve(customerServiceToken);
+    const ledger = app.container.resolve(reconciliationReaderToken);
 
     for (const base of ['/customers', '/customers/*']) {
       router.use(base, auth.required(), authz.middleware());
     }
 
     /** 先授权后校验：放在 apiValidator 之前的中间件，校验解出来的只会是已授权的请求。 */
-    const authorizeFirst = (action: 'view' | 'create' | 'update') =>
+    const authorizeFirst = (action: PartyAction) =>
       async (context: PartyContext, next: () => Promise<void>): Promise<void> => {
         await authorizeParty(context, domain, action);
         await next();
@@ -95,7 +100,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Customers'],
         summary: 'List customers',
         description:
-          'Requires customers.view. q matches entity name and customer code (multiple words all match, case-insensitive); group and salesperson filter the archive columns; sourceCode, levelCode and followUpStatusCode match dictionary codes; contactFrom/contactTo filter lastContactAt inclusively by date; sorted by code; paginated 20 per page, at most 100. Customers have no status column.',
+          'Requires customers.view. q matches entity name and customer code (multiple words all match, case-insensitive); group and salesperson filter the archive columns; sourceCode, levelCode and followUpStatusCode match dictionary codes; contactFrom/contactTo filter lastContactAt and nextContactFrom/nextContactTo filter nextContactDate inclusively by date; sorted by code; paginated 20 per page, at most 100. Customers have no status column.',
         operationId: 'listCustomers',
         responses: {
           '200': objectResponse(CustomerListSchema, 'One page of customers'),
@@ -170,6 +175,44 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const row = await service.detail(context.req.param('id'));
         if (row === undefined) throw missingParty(domain);
         return context.json(row);
+      },
+    );
+
+    // R-096 第二批：销售在客户详情里看本客户的开票、收款与出库。窄读动作与 view 分开，
+    // 仍要求客户档案的读授权（customers.view）；不授财务单据与库存的字段；先授权、后校验、后读内容。
+    router.get(
+      '/customers/:id/finance-ledger',
+      describeRoute({
+        tags: ['Customers'],
+        summary: 'List the invoice, income or outbound records of one customer, four columns only',
+        description:
+          'Requires customers.financeLedgerView and customers.view. Each row has exactly docNo, date, amount and remark (outbound rows also carry the warehouses the document touches): no record id, handler, customer summary or lines. A person that is only a supplier returns 404.',
+        operationId: 'listCustomerFinanceLedger',
+        responses: {
+          '200': objectResponse(CustomerLedgerSchema, 'One page of four-column rows'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        // 只有窄读动作还不够：还要客户档案的读授权（客户没有行级范围）。
+        await authorizeParty(context, domain, 'financeLedgerView');
+        await authorizeParty(context, domain, 'view');
+        await next();
+      },
+      apiValidator('query', CustomerLedgerQuery),
+      async (context) => {
+        const target = await service.detail(context.req.param('id'));
+        if (target === undefined) throw missingParty(domain);
+        const query = context.req.valid('query');
+        const result = query.kind === 'out'
+          ? await ledger.listCustomerOutbound(target.id, query)
+          : await ledger.listCustomerLedger(
+            query.kind === 'invoice' ? 'saleInvoice' : 'income', target.id, query,
+          );
+        return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },
     );
 

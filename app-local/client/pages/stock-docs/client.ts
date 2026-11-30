@@ -53,7 +53,10 @@ export interface StockDocLine {
 }
 
 /** 单据头：列表的行不带明细。 */
-export type StockDocSummary = Omit<StockDoc, 'lines'>;
+export type StockDocSummary = Omit<StockDoc, 'lines'> & {
+  /** R-022 第 8 条：只有列表行带——该单明细涉及的仓库，去重。 */
+  readonly warehouses?: readonly { readonly id: string; readonly name: string }[];
+};
 
 /** 一张单据，与 R-020 加片的 `StockDoc` 对应。建单人、过账人的标识不显示。 */
 export interface StockDoc {
