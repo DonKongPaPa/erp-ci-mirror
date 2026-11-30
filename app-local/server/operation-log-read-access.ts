@@ -112,18 +112,21 @@ export async function resolveDocReadAccess(
     return notFound();
   }
 
-  // 往来单位：先按记录的客户 / 供应商标志挑查看动作，再按该动作的记录范围判。
+  // 往来单位：先看这个 id 落在客户档案还是供应商档案里，再按对应动作的记录范围判。
   // 没有对应查看动作、或范围外 → 404，不透露这条往来单位是否存在。
   if (config.readMapping === 'partners') {
     // 先读记录的类别再 authorize（与 /partners/:id 的判定顺序一致）：
-    // 查库只为了取标志位，响应仍不含记录内容；没有对应查看动作一律 404。
+    // 查库只为了取「在哪张档案表里」，响应仍不含记录内容；没有对应查看动作一律 404。
+    // R-096 拆表后旧 partners 冻结，新建单位只写 customers / suppliers；不能再读旧表的标志位。
     const knex = await database.connection().client<Knex>();
-    const row = await knex<{ id: string; is_customer: boolean; is_supplier: boolean }>('partners')
-      .where({ id: docId }).first();
-    if (row === undefined) return notFound();
+    const [customer, supplier] = await Promise.all([
+      knex<{ id: string }>('customers').select('id').where({ id: docId }).first(),
+      knex<{ id: string }>('suppliers').select('id').where({ id: docId }).first(),
+    ]);
+    if (customer === undefined && supplier === undefined) return notFound();
     const resources: string[] = [];
-    if (row.is_customer) resources.push('customers');
-    if (row.is_supplier) resources.push('suppliers');
+    if (customer !== undefined) resources.push('customers');
+    if (supplier !== undefined) resources.push('suppliers');
     for (const resource of resources) {
       const decision = await authorize(context, resource, 'view');
       if (decision.effect !== 'deny') return allowed(config, undefined, true);

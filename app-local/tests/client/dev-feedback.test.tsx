@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -236,7 +236,7 @@ describe('功能登记视图用夹具渲染', () => {
         screen.queryByTestId('registry-row-items'),
       ).not.toBeInTheDocument();
     });
-    expect(screen.getByTestId('registry-row-partners')).toBeInTheDocument();
+    expect(screen.getByTestId('registry-row-customers')).toBeInTheDocument();
   });
 
   it('「看过，没意见」把行从未反馈移到看过组', async () => {
@@ -361,6 +361,38 @@ describe('功能登记视图用夹具渲染', () => {
   });
 });
 
+/** 头像菜单里的「提交反馈」就是派发这个事件；面板宿主收到后才弹出表单。 */
+function clickFeedbackMenuEntry(): void {
+  act(() => {
+    window.dispatchEvent(new Event('dev-feedback:open'));
+  });
+}
+
+describe('头像菜单弹出的反馈面板', () => {
+  it('平时没有悬浮按钮，只有点头像菜单才弹出表单，关掉就收起', async () => {
+    await renderAuthenticatedClient(<FeedbackPanel />, { route: '/items' });
+    expect(
+      screen.queryByTestId('dev-feedback-floating'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dev-feedback-panel')).not.toBeInTheDocument();
+    clickFeedbackMenuEntry();
+    const panel = await screen.findByTestId(
+      'dev-feedback-panel',
+      {},
+      { timeout: 15_000 },
+    );
+    expect(within(panel).getByTestId('dev-feedback-text')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId('dev-feedback-panel'),
+        ).not.toBeInTheDocument(),
+      { timeout: 15_000 },
+    );
+  });
+});
+
 describe('悬浮反馈面板', () => {
   it('只靠打字加 Ctrl+Enter 就能提交，面板随后关闭', async () => {
     let posted: Record<string, unknown> | null = null;
@@ -378,12 +410,12 @@ describe('悬浮反馈面板', () => {
         return response;
       },
     });
+    clickFeedbackMenuEntry();
     const panel = await screen.findByTestId(
       'dev-feedback-panel',
       {},
       { timeout: 15_000 },
     );
-    fireEvent.click(within(panel).getByTestId('dev-feedback-open'));
     const text = await within(panel).findByTestId(
       'dev-feedback-text',
       {},
@@ -409,12 +441,12 @@ describe('悬浮反馈面板', () => {
       </div>,
       { route: '/items' },
     );
+    clickFeedbackMenuEntry();
     const panel = await screen.findByTestId(
       'dev-feedback-panel',
       {},
       { timeout: 15_000 },
     );
-    fireEvent.click(within(panel).getByTestId('dev-feedback-open'));
     fireEvent.click(
       await within(panel).findByTestId(
         'dev-feedback-locate-element',
@@ -457,12 +489,12 @@ describe('悬浮反馈面板', () => {
         return response;
       },
     });
+    clickFeedbackMenuEntry();
     const panel = await screen.findByTestId(
       'dev-feedback-panel',
       {},
       { timeout: 15_000 },
     );
-    fireEvent.click(within(panel).getByTestId('dev-feedback-open'));
     const file = new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', {
       type: 'image/png',
     });
@@ -504,12 +536,12 @@ describe('悬浮反馈面板的快捷输入与错误提示', () => {
         return response;
       },
     });
+    clickFeedbackMenuEntry();
     const panel = await screen.findByTestId(
       'dev-feedback-panel',
       {},
       { timeout: 15_000 },
     );
-    fireEvent.click(within(panel).getByTestId('dev-feedback-open'));
     const text = (await within(panel).findByTestId(
       'dev-feedback-text',
       {},
@@ -607,12 +639,12 @@ describe('悬浮反馈面板的快捷输入与错误提示', () => {
         return response;
       },
     });
+    clickFeedbackMenuEntry();
     const panel = await screen.findByTestId(
       'dev-feedback-panel',
       {},
       { timeout: 15_000 },
     );
-    fireEvent.click(within(panel).getByTestId('dev-feedback-open'));
     const text = await within(panel).findByTestId(
       'dev-feedback-text',
       {},
@@ -650,12 +682,12 @@ describe('反馈面板收尾修复', () => {
     ui: Parameters<typeof renderAuthenticatedClient>[0] = <FeedbackPanel />,
   ) {
     await renderAuthenticatedClient(ui, { route: '/items', afterResponse });
+    clickFeedbackMenuEntry();
     const panel = await screen.findByTestId(
       'dev-feedback-panel',
       {},
       { timeout: 15_000 },
     );
-    fireEvent.click(within(panel).getByTestId('dev-feedback-open'));
     const text = (await within(panel).findByTestId(
       'dev-feedback-text',
       {},
@@ -847,8 +879,15 @@ describe('反馈面板收尾修复', () => {
     expect(
       await screen.findByRole('alert', {}, { timeout: 15_000 }),
     ).toHaveTextContent('invalid');
-    await user.click(within(panel).getByTestId('dev-feedback-toggle'));
-    await user.click(within(panel).getByTestId('dev-feedback-open'));
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId('dev-feedback-panel'),
+        ).not.toBeInTheDocument(),
+      { timeout: 15_000 },
+    );
+    clickFeedbackMenuEntry();
     await waitFor(
       () => expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
       { timeout: 15_000 },

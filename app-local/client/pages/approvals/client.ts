@@ -28,6 +28,9 @@ export interface TaskRow {
   readonly status: string;
   readonly seq: number;
   readonly dueAt: string | null;
+  /** SIMU-F11：申请单列按单号找待办 —— 服务端窄字段，只补单号与类型，不带业务明细。 */
+  readonly collectionName: string;
+  readonly docNo: string | null;
 }
 
 export interface RoundRow {

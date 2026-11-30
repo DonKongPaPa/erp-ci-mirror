@@ -10,7 +10,6 @@ import { businessPermissionSets } from '../../database/main/seeds/202611240001_s
 import { ITEMS_PAGE_ID } from '../../client/pages/items/page-id.js';
 import { PURCHASE_ORDERS_PAGE_ID } from '../../client/pages/purchase-orders/page-id.js';
 import { SALES_ORDERS_PAGE_ID } from '../../client/pages/sales-orders/page-id.js';
-import { PARTNERS_PAGE_ID } from '../../client/pages/partners/page-id.js';
 import { SHIFTS_PAGE_ID } from '../../client/pages/shifts/page-id.js';
 
 import { EMPLOYEES_PAGE_ID } from '../../client/pages/settings/employees/page-id.js';
@@ -156,20 +155,15 @@ describe('R-011 员工页的授权 id', () => {
 });
 
 describe('R-014 / R-025 页面片的授权 id', () => {
-  it('客户与供应商页：路由、seed、升级命令三处是同一个 id，只给销售与采购', () => {
-    expect(PARTNERS_PAGE_ID).toBe('partners');
-    expect(
-      COMMAND_PARTNERS_PAGE_ID,
-      '升级命令里的页面 id 与页面不是同一个',
-    ).toBe(PARTNERS_PAGE_ID);
-    const routes = read('client', 'routes.ts');
-    expect(routes, '路由没有用共享的页面 id 常量').toContain(
-      'id: PARTNERS_PAGE_ID',
+  it('已执行的种子给旧往来单位页的授权仍钉在历史 id 上，路由已下线', () => {
+    expect(COMMAND_PARTNERS_PAGE_ID).toBe('partners');
+    expect(read('client', 'routes.ts'), '旧页面路由应当已经删除').not.toContain(
+      "path: '/partners'",
     );
     const holders = businessPermissionSets.flatMap((set) =>
       set.grants
         .filter((grant) => grant.resource.type === 'page')
-        .filter((grant) => grant.resource.id === PARTNERS_PAGE_ID)
+        .filter((grant) => grant.resource.id === COMMAND_PARTNERS_PAGE_ID)
         .map(() => set.key),
     );
     expect(holders.sort()).toEqual(['purchase', 'sales']);

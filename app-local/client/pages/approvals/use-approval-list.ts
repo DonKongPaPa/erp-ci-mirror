@@ -23,11 +23,17 @@ export function useApprovalList<T>({
   readonly sortColumns: readonly string[];
   readonly enabled?: boolean;
 }) {
-  const { params, setParams, active: located } = useListLocation();
+  const {
+    params,
+    setParams,
+    active: located,
+    q,
+    setSearch: applySearch,
+    clearSearch,
+  } = useListLocation();
   const active = located && enabled;
   const rawScope = params.get('scope') ?? '';
   const scope = scopes.includes(rawScope) ? rawScope : (scopes[0] ?? '');
-  const q = params.get('q') ?? '';
   const read = readTableUrlState(params, {
     defaultPageSize: 20,
     pageSizeOptions: PAGE_SIZE_OPTIONS,
@@ -85,21 +91,18 @@ export function useApprovalList<T>({
     [write],
   );
   const setSearch = useCallback(
-    (value: string) =>
-      write((params) => {
-        params.delete('page');
-        if (value) params.set('q', value);
-        else params.delete('q');
-      }),
-    [write],
+    (value: string) => applySearch(value),
+    [applySearch],
   );
   const clearFilters = useCallback(
-    () =>
+    () => {
+      clearSearch();
       write((params) => {
         for (const key of ['q', 'page', 'scope', 'sort', 'order'])
           params.delete(key);
-      }),
-    [write],
+      });
+    },
+    [clearSearch, write],
   );
 
   const total = request.data?.meta.total ?? 0;

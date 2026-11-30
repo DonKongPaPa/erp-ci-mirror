@@ -43,18 +43,30 @@ export const get = (): RequestInit => ({ method: 'GET' });
 export const jsonOf = async (response: Response): Promise<JsonBody> =>
   (await response.json()) as JsonBody;
 
+/**
+ * R-096 第五片之二：夹具一律走客户 / 供应商新端点，不再依赖旧适配层。
+ * 双档案指定同一个 entityId，两张档案表沿用同一个 id（见数据模型）。
+ */
 export async function createPartner(
   session: TestSession,
   flags: { isCustomer?: boolean; isSupplier?: boolean } = { isSupplier: true },
 ): Promise<Row> {
-  const response = await session.fetch('/partners', write({
-    name: unique('往来'),
-    ...flags,
-  }));
-  if (response.status !== 201) {
-    throw new Error(`建往来单位失败：${response.status} ${await response.text()}`);
+  const name = unique('往来');
+  const taxId = unique('TAX');
+  const create = async (path: string, body: Row): Promise<Row> => {
+    const response = await session.fetch(path, write(body));
+    if (response.status !== 201) {
+      throw new Error(`建档案失败：${response.status} ${await response.text()}`);
+    }
+    return await jsonOf(response);
+  };
+  if (flags.isCustomer && flags.isSupplier) {
+    // 双向单位沿用旧夹具的形状：回客户档案（CU 码），供应商档案另有 SU 码。
+    const customer = await create('/customers', { name, taxId });
+    await create('/suppliers', { entityId: String((customer.entity as Row).id) });
+    return customer;
   }
-  return await jsonOf(response);
+  return await create(flags.isCustomer ? '/customers' : '/suppliers', { name, taxId });
 }
 
 export async function createWarehouse(session: TestSession): Promise<Row> {

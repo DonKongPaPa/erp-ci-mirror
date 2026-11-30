@@ -47,7 +47,7 @@ export default function OutsourcingListPage(): ReactElement {
   const create = useCan({ resource: OUTSOURCING_RESOURCE, action: 'create' });
   const update = useCan({ resource: OUTSOURCING_RESOURCE, action: 'update' });
   const voiding = useCan({ resource: OUTSOURCING_RESOURCE, action: 'void' });
-  const partners = useReferencePage<PartnerOption>('partners', view.can);
+  const partners = useReferencePage<PartnerOption>('suppliers/options', view.can);
   const list = useEntityList<OutsourcingSummary>({
     path: 'outsourcing-orders',
     filterKeys: [...OUTSOURCING_LIST_KEYS],

@@ -5,16 +5,18 @@ import {
   type CreatePermissionSetInput,
 } from '@nocobase/authorization/permission-sets';
 
+import { staffPurchaseRequestViewGrant } from '../../database/main/seeds/202611300001_seed_initiator_scope_revocation.js';
+
 /**
  * R-021 波 1 加片：已有环境跑 `pnpm nocobase authz upgrade-r021-purchase-request`。
  *
  * 只给 planning / staff / purchase 补请购单动作：staff 带「仅本人」范围，其余不带。
+ * 发起范围收窄后 staff 的声明只剩 view，旧命令不能把写动作重新加回来。
  * 幂等、带 revision、声明对不上整条跳过、只加不改、不建角色、不补用户指派，重跑不写。
  */
 export const TARGETS = ['planning', 'staff', 'purchase'] as const;
 export const WRITER_ACTIONS = ['view', 'create', 'update', 'submit', 'void'] as const;
 export const RESOURCE = 'purchaseRequests';
-const CREATOR_OWN = 'purchaseRequest.creatorOwn';
 
 export interface UpgradeLogger { info(message: string): void; }
 export interface R021PurchaseRequestUpgradeReport {
@@ -48,15 +50,11 @@ const grant = (actions: readonly { action: string; policy?: unknown }[]): Stored
   })),
 });
 
-/** 与种子 202611280007 的三条授权一致。 */
+/** 与种子 202611280007 一致，唯 staff 按 2026-11-30 的收窄只声明 view。 */
 export function neededGrants(): Readonly<Record<string, StoredGrant>> {
-  const scoped = (action: string) => ({
-    action,
-    policy: { type: 'composite', scopes: { [RESOURCE]: CREATOR_OWN } },
-  });
   return {
     planning: grant(WRITER_ACTIONS.map((action) => ({ action }))),
-    staff: grant(WRITER_ACTIONS.map(scoped)),
+    staff: grant(staffPurchaseRequestViewGrant.actions),
     purchase: grant([{ action: 'view' }, { action: 'convert' }]),
   };
 }
@@ -170,7 +168,7 @@ export default class AuthzUpgradeR021PurchaseRequest extends AppCommand {
   static summary = 'Grant purchase-request actions to planning, staff and purchase (existing installations).';
 
   static description =
-    'Seed only runs on new installations. This command grants purchaseRequests.view/create/update/submit/void to planning, the same five scoped to the creator to staff, and purchaseRequests.view plus purchaseRequests.convert to purchase. It creates no role, writes no user assignment, rewrites no existing grant, carries the revision it read, and writes nothing on a second run or a declaration mismatch.';
+    'Seed only runs on new installations. This command grants purchaseRequests.view/create/update/submit/void to planning, purchaseRequests.view scoped to the creator to staff (write actions were removed by the initiator-scope narrowing), and purchaseRequests.view plus purchaseRequests.convert to purchase. It creates no role, writes no user assignment, rewrites no existing grant, carries the revision it read, and writes nothing on a second run or a declaration mismatch.';
 
   static examples = ['<%= config.bin %> <%= command.id %>'];
 

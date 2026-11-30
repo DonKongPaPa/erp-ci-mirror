@@ -214,7 +214,7 @@ export class ReconciliationClient {
     });
   }
 
-  /** 对账单的客户/供应商下拉：只回 id、code、name，没有邮箱、手机号。 */
+  /** 财务单据的客户/供应商下拉：仍走对账端点，按对账视图授权，不要求两侧的档案读权限。 */
   partners(kind: 'customer' | 'supplier', query: { q?: string; page?: number; pageSize?: number } = {}): Promise<EntityPage<PartnerRef>> {
     return this.api.request<EntityPage<PartnerRef>>({
       path: `reconciliation/partners?${searchOf({ kind, ...query })}`,

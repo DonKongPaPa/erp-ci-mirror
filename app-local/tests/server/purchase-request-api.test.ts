@@ -383,3 +383,44 @@ test('规则码：部门必填、部门停用、请购人离职、项目码停�
   expect(edit.status).toBe('draft');
   expect(edit.description).toBe('改过的说明');
 }, TIMEOUT);
+
+// SIMU-F11：我的审批列表的「申请单」列要能按单号找到待办，服务端在任务回包里
+// 补一个窄字段（单号），按单据类型解析；不带其它业务明细。
+test('我的审批任务回包带单号窄字段：按请购单解析，不带业务明细', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const planner = await makeUser(admin, testApp, 'r021pr-docno-planner', ['planning']);
+  const approver = await makeUser(admin, testApp, 'r021pr-docno-approver', ['staff']);
+  await createEmployee(connection, planner.id);
+  const department = await makeDepartment(admin, connection, approver.id);
+  const item = await createItem(connection);
+
+  const draft = await createDraft(planner.session, department.id, { description: '单号回显' });
+  await expectStatus(
+    await planner.session.fetch(`${PATH}/${String(draft.id)}/lines`, write({
+      lines: [{ itemId: item, qty: 1, expectedPrice: 2 }],
+    })),
+    200,
+  );
+  await expectStatus(
+    await planner.session.fetch(`${PATH}/${String(draft.id)}/submit`, write()),
+    200,
+  );
+
+  const body = await expectStatus(
+    await approver.session.fetch('/approvals/tasks?scope=pending', get()),
+    200,
+  );
+  const rows = (body.data ?? []) as Row[];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    docNo: draft.docNo,
+    collectionName: 'purchaseRequests',
+  });
+  // 窄字段契约：任务自身字段之外只补 docNo 与 collectionName 两列。
+  expect(Object.keys(rows[0]!).sort()).toEqual([
+    'approvalId', 'collectionName', 'docNo', 'dueAt',
+    'id', 'nodeKey', 'seq', 'status',
+  ]);
+}, TIMEOUT);

@@ -60,7 +60,8 @@ const isDevToolClientSource = (file: string): boolean =>
   file.startsWith('client/extensions/dev-account-switcher/') ||
   file.startsWith('client/extensions/dev-requirements-board/') ||
   file.startsWith('client/extensions/dev-confirmations/') ||
-  file.startsWith('client/extensions/dev-feedback/');
+  file.startsWith('client/extensions/dev-feedback/') ||
+  file.startsWith('client/extensions/dev-design-samples/');
 
 /** 服务端开发工具模块的引入路径（源码里写的是 `.js`）。 */
 const DEV_TOOL_SERVER_MODULE =
@@ -81,12 +82,17 @@ const CONFIRMATIONS_CODE_MODULE = /\/dev-confirmations\/(?:index|model)\.js$/u;
 const FEEDBACK_CODE_MODULE =
   /\/dev-feedback\/(?:index|model|panel|register)\.js$/u;
 
+/** R-101 列表搜索与密度打样的代码模块；词条表同样只由语言包在开发构建里并入。 */
+const DESIGN_SAMPLES_CODE_MODULE =
+  /\/dev-design-samples\/(?:index|model|cards)\.js$/u;
+
 /**
  * `check-dist.sh` 对 `dist/server` 全文断言零命中的标记。源码里带着它们的注释会被原样编进产物
  * （服务端是逐文件编译，注释不删），所以在源码这一层就不许出现。
  */
 const SERVER_ARTIFACT_MARKERS = [
   'switch-account',
+  'return-account',
   'dev-account-switcher',
   'dev/requirements-board',
   'requirements-board',
@@ -271,6 +277,44 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
     }
   });
 
+  it('the design sample page is reached only by a dynamic import behind the development constant and named in the artifact exclusion list', () => {
+    const loader = 'client/extensions/development-extensions.ts';
+    const source = read(loader);
+    const gate = source.indexOf(
+      'if (!import.meta.env.DEV) return defineAppRoutes([]);',
+    );
+    const pageImport = source.search(
+      /componentLoader:\s*\(\)\s*=>\s*import\(\s*['"]\.\/dev-design-samples\/index\.js['"]/u,
+    );
+    expect(
+      gate,
+      '列表打样页的路由没有「非开发构建直接返回空」这道门。',
+    ).toBeGreaterThan(-1);
+    expect(pageImport, '列表打样页不是动态引入的。').toBeGreaterThan(gate);
+    for (const file of clientSources) {
+      expect(
+        staticImportSpecifiers(read(file)).filter((specifier) =>
+          DESIGN_SAMPLES_CODE_MODULE.test(specifier),
+        ),
+        `${file} 静态引入了列表打样页的代码模块：静态引入会把它带进生产构建的模块图。`,
+      ).toEqual([]);
+    }
+    // 产物自检的排除清单必须点到这个页面：路径里带 dev-design-samples 的任何文件都算开发工具。
+    // 客户端靠构建期常量与动态引入摇掉，没有服务端模块要 build-dist.sh 逐个剔除。
+    const checkDist = readFileSync(
+      path.join(appRoot, '..', 'scripts', 'release', 'check-dist.sh'),
+      'utf8',
+    );
+    expect(
+      checkDist,
+      'check-dist.sh 的路径排除清单里没有 dev-design-samples：打样页进了产物也不会被发现。',
+    ).toContain("'*dev-design-samples*'");
+    expect(
+      checkDist,
+      'check-dist.sh 的客户端标记里没有 dev-design-samples。',
+    ).toContain('dev-design-samples');
+  });
+
   it('the switcher locale entries are merged only by a development-guarded spread', () => {
     for (const locale of ['en-US', 'zh-CN']) {
       const source = read(`client/locales/${locale}.ts`);
@@ -300,9 +344,15 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
       );
       expect(
         source,
-        `client/locales/${locale}.ts 并入 devTools 词条时没有用 import.meta.env.DEV 挡：生产构建的语言包会带上「切换账户」「需求池看板」「待确认事项」「测试反馈」这些文案。`,
+        `client/locales/${locale}.ts 没有引入列表打样页的词条表。`,
+      ).toContain(
+        `import designSamples from '../extensions/dev-design-samples/locales/${locale}.js';`,
+      );
+      expect(
+        source,
+        `client/locales/${locale}.ts 并入 devTools 词条时没有用 import.meta.env.DEV 挡：生产构建的语言包会带上「切换账户」「需求池看板」「待确认事项」「测试反馈」「列表搜索与密度打样」这些文案。`,
       ).toMatch(
-        /\.\.\.\(\s*import\.meta\.env\.DEV\s*\?\s*\{\s*devTools:\s*\{\s*\.\.\.devTools,\s*\.\.\.requirementsBoard,\s*\.\.\.confirmations,\s*\.\.\.feedback\s*,?\s*\}\s*,?\s*\}\s*:\s*\{\}\s*\),/u,
+        /\.\.\.\(\s*import\.meta\.env\.DEV\s*\?\s*\{\s*devTools:\s*\{\s*\.\.\.devTools,\s*\.\.\.requirementsBoard,\s*\.\.\.confirmations,\s*\.\.\.feedback,\s*\.\.\.designSamples\s*,?\s*\}\s*,?\s*\}\s*:\s*\{\}\s*\),/u,
       );
     }
     for (const file of clientSources.filter(
@@ -339,6 +389,14 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
       ).toEqual(
         expect.not.arrayContaining([
           expect.stringMatching(/dev-feedback\/locales\//u),
+        ]),
+      );
+      expect(
+        specifiers,
+        `${file} 引入了列表打样页的词条表：词条只能由两份语言包并入。`,
+      ).toEqual(
+        expect.not.arrayContaining([
+          expect.stringMatching(/dev-design-samples\/locales\//u),
         ]),
       );
     }

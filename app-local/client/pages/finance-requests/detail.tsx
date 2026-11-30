@@ -201,6 +201,11 @@ export default function FinanceRequestDetailPage(): ReactElement {
       <DocumentPage
         title={request?.docNo ?? t('financeRequestDocs.detailTitle')}
         badge={request ? <RequestStatusBadge status={request.status} /> : undefined}
+        correction={
+          request
+            ? { docType: 'financeRequests', docId: request.id, editable }
+            : undefined
+        }
         status={status}
         actions={
           request ? (

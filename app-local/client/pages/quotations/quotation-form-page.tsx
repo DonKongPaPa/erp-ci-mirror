@@ -29,6 +29,7 @@ import { DateField } from '#components/erp/date-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
 import {
   defaultDictCode,
@@ -40,6 +41,7 @@ import {
   type PersonOption,
 } from '#components/erp/options';
 import { useRecord } from '#components/erp/record';
+import { partyAutofillOf, partyDetailPath } from '#components/erp/party-detail';
 import { FeedbackForm } from '#components/feedback-form';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -114,7 +116,7 @@ export default function QuotationFormPage({
   const quotation = request.data;
   const items = useReferencePage<Item>('items', itemsView.can);
   const customers = useReferencePage<PartnerOption>(
-    'partners?kind=customer&status=active',
+    'customers/options',
     customerView.can,
   );
   const warehouses = useReferencePage<WarehouseOption>(
@@ -276,6 +278,15 @@ function QuotationForm({
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) => validateQuotationForm(current, t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const [error, setError] = useState<string>();
   const [focus, setFocus] = useState<{ readonly key: string; readonly at: number }>();
   const leave = usePageLeave(touched && !saved, busy);
@@ -292,22 +303,19 @@ function QuotationForm({
     if (!autofillPartnerId) return;
     const controller = new AbortController();
     void api
-      .request<{
-        contactName: string | null;
-        phone: string | null;
-        address: string | null;
-      }>({
-        path: `partners/${encodeURIComponent(autofillPartnerId)}`,
+      .request<Parameters<typeof partyAutofillOf>[0]>({
+        path: partyDetailPath('customer', autofillPartnerId),
         signal: controller.signal,
       })
       .then((detail) => {
         if (controller.signal.aborted) return;
         setTouched(true);
         setValues((old) => {
+          const fill = partyAutofillOf(detail);
           const defaults = {
-            contactName: detail.contactName ?? '',
-            contactPhone: detail.phone ?? '',
-            deliveryAddress: detail.address ?? '',
+            contactName: fill.contactName ?? '',
+            contactPhone: fill.phone ?? '',
+            deliveryAddress: fill.address ?? '',
           };
           const next = { ...old };
           for (const key of ['contactName', 'contactPhone', 'deliveryAddress'] as const) {
@@ -441,6 +449,7 @@ function QuotationForm({
           }
         />
         <FeedbackForm
+          onBlur={onBlur}
           id={formId}
           onSubmit={(event) => void onSubmit(event)}
           submitting={busy}
@@ -463,7 +472,7 @@ function QuotationForm({
                   setAutofillPartnerId(customerId);
                 }}
                 options={customerChoices}
-                placeholder={t('quotations.form.choose')}
+                placeholder={t('erp.partyPick.customer')}
                 disabled={busy}
               />
               <PageField

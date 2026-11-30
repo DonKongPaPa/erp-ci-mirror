@@ -29,6 +29,8 @@ import {
 } from '#components/erp/document';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { errorText } from '#components/erp/messages';
+import { partyAutofillOf, partyDetailPath } from '#components/erp/party-detail';
+import { partnerSideOfReason } from '../../../shared/partner-sides.js';
 import { PartnerSearchSelect } from '#components/erp/partner-search-select';
 import { archiveSelectLabels } from '#components/erp/select-labels';
 import {
@@ -342,25 +344,23 @@ function StockDocForm({
   const choosePartner = (partnerId: string) => {
     setHeader('partnerId', partnerId);
     partnerFetchRef.current?.abort();
-    if (partnerId === '') return;
+    const side = partnerSideOfReason(values.reason);
+    if (partnerId === '' || side === null) return;
     const controller = new AbortController();
     partnerFetchRef.current = controller;
     void (async () => {
       try {
-        const detail = await api.request<{
-          readonly contactName?: string | null;
-          readonly phone?: string | null;
-          readonly address?: string | null;
-        }>({
-          path: `partners/${encodeURIComponent(partnerId)}`,
+        const detail = await api.request<Parameters<typeof partyAutofillOf>[0]>({
+          path: partyDetailPath(side === 'suppliers' ? 'supplier' : 'customer', partnerId),
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
+        const fill = partyAutofillOf(detail);
         setValues((old) => old.partnerId === partnerId ? {
           ...old,
-          contactName: detail.contactName ?? old.contactName,
-          contactPhone: detail.phone ?? old.contactPhone,
-          deliveryAddress: detail.address ?? old.deliveryAddress,
+          contactName: fill.contactName ?? old.contactName,
+          contactPhone: fill.phone ?? old.contactPhone,
+          deliveryAddress: fill.address ?? old.deliveryAddress,
         } : old);
       } catch {
         // 读不到默认联系方式不拦着选单位，用户仍可手填这三个字段。
@@ -588,6 +588,21 @@ function StockDocForm({
     label: t(`stockDocs.reasons.${reason}`),
   }));
   const idOf = (key: string): string => `${formId}-${key}`;
+  // 原因判侧，与服务端 partner-refs 同一份映射；无侧的原因不让带往来单位。
+  const partnerSide = partnerSideOfReason(values.reason);
+  // 标签与占位都从原因判出的这一侧取，不再按单据方向：采购退货、其他出库是出库但对方是供应商。
+  const partnerLabel =
+    partnerSide === 'suppliers'
+      ? t('partners.kind.supplier')
+      : partnerSide === 'customers'
+        ? t('partners.kind.customer')
+        : '';
+  const partnerPlaceholder =
+    partnerSide === 'suppliers'
+      ? t('erp.partyPick.supplier')
+      : partnerSide === 'customers'
+        ? t('erp.partyPick.customer')
+        : '';
   const showHand = def.kind === 'out';
   const closeTo = doc
     ? { pathname: `${def.base}/${encodeURIComponent(doc.id)}`, search: location.search }
@@ -655,7 +670,17 @@ function StockDocForm({
                 value={values.reason}
                 onValueChange={(next) => {
                   setTouched(true);
-                  setValues((old) => ({ ...old, reason: String(next) as DocFormValues['reason'] }));
+                  const reason = String(next) as DocFormValues['reason'];
+                  setValues((old) => ({
+                    ...old,
+                    reason,
+                    // 换原因就是换了一次往来单位：上一家带出的联系人、电话、地址一并清掉。
+                    // 同侧换原因也要清，只清 id 会留下上一家的交货地址。
+                    partnerId: '',
+                    contactName: '',
+                    contactPhone: '',
+                    deliveryAddress: '',
+                  }));
                 }}
               >
                 <SelectTrigger id={idOf('reason')} className='w-full' aria-invalid={Boolean(errors.reason)}>
@@ -680,21 +705,23 @@ function StockDocForm({
                 onChange={(next) => setHeader('docDate', next)}
               />
             </DocField>
-            <DocField
-              id={idOf('partnerId')}
-              label={t(`stockDocs.${def.words}.partner`)}
-            >
-              <PartnerSearchSelect
+            {partnerSide !== null ? (
+              <DocField
                 id={idOf('partnerId')}
-                kind={def.kind === 'out' ? 'customer' : 'supplier'}
-                value={values.partnerId}
-                onChange={choosePartner}
-                labels={{
-                  ...archiveSelectLabels(t, t(`stockDocs.${def.words}.partner`)),
-                  placeholder: t('stockDocs.partnerHint'),
-                }}
-              />
-            </DocField>
+                label={partnerLabel}
+              >
+                <PartnerSearchSelect
+                  id={idOf('partnerId')}
+                  kind={partnerSide === 'suppliers' ? 'supplier' : 'customer'}
+                  value={values.partnerId}
+                  onChange={choosePartner}
+                  labels={{
+                    ...archiveSelectLabels(t, partnerLabel),
+                    placeholder: partnerPlaceholder,
+                  }}
+                />
+              </DocField>
+            ) : null}
             <DocField
               id={idOf('contactName')}
               label={t('stockDocs.fields.contactName')}

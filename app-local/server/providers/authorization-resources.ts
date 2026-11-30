@@ -117,6 +117,11 @@ import {
   OPERATION_LOG_COLLECTIONS,
   operationLogs as operationLogsResource,
 } from '../operation-logs-resources.js';
+import {
+  DOCUMENT_CORRECTION_COLLECTIONS,
+  documentCorrections as documentCorrectionsResource,
+} from '../document-corrections-resources.js';
+import { DOCUMENT_CORRECTION_RECORD_ACCESS } from '../document-correction-record-access.js';
 import { departmentServiceToken } from './departments.js';
 
 /**
@@ -175,6 +180,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       ...PURCHASE_REQUEST_COLLECTIONS,
       // R-079：操作记录表只登记 read；不给任何角色改、删记录的授权入口。
       ...OPERATION_LOG_COLLECTIONS,
+      // R-080 一期第二片：更正申请表，动作只有 request / view / review。
+      ...DOCUMENT_CORRECTION_COLLECTIONS,
       // R-070：采购检验单头与明细。
       ...IQC_COLLECTIONS,
       // R-023 W3-1：七张基础设置表。
@@ -245,6 +252,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     // R-079：全局查询的新窄动作，默认只有管理员；资源正常放在角色编辑器里，
     // 管理员可以在后续按用户裁决把 query 授给别的角色（本片不给）。
     const operationLogsReference = authz.compositeResources.define(operationLogsResource);
+    // R-080 一期第二片：更正申请三个动作，view 通过「仅本人」记录范围收窄。
+    authz.compositeResources.define(documentCorrectionsResource);
     // R-070 IQC：只声明资源与六个动作，不做 ui.place（本片没有页面）。
     authz.compositeResources.define(inspectionOrdersResource);
     // R-023 W3-1：mesSettings 只有 view / maintain / priceView 三个动作，不做 ui.place。
@@ -280,6 +289,9 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       authz.recordAccess.define(access);
     }
     for (const access of FINANCE_REQUEST_RECORD_ACCESS) {
+      authz.recordAccess.define(access);
+    }
+    for (const access of DOCUMENT_CORRECTION_RECORD_ACCESS) {
       authz.recordAccess.define(access);
     }
     authz.ui.sections.add({

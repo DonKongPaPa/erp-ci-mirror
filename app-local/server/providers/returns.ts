@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
 import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+import { anyPartnerRefs } from './partner-refs.js';
 
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFileView, type DocFiles } from './doc-files.js';
@@ -503,7 +504,7 @@ export class DatabaseReturnsReader implements ReturnsReader {
     const total = await countOf(base);
     const rows = (await base.clone().orderBy('created_at', 'desc')
       .limit(query.pageSize).offset((query.page - 1) * query.pageSize)) as HeaderRow[];
-    const refs = await refsOf(knex, rows);
+    const refs = await refsOf(knex, rows, kind === 'purchase' ? 'suppliers' : 'customers');
     const items = await Promise.all(rows.map(async (row) =>
       viewOf(knex, this.docFiles, row, undefined, refs)));
     return { items, total };
@@ -513,7 +514,10 @@ export class DatabaseReturnsReader implements ReturnsReader {
     const knex = await this.knex();
     const row = await knex<HeaderRow>('return_docs').where({ id, doc_type: kind }).first();
     if (row === undefined) return undefined;
-    return await viewOf(knex, this.docFiles, row, id, await refsOf(knex, [row]));
+    return await viewOf(
+      knex, this.docFiles, row, id,
+      await refsOf(knex, [row], kind === 'purchase' ? 'suppliers' : 'customers'),
+    );
   }
 
   public async sourceOptions(
@@ -544,7 +548,9 @@ export class DatabaseReturnsReader implements ReturnsReader {
     for (const line of lines) {
       if (!consumed.has(line.id)) consumed.set(line.id, await consumedOf(knex, line.id));
     }
-    const partners = await refsOf(knex, docs as unknown as HeaderRow[]);
+    const partners = await refsOf(
+      knex, docs as unknown as HeaderRow[], kind === 'purchase' ? 'suppliers' : 'customers',
+    );
     const all = docs.map((doc) => ({
       id: doc.id,
       docNo: doc.doc_no,
@@ -597,21 +603,25 @@ interface Refs {
   partners: Map<string, { id: string; code: string; name: string }>;
 }
 
-async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<Refs> {
+async function refsOf(
+  knex: Knex,
+  rows: readonly HeaderRow[],
+  preferred: 'customers' | 'suppliers',
+): Promise<Refs> {
   const ids = (pick: (row: HeaderRow) => string | null): string[] =>
     [...new Set(rows.map(pick).filter((value): value is string => typeof value === 'string' && value !== ''))];
   const userIds = ids((row) => row.handler_user_id);
   const partnerIds = ids((row) => row.partner_id);
   const [users, partners] = await Promise.all([
     userIds.length === 0 ? [] : knex<RefRow>('user').select('id', 'name').whereIn('id', userIds),
-    partnerIds.length === 0 ? []
-      : knex<RefRow>('partners').select('id', 'code', 'name').whereIn('id', partnerIds),
+    // 退货单没有类型的往来单位列：采购退货查供应商、销售退货查客户，缺了再查另一侧。
+    anyPartnerRefs(knex, partnerIds, preferred),
   ]);
   const handlerMap = new Map(users.map((row) => [row.id, { userId: row.id, name: row.name ?? row.id }]));
   for (const id of userIds) if (!handlerMap.has(id)) handlerMap.set(id, { userId: id, name: id });
   return {
     handlers: handlerMap,
-    partners: new Map(partners.map((row) => [row.id, { id: row.id, code: row.code ?? '', name: row.name ?? '' }])),
+    partners: new Map([...partners].map(([id, row]) => [id, { id: row.id, code: row.code ?? '', name: row.name ?? '' }] as const)),
   };
 }
 
@@ -856,6 +866,7 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
       });
       await logOperation(knex, op, {
         docType: kind === 'purchase' ? 'purchaseReturns' : 'salesReturns', docId: id, docNo: String(header.doc_no), action: 'post',
+        reason: `生成库存单据 ${String(generated.docNo)}`,
         changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
       });
       return { returnDoc: await this.detailIn(tx, kind, id), stockDocId };
@@ -947,7 +958,10 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
     const knex = await this.knex(tx);
     const row = await knex<HeaderRow>('return_docs').where({ id, doc_type: kind }).first();
     if (row === undefined) return fail('return-not-found', id);
-    const doc = await viewOf(knex, this.docFiles, row, id, await refsOf(knex, [row]));
+    const doc = await viewOf(
+      knex, this.docFiles, row, id,
+      await refsOf(knex, [row], kind === 'purchase' ? 'suppliers' : 'customers'),
+    );
     return { ...doc, files: await this.docFiles.filesOf(knex, 'return_doc', id) };
   }
 }

@@ -14,6 +14,7 @@ import {
   employeeServiceToken,
   type EmployeeService,
 } from './employee-service.js';
+import { partnerRefs } from './partner-refs.js';
 
 /**
  * R-064 订单总台账与首页交付提醒的只读投影：不建表、不落库、不改订单端点。
@@ -214,8 +215,8 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
         .select('id', 'sales_order_id', 'status', 'reviewer_user_id',
           'confirmed_delivery_date', 'confirmed_at', 'created_at')
         .whereIn('sales_order_id', ids) as Promise<ReviewRow[]>,
-      knex('partners').select('id', 'code', 'name')
-        .whereIn('id', customerIds) as Promise<PartnerRow[]>,
+      (async () => [...await partnerRefs(knex, 'customers', customerIds)]
+        .map(([id, row]) => ({ id, code: row.code, name: row.name })))() as Promise<PartnerRow[]>,
       knex('biz_dict_entries').select('code', 'name')
         .where({ dict_type: 'project' })
         .whereIn('code', projectCodesWanted) as Promise<DictRow[]>,

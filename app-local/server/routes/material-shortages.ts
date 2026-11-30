@@ -214,6 +214,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           ...errorResponses,
         },
       }),
+      async (context, next) => {
+        await authorizeShortages(context, 'view');
+        await next();
+      },
       apiValidator('query', ShortageListQuery),
       async (context) => {
         const decision = await authorizeShortages(context, 'view');
@@ -262,6 +266,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           ...errorResponses,
         },
       }),
+      async (context, next) => {
+        await authorizeShortages(context, 'create');
+        await next();
+      },
       apiValidator('json', CreateShortageBody),
       async (context) => {
         await authorizeShortages(context, 'create');
@@ -285,6 +293,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       apiValidator('param', ShortageIdParam),
+      async (context, next) => {
+        await authorizeShortages(context, 'update');
+        await next();
+      },
       apiValidator('json', UpdateShortageBody),
       async (context) => {
         const decision = await authorizeShortages(context, 'update');
@@ -310,6 +322,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       apiValidator('param', ShortageIdParam),
+      async (context, next) => {
+        await authorizeShortages(context, 'convert');
+        await next();
+      },
       apiValidator('json', ConvertShortageBody),
       async (context) => {
         const decision = await authorizeShortages(context, 'convert');
@@ -336,6 +352,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       apiValidator('param', ShortageIdParam),
+      async (context, next) => {
+        await authorizeShortages(context, 'void');
+        await next();
+      },
       apiValidator('json', VoidReasonBody),
       async (context) => {
         const decision = await authorizeShortages(context, 'void');

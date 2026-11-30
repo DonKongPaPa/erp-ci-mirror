@@ -1,10 +1,12 @@
 import type { AppClientRegisteredRoute } from '@nocobase/app-client/plugins';
 import {
+  Building2,
   Gauge,
   Handshake,
   Layers3,
   ShieldAlert,
   ShoppingBasket,
+  UsersRound,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
@@ -28,9 +30,9 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
   {
     name: 'businessMasterData',
     titleKey: 'navigation.businessMasterData',
-    // 首个子页「往来单位」用 Building2，组图标取调研备选，避免重复。
+    // R-096 第四片起往来单位入口已从侧栏移除，本组只剩业务字典。
     icon: Layers3,
-    pages: ['partners', 'bizDict'],
+    pages: ['bizDict'],
   },
   {
     name: 'businessPurchase',
@@ -85,6 +87,8 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
       'mesProcessRoutes',
       'mesDefectItems',
       'mesReportRules',
+      // R-067：近期变更排在五个 MES 设置页之后、窄读的工价页之前。
+      'processDocChanges',
       'mesOperationPrices',
       // W3-3 工单与 W3-4 报工：排在 MES 设置页之后，先工单后报工。
       'workOrders',
@@ -100,6 +104,22 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
       // R-092：单台码（含追溯查询）排在生产分组最后。
       'productUnits',
     ],
+  },
+  {
+    // R-096 第三片：CRM 分组下挂客户。排在已有业务分组之后。
+    name: 'crm',
+    titleKey: 'navigation.crm',
+    // 首个子页「客户」用 Contact，组图标取 UsersRound，避免重复。
+    icon: UsersRound,
+    pages: ['customers'],
+  },
+  {
+    // R-096 第四片：供应商管理分组下挂供应商，排在 CRM 之后；往来单位入口已移除。
+    name: 'supplierManagement',
+    titleKey: 'navigation.supplierManagement',
+    // 首个子页「供应商」用 Store，组图标取 Building2，避免重复。
+    icon: Building2,
+    pages: ['suppliers'],
   },
 ];
 

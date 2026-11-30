@@ -23,7 +23,7 @@ import {
  * 重载重跑，不覆盖别人的改动。声明对不上（`upgrade-r014` 把这个角色判成 invalid）或找不到角色时，
  * 这个角色整条跳过，页面授权也不写。
  */
-/** 客户与供应商页的页面 id：与 `client/pages/partners/page-id.ts` 是同一个值，守门测试钉住。 */
+/** 已执行种子写入的历史页面 id：旧授权仍在库里，升级命令按它对齐，不再对应现存路由。 */
 export const PARTNERS_PAGE_ID = 'partners';
 
 export interface R014PageUpgradeReport {

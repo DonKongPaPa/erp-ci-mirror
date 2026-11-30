@@ -12,6 +12,12 @@ import { includeNotificationTemplateRoutes } from '../../client/pages/settings/n
 import { defineAppRoutes } from '@nocobase/app-client/plugins';
 
 describe('app client routes', () => {
+  it('the retired partners page has no client route (direct /main/partners is 404)', () => {
+    const paths = pagePaths(resolveRoutes().routes);
+    expect(paths).not.toContain('/partners');
+    expect(paths.filter((path) => path.startsWith('/partners'))).toEqual([]);
+  });
+
   it('joins the settings system category across contributions without moving the log URL', () => {
     const shell = defineAppRoutes([
       {
@@ -194,15 +200,16 @@ describe('app client routes', () => {
       { name: 'shiftNew', authorizedAs: 'shifts' },
       { name: 'shiftEdit', authorizedAs: 'shifts' },
       { name: 'shiftCopy', authorizedAs: 'shifts' },
-      { name: 'partners', authorizedAs: 'partners' },
-      { name: 'partnerNew', authorizedAs: 'partners' },
-      { name: 'partnerDetail', authorizedAs: 'partners' },
-      { name: 'partnerEdit', authorizedAs: 'partners' },
-      { name: 'partnerContactNew', authorizedAs: 'partners' },
-      { name: 'partnerContactEdit', authorizedAs: 'partners' },
-      // R-014 加片：交货地址的两个对话框继承往来单位页的页面授权。
-      { name: 'partnerAddressNew', authorizedAs: 'partners' },
-      { name: 'partnerAddressEdit', authorizedAs: 'partners' },
+      // R-096 第三片：CRM 客户页；新建与详情对话框继承列表页的页面授权。
+      { name: 'customers', authorizedAs: 'customers' },
+      { name: 'customerNew', authorizedAs: 'customers' },
+      { name: 'customerDetail', authorizedAs: 'customers' },
+      { name: 'customerEdit', authorizedAs: 'customers' },
+      // R-096 第四片：供应商管理页；新建与详情对话框继承列表页的页面授权。
+      { name: 'suppliers', authorizedAs: 'suppliers' },
+      { name: 'supplierNew', authorizedAs: 'suppliers' },
+      { name: 'supplierDetail', authorizedAs: 'suppliers' },
+      { name: 'supplierEdit', authorizedAs: 'suppliers' },
       // 物料与库存（《基座ERP前端设计》1.3，R-020 页面片）：库存查询、入库单、出库单、仓库各一个页面授权 id；
       // 入库单、出库单的新建、详情、编辑是盖在列表上的子页，仓库的新建、编辑是对话框，都继承列表页的授权。
       { name: 'stock', authorizedAs: 'stock' },
@@ -238,6 +245,7 @@ describe('app client routes', () => {
       { name: 'itemNew', authorizedAs: 'items' },
       { name: 'itemDetail', authorizedAs: 'items' },
       { name: 'itemEdit', authorizedAs: 'items' },
+      { name: 'processDocumentNew', authorizedAs: 'items' },
       { name: 'unitNew', authorizedAs: 'items' },
       { name: 'unitEdit', authorizedAs: 'items' },
       { name: 'categoryNew', authorizedAs: 'items' },
@@ -323,6 +331,9 @@ describe('app client routes', () => {
       // R-017 M5：三个审批页取 authz: 'skip'，和收件箱一样对所有登录用户开放。
       { name: 'approvalMine', authorizedAs: null },
       { name: 'approvalTasks', authorizedAs: null },
+      // R-080 一期第二片：更正列表与详情继承 documentCorrections.view 页面授权，不写页面授权种子。
+      { name: 'documentCorrections', authorizedAs: 'composite:documentCorrections' },
+      { name: 'documentCorrectionDetail', authorizedAs: 'composite:documentCorrections' },
       { name: 'approvalDetail', authorizedAs: null },
       // R-023 W3-1：六个设置页用业务资源 mesSettings 授权，子路由继承；工价页另要 priceView。
       { name: 'mesWorkCenters', authorizedAs: 'composite:mesSettings' },
@@ -340,6 +351,7 @@ describe('app client routes', () => {
       { name: 'mesDefectItemEdit', authorizedAs: 'composite:mesSettings' },
       { name: 'mesReportRules', authorizedAs: 'composite:mesSettings' },
       { name: 'mesReportRuleEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'processDocChanges', authorizedAs: 'composite:processDocuments' },
       { name: 'mesOperationPrices', authorizedAs: 'composite:mesSettings' },
       { name: 'mesOperationPriceNew', authorizedAs: 'composite:mesSettings' },
       // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
@@ -470,15 +482,16 @@ describe('app client routes', () => {
       { name: 'shiftNew', authorizedAs: 'shifts' },
       { name: 'shiftEdit', authorizedAs: 'shifts' },
       { name: 'shiftCopy', authorizedAs: 'shifts' },
-      { name: 'partners', authorizedAs: 'partners' },
-      { name: 'partnerNew', authorizedAs: 'partners' },
-      { name: 'partnerDetail', authorizedAs: 'partners' },
-      { name: 'partnerEdit', authorizedAs: 'partners' },
-      { name: 'partnerContactNew', authorizedAs: 'partners' },
-      { name: 'partnerContactEdit', authorizedAs: 'partners' },
-      // R-014 加片：交货地址的两个对话框继承往来单位页的页面授权。
-      { name: 'partnerAddressNew', authorizedAs: 'partners' },
-      { name: 'partnerAddressEdit', authorizedAs: 'partners' },
+      // R-096 第三片：CRM 客户页；新建与详情对话框继承列表页的页面授权。
+      { name: 'customers', authorizedAs: 'customers' },
+      { name: 'customerNew', authorizedAs: 'customers' },
+      { name: 'customerDetail', authorizedAs: 'customers' },
+      { name: 'customerEdit', authorizedAs: 'customers' },
+      // R-096 第四片：供应商管理页；新建与详情对话框继承列表页的页面授权。
+      { name: 'suppliers', authorizedAs: 'suppliers' },
+      { name: 'supplierNew', authorizedAs: 'suppliers' },
+      { name: 'supplierDetail', authorizedAs: 'suppliers' },
+      { name: 'supplierEdit', authorizedAs: 'suppliers' },
       // 物料与库存（《基座ERP前端设计》1.3，R-020 页面片）：库存查询、入库单、出库单、仓库各一个页面授权 id；
       // 入库单、出库单的新建、详情、编辑是盖在列表上的子页，仓库的新建、编辑是对话框，都继承列表页的授权。
       { name: 'stock', authorizedAs: 'stock' },
@@ -514,6 +527,7 @@ describe('app client routes', () => {
       { name: 'itemNew', authorizedAs: 'items' },
       { name: 'itemDetail', authorizedAs: 'items' },
       { name: 'itemEdit', authorizedAs: 'items' },
+      { name: 'processDocumentNew', authorizedAs: 'items' },
       { name: 'unitNew', authorizedAs: 'items' },
       { name: 'unitEdit', authorizedAs: 'items' },
       { name: 'categoryNew', authorizedAs: 'items' },
@@ -599,6 +613,9 @@ describe('app client routes', () => {
       // R-017 M5：三个审批页取 authz: 'skip'，和收件箱一样对所有登录用户开放。
       { name: 'approvalMine', authorizedAs: null },
       { name: 'approvalTasks', authorizedAs: null },
+      // R-080 一期第二片：更正列表与详情继承 documentCorrections.view 页面授权，不写页面授权种子。
+      { name: 'documentCorrections', authorizedAs: 'composite:documentCorrections' },
+      { name: 'documentCorrectionDetail', authorizedAs: 'composite:documentCorrections' },
       { name: 'approvalDetail', authorizedAs: null },
       // R-023 W3-1：六个设置页用业务资源 mesSettings 授权，子路由继承；工价页另要 priceView。
       { name: 'mesWorkCenters', authorizedAs: 'composite:mesSettings' },
@@ -616,6 +633,7 @@ describe('app client routes', () => {
       { name: 'mesDefectItemEdit', authorizedAs: 'composite:mesSettings' },
       { name: 'mesReportRules', authorizedAs: 'composite:mesSettings' },
       { name: 'mesReportRuleEdit', authorizedAs: 'composite:mesSettings' },
+      { name: 'processDocChanges', authorizedAs: 'composite:processDocuments' },
       { name: 'mesOperationPrices', authorizedAs: 'composite:mesSettings' },
       { name: 'mesOperationPriceNew', authorizedAs: 'composite:mesSettings' },
       // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
@@ -793,6 +811,35 @@ describe('MES settings route actions', () => {
       resource: { type: 'composite', id: 'mesSettings' },
       action: 'priceView',
     });
+    // R-067 近期变更页直接用业务资源授权，不写页面授权种子。
+    expect(find('processDocChanges').authz).toEqual({
+      resource: { type: 'composite', id: 'processDocuments' },
+      action: 'view',
+    });
+  });
+});
+
+describe('R-080 correction pages route', () => {
+  it('puts the correction list beside approvals and gates it on documentCorrections.view', () => {
+    const walk = (routes: readonly any[]): any[] =>
+      routes.flatMap((route) => [route, ...walk(route.children ?? [])]);
+    const flattened = walk(resolveRoutes().routes);
+    const group = flattened.find((route) => route.name === 'approvals');
+    const page = flattened.find((route) => route.name === 'documentCorrections');
+    const detail = flattened.find(
+      (route) => route.name === 'documentCorrectionDetail',
+    );
+    expect(page).toBeDefined();
+    expect(page?.authz).toEqual({
+      resource: { type: 'composite', id: 'documentCorrections' },
+      action: 'view',
+    });
+    expect(page?.path).toBe('/document-corrections');
+    expect(page?.navigation?.title).toBe('navigation.documentCorrections');
+    expect(group?.children?.map((child: any) => child.name)).toContain(
+      'documentCorrections',
+    );
+    expect(detail?.path).toBe('/document-corrections/:id');
   });
 });
 

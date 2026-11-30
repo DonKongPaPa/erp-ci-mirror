@@ -24,6 +24,7 @@ import {
   planningPermissionSet,
   salesReviewPermissionSet,
 } from '../../database/main/seeds/202611280003_seed_order_review_grants.js';
+import { planningReviewGrants } from '../../database/main/seeds/202611280044_seed_planning_review_grants.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 import {
   orderLedgerToken,
@@ -278,11 +279,13 @@ const actionsOf = (grants: Grants, id: string): readonly string[] =>
   grants.filter((grant) => grant.resource.type === 'composite' && grant.resource.id === id)
     .flatMap((grant) => grant.actions.map((action) => action.action));
 
-test('seed：planning 拿六个评审动作与台账只读，不拿订单 view；sales 只多两个读动作', async ({
+test('seed：planning 拿六个评审动作、台账只读与订单 view（R-077 P-4），sales 只多两个读动作', async ({
   app,
 }) => {
-  // 授权定义钉在新种子上，原种子已执行过、不能回改。整份授权清单（含 007/012/015
-  // 的追加项）只由 business-permission-sets.test.ts 钉住；这里只断言本片（R-064）的条目。
+  // 授权定义钉在新种子上，原种子已执行过、不能回改。整份授权清单（含 007/012/015/044
+  // 的追加项）只由 business-permission-sets.test.ts 钉住；这里只断言与本片相关的条目。
+  // R-064 刻意不给 planning 订单 view 是为了不带出价格；R-077 P-4 改判：详情端点只认 view，
+  // 不给就连评审页签都打不开，而价格由另一个动作 viewPrice 隔列，所以这里改成给 view。
   const authz = app.container.resolve(authorizationToken);
   const planning = await authz.permissionSets.get('planning');
   expect(planning).toBeDefined();
@@ -290,18 +293,24 @@ test('seed：planning 拿六个评审动作与台账只读，不拿订单 view�
   for (const added of planningPermissionSet.grants) {
     expect(grants, '新种子的 planning 补丁授权没有落库').toContainEqual(added);
   }
+  for (const added of planningReviewGrants) {
+    expect(grants, 'R-077 P-4 的 salesOrders.view 没有落库').toContainEqual(added);
+  }
   expect(actionsOf(grants, 'orderReviews')).toEqual([
     'view', 'create', 'update', 'submit', 'confirm', 'void',
   ]);
-  expect(actionsOf(grants, 'salesOrders')).toEqual(['ledgerView']);
-  expect(actionsOf(grants, 'salesOrders')).not.toContain('view');
+  expect(actionsOf(grants, 'salesOrders')).toEqual(['ledgerView', 'view']);
+  // 价格与改单/作废仍一律不给；详情端点没有 viewPrice 就不回单价与金额列。
+  for (const action of ['viewPrice', 'update', 'cancel', 'create', 'submit']) {
+    expect(actionsOf(grants, 'salesOrders')).not.toContain(action);
+  }
   expect(planning!.title).toEqual({
     key: 'permissionSets.business.planning', ns: 'app-local',
   });
   const sales = await authz.permissionSets.get('sales');
   const salesGrants = sales!.grants as unknown as Grants;
   expect(actionsOf(salesGrants, 'orderReviews')).toEqual(['view']);
-  // sales 原有的订单 view 保留；planning 才是不拿 view 的那个。
+  // sales 原有的 view 与 viewPrice 保留；planning 在 P-4 只拿 view，不拿 viewPrice。
   expect(actionsOf(salesGrants, 'salesOrders')).toContain('ledgerView');
   for (const added of salesReviewPermissionSet.grants) {
     expect(salesGrants, '新种子的 sales 补丁授权没有落库').toContainEqual(added);

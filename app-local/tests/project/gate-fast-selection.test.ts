@@ -47,7 +47,9 @@ const MAPPING = {
     '*.md',
     'app-local/**/*.md',
     'wiki/**',
-    'HANDOFF/**',
+    'HANDOFF/**/*.md',
+    'HANDOFF/tasks/feature-registry.json',
+    'HANDOFF/tasks/tendencies-dimension-map.json',
     'raw/**',
     '.agents/**',
     'docs/**',
@@ -63,6 +65,7 @@ const MAPPING = {
       'tests/client/auth-i18n.test.tsx',
       'tests/server/approval-failure-copy.test.ts',
     ],
+    confirmationsList: ['tests/project/confirmations-list-valid.test.ts'],
   },
   rules: [
     {
@@ -92,6 +95,11 @@ const MAPPING = {
       paths: ['app-local/tests/**'],
       derive: 'moduleTokens',
       searchRoots: ['tests/server', 'tests/client', 'tests/database', 'tests/cli', 'tests/project'],
+    },
+    {
+      id: 'confirmationsList',
+      paths: ['HANDOFF/tasks/confirmations.json'],
+      group: 'confirmationsList',
     },
     {
       id: 'dependencyManifest',
@@ -405,6 +413,26 @@ describe('R-084 快速档选测试', () => {
     for (const test of all) {
       expect(result.selection.sources[test], `${result.output}`).toContain('all:dependencyManifest');
     }
+  });
+
+
+  it('改 confirmations.json 选中清单守门，别的 HANDOFF JSON 仍是纯文档', () => {
+    // 2026-11-29：清单的数据改动被当成纯文档，文档轮只做 json.loads 放行坏条目。
+    // 快速档必须按路径映射选中真正校验它的守门测试。
+    const { root, base } = makeRepo();
+    const guard = testFile(root, 'project/confirmations-list-valid.test.ts');
+    write(root, 'HANDOFF/tasks/confirmations.json', '[]\n');
+    const result = runSelector(root, ['--base', base]);
+    expect(result.status, `${result.output}`).toBe(0);
+    expect(result.output, `${result.output}`).not.toContain('GATE_UNMAPPED_CHANGE');
+    expect(result.selection.tests, `${result.output}`).toContain(guard);
+
+    // 收窄 HANDOFF 的文档模式不能把其余 JSON 变成未登记改动。
+    const docBase = commitAll(root);
+    write(root, 'HANDOFF/tasks/feature-registry.json', '{}\n');
+    const doc = runSelector(root, ['--base', docBase]);
+    expect(doc.status, `${doc.output}`).toBe(0);
+    expect(doc.selection.mode, `${doc.output}`).toBe('doc-only');
   });
 
   it('改动里有中文路径的文档时，不被当成没有规则认得的改动', () => {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useTranslation } from '@nocobase/i18n/client';
-import { format, isAfter, isBefore, isValid, parseISO } from 'date-fns';
+import { format, isAfter, isBefore } from 'date-fns';
 import { CalendarDaysIcon } from 'lucide-react';
 import {
   useCallback,
@@ -12,6 +12,10 @@ import {
   type ReactNode,
 } from 'react';
 
+import {
+  normalizeDateInput,
+  parseFieldDate,
+} from '#components/erp/date';
 import { Calendar } from '#components/ui/calendar';
 import { Button } from '#components/ui/button';
 import { Field, FieldError, FieldLabel } from '#components/ui/field';
@@ -28,7 +32,6 @@ import {
 } from '#components/ui/popover';
 import { cn } from 'cn';
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const NARROW_VIEWPORT = '(max-width: 767px)';
 
 function narrowMedia(): MediaQueryList | undefined {
@@ -55,14 +58,6 @@ function useNarrowViewport(): boolean {
     () => narrowMedia()?.matches === true,
     () => false,
   );
-}
-
-/** 严格按 YYYY-MM-DD 解析：既拒绝别的写法，也拒绝 2 月 30 日这种会被 Date 自动进位的日子。 */
-function parseFieldDate(text: string): Date | undefined {
-  if (!ISO_DATE.test(text)) return undefined;
-  const date = parseISO(text);
-  if (!isValid(date) || format(date, 'yyyy-MM-dd') !== text) return undefined;
-  return date;
 }
 
 /**
@@ -136,6 +131,11 @@ export function DatePicker({
   );
 
   const shownError = error ?? typingError;
+  // 手打的松散写法（`2026/1/5`）在提交（失焦、回车）时归一化补零；打字途中不回传松散值：
+  // `2026-1-5` 的前缀 `2026-1-` 都不算合法日期，逐键回传只在补零完整形状上发生。
+  const typedDate = normalizeDateInput(text);
+  const selectedDate =
+    typedDate === undefined ? undefined : parseFieldDate(typedDate);
   const commitText = useCallback(
     (raw: string): void => {
       const next = raw.trim();
@@ -144,13 +144,19 @@ export function DatePicker({
         if (value) onChange('');
         return;
       }
-      const day = parseFieldDate(next);
+      const normalized = normalizeDateInput(next);
+      if (normalized === undefined) {
+        setTypingError(t('datePicker.invalid'));
+        return;
+      }
+      const day = parseFieldDate(normalized);
       if (!day || !inRange(day)) {
         setTypingError(t('datePicker.invalid'));
         return;
       }
       setTypingError(undefined);
-      if (next !== value) onChange(next);
+      if (normalized !== value) onChange(normalized);
+      setText(normalized);
     },
     [inRange, onChange, t, value],
   );
@@ -209,7 +215,7 @@ export function DatePicker({
         <Popover
           open={open}
           onOpenChange={(next) => {
-            if (next) setMonth(parseFieldDate(text) ?? new Date());
+            if (next) setMonth(selectedDate ?? new Date());
             setOpen(next);
           }}
         >
@@ -232,7 +238,7 @@ export function DatePicker({
           >
             <Calendar
               mode='single'
-              selected={parseFieldDate(text)}
+              selected={selectedDate}
               defaultMonth={month}
               onSelect={chooseDay}
               disabled={disabledDays}

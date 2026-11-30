@@ -1,6 +1,6 @@
 import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Check, MessageSquareWarning } from 'lucide-react';
+import { Check } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -12,15 +12,22 @@ import {
 import { useLocation } from 'react-router';
 
 import { Button } from '#components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import { Label } from '#components/ui/label';
 import { Switch } from '#components/ui/switch';
 import { Textarea } from '#components/ui/textarea';
 
 /**
- * R-087 每页右下角的反馈悬浮入口（R-073，不进部署产物）。
+ * R-087 从头像菜单打开的反馈面板（R-073，不进部署产物）。
  *
- * 由 `development-extensions.ts` 在开发构建里登记到布局的浮层挂点；布局本身不认识它。
+ * 不再有常驻的悬浮按钮：开发构建里登记到布局浮层挂点的只有这个宿主，平时不渲染任何东西；
+ * 头像菜单的「提交反馈」派发 `dev-feedback:open`（登记表行则派发 `dev-feedback:target`），收到事件才弹出。
  * 一句话加 Ctrl+Enter 就能交：当前路由自动带上，定位方式与类型有上次的选择，截图直接粘贴。
  * 点选元素时监听挂在 `useEffect` 的清理函数里，高亮样式也在那里还原 —— 中途退出不留下监听与描边。
  */
@@ -64,7 +71,7 @@ function savePreference(preference: FeedbackPreference): void {
   }
 }
 
-export default function FeedbackPanel(): ReactElement {
+export default function FeedbackPanel(): ReactElement | null {
   const api = useApiClient();
   const { t } = useTranslation();
   const toaster = useToaster();
@@ -115,13 +122,6 @@ export default function FeedbackPanel(): ReactElement {
       .then((body) => setRegistry(body.data.registry))
       .catch(() => undefined);
   }, [api]);
-
-  const toggle = (): void => {
-    const next = !open;
-    setError(null);
-    setOpen(next);
-    if (next) loadRegistry();
-  };
 
   // 点选模式：捕获阶段先于业务页面的点击；清理函数一定移除监听并还原描边。
   useEffect(() => {
@@ -192,38 +192,28 @@ export default function FeedbackPanel(): ReactElement {
     caretRef.current = null;
   }, [text]);
 
-  // Esc 先退出拾取（回到进入前的定位模式），再按时关面板。选「回到之前模式」而不是停在空拾取态，
-  // 这样一次 Esc 就能撤销误点的「点选页面上的元素」，不会留下一个无法提交的 element 模式。
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (picking) {
-        updatePreference({ locate: previousLocateRef.current });
-        setPicking(false);
-      } else {
-        setError(null);
-        setOpen(false);
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open, picking, updatePreference]);
-
   // 功能登记表里的「针对这一条反馈」：打开面板并预选这一行。
   useEffect(() => {
     const onTarget = (event: Event): void => {
       const id = (event as CustomEvent<string>).detail;
       if (typeof id !== 'string') return;
       setRegistryId(id);
-      updatePreference({ locate: 'registry', collapsed: false });
+      updatePreference({ locate: 'registry' });
       setError(null);
       setOpen(true);
       setPicking(false);
       loadRegistry();
     };
+    const onOpen = (): void => {
+      setError(null);
+      setOpen(true);
+    };
+    window.addEventListener('dev-feedback:open', onOpen);
     window.addEventListener('dev-feedback:target', onTarget);
-    return () => window.removeEventListener('dev-feedback:target', onTarget);
+    return () => {
+      window.removeEventListener('dev-feedback:open', onOpen);
+      window.removeEventListener('dev-feedback:target', onTarget);
+    };
   }, [updatePreference, loadRegistry]);
 
   const onPaste = (event: ClipboardEvent): void => {
@@ -330,70 +320,32 @@ export default function FeedbackPanel(): ReactElement {
     })
     .slice(0, 30);
 
-  if (preference.collapsed) {
-    return (
-      <Button
-        type='button'
-        size='icon'
-        aria-label={t('devTools.feedback.floating')}
-        data-testid='dev-feedback-floating'
-        onClick={() => {
-          setError(null);
-          updatePreference({ collapsed: false });
-        }}
-      >
-        <MessageSquareWarning className='size-4' />
-      </Button>
-    );
-  }
+  // 只有被打开时才渲染；关闭后连 DOM 都不留，页面不再被反馈入口挡住。
+  if (!open) return null;
+
+  const onOpenChange = (next: boolean): void => {
+    if (!next && picking) {
+      updatePreference({ locate: previousLocateRef.current });
+      setPicking(false);
+      return;
+    }
+    setError(null);
+    setOpen(next);
+  };
 
   return (
-    <div
-      className={`flex flex-col gap-2 rounded-lg border border-border bg-card p-3 text-sm shadow-lg${
-        preference.locate === 'registry' ? ' max-w-md' : ''
-      }`}
-      data-testid='dev-feedback-panel'
-      onPaste={onPaste}
-    >
-      <div className='flex items-center justify-between gap-2'>
-        <span className='font-medium'>{t('devTools.feedback.panelTitle')}</span>
-        <Button
-          type='button'
-          variant='ghost'
-          size='sm'
-          aria-label={t('devTools.feedback.floating')}
-          data-testid='dev-feedback-toggle'
-          onClick={toggle}
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className='flex flex-col gap-3 overflow-hidden sm:max-w-2xl'>
+        <DialogHeader className='shrink-0'>
+          <DialogTitle>{t('devTools.feedback.panelTitle')}</DialogTitle>
+        </DialogHeader>
+        <div
+          className={`-mx-6 min-h-0 flex-1 overflow-y-auto px-6${
+            preference.locate === 'registry' ? ' max-w-md' : ''
+          }`}
+          data-testid='dev-feedback-panel'
+          onPaste={onPaste}
         >
-          {open ? '×' : '…'}
-        </Button>
-      </div>
-      {!open ? (
-        <Button
-          type='button'
-          size='sm'
-          data-testid='dev-feedback-open'
-          onClick={toggle}
-        >
-          {t('devTools.feedback.floating')}
-        </Button>
-      ) : null}
-      {open ? (
-        <>
-          <Button
-            type='button'
-            variant='ghost'
-            size='sm'
-            className='self-end'
-            aria-label={t('devTools.feedback.collapse')}
-            data-testid='dev-feedback-collapse'
-            onClick={() => {
-              setError(null);
-              updatePreference({ collapsed: true });
-            }}
-          >
-            {t('devTools.feedback.collapse')}
-          </Button>
           <div className='flex flex-wrap gap-1'>
             <Button
               type='button'
@@ -577,8 +529,8 @@ export default function FeedbackPanel(): ReactElement {
               ? t('devTools.feedback.submitting')
               : t('devTools.feedback.submit')}
           </Button>
-        </>
-      ) : null}
-    </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

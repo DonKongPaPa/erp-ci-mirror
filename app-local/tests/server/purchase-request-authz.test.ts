@@ -113,7 +113,15 @@ test('staff 只能看本人建的单：别人的单 404 且与不存在的编号
   await createEmployee(connection, owner.id);
   await createEmployee(connection, other.id);
   const department = await makeDepartment(admin);
-  const id = await makeDraft(owner.session, department.id);
+  // 发起范围收窄后 staff 建不了单：旧单由 planning 代建，再把建单人改成 owner，
+  // 这样「仅本人可读」与「staff 不能再提请购」两条都在真库上验到。
+  const planner = await makeUser(admin, testApp, 'r021pr-proxy', ['planning']);
+  await createEmployee(connection, planner.id);
+  const id = await makeDraft(planner.session, department.id);
+  await connection.query.updateTable('purchaseRequests')
+    .set({ createdById: owner.id }).where('id', '=', id).execute();
+  const denied = await owner.session.fetch(PATH, write({ departmentId: department.id }));
+  expect(denied.status, 'staff 不能再提请购单').toBe(403);
 
   const mine = await other.session.fetch(`${PATH}/${id}`, get());
   expect(mine.status).toBe(404);
@@ -134,9 +142,13 @@ test('staff 只能看本人建的单：别人的单 404 且与不存在的编号
   expect((list.items as Row[]).map((row) => row.id)).not.toContain(id);
   const ownList = await jsonOf(await owner.session.fetch(PATH, get()));
   expect((ownList.items as Row[]).map((row) => row.id)).toContain(id);
+  // 写动作整个收掉之后，staff 连改自己旧单都没有授权：越权改先被 403 拒绝。
   expect(
     (await other.session.fetch(`${PATH}/${id}`, write({ description: '越权改' }, 'PATCH'))).status,
-  ).toBe(404);
+  ).toBe(403);
+  expect(
+    (await owner.session.fetch(`${PATH}/${id}`, write({ description: '改自己旧单' }, 'PATCH'))).status,
+  ).toBe(403);
 }, TIMEOUT);
 
 test('planning 建改提交，purchase 只读与转单；purchase 不能建、staff 不能转，没有删除', async ({

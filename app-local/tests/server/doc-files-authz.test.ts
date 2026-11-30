@@ -94,8 +94,8 @@ test('风险反向：不存在的文件 404，超过 10 个 400，任何响应�
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const item = await createItem(connection);
-  const supplierId = String((await jsonOf(await admin.fetch('/partners', write({
-    name: unique('附件供应商'), isSupplier: true,
+  const supplierId = String((await jsonOf(await admin.fetch('/suppliers', write({
+    name: unique('附件供应商'),
   })))).id);
   const base = {
     supplierId, orderDate: '2026-11-28', lines: [{ itemId: item, qty: 1 }],

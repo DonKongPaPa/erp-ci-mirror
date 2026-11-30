@@ -359,6 +359,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeInventory(context, 'warehouseView');
+        await next();
+      },
       apiValidator('query', WarehouseListQuery),
       async (context) => {
         await authorizeInventory(context, 'warehouseView');
@@ -388,6 +392,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeInventory(context, 'warehouseManage');
+        await next();
+      },
       apiValidator('json', CreateWarehouseBody),
       async (context) => {
         await authorizeInventory(context, 'warehouseManage');
@@ -415,6 +423,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeInventory(context, 'warehouseManage');
+        await next();
+      },
       apiValidator('json', UpdateWarehouseBody),
       async (context) => {
         await authorizeInventory(context, 'warehouseManage');
@@ -446,6 +458,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeInventory(context, 'stockView');
+        await next();
+      },
       apiValidator('query', BalanceListQuery),
       async (context) => {
         await authorizeInventory(context, 'stockView');
@@ -468,6 +484,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeInventory(context, 'stockView');
+        await next();
+      },
       apiValidator('query', TransactionListQuery),
       async (context) => {
         await authorizeInventory(context, 'stockView');
@@ -490,6 +510,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeInventory(context, 'stockView');
+        await next();
+      },
       apiValidator('query', DocListQuery),
       async (context) => {
         await authorizeInventory(context, 'stockView');
@@ -504,6 +528,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           dateField: query.dateField,
           reason: query.reason,
           partnerId: query.partnerId,
+          customerId: query.customerId,
+          supplierId: query.supplierId,
           projectCode: query.projectCode,
           handlerUserId: query.handlerUserId,
           takerDepartmentId: query.takerDepartmentId,
@@ -562,6 +588,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeInventory(context, 'stockWrite');
+        await next();
+      },
       apiValidator('json', CreateStockDocBody),
       async (context) => {
         await authorizeInventory(context, 'stockWrite');
@@ -590,6 +620,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeInventory(context, 'stockWrite');
+        await next();
+      },
       apiValidator('json', UpdateStockDocBody),
       async (context) => {
         await authorizeInventory(context, 'stockWrite');
@@ -643,6 +677,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeInventory(context, 'stockVoid');
+        await next();
+      },
       apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeInventory(context, 'stockVoid');

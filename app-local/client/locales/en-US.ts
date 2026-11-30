@@ -6,6 +6,7 @@ import devTools from '../extensions/dev-account-switcher/locales/en-US.js';
 import requirementsBoard from '../extensions/dev-requirements-board/locales/en-US.js';
 import confirmations from '../extensions/dev-confirmations/locales/en-US.js';
 import feedback from '../extensions/dev-feedback/locales/en-US.js';
+import designSamples from '../extensions/dev-design-samples/locales/en-US.js';
 
 const enUS = {
   // The template's own copy: the shell, the sign-in pages, shared components and the homepage. Keep it in
@@ -26,6 +27,15 @@ const enUS = {
     clear: 'Clear date',
     invalid: 'Enter a valid date as YYYY-MM-DD.',
   },
+  timePicker: {
+    placeholder: 'HH:MM',
+    openPicker: 'Open time picker',
+    now: 'Now',
+    clear: 'Clear time',
+    invalid: 'Enter a time as HH:MM, hours 00-23 and minutes 00-59.',
+    hours: 'Hour',
+    minutes: 'Minute',
+  },
   navigation: {
     ...systemEnUS.navigation,
     quality: 'Quality tickets',
@@ -39,7 +49,11 @@ const enUS = {
     aiUsage: 'Usage',
     hr: 'Human resources',
     shifts: 'Shifts',
-    partners: 'Customers & suppliers',
+    crm: 'CRM',
+    customers: 'Customers',
+    // R-096 第四片：供应商管理分组与供应商页；往来单位入口已从侧栏移除。
+    supplierManagement: 'Supplier management',
+    suppliers: 'Suppliers',
     inventory: 'Items & inventory',
     items: 'Items',
     stock: 'Stock',
@@ -73,6 +87,7 @@ const enUS = {
     approvals: 'Approvals',
     approvalMine: 'My requests',
     approvalTasks: 'My tasks',
+    documentCorrections: 'Correction requests',
     resetCompact: 'Reset navigation',
     businessMasterData: 'Master data',
     businessPurchase: 'Purchasing',
@@ -96,6 +111,8 @@ const enUS = {
     materialReturnDocs: 'Material returns',
     // R-092: the code list and trace query share one page at the end of Production.
     productUnits: 'Product unit codes',
+    // R-067: the read-only change list sits after the five MES setting pages.
+    processDocChanges: 'Recent process document changes',
   },
   settings: {
     ...systemEnUS.settings,
@@ -912,6 +929,7 @@ const enUS = {
     },
   },
   erp: {
+    partyPick: { supplier: 'Select supplier', customer: 'Select customer' },
     actions: {
       create: 'Create',
       save: 'Save',
@@ -992,34 +1010,34 @@ const enUS = {
       lineSummary: 'Rows {{rows}} have problems.',
     },
   },
-  // R-014 客户与供应商的页面（《基座ERP前端设计》3.2）。
-  partners: {
-    title: 'Customers & suppliers',
+  // Two side labels still used by document forms; the old page itself is retired.
+  partners: { kind: { customer: 'Customer', supplier: 'Supplier' } },
+  // R-096 third slice: the CRM customer pages.
+  customers: {
+    title: 'Customers',
     description:
-      'Customers and suppliers each have a tab. A company that both buys and sells appears in both.',
-    newTitle: 'New customer or supplier',
-    detailTitle: 'Customer or supplier details',
+      'Customer profiles share their entity information with suppliers. Customers have no status.',
+    newTitle: 'New customer',
+    detailTitle: 'Customer details',
     searchLabel: 'Search by name or code',
-    empty: 'No customers or suppliers yet',
-    kind: { customer: 'Customer', supplier: 'Supplier' },
-    noun: { customer: 'customer', supplier: 'supplier', both: 'company' },
-    newKind: 'New {{kind}}',
-    editKind: 'Edit {{kind}}',
+    empty: 'No customers yet',
     codeLabel: 'Code {{code}}',
+    entityType: { company: 'Company', person: 'Person' },
+    entity: { title: 'Entity information' },
+    profile: { title: 'Customer profile' },
+    relatedOrders: 'Related orders',
+    relatedOrdersCount: 'Related orders ({{count}})',
     form: {
-      editTitle: 'Edit customer or supplier',
-      editDescription: 'The code {{code}} and the type cannot be changed.',
-      kindsHint:
-        'Choose at least one; both means this company is both a customer and a supplier.',
+      editTitle: 'Edit customer',
+      editDescription: 'The code {{code}} cannot be changed.',
       noSelection: 'None',
     },
-    createdToast: 'Created {{kind}} "{{name}}"',
-    savedToast: 'Saved "{{name}}"',
-    activatedToast: 'Activated "{{name}}"',
-    deactivatedToast: 'Deactivated "{{name}}"',
-    deactivateTitle: 'Deactivate "{{name}}"?',
-    deactivateDescription:
-      'It can no longer be chosen on new documents. Existing documents are not affected.',
+    fields: {
+      entityType: 'Entity type',
+      primaryContact: 'Primary contact / phone / title',
+      group: 'Customer group',
+      salesperson: 'Salesperson',
+    },
     contacts: 'Contacts',
     contact: {
       title: 'Title',
@@ -1027,27 +1045,8 @@ const enUS = {
       primary: 'Primary',
       setPrimary: 'Set as primary contact',
       add: 'Add contact',
-      addTitle: 'Add contact',
-      addDescription: 'Add to "{{name}}".',
-      editTitle: 'Edit contact',
-      editDescription: '{{name}}, contact of {{partner}}.',
+      remove: 'Remove contact',
       empty: 'No contacts yet',
-      addedToast: 'Contact added',
-      savedToast: 'Saved contact "{{name}}"',
-    },
-    errors: {
-      inactive: 'This record is deactivated. Activate it first.',
-      kindRequired: 'Choose customer, supplier, or both.',
-      invalidBankCode: 'The bank code may contain only letters and digits.',
-    },
-    fields: {
-      customerGroup: 'Customer group',
-      supplierGroup: 'Supplier group',
-      salesperson: 'Salesperson',
-      buyer: 'Buyer',
-      payeeAccountNo: 'Payee account',
-      payeeBankName: 'Payee bank',
-      payeeBankCode: 'Bank code',
     },
     address: {
       title: 'Delivery addresses',
@@ -1055,18 +1054,70 @@ const enUS = {
       isDefault: 'Default address',
       default: 'Default',
       add: 'Add address',
-      addTitle: 'Add a delivery address',
-      editTitle: 'Edit the delivery address',
-      addDescription: 'Add a delivery address for {{name}}.',
-      editDescription: 'Edit a delivery address of {{name}}.',
+      remove: 'Remove address',
       setDefault: 'Set as default',
-      notCustomer: 'Delivery addresses belong to the customer side.',
       empty: 'No delivery addresses yet',
-      addedToast: 'Delivery address added',
-      savedToast: 'Delivery address saved',
-      defaultToast: 'Set “{{address}}” as the default',
-      deactivatedToast: 'Delivery address deactivated',
-      activatedToast: 'Delivery address activated',
+    },
+    createdToast: 'Created customer "{{name}}"',
+    createdLinkedToast: 'Created customer "{{name}}" on an existing entity',
+    linkedSupplierToast: 'This company is also a supplier',
+    savedToast: 'Saved "{{name}}"',
+    sharedWarning: 'This company is also a supplier. Its name will change on the supplier side too.',
+    sharedEditToast: 'The supplier side was updated with the same name',
+    errors: {
+      contactRows: 'Every contact row needs a name.',
+      addressRows: 'Every address row needs an address.',
+      partialSave: 'Saved the customer, but these rows were not saved: {{rows}}. Stay here and retry.',
+    },
+  },
+  // R-096 第四片：供应商档案与联系人小表；没有交货地址，状态承接供应商准入。
+  suppliers: {
+    title: 'Suppliers',
+    description:
+      'Supplier profiles share their entity information with customers. Suppliers keep an active/inactive status.',
+    newTitle: 'New supplier',
+    detailTitle: 'Supplier details',
+    searchLabel: 'Search by name or code',
+    empty: 'No suppliers yet',
+    codeLabel: 'Code {{code}}',
+    entityType: { company: 'Company', person: 'Person' },
+    entity: { title: 'Entity information' },
+    profile: { title: 'Supplier profile' },
+    relatedOrders: 'Related orders',
+    relatedOrdersCount: 'Related orders ({{count}})',
+    form: {
+      editTitle: 'Edit supplier',
+      editDescription: 'The code {{code}} cannot be changed.',
+      noSelection: 'None',
+    },
+    fields: {
+      entityType: 'Entity type',
+      contact: 'Contact',
+      group: 'Supplier group',
+      buyer: 'Buyer',
+      payeeAccountNo: 'Payee account',
+      payeeBankName: 'Payee bank',
+      payeeBankCode: 'Bank code',
+    },
+    contacts: 'Contacts',
+    contact: {
+      title: 'Title',
+      isPrimary: 'Primary',
+      primary: 'Primary',
+      setPrimary: 'Set as primary contact',
+      add: 'Add contact',
+      remove: 'Remove contact',
+      empty: 'No contacts yet',
+    },
+    createdToast: 'Created supplier "{{name}}"',
+    createdLinkedToast: 'Created supplier "{{name}}" on an existing entity',
+    linkedCustomerToast: 'This company is also a customer',
+    savedToast: 'Saved "{{name}}"',
+    sharedWarning: 'This company is also a customer. Its name will change on the customer side too.',
+    sharedEditToast: 'The customer side was updated with the same name',
+    errors: {
+      contactRows: 'Every contact row needs a name.',
+      partialSave: 'Saved the supplier, but these rows were not saved: {{rows}}. Stay here and retry.',
     },
   },
   // R-019: the items page. Items, units of measure and item categories are three tabs of one page.
@@ -1176,6 +1227,9 @@ const enUS = {
       orderNo: 'Order number',
       // R-021 请购单转单回链：只有带 purchaseRequestId 的采购订单才画这一行。
       sourcePurchaseRequest: 'Source purchase request',
+      // SIMU-F06：回链文案自述「请购单 + 单据号」；没有请购单读权限的会话只看到不带编号的一句。
+      sourceRequestLink: 'Purchase request {{docNo}}',
+      sourceRequestPlain: 'Purchase request',
       orderDate: 'Order date',
       submittedAt: 'Submitted at',
       item: 'Item',
@@ -2723,7 +2777,14 @@ const enUS = {
       },
     },
     partners: {
-      tables: { partners: 'Business partners', contacts: 'Contacts' },
+      tables: {
+        partners: 'Business partners',
+        entities: 'Business entities',
+        customers: 'Customer profiles',
+        suppliers: 'Supplier profiles',
+        contacts: 'Contacts',
+        addresses: 'Delivery addresses',
+      },
     },
     expenses: {
       title: 'Expenses',
@@ -2839,8 +2900,8 @@ const enUS = {
       warehouseInactive: 'That warehouse is inactive. Choose another one.',
     },
   },
-  // R-037 / R-082 / R-083 / R-087: the development-only account switch, requirements board,
-  // confirmations and test feedback.
+  // R-037 / R-082 / R-083 / R-087 / R-101: the development-only account switch, requirements board,
+  // confirmations, test feedback and the list search/density sample.
   // R-073: merged only by a development build — `import.meta.env.DEV` is a constant false in a production
   // build, so the spread and the modules it imports are dropped together, and check-dist.sh asserts the
   // locale bundle carries none of it.
@@ -2851,6 +2912,7 @@ const enUS = {
           ...requirementsBoard,
           ...confirmations,
           ...feedback,
+          ...designSamples,
         },
       }
     : {}),
@@ -3410,6 +3472,69 @@ const enUS = {
       search: 'Search candidates',
       empty: 'No candidates found.',
       loadFailed: 'Candidates could not be loaded.',
+    },
+  },
+  // R-080 一期第二片：更正申请列表、详情与单据详情上的标注 / 记录页签。
+  documentCorrections: {
+    title: 'Correction requests',
+    description: 'Correction requests and their approval status.',
+    badge: 'Corrected',
+    changed: 'Changed',
+    scope: {
+      pending: 'Waiting for my decision',
+      submitted: 'Submitted by me',
+    },
+    pending: {
+      empty: 'No correction requests are waiting for you.',
+    },
+    submitted: {
+      empty: 'You have not submitted any correction request yet.',
+    },
+    fields: {
+      doc: 'Document',
+      applicant: 'Applicant',
+      reason: 'Reason',
+      status: 'Status',
+      createdAt: 'Requested at',
+      details: 'Changes',
+      approvalId: 'Approval',
+    },
+    status: {
+      requested: 'Requested',
+      approved: 'Approved',
+      rejected: 'Rejected',
+      returned: 'Returned',
+      withdrawn: 'Withdrawn',
+    },
+    errors: {
+      forbidden: 'You have no access to this correction request.',
+      notFound: 'This correction request does not exist.',
+    },
+    records: {
+      tab: 'Correction records',
+      empty: 'No approved corrections yet.',
+    },
+    detail: {
+      title: 'Correction detail',
+      summary: 'Request',
+      approval: 'Approval',
+      openDoc: 'Open document',
+      openApproval: 'Go to approval',
+    },
+    request: {
+      action: 'Request correction',
+      title: 'Request correction',
+      description: 'Give a reason and at least one change. Approval is required.',
+      submit: 'Submit request',
+      reasonRequired: 'A reason is required.',
+      detailRequired: 'Add at least one change.',
+      detailFieldRequired: 'Every change needs a field name.',
+      addRow: 'Add change',
+      removeRow: 'Remove change {{row}}',
+      field: 'Field',
+      before: 'Before',
+      after: 'After',
+      submitted: 'Correction request submitted.',
     },
   },
   stocktaking: {
@@ -4863,6 +4988,101 @@ const enUS = {
       issueVoided: 'Issue voided',
       returnVoided: 'Return voided',
     },
+  },
+  processDocs: {
+    tab: 'Process documents',
+    loading: 'Checking access…',
+    columns: {
+      name: 'File name',
+      category: 'Category',
+      version: 'Version',
+      status: 'Status',
+      uploader: 'Uploaded by',
+      createdAt: 'Uploaded at',
+    },
+    categories: {
+      drawing: 'Drawing',
+      workInstruction: 'Work instruction',
+      toolingPlan: 'Tooling plan',
+      other: 'Other',
+    },
+    status: {
+      disabled: 'Disabled',
+    },
+    filters: {
+      category: 'Category',
+      history: 'Show history',
+    },
+    actions: {
+      upload: 'Upload document',
+      uploadVersion: 'Upload new version',
+      download: 'Download',
+      disable: 'Disable',
+      disableConfirm: 'Disable document',
+    },
+    disable: {
+      title: 'Disable “{name}”?',
+      description:
+        'It disappears from the default list but stays in history and remains downloadable.',
+    },
+    empty: 'No process documents for this item yet.',
+    upload: {
+      newTitle: 'Upload a process document',
+      versionTitle: 'Upload a new version',
+      file: 'File',
+      category: 'Category',
+      reason: 'Change reason',
+      recipients: 'Recipients',
+      recipientsHint: 'Only the identifier and name are visible; no email or phone.',
+      recipientsPlaceholder: 'Select recipients',
+      recipientsSearch: 'Search by identifier or name',
+      recipientsEmpty: 'No recipients found',
+      submit: 'Upload',
+      success: 'Process document uploaded',
+      noAccess: 'You cannot upload process documents.',
+      fileRequired: 'Choose a file first.',
+      reasonRequired: 'Enter a change reason.',
+    },
+  },
+  processDocChanges: {
+    title: 'Recent process document changes',
+    description: 'Changes to process documents, newest first.',
+    filters: {
+      item: 'Item',
+      itemPlaceholder: 'All items',
+      itemSearch: 'Search by code or name',
+      itemEmpty: 'No items found',
+      itemLoading: 'Loading items',
+      itemError: 'Failed to load items',
+      itemRetry: 'Retry',
+      itemClear: 'Clear item',
+      category: 'Category',
+      period: 'Period',
+      range: 'Date range',
+      from: 'From date',
+      to: 'To date',
+      clearRange: 'Clear range',
+    },
+    periods: {
+      all: 'All time',
+      days7: 'Last 7 days',
+      days30: 'Last 30 days',
+      days90: 'Last 90 days',
+      custom: 'Custom',
+    },
+    columns: {
+      item: 'Item',
+      docKey: 'Document key',
+      category: 'Category',
+      name: 'Document name',
+      reason: 'Change reason',
+      version: 'Version',
+      createdAt: 'Changed at',
+      recipients: 'Recipients',
+      uploader: 'Changed by',
+    },
+    noRecipients: 'None',
+    empty: 'No process document changes yet.',
   },
 };
 

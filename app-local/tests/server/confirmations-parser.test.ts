@@ -56,6 +56,21 @@ describe('问题清单解析', () => {
     );
     expect(() => parseQuestionList('not json')).toThrow(InvalidConfirmationList);
   });
+
+  it('multi 字段可选：默认单选，显式 true 读出来；非布尔整块不认', () => {
+    const withMulti = FIXTURE_QUESTIONS.map((item) =>
+      item.id === 'QA-01' ? { ...item, multi: true } : item,
+    );
+    const parsed = parseQuestionList(JSON.stringify(withMulti));
+    expect(parsed.find((item) => item.id === 'QA-01')?.multi).toBe(true);
+    expect(parsed.find((item) => item.id === 'QA-02')?.multi).toBeUndefined();
+    expect(
+      () =>
+        parseQuestionList(
+          JSON.stringify([{ ...FIXTURE_QUESTIONS[0], multi: 'yes' }]),
+        ),
+    ).toThrow(InvalidConfirmationList);
+  });
 });
 
 describe('状态容错', () => {
@@ -74,6 +89,25 @@ describe('状态容错', () => {
       processed: {},
     });
   });
+
+  it('多选答复按数组原样读出，不被拍平成字符串；空数组与非字符串项丢掉', () => {
+    const state = normalizeConfirmationState({
+      answers: [
+        { id: 'QA-01', answer: ['本地盘', '对象存储'], note: '另附一句', at: 't1' },
+        { id: 'QA-02', answer: [], at: 't2' },
+        { id: 'QA-03', answer: ['本地盘', 42], at: 't3' },
+      ],
+    });
+    expect(state.answers).toEqual([
+      {
+        id: 'QA-01',
+        answer: ['本地盘', '对象存储'],
+        note: '另附一句',
+        at: 't1',
+      },
+    ]);
+    expect(latestAnswer(state, 'QA-01')?.answer).toEqual(['本地盘', '对象存储']);
+  });
 });
 
 describe('答复校验与追加', () => {
@@ -91,6 +125,17 @@ describe('答复校验与追加', () => {
     expect(answerError(free, '   ')).toBe('EMPTY');
     expect(answerError(free, '好'.repeat(2001))).toBe('TOO_LONG');
     expect(answerError(free, '好'.repeat(2000))).toBeNull();
+  });
+
+  it('多选题接受零到多项数组，单选给两项被拒', () => {
+    const multi = { ...single, multi: true };
+    expect(answerError(multi, ['本地盘', '对象存储'])).toBeNull();
+    expect(answerError(multi, ['本地盘'])).toBeNull();
+    expect(answerError(multi, [])).toBe('EMPTY');
+    expect(answerError(multi, ['本地盘', '清单外'])).toBe('NOT_IN_OPTIONS');
+    expect(answerError(multi, '本地盘')).toBeNull();
+    expect(answerError(single, ['本地盘', '对象存储'])).toBe('MULTIPLE');
+    expect(answerError(single, ['本地盘'])).toBeNull();
   });
 
   it('同一条再答复，历史保留、最新一条在后', () => {

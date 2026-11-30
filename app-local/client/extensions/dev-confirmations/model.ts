@@ -29,7 +29,8 @@ const DEFAULT_MARK = /[（(]\s*默认\s*[)）]/u;
 
 export interface ConfirmationAnswer {
   readonly id: string;
-  readonly answer: string;
+  /** 单选一个字符串、多选一个字符串数组；与状态文件里的形状一致。 */
+  readonly answer: string | readonly string[];
   readonly note: string;
   readonly at: string;
 }
@@ -62,6 +63,8 @@ export interface ConfirmationItem {
   readonly question: string;
   readonly default: string;
   readonly options?: readonly string[];
+  /** 可选，默认 false = 单选；true 时选项可同时选多项。 */
+  readonly multi?: boolean;
   readonly source: string;
   readonly closed?: boolean;
   readonly latestAnswer: ConfirmationAnswer | null;
@@ -98,38 +101,49 @@ export interface Choice {
 
 export type TopicTone = 'info' | 'neutral' | 'warning' | 'success';
 
-/** 一道题的草稿：单选是选中的选项值，「自己写」的自写内容进 note；填空直接写进 answer。 */
+/**
+ * 一道题的草稿：
+ *   answer  — 单选是选中的选项值；多选是选中的值数组（可空，空数组不算答了）；填空直接写进 answer。
+ *   note    — 选了选项后写的「补充一句」；多选题里它同时是「另附一句」的正文。
+ *   own     — 单选「其他（自己写）」的答复正文，提交时进 note。
+ */
 export interface Draft {
-  readonly answer: string;
+  readonly answer: string | readonly string[];
   readonly note: string;
+  readonly own: string;
 }
 
-export const emptyDraft: Draft = { answer: '', note: '' };
+export const emptyDraft: Draft = { answer: '', note: '', own: '' };
 
-/** 「自己写」要有自写内容才算答了；「按默认提交」与选了选项都算答了。 */
+/** 「自己写」要有自写内容才算答了；多选题要至少选一项；「按默认提交」与选了选项都算答了。 */
 export function isAnswered(draft: Draft): boolean {
-  if (draft.answer === OTHER) return draft.note.trim().length > 0;
+  // typeof 才能把 readonly string[] 从联合里排掉；Array.isArray 对只读数组收不窄。
+  if (typeof draft.answer !== 'string') return draft.answer.length > 0;
+  if (draft.answer === OTHER) return draft.own.trim().length > 0;
   if (draft.answer === TAKE_DEFAULT) return true;
   return draft.answer.trim().length > 0;
 }
 
 /**
  * 草稿变成提交的正文，存储格式不变：
+ *   多选 → answer 是选中值的数组，note 是「补充一句 / 另附一句」；
  *   单选题的「自己写」→ answer 仍是固定的「其他」选项值，自写内容进 note；填空题的「自己写」→ 文字就是 answer；
  *   「按默认提交」→ answer 是这道题的当前默认全文，note 记「按默认」；
- *   其余 → answer 原样，note 为空。
+ *   其余 → answer 原样，note 是「补充一句」。
  */
 export function answerPayload(
   item: ConfirmationItem,
   draft: Draft,
-): { answer: string; note: string } {
+): { answer: string | readonly string[]; note: string } {
+  if (typeof draft.answer !== 'string')
+    return { answer: [...draft.answer], note: draft.note.trim() };
   // 填空题的「自己写」：文字本身就是答复，不借「其他」这个值。
   if (draft.answer === OTHER && item.options === undefined)
-    return { answer: draft.note.trim(), note: '' };
-  if (draft.answer === OTHER) return { answer: OTHER, note: draft.note.trim() };
+    return { answer: draft.own.trim(), note: '' };
+  if (draft.answer === OTHER) return { answer: OTHER, note: draft.own.trim() };
   if (draft.answer === TAKE_DEFAULT)
     return { answer: item.default, note: DEFAULT_NOTE };
-  return { answer: draft.answer, note: draft.note };
+  return { answer: draft.answer, note: draft.note.trim() };
 }
 
 /** 端点已按主题、编号排好序；这里只切组，保持它的次序。 */
@@ -264,7 +278,7 @@ export function explainedFirst(
   return [...first, ...rest];
 }
 
-/** 说明正文的一块：普通段落按空行分段，以「- 」开头的连续行收成一个列表。 */
+/** 说明正文的一块：普通段落按空行分段（「# 」开头的标题行去记号后也算一段），以「- 」开头的连续行收成一个列表。 */
 export type ExplanationBlock =
   | { readonly kind: 'paragraph'; readonly text: string }
   | { readonly kind: 'list'; readonly items: readonly string[] };
@@ -289,6 +303,14 @@ export function explanationBlocks(text: string): readonly ExplanationBlock[] {
     if (line.trim().length === 0) {
       flushList();
       flushParagraph();
+      continue;
+    }
+    // 「# 」开头的行是 Markdown 标题（和卡片题目重复）：去掉记号与空格当普通段落，不露出「#」。
+    if (line.startsWith('# ')) {
+      flushList();
+      flushParagraph();
+      const heading = line.slice(2).replace(/^\s+/u, '');
+      if (heading.length > 0) blocks.push({ kind: 'paragraph', text: heading });
       continue;
     }
     if (line.startsWith('- ')) {

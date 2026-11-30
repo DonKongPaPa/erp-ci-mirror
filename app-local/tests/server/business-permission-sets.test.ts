@@ -121,7 +121,12 @@ import dashboardGrantsSeed, {
   DASHBOARD_ROLES,
   persistDashboardGrants,
 } from '../../database/main/seeds/202611280040_seed_production_dashboard_grants.js';
+import {
+  correctionGrant,
+  TARGET_ROLES as CORRECTION_ROLES,
+} from '../../database/main/seeds/202611280042_seed_document_correction_grants.js';
 import { planningGapGrants } from '../../database/main/seeds/202611280041_seed_planning_gap_grants.js';
+import { planningReviewGrants } from '../../database/main/seeds/202611280044_seed_planning_review_grants.js';
 import itemViewGrantsSeed, {
   itemViewGrantsFor,
   ITEM_VIEW_ROLES,
@@ -138,6 +143,26 @@ import purchaseRequestPageGrantsSeed, {
   purchaseRequestPagePermissionSets,
 } from '../../database/main/seeds/202611280012_seed_purchase_request_page_grants.js';
 import { qualityAskPageGrant } from '../../database/main/seeds/202611290001_seed_quality_ask_page.js';
+import customersPageGrantsSeed, {
+  CUSTOMERS_PAGE_TARGETS,
+  customersPageGrant,
+  persistCustomersPageGrants,
+} from '../../database/main/seeds/202611300002_seed_customers_page_grants.js';
+import suppliersPageGrantsSeed, {
+  SUPPLIERS_PAGE_TARGETS,
+  suppliersPageGrant,
+  persistSuppliersPageGrants,
+} from '../../database/main/seeds/202611300003_seed_suppliers_page_grants.js';
+import initiatorScopeSeed, {
+  grantPurchaseShortageConvert,
+  purchaseShortageConvertGrant,
+  revokeInitiatorGrants,
+  staffPurchaseRequestViewGrant,
+  staffShortageWritableGrant,
+} from '../../database/main/seeds/202611300001_seed_initiator_scope_revocation.js';
+import partnersPageRevocationSeed, {
+  revokePartnersPageGrant,
+} from '../../database/main/seeds/202611300004_seed_partners_page_revocation.js';
 import stocktakingTransferSeed, {
   financeStocktakingGrant,
   persistStocktakingTransferGrants,
@@ -818,6 +843,10 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202611280040_seed_production_dashboard_grants': Object.fromEntries(
     DASHBOARD_ROLES.map((role) => [role, dashboardGrantsFor(role)]),
   ),
+  // R-080 一期第二片：042 种子给业务角色补 request / view（仅本人），staff 另补 review。
+  '202611280042_seed_document_correction_grants': Object.fromEntries(
+    CORRECTION_ROLES.map((role) => [role, [correctionGrant(role)]]),
+  ),
   '202611280041_seed_planning_gap_grants': {
     planning: planningGapGrants,
   },
@@ -826,6 +855,24 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202611280043_seed_item_view_for_warehouse_production_grants': Object.fromEntries(
     ITEM_VIEW_ROLES.map((role) => [role, itemViewGrantsFor(role)]),
   ),
+  // R-077 P-4：新种子只给 planning 补 salesOrders.view，其余角色一行不动。
+  '202611280044_seed_planning_review_grants': {
+    planning: planningReviewGrants,
+  },
+  // 发起范围收窄种子排在最后：staff 做撤销、purchase 补一条缺料 convert，见 expectedGrantsFor。
+  '202611300001_seed_initiator_scope_revocation': {
+    purchase: [purchaseShortageConvertGrant],
+  },
+  // R-096 第三片：新种子只给销售补客户页的页面授权。
+  '202611300002_seed_customers_page_grants': {
+    sales: [customersPageGrant],
+  },
+  // R-096 第四片：新种子只给采购补供应商页的页面授权。
+  '202611300003_seed_suppliers_page_grants': {
+    purchase: [suppliersPageGrant],
+  },
+  // R-096 第五片之二：新种子撤销旧页面的历史授权，期望形状由同一纯函数收窄。
+  '202611300004_seed_partners_page_revocation': {},
 };
 
 /** 基础种子里已有的角色取 expectedRoles；craft 由 022 建、planning 由 003 建、production 由 031 建。 */
@@ -842,7 +889,9 @@ const expectedGrantsFor = (role: string): PermissionGrant[] => {
   for (const seedName of seedNamesInOrder) {
     grants.push(...(SEED_ADDITIONS[seedName]![role] ?? []));
   }
-  return grants;
+  // 最后两颗是撤销种子：staff 的发起范围、所有角色的旧页面授权按同一纯函数收窄。
+  const narrowed = revokePartnersPageGrant(grants).grants;
+  return role === 'staff' ? revokeInitiatorGrants(narrowed).grants : narrowed;
 };
 
 /** 键排序的稳定序列化：比较结构，不受对象字面量里键的先后影响。 */
@@ -1493,6 +1542,55 @@ test('R-021 波 1：新种子只声明三个角色的请购单授权，staff 按
   ]);
 });
 
+/** 发起范围收窄：新种子只撤 staff 的三条，已装环境起到的授权形状在这里钉住。 */
+test('发起范围收窄种子声明三条撤销，应用里 staff 只剩旧单只读与缺料记改', async ({ app }) => {
+  expect(initiatorScopeSeed.name).toBe('202611300001_seed_initiator_scope_revocation');
+  expect(staffPurchaseRequestViewGrant.actions.map((entry) => entry.action)).toEqual(['view']);
+  expect(staffShortageWritableGrant.actions.map((entry) => entry.action)).toEqual([
+    'view', 'create', 'update', 'void',
+  ]);
+  const result = revokeInitiatorGrants([
+    staffPurchaseRequestGrant, staffShortageGrant, purchaseRequestPageGrant,
+  ]);
+  expect(result.removed).toEqual([
+    'purchaseRequests.write', 'materialShortages.convert', 'purchaseRequests.page.access',
+  ]);
+  expect(revokeInitiatorGrants(result.grants).changed).toBe(false);
+  // purchase 只补 convert，已有 view 原样留着；重跑不写。
+  const purchaseGrant = grantPurchaseShortageConvert([readerShortageGrant]);
+  expect(purchaseGrant.changed).toBe(true);
+  expect(purchaseGrant.grants).toEqual([readerShortageGrant, purchaseShortageConvertGrant]);
+  expect(grantPurchaseShortageConvert(purchaseGrant.grants).changed).toBe(false);
+
+  const authz = app.container.resolve(authorizationToken);
+  type Row = {
+    resource: { type: string; id: string };
+    actions: { action: string }[];
+  };
+  const grantsOf = async (key: string): Promise<readonly Row[]> =>
+    JSON.parse(JSON.stringify((await authz.permissionSets.get(key))?.grants ?? [])) as Row[];
+  const actionsOf = (grants: readonly Row[], type: string, id: string): readonly string[] =>
+    grants.filter((grant) => grant.resource.type === type && grant.resource.id === id)
+      .flatMap((grant) => grant.actions.map((action) => action.action)).sort();
+
+  const staff = await grantsOf('staff');
+  expect(actionsOf(staff, 'composite', 'purchaseRequests')).toEqual(['view']);
+  expect(actionsOf(staff, 'composite', 'materialShortages')).toEqual([
+    'create', 'update', 'view', 'void',
+  ]);
+  expect(actionsOf(staff, 'page', 'purchaseRequests')).toEqual([]);
+  // planning / purchase 的授权不动：计划能提请购，采购仍能转采购订单。
+  expect(actionsOf(await grantsOf('planning'), 'composite', 'purchaseRequests')).toEqual([
+    'create', 'submit', 'update', 'view', 'void',
+  ]);
+  expect(actionsOf(await grantsOf('purchase'), 'composite', 'purchaseRequests')).toEqual([
+    'convert', 'view',
+  ]);
+  expect(actionsOf(await grantsOf('purchase'), 'composite', 'materialShortages')).toEqual([
+    'convert', 'view',
+  ]);
+});
+
 /** R-021 波 2：页面授权只由新种子声明，三个角色各一条；重跑不写，改过的角色跳过。 */
 test('R-021 波 2: the page-grant seed gives planning, staff and purchase access and is idempotent', async ({
   app,
@@ -1522,11 +1620,13 @@ test('R-021 波 2: the page-grant seed gives planning, staff and purchase access
   }
 
   const sets = app.container.resolve(authorizationToken).permissionSets;
-  for (const key of ['planning', 'staff', 'purchase']) {
+  // staff 的页面 access 已被发起范围收窄种子撤掉，提不了单也不该看到「新建」入口。
+  for (const key of ['planning', 'purchase']) {
     expect((await sets.get(key))?.grants ?? []).toContainEqual(
       purchaseRequestPageGrant,
     );
   }
+  expect((await sets.get('staff'))?.grants ?? []).not.toContainEqual(purchaseRequestPageGrant);
   for (const key of ['warehouse', 'sales', 'finance']) {
     expect((await sets.get(key))?.grants ?? []).not.toContainEqual(
       purchaseRequestPageGrant,
@@ -3364,6 +3464,116 @@ test('R-004: the qualityAsk page grant is seeded only for quality_manager, idemp
   });
   expect(writes, '重跑不写').toHaveLength(1);
   expect(stored.has('dept_manager'), '不为不存在的角色建权限集').toBe(false);
+});
+
+/** R-096 第五片之二：撤销种子声明旧页面 id 与两个目标角色，重跑不写。 */
+test('R-096 第五片之二: the partners page revocation seed is declared for both roles', () => {
+  expect(partnersPageRevocationSeed.name).toBe('202611300004_seed_partners_page_revocation');
+  expect(typeof partnersPageRevocationSeed.run).toBe('function');
+  expect(revokePartnersPageGrant([
+    { resource: { type: 'page', id: 'partners' }, actions: [{ action: 'access' }] },
+    { resource: { type: 'page', id: 'customers' }, actions: [{ action: 'access' }] },
+  ]).changed).toBe(true);
+});
+
+/** R-096 第三片：客户页授权只由新种子声明且只给销售；重跑不写、不覆盖管理员改过的角色。 */
+test('R-096 第三片: the customers page grant is seeded only for sales, idempotently', async () => {
+  expect(customersPageGrantsSeed.name).toBe('202611300002_seed_customers_page_grants');
+  expect(typeof customersPageGrantsSeed.run).toBe('function');
+  expect(CUSTOMERS_PAGE_TARGETS).toEqual(['sales']);
+  expect(customersPageGrant).toEqual({
+    resource: { type: 'page', id: 'customers' },
+    actions: [{ action: 'access' }],
+  });
+  const stored = new Map<string, string>([
+    ['sales', JSON.stringify([])],
+    ['purchase', JSON.stringify([])],
+  ]);
+  const writes: string[] = [];
+  const query = {
+    selectFrom: () => ({
+      select: () => ({
+        where: (_column: string, _op: string, key: string) => ({
+          executeTakeFirst: async () => {
+            const value = stored.get(key);
+            return value === undefined ? undefined : { key, grants: value };
+          },
+        }),
+      }),
+    }),
+    updateTable: () => ({
+      set: (value: { grants: string }) => ({
+        where: (_column: string, _op: string, key: string) => ({
+          execute: async () => {
+            writes.push(key);
+            stored.set(key, value.grants);
+          },
+        }),
+      }),
+    }),
+  } as unknown as QueryAdapter;
+  expect(await persistCustomersPageGrants(query)).toEqual({
+    granted: ['sales'],
+    skipped: [],
+  });
+  expect(JSON.parse(stored.get('sales') ?? '[]')).toEqual([customersPageGrant]);
+  expect(writes).toEqual(['sales']);
+  expect(await persistCustomersPageGrants(query)).toEqual({
+    granted: [],
+    skipped: ['sales'],
+  });
+  expect(writes, '重跑不写').toHaveLength(1);
+  expect(JSON.parse(stored.get('purchase') ?? '[]')).toEqual([]);
+});
+
+/** R-096 第四片：供应商页授权只由新种子声明且只给采购；重跑不写、不覆盖管理员改过的角色。 */
+test('R-096 第四片: the suppliers page grant is seeded only for purchase, idempotently', async () => {
+  expect(suppliersPageGrantsSeed.name).toBe('202611300003_seed_suppliers_page_grants');
+  expect(typeof suppliersPageGrantsSeed.run).toBe('function');
+  expect(SUPPLIERS_PAGE_TARGETS).toEqual(['purchase']);
+  expect(suppliersPageGrant).toEqual({
+    resource: { type: 'page', id: 'suppliers' },
+    actions: [{ action: 'access' }],
+  });
+  const stored = new Map<string, string>([
+    ['purchase', JSON.stringify([])],
+    ['sales', JSON.stringify([])],
+  ]);
+  const writes: string[] = [];
+  const query = {
+    selectFrom: () => ({
+      select: () => ({
+        where: (_column: string, _op: string, key: string) => ({
+          executeTakeFirst: async () => {
+            const value = stored.get(key);
+            return value === undefined ? undefined : { key, grants: value };
+          },
+        }),
+      }),
+    }),
+    updateTable: () => ({
+      set: (value: { grants: string }) => ({
+        where: (_column: string, _op: string, key: string) => ({
+          execute: async () => {
+            writes.push(key);
+            stored.set(key, value.grants);
+          },
+        }),
+      }),
+    }),
+  } as unknown as QueryAdapter;
+  expect(await persistSuppliersPageGrants(query)).toEqual({
+    granted: ['purchase'],
+    skipped: [],
+  });
+  expect(JSON.parse(stored.get('purchase') ?? '[]')).toEqual([suppliersPageGrant]);
+  expect(writes).toEqual(['purchase']);
+  expect(await persistSuppliersPageGrants(query)).toEqual({
+    granted: [],
+    skipped: ['purchase'],
+  });
+  expect(writes, '重跑不写').toHaveLength(1);
+  expect(JSON.parse(stored.get('sales') ?? '[]')).toEqual([]);
 });
 /** 本片：043 只给仓管与车间补 items.view 一个动作，不带价格、也不带写。 */
 test('本片: the new seed declares only items.view for warehouse and production', () => {

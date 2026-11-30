@@ -235,6 +235,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReview(context, 'view');
+        await next();
+      },
       apiValidator('query', ReviewListQuery),
       async (context) => {
         await authorizeReview(context, 'view');
@@ -289,6 +293,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReview(context, 'create');
+        await next();
+      },
       apiValidator('json', CreateReviewBody),
       async (context) => {
         await authorizeReview(context, 'create');
@@ -316,6 +324,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReview(context, 'update');
+        await next();
+      },
       apiValidator('json', UpdateReviewBody),
       async (context) => {
         await authorizeReview(context, 'update');
@@ -368,6 +380,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReview(context, 'confirm');
+        await next();
+      },
       apiValidator('json', ConfirmDeliveryBody),
       async (context) => {
         await authorizeReview(context, 'confirm');
@@ -394,6 +410,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReview(context, 'void');
+        await next();
+      },
       apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeReview(context, 'void');
@@ -422,6 +442,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeLedger(context);
+        await next();
+      },
       apiValidator('query', LedgerListQuery),
       async (context) => {
         await authorizeLedger(context);
@@ -447,6 +471,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeLedger(context);
+        await next();
+      },
       apiValidator('query', ReminderListQuery),
       async (context) => {
         await authorizeLedger(context);

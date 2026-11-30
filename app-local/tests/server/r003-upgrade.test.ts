@@ -655,12 +655,19 @@ test('R-003 复查：部门主管任一条 view 形状非法时整份标 invalid
   let seen = 0;
   for (const grant of grants) {
     for (const action of grant.actions) {
-      if (action.action === 'view' && seen++ === 1) {
+      // 只数 fqc 的 view：R-080 的种子给 dept_manager 另加了一条
+      // documentCorrections.view，与本测试要收窄的 fqc view 无关。
+      if (
+        grant.resource.type === 'composite' &&
+        grant.resource.id === 'fqc' &&
+        action.action === 'view' &&
+        seen++ === 1
+      ) {
         delete action.policy;
       }
     }
   }
-  expect(seen, '前置条件：确实有两条 view 动作').toBe(2);
+  expect(seen, '前置条件：确实有两条 fqc view 动作').toBe(2);
   await authz.permissionSets.update('dept_manager', {
     key: 'dept_manager',
     ...(set!.title === undefined ? {} : { title: set!.title }),

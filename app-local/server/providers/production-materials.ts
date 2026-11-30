@@ -696,6 +696,7 @@ export class DatabaseProductionMaterialsService
       const workOrder = await this.requireIssueWorkOrder(knex, String(header.work_order_id));
       const taker = await this.takerOf(knex, workOrder, String(header.created_by_id));
       const lines = await this.issueLines(knex, id);
+      let generatedDocNo: string | undefined;
       try {
         const doc = await this.stockMutations.createDoc({
           docType: 'out',
@@ -715,6 +716,7 @@ export class DatabaseProductionMaterialsService
         }, actorId, tx, op === undefined ? undefined : {
           ...op, generatedReason: `领料过账生成（领料单 ${id}）`,
         });
+        generatedDocNo = String(doc.docNo);
         await this.stockMutations.post(String(doc.id), actorId, tx, op === undefined ? undefined : {
           ...op, generatedReason: `领料过账生成（领料单 ${id}）`,
         });
@@ -726,6 +728,7 @@ export class DatabaseProductionMaterialsService
       });
       await logOperation(knex, op, {
         docType: 'productionIssues', docId: id, docNo: String(header.doc_no), action: 'post',
+        ...(generatedDocNo === undefined ? {} : { reason: `生成库存单据 ${generatedDocNo}` }),
         changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
       });
     });
@@ -880,6 +883,7 @@ export class DatabaseProductionMaterialsService
       if (header.status !== 'draft') fail('not-draft', header.status);
       const lines = await knex<ReturnLineRow>('material_return_lines')
         .where({ return_id: id }).orderBy('id', 'asc');
+      let generatedDocNo: string | undefined;
       try {
         const doc = await this.stockMutations.createDoc({
           docType: 'in',
@@ -898,6 +902,7 @@ export class DatabaseProductionMaterialsService
         }, actorId, tx, op === undefined ? undefined : {
           ...op, generatedReason: `退料过账生成（退料单 ${id}）`,
         });
+        generatedDocNo = String(doc.docNo);
         await this.stockMutations.post(String(doc.id), actorId, tx, op === undefined ? undefined : {
           ...op, generatedReason: `退料过账生成（退料单 ${id}）`,
         });
@@ -909,6 +914,7 @@ export class DatabaseProductionMaterialsService
       });
       await logOperation(knex, op, {
         docType: 'materialReturns', docId: id, docNo: String(header.doc_no), action: 'post',
+        ...(generatedDocNo === undefined ? {} : { reason: `生成库存单据 ${generatedDocNo}` }),
         changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
       });
     });

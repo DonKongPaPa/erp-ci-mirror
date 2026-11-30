@@ -216,6 +216,11 @@ export function FinanceDetailPage({
     <DocumentPage
       title={doc.docNo}
       badge={<FinanceStatusBadge record={doc} />}
+      correction={{
+        docType: kind.id === 'expense' ? 'expenses' : 'invoiceReceipts',
+        docId: doc.id,
+        editable: doc.status === 'draft',
+      }}
       status={
         doc.status === 'draft' ? (
           <DocumentStatusBar>{t('finance.draftStatus')}</DocumentStatusBar>

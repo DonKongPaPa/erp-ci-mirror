@@ -92,13 +92,17 @@ export function operationLogNow(): string {
     .replace(/\.\d{3}Z$/u, '+08:00');
 }
 
-function sanitizeSummary(
-  summary: ChangeSummary | null | undefined,
+/**
+ * R-080 一期第二片：把明细逐项裁剪成「只写白名单、敏感只留改过」。
+ * 与 recordOperation 内部同一段逻辑，供更正申请「落库前裁剪」与审批通过写 correct
+ * 日志共用；recordOperation 再次调用它也是幂等的。
+ */
+export function sanitizeChangeEntries(
+  changed: readonly ChangeEntry[],
   whitelist: readonly string[],
   sensitiveFields: readonly string[],
-): string | null {
-  if (summary === null || summary === undefined) return null;
-  const changed = summary.changed.map((entry): ChangeEntry => {
+): ChangeEntry[] {
+  return changed.map((entry): ChangeEntry => {
     const allowed = whitelist.includes(entry.field) && !isSensitive(entry.field, sensitiveFields);
     if (!allowed) return { field: entry.field, changed: true };
     return {
@@ -107,7 +111,17 @@ function sanitizeSummary(
       ...(entry.after === undefined ? {} : { after: entry.after }),
     };
   });
-  return JSON.stringify({ changed });
+}
+
+function sanitizeSummary(
+  summary: ChangeSummary | null | undefined,
+  whitelist: readonly string[],
+  sensitiveFields: readonly string[],
+): string | null {
+  if (summary === null || summary === undefined) return null;
+  return JSON.stringify({
+    changed: sanitizeChangeEntries(summary.changed, whitelist, sensitiveFields),
+  });
 }
 
 /**

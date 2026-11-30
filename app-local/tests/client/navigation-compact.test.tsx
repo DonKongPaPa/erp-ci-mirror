@@ -207,6 +207,50 @@ describe('compact navigation height (R-085 加片)', () => {
     expect(screen.queryByRole('link', { name: 'BetaOne' })).not.toBeInTheDocument();
   });
 
+  // 1280×720 管理员菜单：全部收起后内容仍比可用高度高 7px，曾把 expandedKey 钉成 null，
+  // 于是点组只写 localStorage、子项永远不渲染，用户进不去任何子页面。
+  const overflow720: NavigationMeasurement = {
+    availableHeight: 575,
+    expandedHeight: 900,
+    contentHeight: 582,
+  };
+
+  it('opens a group on click even when the compact menu still overflows (1280×720)', async () => {
+    const user = userEvent.setup();
+    render(shell(pageKey('Home'), overflow720), { wrapper: I18n });
+    const alpha = groupButton('Alpha');
+    collapsed('Alpha');
+    expect(
+      screen.queryByRole('link', { name: 'AlphaOne' }),
+    ).not.toBeInTheDocument();
+
+    await user.click(alpha);
+
+    await waitFor(() => expect(alpha).toHaveAttribute('aria-expanded', 'true'));
+    expect(screen.getByRole('link', { name: 'AlphaOne' })).toBeVisible();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(
+      JSON.stringify({ expandedKey: groupKey('Alpha') }),
+    );
+  });
+
+  it('opens a group with Tab then Enter when the compact menu still overflows', async () => {
+    const user = userEvent.setup();
+    render(shell(pageKey('Home'), overflow720), { wrapper: I18n });
+    const alpha = groupButton('Alpha');
+    collapsed('Alpha');
+
+    let tabs = 0;
+    while (document.activeElement !== alpha && tabs < 12) {
+      await user.tab();
+      tabs += 1;
+    }
+    expect(alpha).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(alpha).toHaveAttribute('aria-expanded', 'true'));
+    expect(screen.getByRole('link', { name: 'AlphaOne' })).toBeVisible();
+  });
+
   it('uses the real sidebar content box rather than a fixed viewport estimate', async () => {
     const original = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,

@@ -225,6 +225,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorize(context, 'internalProductionOrders', 'view');
+      await next();
+    },
     apiValidator('query', InternalListQuery),
     async (context) => {
       await authorize(context, 'internalProductionOrders', 'view');
@@ -266,6 +270,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorize(context, 'internalProductionOrders', 'create');
+      await next();
+    },
     apiValidator('json', CreateInternalBody),
     async (context) => {
       await authorize(context, 'internalProductionOrders', 'create');
@@ -288,6 +296,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorize(context, 'internalProductionOrders', 'update');
+      await next();
+    },
     apiValidator('json', UpdateInternalBody),
     async (context) => {
       await authorize(context, 'internalProductionOrders', 'update');
@@ -328,6 +340,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorize(context, 'workOrders', 'view');
+      await next();
+    },
     apiValidator('query', WorkOrderListQuery),
     async (context) => {
       await authorize(context, 'workOrders', 'view');
@@ -371,6 +387,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorize(context, 'workOrders', 'create');
+      await next();
+    },
     apiValidator('json', CreateWorkOrderBody),
     async (context) => {
       await authorize(context, 'workOrders', 'create');

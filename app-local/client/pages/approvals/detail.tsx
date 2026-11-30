@@ -12,6 +12,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '#components/ui/card';
 import { Skeleton } from '#components/ui/skeleton';
 import { StatusBadge } from '#components/status-badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '#components/ui/tabs';
+import {
+  OperationLogPanel,
+  type OperationLogPage,
+} from '#components/erp/operation-log-panel';
 import { errorText } from '#components/erp/messages';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 
@@ -54,9 +58,24 @@ export default function ApprovalDetailPage(): ReactElement {
     { active: true },
   );
   const detail = request.data?.data;
+  const detailId = detail?.id;
   // 有业务页签的单据（请购单）不再显示通用键值快照；没有登记的仍照旧显示快照。
   const documentTabs = detail ? approvalDocumentTabs(detail.collectionName) : [];
   const showSnapshot = documentTabs.length === 0;
+  // 审批操作记录的可见范围是「申请人 ∪ 各轮审批人」，是行级范围，useCan 推不出来；
+  // 只能问服务端那个专用端点：回 200 才显示页签，404（连单据存在与否都不透露）就不显示。
+  // 探测只读一页一条；页签里的表体仍由 OperationLogPanel 调同一个端点取数。
+  const operationLogPath = useMemo(
+    () =>
+      detailId === undefined
+        ? ''
+        : `operation-logs/doc/approval/${encodeURIComponent(detailId)}?page=1&pageSize=1`,
+    [detailId],
+  );
+  const operationLogRead = useListData<OperationLogPage>(operationLogPath, {
+    active: detailId !== undefined,
+  });
+  const showOperationLogTab = operationLogRead.data !== undefined;
   const [action, setAction] = useState<SimpleAction>();
   const [assignOpen, setAssignOpen] = useState(false);
   const [picker, setPicker] = useState<Picker>();
@@ -81,7 +100,6 @@ export default function ApprovalDetailPage(): ReactElement {
   const canReview = review.can && REVIEW_AVAILABLE.some((name) => hasReview(name));
   const canSubmit = submit.can;
   const canAssign = assign.can;
-  const detailId = detail?.id;
   const urlTaskMatches = detail?.records.some(
     (record) => record.id === taskId && (record.status === 'pending' || record.status === 'assigned'),
   ) ?? false;
@@ -264,17 +282,26 @@ export default function ApprovalDetailPage(): ReactElement {
             </CardHeader>
             <CardContent>
               <Tabs defaultValue={showSnapshot ? 'snapshot' : documentTabs[0]?.key}>
-                <TabsList variant='line'>
+                <TabsList variant='line' className='max-w-full overflow-x-auto'>
                   {showSnapshot ? (
-                    <TabsTrigger value='snapshot' className='px-3'>
+                    <TabsTrigger value='snapshot' className='shrink-0 px-3'>
                       {t('approvals.detail.snapshot')}
                     </TabsTrigger>
                   ) : null}
                   {documentTabs.map((tab) => (
-                    <TabsTrigger key={tab.key} value={tab.key} className='px-3'>
+                    <TabsTrigger
+                      key={tab.key}
+                      value={tab.key}
+                      className='shrink-0 px-3'
+                    >
                       {t(tab.titleKey)}
                     </TabsTrigger>
                   ))}
+                  {showOperationLogTab ? (
+                    <TabsTrigger value='operationLog' className='shrink-0 px-3'>
+                      {t('operationLog.tab')}
+                    </TabsTrigger>
+                  ) : null}
                 </TabsList>
                 {showSnapshot ? (
                   <TabsContent value='snapshot'>
@@ -286,6 +313,11 @@ export default function ApprovalDetailPage(): ReactElement {
                     {tab.render(detail)}
                   </TabsContent>
                 ))}
+                {showOperationLogTab ? (
+                  <TabsContent value='operationLog'>
+                    <OperationLogPanel docType='approval' docId={detail.id} />
+                  </TabsContent>
+                ) : null}
               </Tabs>
             </CardContent>
           </Card>

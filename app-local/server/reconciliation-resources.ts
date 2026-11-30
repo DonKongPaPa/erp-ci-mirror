@@ -97,9 +97,14 @@ export const financeViewSalesOrdersPermission = defineDatabasePermission((permis
       'payableTotal', 'receivedAmount', 'invoicedAmount',
     ]));
 
+/** R-096：客户摘要跨档案与实体两张表，名称在实体上。 */
 export const financeViewSalesCustomerPermission = defineDatabasePermission((permission) =>
-  permission.collection('partners').title(title('authorization.partners.tables.partners'))
-    .read(['id', 'code', 'name']));
+  permission.collection('customers').title(title('authorization.partners.tables.customers'))
+    .read(['id', 'code']));
+
+export const financeViewSalesCustomerEntityPermission = defineDatabasePermission((permission) =>
+  permission.collection('businessEntities').title(title('authorization.partners.tables.entities'))
+    .read(['id', 'name']));
 
 export const RECONCILIATION_COLLECTIONS: readonly DatabaseCollectionDefinition[] = [
   { name: 'incomeRecords', title: title('authorization.incomeRecords.tables.records'), actions: ['read', 'create', 'update'] },

@@ -7,6 +7,12 @@ import { PageHeader } from '#components/page-header';
 import { RouteChildPage } from '#components/route-child-page';
 import { cn } from 'cn';
 
+import { useApprovedCorrections } from './correction-data.js';
+import {
+  CorrectionBadge,
+  CorrectionRecordsTab,
+} from './correction-records.js';
+import { CorrectionRequestButton } from './correction-request-dialog.js';
 import { DetailFields, type DetailField } from './detail.js';
 import { ListTabs, type ListTab } from './list-page.js';
 
@@ -24,6 +30,14 @@ const TONES: Readonly<Record<StatusTone, string>> = {
   destructive: 'border-destructive/30 bg-destructive/5 text-destructive',
 };
 
+/** R-080 一期第二片：基于版式的单据详情一次都拿到更正入口、标注与记录页签。 */
+export interface DocumentCorrectionSlot {
+  readonly docType: string;
+  readonly docId: string;
+  /** 单据还能直接改时不给「申请更正」（设计：可改状态不许发起）。 */
+  readonly editable?: boolean;
+}
+
 /**
  * 一张单的子页。`actions` 里主按钮只有一个，其余的放次级按钮；已经生成的单据不传任何操作。
  */
@@ -33,6 +47,7 @@ export function DocumentPage({
   actions,
   status,
   tabs,
+  correction,
   children,
 }: {
   /** 单号。 */
@@ -43,8 +58,22 @@ export function DocumentPage({
   /** 状态条：现在是什么状态、下一步做什么；出错了用 `tone='destructive'`。 */
   readonly status?: ReactNode;
   readonly tabs?: ReactNode;
+  /** 只在单据类型属于更正流程时传；不传就没有「更」、记录页签与申请入口。 */
+  readonly correction?: DocumentCorrectionSlot;
   readonly children: ReactNode;
 }): ReactElement {
+  // hook 无条件调用；没有 correction 时按单取数不发出请求。
+  const approved = useApprovedCorrections(correction?.docType, correction?.docId);
+  const correctionBadge = correction ? (
+    <CorrectionBadge items={approved.items} />
+  ) : null;
+  const correctionAction = correction && !correction.editable ? (
+    <CorrectionRequestButton
+      docType={correction.docType}
+      docId={correction.docId}
+      onSubmitted={approved.list.reload}
+    />
+  ) : null;
   return (
     <RouteChildPage>
       <PageContainer>
@@ -53,12 +82,25 @@ export function DocumentPage({
             <span className='flex flex-wrap items-center gap-2'>
               {title}
               {badge}
+              {correctionBadge}
             </span>
           }
-          actions={actions}
+          actions={
+            <>
+              {actions}
+              {correctionAction}
+            </>
+          }
         />
         {status}
         {tabs}
+        {correction ? (
+          <CorrectionRecordsTab
+            list={approved.list}
+            items={approved.items}
+            path={approved.path}
+          />
+        ) : null}
         {children}
       </PageContainer>
     </RouteChildPage>

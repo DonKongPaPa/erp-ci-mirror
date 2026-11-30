@@ -113,11 +113,13 @@ const mineRow = {
 };
 const taskRow = {
   id: 't1',
-  approvalId: 'a1',
+  approvalId: '42b9c939-7a1c-4c2e-9d1f-2a3b4c5d6e7f',
   nodeKey: 'manager',
   status: 'pending',
   seq: 1,
   dueAt: null,
+  collectionName: 'purchaseRequests',
+  docNo: 'QG-20261130-0001',
 };
 
 function record(overrides: Record<string, unknown> = {}) {
@@ -242,6 +244,38 @@ describe('R-017 审批页面', () => {
         expect.objectContaining({ query: expect.objectContaining({ scope: 'done' }) }),
       ),
     );
+  });
+
+  // SIMU-F11：申请单列显示服务端按单据类型解析出的单号，按单号找得到待办；
+  // 裸 UUID 不再出现在列表里。
+  it('我的审批的申请单列显示单号，不显示裸 UUID', async () => {
+    await renderAt('/approvals/tasks?scope=pending', both);
+
+    expect(await screen.findByTestId('task-link', {}, WAIT)).toHaveTextContent(
+      'manager',
+    );
+    expect(screen.getByText('QG-20261130-0001')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('42b9c939');
+  });
+
+  it('单号解析不了时回落「类型名 + 短 id」', async () => {
+    answer = (call) =>
+      call.path === 'approvals/tasks'
+        ? {
+            data: [{ ...taskRow, docNo: null }],
+            meta: { page: 1, pageSize: 20, total: 1 },
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/tasks?scope=pending', both);
+
+    expect(await screen.findByTestId('task-link', {}, WAIT)).toHaveTextContent(
+      'manager',
+    );
+    expect(
+      screen.getByText(
+        `${enUS.navigation.purchaseRequests} ${taskRow.approvalId.slice(0, 8)}`,
+      ),
+    ).toBeInTheDocument();
   });
 
   it('按钮显隐第一层：没有 review 就没有审批操作，有 submit 才能撤回', async () => {
@@ -574,4 +608,81 @@ it('审批详情读不到时显示中文提示，不端出英文原句', async (
     await screen.findByText('这条记录不存在，请刷新后重试。', {}, WAIT),
   ).toBeVisible();
   expect(document.body.textContent).not.toContain('The requested record was not found.');
+});
+
+describe('R-079 审批详情的操作记录页签（D-102）', () => {
+  const oplogPath = 'operation-logs/doc/approval/a1';
+  const logPage = () => ({
+    items: [
+      {
+        id: 'log-1',
+        at: CREATED,
+        actor: { actorId: 'u1', actorName: 'Sample Applicant' },
+        docType: 'approval',
+        docId: 'a1',
+        docNo: null,
+        action: 'submit',
+        changeSummary: null,
+        reason: null,
+        requestId: 'req-1',
+      },
+    ],
+    total: 1,
+    page: 1,
+    pageSize: 20,
+  });
+
+  it('申请人可读时显示操作记录页签，并只经审批专用端点取数', async () => {
+    answer = (call) => {
+      if (call.path === 'approvals/a1') return { data: detail() };
+      if (call.path === oplogPath) return logPage();
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/approvals/a1', submitOnly);
+
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'), WAIT);
+    const tab = await within(panel).findByRole('tab', { name: enUS.operationLog.tab }, WAIT);
+    expect(tab).toBeVisible();
+    await userEvent.click(tab);
+    expect(
+      await within(panel).findByText('Sample Applicant', {}, WAIT),
+    ).toBeVisible();
+
+    // 页签显隐判定与表体都只走审批专用端点，不另造权限接口。
+    const calls = callsTo(oplogPath);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[0].query).toMatchObject({ page: '1', pageSize: '1' });
+    expect(calls.some((call) => call.query?.pageSize === '20')).toBe(true);
+  });
+
+  it('操作记录端点回 404 时不显示页签', async () => {
+    answer = (call) => {
+      if (call.path === 'approvals/a1') return { data: detail() };
+      if (call.path === oplogPath)
+        return Response.json(
+          {
+            error: {
+              reason: 'OPLOG_NOT_FOUND',
+              message: 'That document does not exist.',
+            },
+          },
+          { status: 404 },
+        );
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/approvals/a1', submitOnly);
+
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'), WAIT);
+    // 先等到稳定骨架与探针请求真的发出，再断言页签不存在（不做真空断言）。
+    expect(
+      await within(panel).findByText(enUS.approvals.detail.timeline, {}, WAIT),
+    ).toBeVisible();
+    await waitFor(() => expect(callsTo(oplogPath)).toHaveLength(1), WAIT);
+    expect(
+      within(panel).queryByRole('tab', { name: enUS.operationLog.tab }),
+    ).not.toBeInTheDocument();
+    expect(callsTo(oplogPath)[0].query).toMatchObject({ page: '1', pageSize: '1' });
+  });
 });

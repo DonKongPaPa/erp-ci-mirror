@@ -5,16 +5,18 @@ import {
   type CreatePermissionSetInput,
 } from '@nocobase/authorization/permission-sets';
 
+import { staffShortageWritableGrant } from '../../database/main/seeds/202611300001_seed_initiator_scope_revocation.js';
+
 /**
  * R-019 波 3 加片二：已有环境跑 `pnpm nocobase authz upgrade-r019-shortage`。
  *
- * 四个现成角色：planning 五个动作、staff 同样五个但按建单人收窄、craft 与 purchase 只读。
+ * 四个现成角色：planning 五个动作、staff 按建单人收窄但不含 convert、craft 与 purchase 只读。
+ * 发起范围收窄后 staff 的声明不再含 convert，旧命令不能把转请购重新加回来。
  * 不建角色、不补用户指派、不改已有授权；幂等、带 revision、声明对不上整条跳过，重跑不写。
  */
 export const TARGETS = ['planning', 'staff', 'craft', 'purchase'] as const;
 export const WRITER_ACTIONS = ['view', 'create', 'update', 'convert', 'void'] as const;
 export const RESOURCE = 'materialShortages';
-const SCOPE_COLLECTION = 'materialShortageQueries';
 export const CREATOR_OWN = 'materialShortage.creatorOwn';
 
 export interface UpgradeLogger { info(message: string): void; }
@@ -50,16 +52,12 @@ const grant = (actions: readonly { action: string; policy?: unknown }[]): Stored
   })),
 });
 
-/** 与种子 202611280033 的四条授权一致。 */
+/** 与种子 202611280033 一致，唯 staff 按 2026-11-30 的收窄不含 convert。 */
 export function neededGrants(): Readonly<Record<string, StoredGrant>> {
-  const scoped = (action: string) => ({
-    action,
-    policy: { type: 'composite', scopes: { [SCOPE_COLLECTION]: CREATOR_OWN } },
-  });
   const reader = grant([{ action: 'view' }]);
   return {
     planning: grant(WRITER_ACTIONS.map((action) => ({ action }))),
-    staff: grant(WRITER_ACTIONS.map(scoped)),
+    staff: grant(staffShortageWritableGrant.actions),
     craft: reader,
     purchase: reader,
   };
@@ -170,7 +168,7 @@ export default class AuthzUpgradeR019Shortage extends AppCommand {
   static summary = 'Grant material-shortage actions to planning, staff, craft and purchase (existing installations).';
 
   static description =
-    'Seed only runs on new installations. This command grants materialShortages.view/create/update/convert/void to planning, the same five scoped to the creator to staff, and materialShortages.view to craft and purchase. It creates no role, writes no user assignment, rewrites no existing grant, carries the revision it read, and writes nothing on a second run or a declaration mismatch.';
+    'Seed only runs on new installations. This command grants materialShortages.view/create/update/convert/void to planning, materialShortages.view/create/update/void scoped to the creator to staff (convert was removed by the initiator-scope narrowing), and materialShortages.view to craft and purchase. It creates no role, writes no user assignment, rewrites no existing grant, carries the revision it read, and writes nothing on a second run or a declaration mismatch.';
 
   static examples = ['<%= config.bin %> <%= command.id %>'];
 

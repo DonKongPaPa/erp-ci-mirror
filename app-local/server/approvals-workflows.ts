@@ -89,6 +89,19 @@ export const APPROVAL_WORKFLOWS: Readonly<Record<string, ApprovalWorkflow>> = {
     }],
     amountField: 'estimatedTotal',
   },
+  /**
+   * R-080 一期第二片：更正申请。单节点、无阈值；审批人由业务片按单据类型解析后放进
+   * 提交快照的 `approvers`（部门主管链或 finance 权限集 + root）。
+   */
+  document_correction: {
+    key: 'document_correction',
+    nodes: [{
+      key: 'manager',
+      negotiation: 'all',
+      reviewers: [CONTEXT('approvers')],
+    }],
+    amountField: 'amount',
+  },
 };
 
 export function workflowOf(key: string): ApprovalWorkflow | undefined {

@@ -87,6 +87,21 @@ function snapshotOf(
 
 const SNAPSHOT = snapshotOf();
 
+/** 多选题夹具（编号用 QA-xx）：两项可同时成立，「其他」在多选题里是另附一句。 */
+const MULTI_QUESTIONS: readonly ConfirmationQuestion[] = [
+  ...FIXTURE_QUESTIONS,
+  {
+    id: 'QA-05',
+    topic: 'ALPHA',
+    question: '夹具：哪几类人也保留提请购？',
+    default: '都不保留。',
+    options: ['部门主管也保留', '办公室人员也保留', '其他'],
+    multi: true,
+    source: FIXTURE_QUESTIONS[0]!.source,
+  },
+];
+const MULTI_SNAPSHOT = snapshotOf(FIXTURE_STATE, MULTI_QUESTIONS);
+
 /** 40 道待确认的夹具（编号用 QA-xx，不冒充真实需求编号）：用来量首屏挂载数与分页行为。 */
 const MANY_QUESTIONS: readonly ConfirmationQuestion[] = Array.from(
   { length: 40 },
@@ -435,6 +450,102 @@ describe('待确认事项页：问题卡与选项磁贴', () => {
     // QA-02 没答，仍按默认处理。
     expect(done).toHaveTextContent('Left to default: 1');
     expect(screen.queryByTestId('pending-QA-01')).not.toBeInTheDocument();
+  });
+});
+
+describe('待确认事项页：多选、附注与单选切换', () => {
+  it('多选题点两项都保持勾选；单选题点另一项会换掉前一项', async () => {
+    const posted = await renderConfirmations(MULTI_SNAPSHOT, MULTI_QUESTIONS);
+    const multi = await screen.findByTestId(
+      'pending-QA-05',
+      {},
+      { timeout: 15_000 },
+    );
+    const checkedBoxes = (): HTMLElement[] =>
+      within(multi)
+        .getAllByRole('checkbox')
+        .filter((box) => box.getAttribute('aria-checked') === 'true');
+    expect(checkedBoxes()).toHaveLength(0);
+    fireEvent.click(within(multi).getByText('部门主管也保留'));
+    fireEvent.click(within(multi).getByText('办公室人员也保留'));
+    await waitFor(() => expect(checkedBoxes()).toHaveLength(2), {
+      timeout: 15_000,
+    });
+    // 再点一次第一项可以取消，另一项不受影响。
+    fireEvent.click(within(multi).getByText('部门主管也保留'));
+    await waitFor(() => expect(checkedBoxes()).toHaveLength(1), {
+      timeout: 15_000,
+    });
+
+    const single = screen.getByTestId('pending-QA-01');
+    const checkedRadios = (): HTMLElement[] =>
+      within(single)
+        .getAllByRole('radio')
+        .filter((radio) => radio.getAttribute('aria-checked') === 'true');
+    fireEvent.click(within(single).getByText('本地盘'));
+    fireEvent.click(within(single).getByText('对象存储'));
+    await waitFor(() => {
+      expect(checkedRadios()).toHaveLength(1);
+      expect(checkedRadios()[0]?.closest('label')).toHaveTextContent('对象存储');
+    }, { timeout: 15_000 });
+    expect(posted).toEqual([]);
+  });
+
+  it('选了选项后出现「补充一句」文本框，随多选答复一起提交', async () => {
+    const posted = await renderConfirmations(MULTI_SNAPSHOT, MULTI_QUESTIONS);
+    const multi = await screen.findByTestId(
+      'pending-QA-05',
+      {},
+      { timeout: 15_000 },
+    );
+    expect(
+      within(multi).queryByRole('textbox', { name: /add a note/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(multi).getByText('部门主管也保留'));
+    const note = await within(multi).findByRole(
+      'textbox',
+      { name: /add a note/i },
+      { timeout: 15_000 },
+    );
+    fireEvent.change(note, { target: { value: '办公室一类也可以' } });
+    fireEvent.click(
+      within(multi).getByRole('button', { name: /submit and go to next/i }),
+    );
+    await waitFor(() => {
+      expect(posted).toEqual([
+        {
+          id: 'QA-05',
+          body: { answer: ['部门主管也保留'], note: '办公室一类也可以' },
+        },
+      ]);
+    }, { timeout: 15_000 });
+    expect(
+      await screen.findByTestId('answered-QA-05', {}, { timeout: 15_000 }),
+    ).toHaveTextContent('办公室一类也可以');
+  });
+
+  it('单选题不必点「其他」也能附一句，附注随选项提交', async () => {
+    const posted = await renderConfirmations();
+    const card = await screen.findByTestId(
+      'pending-QA-01',
+      {},
+      { timeout: 15_000 },
+    );
+    fireEvent.click(within(card).getByText('对象存储'));
+    const note = await within(card).findByRole(
+      'textbox',
+      { name: /add a note/i },
+      { timeout: 15_000 },
+    );
+    fireEvent.change(note, { target: { value: '先这样' } });
+    fireEvent.click(
+      within(card).getByRole('button', { name: /submit and go to next/i }),
+    );
+    await waitFor(() => {
+      expect(posted).toEqual([
+        { id: 'QA-01', body: { answer: '对象存储', note: '先这样' } },
+      ]);
+    }, { timeout: 15_000 });
   });
 });
 
@@ -953,6 +1064,33 @@ const EXPLAINED_SNAPSHOT = snapshotOf(
   EXPLAINED_QUESTIONS,
 );
 
+/** #531 之后的说明正文带 Markdown 记号：成对「**」成粗体、落单原样、「# 」标题行去记号显示。 */
+const MARKDOWN_EXPLANATION = {
+  at: '2026-11-28T06:00:00+08:00',
+  asked: '配置怎么落？',
+  text: '# QA-02 处置说明\n**一、结论**：按默认执行。\n\n- 先改 **清单** 再改状态\n- 星号 ** 落单不配对\n\n<u>还是标签</u>',
+};
+/** 老清单可能没有附带用户原话：asked 为空串时那一行不渲染。 */
+const EMPTY_ASKED_EXPLANATION = {
+  at: '2026-11-28T07:00:00+08:00',
+  asked: '',
+  text: '只有正文。',
+};
+const MARKDOWN_QUESTIONS: readonly ConfirmationQuestion[] =
+  FIXTURE_QUESTIONS.map((item) =>
+    item.id === 'QA-02'
+      ? { ...item, explanations: [MARKDOWN_EXPLANATION] }
+      : item,
+  );
+const EMPTY_ASKED_QUESTIONS: readonly ConfirmationQuestion[] =
+  FIXTURE_QUESTIONS.map((item) =>
+    item.id === 'QA-02'
+      ? { ...item, explanations: [EMPTY_ASKED_EXPLANATION] }
+      : item,
+  );
+const MARKDOWN_SNAPSHOT = snapshotOf(FIXTURE_STATE, MARKDOWN_QUESTIONS);
+const EMPTY_ASKED_SNAPSHOT = snapshotOf(FIXTURE_STATE, EMPTY_ASKED_QUESTIONS);
+
 async function renderClarifyScenario(
   initial: ConfirmationSnapshot,
   questions: readonly ConfirmationQuestion[],
@@ -1097,6 +1235,57 @@ describe('待确认事项页：请求补充说明', () => {
     expect(within(shown).queryByText('不是标签')).not.toBeInTheDocument();
     const firstCard = document.querySelector('[data-question-card]');
     expect(firstCard).toHaveAttribute('data-question-card', 'QA-02');
+  });
+
+  it('说明显示用户原话与 Markdown 记号：成对星号成粗体、落单星号与「#」不露出、HTML 仍当文字', async () => {
+    await renderClarifyScenario(
+      MARKDOWN_SNAPSHOT,
+      MARKDOWN_QUESTIONS,
+      FIXTURE_STATE,
+    );
+    const card = await screen.findByTestId(
+      'pending-QA-02',
+      {},
+      { timeout: 15_000 },
+    );
+    // 用户问的原话单独一行，在时刻那行上面。
+    expect(within(card).getByText('Asked: 配置怎么落？')).toBeInTheDocument();
+    // 成对的「**」渲染成 <strong>，段落文本里不再有「**」字面。
+    const strong = within(card).getByText('一、结论');
+    expect(strong.tagName).toBe('STRONG');
+    const paragraph = within(card).getByText('：按默认执行。');
+    expect(paragraph.textContent).toBe('一、结论：按默认执行。');
+    expect(paragraph.textContent).not.toContain('**');
+    // 列表项同样处理；落单的「**」原样保留、不在粗体里。
+    expect(within(card).getByText('清单').tagName).toBe('STRONG');
+    const lone = within(card).getByText('星号 ** 落单不配对');
+    expect(lone.closest('strong')).toBeNull();
+    // 「# 」开头的行按普通段落去「#」显示，整张卡不露「#」。
+    const heading = within(card).getByText('QA-02 处置说明');
+    expect(heading.tagName).toBe('P');
+    expect(card.textContent).not.toContain('#');
+    // HTML 标签仍然当文字，不经解释。
+    expect(card.textContent).toContain('<u>还是标签</u>');
+    expect(within(card).queryByText('还是标签')).not.toBeInTheDocument();
+  });
+
+  it('说明没附带用户原话（asked 为空串）时不渲染那一行', async () => {
+    await renderClarifyScenario(
+      EMPTY_ASKED_SNAPSHOT,
+      EMPTY_ASKED_QUESTIONS,
+      FIXTURE_STATE,
+    );
+    const card = await screen.findByTestId(
+      'pending-QA-02',
+      {},
+      { timeout: 15_000 },
+    );
+    // 先等说明真的渲染出来：没有这一步，下面的否定断言恒绿。
+    expect(within(card).getByText('只有正文。')).toBeInTheDocument();
+    expect(
+      within(card).getByText('Explained at 2026-11-28T07:00:00+08:00'),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText(/^Asked:/)).not.toBeInTheDocument();
   });
 
   it('再要一次说明时历史按时间全留，新的在上', async () => {

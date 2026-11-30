@@ -269,6 +269,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeTransfer(context, 'view');
+      await next();
+    },
     apiValidator('query', TransferListQuery),
     async (context) => {
       await authorizeTransfer(context, 'view');
@@ -316,6 +320,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeTransfer(context, 'create');
+      await next();
+    },
     apiValidator('json', CreateTransferBody),
     async (context) => {
       await authorizeTransfer(context, 'create');
@@ -339,6 +347,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeTransfer(context, 'update');
+      await next();
+    },
     apiValidator('json', UpdateTransferBody),
     async (context) => {
       await authorizeTransfer(context, 'update');
@@ -384,6 +396,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeTransfer(context, 'void');
+      await next();
+    },
     apiValidator('json', VoidReasonBody),
     async (context) => {
       await authorizeTransfer(context, 'void');

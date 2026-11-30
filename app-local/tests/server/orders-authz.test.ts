@@ -59,8 +59,8 @@ test('采购角色：采购订单七个端点可用，物料/单位/分类/仓�
   const buyer = await makeUser(admin, testApp, 'r021buyer', ['purchase']);
   const item = await createItem(connection);
   const warehouse = await createWarehouse(admin);
-  const supplier = await jsonOf(await admin.fetch('/partners', write({
-    name: unique('供应商'), isSupplier: true,
+  const supplier = await jsonOf(await admin.fetch('/suppliers', write({
+    name: unique('供应商'),
   })));
 
   for (const path of ['/items', '/units', '/item-categories', '/warehouses']) {
@@ -96,8 +96,8 @@ test('销售角色：销售订单七个端点可用，物料/单位/仓库只读
   const seller = await makeUser(admin, testApp, 'r022seller', ['sales']);
   const item = await createItem(connection);
   const warehouse = await createWarehouse(admin);
-  const customer = await jsonOf(await admin.fetch('/partners', write({
-    name: unique('客户'), isCustomer: true,
+  const customer = await jsonOf(await admin.fetch('/customers', write({
+    name: unique('客户'),
   })));
 
   for (const path of ['/items', '/units', '/warehouses']) {

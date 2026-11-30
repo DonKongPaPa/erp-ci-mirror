@@ -19,6 +19,7 @@ import {
 import { OPERATION_LOG_DOC_TYPES } from '../../server/operation-logs-resources.js';
 import { createAppTest } from '../helpers/test-app.js';
 import {
+  createPartner,
   jsonOf,
   unique,
   write,
@@ -304,8 +305,13 @@ it('往来单位：客户查看者读客户记录 200，读供应商记录 404',
   const customerReader = await makeUser(admin, testApp, 'r079cu', [grant('customers', ['view'])]);
   const supplierReader = await makeUser(admin, testApp, 'r079su', [grant('suppliers', ['view'])]);
 
-  const customerId = await seedDoc(connection, 'partners', { is_customer: true, is_supplier: false });
-  const supplierId = await seedDoc(connection, 'partners', { is_customer: false, is_supplier: true });
+  // R-096 之后新建的单位只写新档案表；旧 partners 冻结不再写。这里走真端点建，
+  // 断言旧表确实没有这两行 —— 读取侧不能再从旧表取 is_customer / is_supplier。
+  const customerId = String((await createPartner(admin, { isCustomer: true })).id);
+  const supplierId = String((await createPartner(admin, { isSupplier: true })).id);
+  const knex = await connection.client<Knex>();
+  const oldRows = await knex('partners').select('id').whereIn('id', [customerId, supplierId]);
+  expect(oldRows, '旧 partners 里不该有这两个新单位').toHaveLength(0);
   const customerRequest = await addLog(admin, 'partners', customerId, [{ field: 'name', before: '甲', after: '乙' }]);
   const supplierRequest = await addLog(admin, 'partners', supplierId, [{ field: 'name', before: '丙', after: '丁' }]);
 
@@ -322,6 +328,13 @@ it('往来单位：客户查看者读客户记录 200，读供应商记录 404',
   const otherSide = await supplierReader.fetch(`/operation-logs/doc/partners/${supplierId}`, { method: 'GET' });
   expect(otherSide.status, `供应商查看者读供应商：${await otherSide.clone().text()}`).toBe(200);
   expect((await itemsOf(otherSide)).map((row) => row.requestId)).toContain(supplierRequest);
+
+  // 第一片之后新建的客户：只有 suppliers.view 的人读它的记录必须是 404（不是 200、也不是空列表）。
+  const supplierOnly = await supplierReader.fetch(`/operation-logs/doc/partners/${customerId}`, { method: 'GET' });
+  expect(supplierOnly.status, '只有供应商查看动作的人读客户记录 404').toBe(404);
+  const supplierOnlyBody = await jsonOf(supplierOnly);
+  expect(supplierOnlyBody.error?.reason).toBe('OPLOG_NOT_FOUND');
+  expect(JSON.stringify(supplierOnlyBody)).not.toContain(customerRequest);
 }, TIMEOUT);
 
 it('人事五类：读回的记录行不出现邮箱、手机号、证件号的值，只回「改过」', async ({ testApp, connection }) => {

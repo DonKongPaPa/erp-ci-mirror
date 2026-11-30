@@ -297,6 +297,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      if (!(await may(context, 'expenses', 'view'))) {
+        await authorize(context, 'invoiceReceipts', 'view');
+      }
+      await next();
+    },
     apiValidator('query', SupplierOptionsQuery),
     async (context) => {
       if (!(await may(context, 'expenses', 'view'))) {
@@ -319,6 +325,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorize(context, config.resource, 'view');
+        await next();
+      },
       apiValidator('query', config.listQuery),
       async (context) => {
         await authorize(context, config.resource, 'view');
@@ -370,6 +380,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorize(context, config.resource, 'create');
+        await next();
+      },
       apiValidator('json', config.createBody),
       async (context) => {
         await authorize(context, config.resource, 'create');
@@ -394,6 +408,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           '422': apiErrorResponse(400), '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorize(context, config.resource, 'update');
+        await next();
+      },
       apiValidator('json', config.updateBody),
       async (context) => {
         await authorize(context, config.resource, 'update');
@@ -466,6 +484,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      if (!(await may(context, 'purchaseOrders', 'financeView'))) {
+        await authorize(context, 'purchaseOrders', 'view');
+      }
+      await next();
+    },
     apiValidator('query', PayableListQuery),
     async (context) => {
       if (!(await may(context, 'purchaseOrders', 'financeView'))) {

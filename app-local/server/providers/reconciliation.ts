@@ -1,4 +1,5 @@
 import type { Application } from '@nocobase/app-server/application';
+import { loggingToken } from '@nocobase/app-server/logging';
 import { databaseManagerToken, type DatabaseConnection, type DatabaseManager } from '@nocobase/db';
 import {
   createServiceToken,
@@ -15,10 +16,20 @@ import {
 } from '../helpers/record-operation.js';
 
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
+import { anyPartnerRefs, partnerNameSubquery, partnerRef } from './partner-refs.js';
 import type { LineViolation } from './line-violations.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { roundAmount } from './doc-amounts.js';
+import {
+  writeBackPurchaseOrders,
+  writeBackSalesOrders,
+  type WriteBackLogger,
+} from './finance-writeback.js';
+import type { ReconStatus } from './recon-status.js';
+
+export { stateOfRecon } from './recon-status.js';
+export type { ReconStatus } from './recon-status.js';
 
 /**
  * R-065 复刻波 2：收入、开票、应收应付对账的读写服务。
@@ -30,7 +41,6 @@ import { roundAmount } from './doc-amounts.js';
 export type DocKind = 'income' | 'saleInvoice';
 export type ReconKind = 'receivable' | 'payable';
 export type FinanceBindMode = 'sales_order' | 'receivable_recon' | 'payable_recon' | 'none';
-export type ReconStatus = 'unsettled' | 'partial' | 'settled';
 
 export type ReconciliationRuleCode =
   | 'finance-not-found'
@@ -362,10 +372,13 @@ async function countOf(base: Knex.QueryBuilder): Promise<number> {
 }
 
 /** 只有 finance 拿得到金额列；窄读里只回三个键，不含邮箱、手机号、部门。 */
-async function partnerOf(knex: Knex, id: string | null): Promise<PartnerRef | null> {
+async function partnerOf(
+  knex: Knex,
+  side: 'customers' | 'suppliers',
+  id: string | null,
+): Promise<PartnerRef | null> {
   if (id === null) return null;
-  const row = await knex<{ id: string; code: string; name: string }>('partners')
-    .select('id', 'code', 'name').where({ id }).first();
+  const row = await partnerRef(knex, side, id);
   return row === undefined ? null : { id: row.id, code: row.code, name: row.name };
 }
 
@@ -391,17 +404,8 @@ async function labelsOf(knex: Knex, pairs: readonly (readonly [string, string | 
  * 两个核销列各自与本期金额比：两列都到了才 settled；只有一列有进展、或一列到了另一列
  * 没到，都是 partial；两列都是 0 是 unsettled。金额是两位小数，比较留 0.005 容差，
  * 避免浮点误差把差一点的数判成没到。宁可少报，不可多报「已核销」。
+ * 实现挪到 recon-status.ts（订单回写也要用），这里只保留既有导出给测试。
  */
-export function stateOfRecon(
-  periodAmount: number,
-  first: number,
-  second: number,
-): ReconStatus {
-  if (first === 0 && second === 0) return 'unsettled';
-  const tolerance = 0.005;
-  if (first + tolerance >= periodAmount && second + tolerance >= periodAmount) return 'settled';
-  return 'partial';
-}
 
 interface DocHeaderRow {
   id: string; doc_no: string; status: string;
@@ -535,7 +539,7 @@ export class DatabaseReconciliationReader {
       status: row.status as DocRecord['status'],
       bindMode: row.bind_mode as FinanceBindMode,
       customerId: row.customer_id,
-      customer: await partnerOf(knex, row.customer_id),
+      customer: await partnerOf(knex, 'customers', row.customer_id),
       payerName: row.payer_name ?? null,
       invoiceToName: row.invoice_to_name ?? null,
       invoiceNo: row.invoice_no ?? null,
@@ -570,13 +574,15 @@ export class DatabaseReconciliationReader {
       if (query.from !== undefined) void builder.where('recon_date', '>=', query.from);
       if (query.to !== undefined) void builder.where('recon_date', '<=', query.to);
       if (query.q !== undefined && query.q !== '') {
+        const term = query.q;
         void builder.where((inner) => {
-          inner.whereILike('doc_no', `%${query.q}%`).orWhereILike('remark', `%${query.q}%`);
-          inner.orWhereExists((sub) => {
-            sub.select('id').from('partners')
-              .whereRaw(`partners.id = ${config.table}.${config.partnerColumn}`)
-              .whereILike('name', `%${query.q}%`);
-          });
+          inner.whereILike('doc_no', `%${term}%`).orWhereILike('remark', `%${term}%`);
+          inner.orWhereExists(partnerNameSubquery(
+            knex,
+            kind === 'receivable' ? 'customers' : 'suppliers',
+            `${config.table}.${config.partnerColumn}`,
+            term,
+          ));
         });
       }
     });
@@ -611,9 +617,12 @@ export class DatabaseReconciliationReader {
     const ids = [...new Set(rows.map((row) => row.partner_id).filter((id): id is string => id !== null))];
     const names = new Map<string, string>();
     if (ids.length > 0) {
-      const partners = await knex<{ id: string; name: string }>('partners')
-        .select('id', 'name').whereIn('id', ids);
-      for (const partner of partners) names.set(partner.id, partner.name);
+      const partners = await anyPartnerRefs(
+        knex,
+        ids,
+        kind === 'out' ? 'customers' : 'suppliers',
+      );
+      for (const partner of partners.values()) names.set(partner.id, partner.name);
     }
     const items: SourceDoc[] = rows.map((row) => ({
       id: row.id, docNo: row.doc_no,
@@ -629,18 +638,20 @@ export class DatabaseReconciliationReader {
   /** 财务专用窄读：对账单的客户/供应商下拉，只有 id、code、name。 */
   public async partnerOptions(kind: 'customer' | 'supplier', query: PageQuery) {
     const knex = await this.knex();
-    const base = knex<{ id: string; code: string; name: string }>('partners')
-      .where(kind === 'customer' ? 'is_customer' : 'is_supplier', true)
+    const table = kind === 'customer' ? 'customers' : 'suppliers';
+    // 名称在实体上：筛选与分页都在档案 + 实体的连接上做，避免先取全部再过滤。
+    const base = knex(`${table} as p`)
+      .join('business_entities as e', 'e.id', 'p.entity_id')
       .modify((builder) => {
         if (query.q !== undefined && query.q !== '') {
           void builder.where((inner) => {
-            inner.whereILike('code', `%${query.q}%`).orWhereILike('name', `%${query.q}%`);
+            inner.whereILike('p.code', `%${query.q}%`).orWhereILike('e.name', `%${query.q}%`);
           });
         }
       });
     const total = await countOf(base);
-    const rows = (await base.clone().select('id', 'code', 'name')
-      .orderBy('code', 'asc').orderBy('id', 'asc')
+    const rows = (await base.clone().select('p.id as id', 'p.code as code', 'e.name as name')
+      .orderBy('p.code', 'asc').orderBy('p.id', 'asc')
       .limit(query.pageSize).offset((query.page - 1) * query.pageSize)) as {
         id: string; code: string; name: string;
       }[];
@@ -685,8 +696,8 @@ export class DatabaseReconciliationReader {
       periodAmount: num(row.period_amount),
       status: row.status as ReconRecord['status'],
       reconStatus: row.recon_status as ReconStatus,
-      customer: kind === 'receivable' ? await partnerOf(knex, partnerId) : null,
-      supplier: kind === 'payable' ? await partnerOf(knex, partnerId) : null,
+      customer: kind === 'receivable' ? await partnerOf(knex, 'customers', partnerId) : null,
+      supplier: kind === 'payable' ? await partnerOf(knex, 'suppliers', partnerId) : null,
       contactName: row.contact_name,
       phone: row.phone,
       invoiceTypeCode: row.invoice_type_code ?? null,
@@ -726,12 +737,14 @@ export class DatabaseReconciliationReader {
       if (query.customerId !== undefined) void builder.where('customer_id', query.customerId);
       if (query.status !== undefined) void builder.where('status', query.status);
       if (query.q !== undefined && query.q !== '') {
+        const term = query.q;
         void builder.where((inner) => {
-          inner.whereILike('order_no', `%${query.q}%`).orWhereExists((sub) => {
-            sub.select('id').from('partners')
-              .whereRaw('partners.id = sales_orders.customer_id')
-              .whereILike('name', `%${query.q}%`);
-          });
+          inner.whereILike('order_no', `%${term}%`).orWhereExists(partnerNameSubquery(
+            knex,
+            'customers',
+            'sales_orders.customer_id',
+            term,
+          ));
         });
       }
     });
@@ -753,7 +766,7 @@ export class DatabaseReconciliationReader {
         payableTotal: nullableNum(row.payable_total),
         receivedAmount: num(row.received_amount ?? 0),
         invoicedAmount: num(row.invoiced_amount ?? 0),
-        customer: await partnerOf(knex, row.customer_id),
+        customer: await partnerOf(knex, 'customers', row.customer_id),
       });
     }
     return { items, total };
@@ -789,47 +802,16 @@ export class DatabaseReconciliationReader {
   }
 }
 
-/** 应付核销回写：先锁对账单头，再按 confirmed 行求和；作废的对账单不计入。 */
-export async function writeBackPayableRecon(
-  knex: Knex,
-  kind: 'expense' | 'invoiceReceipt',
-  reconIds: readonly string[],
-): Promise<void> {
-  const table = kind === 'expense' ? 'expense_record_lines' : 'invoice_receipt_record_lines';
-  const header = kind === 'expense' ? 'expense_records' : 'invoice_receipt_records';
-  const column = kind === 'expense' ? 'reconciled_paid_amount' : 'reconciled_invoice_amount';
-  for (const reconId of [...new Set(reconIds)]) {
-    await knex.raw('select id from payable_recons where id = ? for update', [reconId]);
-    const result = await knex.raw<{ rows?: readonly { total: string | number }[] }>(
-      `select coalesce(sum(l.amount), 0) as total
-         from ${table} l
-         join ${header} r on r.id = l.record_id
-         join payable_recons p on p.id = l.payable_recon_id
-        where l.payable_recon_id = ? and r.status = 'confirmed' and p.status = 'confirmed'`,
-      [reconId],
-    );
-    const total = roundAmount(num(result.rows?.[0]?.total ?? 0), 2);
-    await knex.raw(
-      `update payable_recons set ${column} = ?, updated_at = now() where id = ?`,
-      [total, reconId],
-    );
-    const row = await knex<{ period_amount: string | number; reconciled_paid_amount: string | number; reconciled_invoice_amount: string | number }>('payable_recons')
-      .select('period_amount', 'reconciled_paid_amount', 'reconciled_invoice_amount')
-      .where('id', reconId).first();
-    if (row !== undefined) {
-      const status = stateOfRecon(
-        num(row.period_amount), num(row.reconciled_paid_amount), num(row.reconciled_invoice_amount),
-      );
-      await knex('payable_recons').where({ id: reconId }).update({ recon_status: status });
-    }
-  }
-}
+/** 应付核销回写：由 finance-writeback.ts 统一加锁与重算；这里不再单独实现。 */
 
 export class DatabaseReconciliationMutations {
   public constructor(
     private readonly database: DatabaseManager,
     private readonly codes: CodeService,
     private readonly docFiles: DocFiles,
+    private readonly logger: WriteBackLogger = {
+      warn: (bindings, message) => console.warn(message, bindings),
+    },
   ) {}
 
   private async knex(tx?: DatabaseConnection): Promise<Knex> {
@@ -864,9 +846,11 @@ export class DatabaseReconciliationMutations {
 
   private async assertPartner(knex: Knex, id: string | null | undefined, customer: boolean): Promise<void> {
     if (id === null || id === undefined) return;
-    const row = await knex<{ id: string; status: string; is_customer: boolean; is_supplier: boolean }>('partners')
-      .select('id', 'status', 'is_customer', 'is_supplier').where({ id }).first();
-    if (row === undefined || row.status !== 'active' || (customer ? row.is_customer !== true : row.is_supplier !== true)) {
+    const side = customer ? 'customers' : 'suppliers';
+    // 客户没有状态列；只有供应商的准入状态挡单。
+    const row = await knex<{ id: string; status?: string }>(side)
+      .select(customer ? ['id'] : ['id', 'status']).where({ id }).first();
+    if (row === undefined || (row.status !== undefined && row.status !== 'active')) {
       fail('partner-invalid', id);
     }
   }
@@ -997,48 +981,9 @@ export class DatabaseReconciliationMutations {
     }));
   }
 
-  /** 先锁头再求和：同一目标重复登记与作废后的回写都不会漂。 */
+  /** 先锁头再求和：同一目标重复登记与作废后的回写都不会漂；加锁与分摊在 finance-writeback.ts 里统一做。 */
   private async writeBack(knex: Knex, kind: DocKind, orderIds: readonly string[], reconIds: readonly string[]): Promise<void> {
-    const config = DOC_CONFIG[kind];
-    for (const orderId of [...new Set(orderIds)]) {
-      await knex.raw('select id from sales_orders where id = ? for update', [orderId]);
-      const result = await knex.raw<{ rows?: readonly { total: string | number }[] }>(
-        `select coalesce(sum(l.amount), 0) as total
-           from ${config.lineTable} l
-           join ${config.headerTable} r on r.id = l.record_id
-          where l.sales_order_id = ? and r.status = 'confirmed'`,
-        [orderId],
-      );
-      await knex('sales_orders').where({ id: orderId }).update({
-        [config.writeBack]: roundAmount(num(result.rows?.[0]?.total ?? 0), 2),
-        updated_at: new Date(),
-      });
-    }
-    for (const reconId of [...new Set(reconIds)]) {
-      await knex.raw('select id from receivable_recons where id = ? for update', [reconId]);
-      const result = await knex.raw<{ rows?: readonly { total: string | number }[] }>(
-        `select coalesce(sum(l.amount), 0) as total
-           from ${config.lineTable} l
-           join ${config.headerTable} r on r.id = l.record_id
-           join receivable_recons p on p.id = l.receivable_recon_id
-          where l.receivable_recon_id = ? and r.status = 'confirmed' and p.status = 'confirmed'`,
-        [reconId],
-      );
-      const total = roundAmount(num(result.rows?.[0]?.total ?? 0), 2);
-      await knex('receivable_recons').where({ id: reconId }).update({
-        [config.reconColumn]: total, updated_at: new Date(),
-      });
-      const row = await knex<{ period_amount: string | number; reconciled_income_amount: string | number; reconciled_invoice_amount: string | number }>('receivable_recons')
-        .select('period_amount', 'reconciled_income_amount', 'reconciled_invoice_amount')
-        .where('id', reconId).first();
-      if (row !== undefined) {
-        await knex('receivable_recons').where({ id: reconId }).update({
-          recon_status: stateOfRecon(
-            num(row.period_amount), num(row.reconciled_income_amount), num(row.reconciled_invoice_amount),
-          ),
-        });
-      }
-    }
+    await writeBackSalesOrders(knex, kind, orderIds, reconIds, this.logger);
   }
 
   private async requireDoc(knex: Knex, kind: DocKind, id: string): Promise<DocHeaderRow> {
@@ -1504,6 +1449,18 @@ export class DatabaseReconciliationMutations {
           sensitiveFields: RECON_SENSITIVE,
         });
       }
+      // 作废是重算：引用它的财务记录仍在，但两列核销额与订单上的金额都要回到不计它的数。
+      // 两类单据都走 finance-writeback.ts 的统一入口（同一把锁顺序）。
+      const reconIds = [id];
+      if (kind === 'payable') {
+        for (const docKind of ['expense', 'invoiceReceipt'] as const) {
+          await writeBackPurchaseOrders(knex, docKind, [], reconIds, this.logger);
+        }
+      } else {
+        for (const docKind of ['income', 'saleInvoice'] as const) {
+          await writeBackSalesOrders(knex, docKind, [], reconIds, this.logger);
+        }
+      }
       const reader = new DatabaseReconciliationReader(this.database, this.docFiles);
       const record = await reader.detailRecon(kind, id, knex);
       if (record === undefined) return fail('recon-not-found', id);
@@ -1531,6 +1488,9 @@ export default class ReconciliationProvider extends ServiceProvider<Application>
         database,
         this.app.container.resolve(codeServiceToken),
         this.app.container.resolve(docFilesToken),
+        this.app.container.has(loggingToken)
+          ? this.app.container.resolve(loggingToken).getLogger('finance-writeback')
+          : { warn: (bindings, message) => console.warn(message, bindings) },
       );
     });
   }

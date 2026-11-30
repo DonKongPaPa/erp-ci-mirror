@@ -51,3 +51,28 @@ export function recordStatusLabel(t: Translator, status: string): string {
 export function originLabel(t: Translator, origin: string): string {
   return t(`approvals.origin.${origin}`, { defaultValue: origin });
 }
+
+/**
+ * SIMU-F11：「我的审批」的申请单列显示单据编号。单号由服务端按类型解析回包；
+ * 解析不了（回 null）时回落「类型名 + 短 id」，类型名取导航词条，列表里不出现裸 UUID。
+ */
+const APPLICATION_TYPE_KEYS: Readonly<Record<string, string>> = {
+  purchaseRequests: 'navigation.purchaseRequests',
+  financeRequestDocs: 'navigation.financeRequests',
+  documentCorrections: 'navigation.documentCorrections',
+};
+
+export function applicationLabel(
+  t: Translator,
+  item: {
+    readonly docNo: string | null;
+    readonly collectionName: string;
+    readonly approvalId: string;
+  },
+): string {
+  if (item.docNo) return item.docNo;
+  const key = APPLICATION_TYPE_KEYS[item.collectionName];
+  const type = key ? t(key, { defaultValue: '' }) : '';
+  const short = item.approvalId.slice(0, 8);
+  return type === '' ? short : `${type} ${short}`;
+}

@@ -97,18 +97,33 @@ export function NewButton({
   );
 }
 
-/** 列表的搜索框：停下来约 300 毫秒自动搜，输入法组字期间不动。 */
+/**
+ * 列表的搜索框：停下来自动搜（默认 300 毫秒，R-101 建议 250），输入法组字期间不动。
+ * `focusOnMount` 供列表页在桌面进入时把光标放进搜索框；窄屏由调用方传 `false`，免得弹出键盘。
+ */
 export function ListSearch({
   value,
   onSearch,
   label,
+  debounceMs,
+  focusOnMount = false,
 }: {
   readonly value: string;
   readonly onSearch: (value: string) => void;
   /** 无障碍名称，同时当作提示文字：写明搜哪些字段。 */
   readonly label: string;
+  readonly debounceMs?: number;
+  readonly focusOnMount?: boolean;
 }): ReactElement {
-  return <DataTableSearch value={value} onSearch={onSearch} label={label} />;
+  return (
+    <DataTableSearch
+      value={value}
+      onSearch={onSearch}
+      label={label}
+      debounceMs={debounceMs}
+      focusOnMount={focusOnMount}
+    />
+  );
 }
 
 /** 「筛选」：展开工具栏下面的一行；`applied` 是展开行里生效的筛选个数。 */

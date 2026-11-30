@@ -192,6 +192,10 @@ export function createFeedbackRoutes(): AppApiRouteContribution<Application> {
           '503': apiErrorResponse(503),
         },
       }),
+      async (context, next) => {
+        await requireAdmin(context, authz);
+        await next();
+      },
       apiValidator('json', CreateSchema),
       async (context) => {
         await requireAdmin(context, authz);
@@ -227,6 +231,10 @@ export function createFeedbackRoutes(): AppApiRouteContribution<Application> {
           '503': apiErrorResponse(503),
         },
       }),
+      async (context, next) => {
+        await requireAdmin(context, authz);
+        await next();
+      },
       apiValidator('json', NoteSchema),
       async (context) => {
         await requireAdmin(context, authz);
@@ -266,6 +274,10 @@ export function createFeedbackRoutes(): AppApiRouteContribution<Application> {
           '503': apiErrorResponse(503),
         },
       }),
+      async (context, next) => {
+        await requireAdmin(context, authz);
+        await next();
+      },
       apiValidator('json', SeenSchema),
       async (context) => {
         await requireAdmin(context, authz);

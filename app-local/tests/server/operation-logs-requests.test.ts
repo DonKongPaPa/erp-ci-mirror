@@ -136,6 +136,33 @@ async function expectOneMore(
   return row!;
 }
 
+/** 转单：源单 convert 一行、代建单据 create 一行；同请求、同操作人，理由互指业务单号。 */
+async function expectConvertPair(
+  connection: DatabaseConnection,
+  before: number,
+  aDocType: string,
+  bDocType: string,
+  aDocId: string,
+  bDocId: string,
+): Promise<{ a: Row; b: Row }> {
+  const after = await logs(connection);
+  expect(after.length, `转单后恰好多两行（${aDocType} → ${bDocType}）`).toBe(before + 2);
+  const added = after.slice(before);
+  const a = added.find((entry) =>
+    entry.docType === aDocType && entry.action === 'convert' && String(entry.docId) === aDocId);
+  const b = added.find((entry) =>
+    entry.docType === bDocType && entry.action === 'create' && String(entry.docId) === bDocId);
+  expect(a, `找不到 ${aDocType}/convert 那行`).toBeDefined();
+  expect(b, `找不到 ${bDocType}/create 那行`).toBeDefined();
+  expect(String(a!.docNo ?? ''), '源单行带业务单号').not.toBe('');
+  expect(String(b!.docNo ?? ''), '代建单据行带业务单号').not.toBe('');
+  expect(a!.requestId, '两行共用 requestId').toBe(b!.requestId);
+  expect(a!.actorId, '两行同一个操作人').toBe(b!.actorId);
+  expect(String(a!.reason ?? ''), '源单理由写明转成哪张单').toContain(String(b!.docNo));
+  expect(String(b!.reason ?? ''), '代建单据理由写明来源').toContain(String(a!.docNo));
+  return { a: a!, b: b! };
+}
+
 async function pendingTask(session: TestSession): Promise<Row> {
   const body = await expectStatus(
     await session.fetch('/approvals/tasks?scope=pending', get()),
@@ -203,7 +230,7 @@ test('登记表：本批 21 条全部 wired，剩下的恰好是钉住的待接�
   expect(WRITE_ENDPOINT_REGISTRY.filter((row) => row.status === 'pending')).toHaveLength(PINNED_PENDING_COUNT);
 });
 
-test('请购单六端点：建单/改单/改明细/提交/作废/转订单各多一行，动作与 docId 对得上', async ({
+test('请购单六端点：建单/改单/改明细/提交/作废各一行，转订单源单与新单各一行', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -293,10 +320,11 @@ test('请购单六端点：建单/改单/改明细/提交/作废/转订单各多
     200,
   );
   expect(String(converted.purchaseOrderId ?? '')).not.toBe('');
-  await expectOneMore(connection, before, 'convert', id);
+  await expectConvertPair(connection, before, 'purchaseRequests', 'purchaseOrders', id,
+    String(converted.purchaseOrderId));
 }, TIMEOUT);
 
-test('请款报销五端点：建单/改单/提交/作废/转报销各多一行，经办人只记改过', async ({
+test('请款报销五端点：建单/改单/提交/作废各一行，转报销源单与新单各一行', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -365,7 +393,8 @@ test('请款报销五端点：建单/改单/提交/作废/转报销各多一行�
     200,
   );
   expect(String(converted.expenseRecordId ?? '')).not.toBe('');
-  await expectOneMore(connection, before, 'convert', id);
+  await expectConvertPair(connection, before, 'financeRequests', 'expenses', id,
+    String(converted.expenseRecordId));
 }, TIMEOUT);
 
 test('审批撤回/中止：不带原因 400 且不多行，带原因 200 且原因可读回', async ({

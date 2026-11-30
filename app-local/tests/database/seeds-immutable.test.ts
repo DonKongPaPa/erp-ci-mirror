@@ -101,12 +101,30 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // R-091 第一片：生产看板只读授权的新种子，排在 039 之后；随本片入库后同样不可改。
   '202611280040_seed_production_dashboard_grants.ts':
     'b2c383069af6aab2ee6a69b36f5634a54a20a2cb563fda699703840312a85d86',
+  // R-080 一期第二片：更正申请授权的新种子，排在 040 之后；随本片入库后同样不可改。
+  '202611280042_seed_document_correction_grants.ts':
+    '9e3836fec1f6eb7ee1df84ed469620d50006285569b179cc5ce6be4894b188e2',
   // R-077 P-3：给 planning 补采购订单台账窄读与盘点只读的新种子，排在 040 之后。
   '202611280041_seed_planning_gap_grants.ts':
     'eb869feb5b70fcb2bc95249999a0570ed0b2f1eb8661c813c2a1050067699cb3',
   // 本片：只给仓管与车间补 items.view 的新种子，排在 040 之后；随本片入库后不可改。
   '202611280043_seed_item_view_for_warehouse_production_grants.ts':
     '998cacdc9b2f89a697c19bf2e49249ddd7598c027295ae93d5a6b209b03278ef',
+  // R-077 P-4：给 planning 补 salesOrders.view 的新种子，排在 043 之后；随本片入库后不可改。
+  '202611280044_seed_planning_review_grants.ts':
+    '0ec969c13e5490963ec6fbb51492c511ebc03814b840159650bee7334647ce78',
+  // 本片：收 staff 发起范围并给 purchase 补缺料 convert 的新种子，排在 044 之后；随本片入库后不可改。
+  '202611300001_seed_initiator_scope_revocation.ts':
+    'ef418a96cdb3b2cab10eb6230dda1e65f6be4a375c66aedac71b4aa8cd8b9fcb',
+  // R-096 第三片：客户页页面授权的新种子，排在 030001 之后；随本片入库后不可改。
+  '202611300002_seed_customers_page_grants.ts':
+    '5b85e1a98e640f0c34f41850974e62dde2b89d87dc9ba0564d252042f1252363',
+  // R-096 第四片：供应商页页面授权的新种子，排在 030002 之后；随本片入库后不可改。
+  '202611300003_seed_suppliers_page_grants.ts':
+    '80f132d435269cb3c9d05cd68d802d09bf6a308281ff143198ab3a82864a674b',
+  // R-096 第五片之二：撤销旧往来单位页授权的新种子，排在 030003 之后；随本片入库后不可改。
+  '202611300004_seed_partners_page_revocation.ts':
+    '358cf8fc5e570fb5c1b411e5c4c99a241c5e4c7a62eefcbbd645c5ab80961a2b',
 };
 
 const RULE =

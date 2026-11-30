@@ -52,6 +52,9 @@ test('升级命令补回被删掉的请购单授权，重跑不写，别的角�
   expect(changed.invalid).toEqual([]);
   expect(actionsOf((await authz.permissionSets.get('planning'))!.grants as unknown as Grants,
     'purchaseRequests')).toEqual(['view', 'create', 'update', 'submit', 'void']);
+  // 发起范围收窄后，旧升级命令不能把 staff 的写动作重新加回来。
+  expect(actionsOf((await authz.permissionSets.get('staff'))!.grants as unknown as Grants,
+    'purchaseRequests')).toEqual(['view']);
 
   const revision = (await authz.permissionSets.get('planning'))!.revision;
   const again = await upgradeR021PurchaseRequest(

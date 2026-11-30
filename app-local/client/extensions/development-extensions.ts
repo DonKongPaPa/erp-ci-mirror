@@ -22,7 +22,7 @@ class DevelopmentExtensionsProvider extends ServiceProvider<ClientApplication> {
     if (!import.meta.env.DEV) return;
     const extension = await import('./dev-account-switcher/index.js');
     extension.registerDevAccountSwitcher(this.app);
-    // R-087：每页的反馈悬浮入口也是动态引入，生产构建里连模块都不进图。
+    // R-087：头像菜单「提交反馈」打开的面板宿主也是动态引入，生产构建里连模块都不进图。
     const panel = await import('./dev-feedback/register.js');
     panel.registerFeedbackPanel(this.app);
   }
@@ -60,6 +60,14 @@ const developmentExtensions = /* @__PURE__ */ defineClientPlugin({
         auth: 'required',
         authz: 'unrestricted',
         componentLoader: () => import('./dev-feedback/index.js'),
+      },
+      // R-101：列表搜索、筛选与移动端密度打样页；数据与逻辑都在页面内，不调真实端点。
+      {
+        name: 'devDesignSamples',
+        path: '/dev/design-samples/list',
+        auth: 'required',
+        authz: 'unrestricted',
+        componentLoader: () => import('./dev-design-samples/index.js'),
       },
     ]);
   },

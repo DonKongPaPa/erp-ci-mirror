@@ -241,6 +241,11 @@ export default function InspectionDetailPage(): ReactElement {
     <>
       <DocumentPage
         title={inspection?.docNo ?? t('inspections.detailTitle')}
+        correction={
+          inspection
+            ? { docType: 'inspectionOrders', docId: inspection.id, editable }
+            : undefined
+        }
         badge={
           inspection ? (
             <>

@@ -24,11 +24,14 @@ import {
 import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 
-import {
-  type DevAccount,
-  readDemoAccounts,
-} from '../dev-tools/demo-accounts.js';
+import { readDemoAccounts } from '../dev-tools/demo-accounts.js';
 import { isDevAccountSwitcherEnabled } from '../dev-tools/settings.js';
+import {
+  clearReturnCookie,
+  consumeUsableReturnTicket,
+  issueReturnTicket,
+  usableReturnTicket,
+} from '../providers/dev-account-switcher.js';
 
 /**
  * R-037 的两个开发工具接口。
@@ -53,6 +56,17 @@ const DevAccountSchema = z.object({
 
 const SwitchAccountBody = z.object({ userId: z.string().min(1) });
 
+/** 票的任何一种不合法都回同一个 410，不让人试探是哪一样不对。 */
+function invalidReturnTicket(): ApiError {
+  return new ApiError({
+    status: 'FAILED_PRECONDITION',
+    reason: 'RETURN_TICKET_INVALID',
+    domain: 'devTools',
+    message: 'The return ticket is missing, used, expired or invalid.',
+    httpStatus: 410,
+  });
+}
+
 /** 目标不在演示账户清单里。422 不在框架的标准状态表里，显式给 `httpStatus`。 */
 function demoAccountNotFound(): ApiError {
   return new ApiError({
@@ -65,6 +79,23 @@ function demoAccountNotFound(): ApiError {
 }
 
 /**
+ * 回程票在入口已被原子消费；注销或签发失败时不回滚，回包清掉 Cookie。
+ * 浏览器不再拿着一张已作废的票重试 —— 用户要回原账户得重新输密码。
+ */
+function failedWithClearedCookie(
+  app: Application,
+  request: Request,
+  error: ApiError,
+): Response {
+  const headers = new Headers({ 'content-type': 'application/json' });
+  headers.append('set-cookie', clearReturnCookie(app, request));
+  return new Response(JSON.stringify({ error: error.toPayload() }), {
+    status: error.code,
+    headers,
+  });
+}
+
+/**
  * 注销旧会话失败：记一条警告就拒绝切换，绝不走到签发那一步。
  *
  * 日志只记谁在切、切到哪个演示账户、注销失败的原因（HTTP 状态或错误类型），不记请求头、
@@ -73,7 +104,7 @@ function demoAccountNotFound(): ApiError {
 function signOutFailed(
   app: Application,
   context: Context<AuthEnv>,
-  target: DevAccount,
+  targetUsername: string,
   detail: string,
 ): ApiError {
   const caller = context.get('auth');
@@ -84,7 +115,7 @@ function signOutFailed(
       {
         reason: 'DEMO_ACCOUNT_SIGN_OUT_FAILED',
         callerId: caller?.user?.id ?? 'unknown',
-        targetUsername: target.username,
+        targetUsername,
         signOutFailure: detail,
       },
       'Switching to a demo account failed because the previous session could not be signed out.',
@@ -93,7 +124,7 @@ function signOutFailed(
     status: 'UNAVAILABLE',
     reason: 'DEMO_ACCOUNT_SIGN_OUT_FAILED',
     domain: 'devTools',
-    message: `Could not end the current session before switching to demo account "${target.username}".`,
+    message: `Could not end the current session before switching to "${targetUsername}".`,
   });
 }
 
@@ -114,6 +145,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       auth.required(),
       requireSignInSession(),
     );
+    router.use(
+      '/dev-tools/return-account',
+      auth.required(),
+      requireSignInSession(),
+    );
 
     router.get(
       '/dev-tools/accounts',
@@ -122,14 +158,49 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         summary: 'List the demo accounts a development build can switch to',
         operationId: 'listDevToolAccounts',
         responses: {
-          '200': dataResponse(z.array(DevAccountSchema)),
+          '200': {
+            description:
+              'Demo accounts plus this browser’s usable return ticket, when present.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['data', 'returnTo'],
+                  properties: {
+                    data: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['id', 'name', 'role', 'username'],
+                        properties: {
+                          id: { type: 'string' },
+                          name: { type: 'string' },
+                          role: { type: 'string' },
+                          username: { type: 'string' },
+                        },
+                      },
+                    },
+                    returnTo: {
+                      type: ['object', 'null'],
+                      required: ['displayName'],
+                      properties: { displayName: { type: 'string' } },
+                    },
+                  },
+                },
+              },
+            },
+          },
           '401': apiErrorResponse(401),
           '500': apiErrorResponse(500),
         },
       }),
       async (context) => {
         const accounts = await readDemoAccounts(database.connection());
-        return context.json({ data: accounts });
+        const usable = usableReturnTicket(app, context.req.raw);
+        return context.json({
+          data: accounts,
+          returnTo: usable ? { displayName: usable.displayName } : null,
+        });
       },
     );
 
@@ -163,6 +234,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const { userId } = context.req.valid('json');
         const accounts = await readDemoAccounts(database.connection());
         const target = accounts.find((account) => account.id === userId);
+        const caller = context.get('auth')?.user;
+        const callerIsDemo = accounts.some(
+          (account) => account.id === caller?.id,
+        );
         if (!target) {
           throw demoAccountNotFound();
         }
@@ -186,7 +261,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           throw signOutFailed(
             app,
             context,
-            target,
+            target.username,
             error instanceof Error ? error.name : 'unknown',
           );
         }
@@ -194,7 +269,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           throw signOutFailed(
             app,
             context,
-            target,
+            target.username,
             `http-${signOutResponse.status}`,
           );
         }
@@ -229,10 +304,126 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         for (const cookie of signedIn.headers.getSetCookie()) {
           responseHeaders.append('set-cookie', cookie);
         }
+        // 只有真实账户切走才签票；演示账户之间来回换不动原来的票，
+        // 票跟着浏览器，回的仍是最早切走的那个人。
+        if (!callerIsDemo && caller?.id) {
+          responseHeaders.append(
+            'set-cookie',
+            issueReturnTicket(
+              app,
+              request,
+              caller.id,
+              caller.name ?? '',
+            ),
+          );
+        }
         return new Response(JSON.stringify({ data: target }), {
           status: 200,
           headers: responseHeaders,
         });
+      },
+    );
+
+    router.post(
+      '/dev-tools/return-account',
+      describeRoute({
+        tags: ['Dev tools'],
+        summary: 'Return this browser to the account that switched away',
+        description:
+          'Development builds only. No body: the return ticket is read from the hs_dev_return cookie.',
+        operationId: 'returnDevToolAccount',
+        responses: {
+          '200': dataResponse(
+            z.object({ id: z.string(), name: z.string() }),
+          ),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '410': {
+            description:
+              'The ticket is missing, used, expired or does not match this browser (`RETURN_TICKET_INVALID`).',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ApiErrorBody' },
+              },
+            },
+          },
+          '500': apiErrorResponse(500),
+          '503': apiErrorResponse(503),
+        },
+      }),
+      async (context) => {
+        const request = context.req.raw;
+        // 验票与消费是一步：下面的两次 await 之前票已经作废，并发请求拿不到第二张。
+        const ticket = consumeUsableReturnTicket(app, request);
+        if (!ticket) throw invalidReturnTicket();
+
+        const clientAddress = getClientAddress(context);
+        const headers = new Headers(request.headers);
+        headers.delete('content-length');
+        const signOut = new URL('/api/auth/sign-out', request.url);
+        let signOutResponse: Response;
+        try {
+          signOutResponse = await auth.handler(
+            new Request(signOut, { method: 'POST', headers }),
+            clientAddress === undefined ? {} : { clientAddress },
+          );
+        } catch (error) {
+          return failedWithClearedCookie(
+            app,
+            request,
+            signOutFailed(
+              app,
+              context,
+              'return ticket',
+              error instanceof Error ? error.name : 'unknown',
+            ),
+          );
+        }
+        if (!signOutResponse.ok) {
+          return failedWithClearedCookie(
+            app,
+            request,
+            signOutFailed(
+              app,
+              context,
+              'return ticket',
+              `http-${signOutResponse.status}`,
+            ),
+          );
+        }
+
+        const signedIn = await auth.signInUser(
+          ticket.userId,
+          new Request(request.url, { method: 'POST', headers }),
+          clientAddress === undefined ? {} : { clientAddress },
+        );
+        if (!signedIn.ok) {
+          return failedWithClearedCookie(
+            app,
+            request,
+            new ApiError({
+              status: 'INTERNAL',
+              reason: 'RETURN_ACCOUNT_SIGN_IN_FAILED',
+              domain: 'devTools',
+              message: `Signing back in failed with ${signedIn.status}.`,
+            }),
+          );
+        }
+
+        // 票已在入口消费；签发失败也不回滚，回包在失败分支里清 Cookie。
+        const responseHeaders = new Headers({
+          'content-type': 'application/json',
+        });
+        for (const cookie of signedIn.headers.getSetCookie()) {
+          responseHeaders.append('set-cookie', cookie);
+        }
+        responseHeaders.append('set-cookie', clearReturnCookie(app, request));
+        return new Response(
+          JSON.stringify({
+            data: { id: ticket.userId, name: ticket.displayName },
+          }),
+          { status: 200, headers: responseHeaders },
+        );
       },
     );
 

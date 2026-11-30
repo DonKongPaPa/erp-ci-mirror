@@ -18,14 +18,13 @@ export const pagePermissionTitles: PagePermissionTitles = {
   shiftNew: 'shifts.form.newTitle',
   shiftEdit: 'shifts.form.editTitle',
   shiftCopy: 'shifts.form.copyTitle',
-  partnerNew: 'partners.newTitle',
-  partnerDetail: 'partners.detailTitle',
-  partnerEdit: 'partners.form.editTitle',
-  partnerContactNew: 'partners.contact.addTitle',
-  partnerContactEdit: 'partners.contact.editTitle',
-  // R-014 加片：交货地址的新建、编辑对话框继承往来单位页的页面授权。
-  partnerAddressNew: 'partners.address.addTitle',
-  partnerAddressEdit: 'partners.address.editTitle',
+  // R-096 第三片：客户页的新建对话框与详情抽屉、编辑对话框继承列表页的页面授权。
+  customerNew: 'customers.newTitle',
+  customerDetail: 'customers.detailTitle',
+  customerEdit: 'customers.form.editTitle',
+  supplierNew: 'suppliers.newTitle',
+  supplierDetail: 'suppliers.detailTitle',
+  supplierEdit: 'suppliers.form.editTitle',
   // R-020：仓库的新建、编辑是对话框，继承列表页的页面授权；单据的子页有自己的面包屑标题。
   warehouseNew: 'warehouses.form.newTitle',
   warehouseEdit: 'warehouses.form.editTitle',
@@ -33,6 +32,8 @@ export const pagePermissionTitles: PagePermissionTitles = {
   itemNew: 'items.form.newTitle',
   itemDetail: 'items.detailTitle',
   itemEdit: 'items.form.editTitle',
+  // R-067：工艺文件上传叠在物料详情上，继承物料页的页面授权，权限清单里要有可读的名字。
+  processDocumentNew: 'processDocs.upload.newTitle',
   unitNew: 'items.units.newTitle',
   unitEdit: 'items.units.editTitle',
   categoryNew: 'items.categories.newTitle',

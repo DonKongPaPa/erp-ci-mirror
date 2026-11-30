@@ -105,7 +105,9 @@ export function SelectField({
     <PageField id={id} label={label} required={required} error={error}>
       <Select
         items={[...options]}
-        value={value || undefined}
+        // 从第一次渲染起就是受控的空值：选项异步回来或用户选中后才变成字符串，
+        // 否则 Base UI 会报「uncontrolled → controlled」（委外单选供应商时可见）。
+        value={value || null}
         onValueChange={(value) => onChange(value ?? '')}
         disabled={disabled}
       >

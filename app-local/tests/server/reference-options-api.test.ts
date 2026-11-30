@@ -68,71 +68,8 @@ const expectCreated = async (response: Response): Promise<Row> => {
   return await jsonOf(response);
 };
 
-test('往来单位选项：只回 id/code/name，q 搜编码与名称，按 kind 过滤，无读动作 403', async ({
-  testApp,
-}) => {
-  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
-  const outsider = await makeOutsider(admin, testApp);
-  const tag = unique('NAME');
-  const phone = `phone-${tag}`;
-  const mail = `${tag.toLowerCase()}@example.test`;
-  const address = `address-${tag}`;
-  const customer = await expectCreated(await admin.fetch('/partners', write({
-    name: `客户${tag}`,
-    isCustomer: true,
-    contactName: '联系人甲',
-    phone,
-    email: mail,
-    address,
-  })));
-  const supplierName = `供应商${unique('SUP')}`;
-  const supplier = await expectCreated(await admin.fetch('/partners', write({
-    name: supplierName,
-    isSupplier: true,
-  })));
-
-  // 授权后读：回包全文只含窄列，联系方式一个都不出现。
-  const listed = await admin.fetch(
-    `/partners/options?q=${encodeURIComponent(tag)}`,
-    get(),
-  );
-  expect(listed.status).toBe(200);
-  const body = await jsonOf(listed);
-  expect(body.items?.map((row) => String(row.id))).toContain(String(customer.id));
-  for (const row of body.items ?? []) {
-    expect(Object.keys(row).sort()).toEqual(['code', 'id', 'name']);
-  }
-  const text = JSON.stringify(body);
-  for (const secret of [phone, mail, address]) {
-    expect(text.includes(secret), `回包不应出现 ${secret}`).toBe(false);
-  }
-
-  // q 按名称搜；编码里不含 tag，能命中说明名称也参与了匹配。
-  const byName = await jsonOf(await admin.fetch(
-    `/partners/options?kind=customer&q=${encodeURIComponent(tag)}`,
-    get(),
-  ));
-  expect(byName.items?.map((row) => String(row.id))).toEqual([String(customer.id)]);
-
-  // q 按编码搜；名称里不含这段编码，能命中说明编码也参与了匹配。
-  const byCode = await jsonOf(await admin.fetch(
-    `/partners/options?kind=customer&q=${encodeURIComponent(String(customer.code))}`,
-    get(),
-  ));
-  expect(byCode.items?.map((row) => String(row.id))).toEqual([String(customer.id)]);
-
-  // kind 只回一侧；没有读动作先 403。
-  const onlySupplier = await jsonOf(await admin.fetch(
-    `/partners/options?kind=supplier&q=${encodeURIComponent(supplierName)}`,
-    get(),
-  ));
-  expect(onlySupplier.items?.map((row) => String(row.id))).toEqual([String(supplier.id)]);
-  expect((await outsider.fetch('/partners/options', get())).status).toBe(403);
-  expect((await outsider.fetch(`/partners/options?kind=customer&q=${tag}`, get())).status).toBe(403);
-
-  // 控件按 pageSize=100 取数；超过上限的门要挡住。
-  expect((await admin.fetch('/partners/options?pageSize=101', get())).status).toBe(400);
-});
+// R-096 第五片之二：旧适配层的窄选项端点已下线；等价断言在 customers-api /
+// suppliers-api 的 options 测试里（只回 id/code/name、无读动作 403）。
 
 test('物料选项：只回 id/code/name/spec/unit，q 搜编码与名称，无读动作 403', async ({
   testApp,

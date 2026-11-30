@@ -564,3 +564,27 @@ describe('到票发票号：扫码与手输都写进表单', () => {
     });
   }, 20_000);
 });
+
+describe('支出与到票的供应商选择器占位文字', () => {
+  it('支出表单写“选供应商”，不是通用的“请选择”', async () => {
+    await renderAt('/expenses/new', finance());
+    const supplier = await screen.findByRole('combobox', { name: 'Supplier' }, WAIT);
+    await waitFor(
+      () => expect(within(supplier).getByText(enUS.erp.partyPick.supplier)).toBeVisible(),
+      WAIT,
+    );
+    // 整节点精确匹配：「Select」是「Select supplier」的前缀，不能用包含断言。
+    expect(within(supplier).queryByText(enUS.orderDocs.form.choose)).toBeNull();
+  });
+
+  it('到票表单写“选供应商”，不是通用的“请选择”', async () => {
+    await renderAt('/invoice-receipts/new', finance());
+    const supplier = await screen.findByRole('combobox', { name: 'Supplier' }, WAIT);
+    await waitFor(
+      () => expect(within(supplier).getByText(enUS.erp.partyPick.supplier)).toBeVisible(),
+      WAIT,
+    );
+    // 整节点精确匹配：「Select」是「Select supplier」的前缀，不能用包含断言。
+    expect(within(supplier).queryByText(enUS.orderDocs.form.choose)).toBeNull();
+  });
+});

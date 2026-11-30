@@ -113,10 +113,7 @@ test('规则码：往来单位与物料校验、重复物料、空明细、空 P
   const inactiveItem = await createItem(connection, 'inactive');
   const supplier = await createPartner(admin, { isSupplier: true });
   const customer = await createPartner(admin, { isCustomer: true });
-  const inactiveCustomer = await createPartner(admin, { isCustomer: true });
-  expect((await admin.fetch(`/partners/${String(inactiveCustomer.id)}`, write(
-    { status: 'inactive' }, 'PATCH',
-  ))).status).toBe(200);
+  // 客户没有状态：旧适配层的「停用客户」夹具随这一片下线，订单其余规则不变。
 
   const reject = async (body: unknown, reason: string, status = 422): Promise<void> => {
     const response = await admin.fetch(PATH, write(body));
@@ -128,7 +125,6 @@ test('规则码：往来单位与物料校验、重复物料、空明细、空 P
   });
   await reject(base(unique('NO-CUSTOMER'), [{ itemId: item, qty: 1 }]), 'PARTNER_NOT_FOUND', 404);
   await reject(base(supplier.id, [{ itemId: item, qty: 1 }]), 'PARTNER_NOT_CUSTOMER');
-  await reject(base(inactiveCustomer.id, [{ itemId: item, qty: 1 }]), 'PARTNER_INACTIVE');
   await reject(base(customer.id, []), 'ORDER_LINE_INVALID');
   await reject(base(customer.id, [{ itemId: item, qty: -1 }]), 'ORDER_LINE_INVALID');
   await reject(base(customer.id, [{ itemId: item, qty: 1 }, { itemId: item, qty: 2 }]), 'ORDER_LINE_DUPLICATED');

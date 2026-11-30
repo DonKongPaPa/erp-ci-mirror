@@ -651,3 +651,36 @@ test('经办人缺省：在职员工取登录人；显式离职员工仍 422', a
   expect(rejected.status, `显式离职员工应当被拒：${await rejected.clone().text()}`).toBe(422);
   expect((await jsonOf(rejected)).error?.reason).toBe('STOCK_PERSON_INVALID');
 }, 30_000);
+
+test('R-096: 无类型的往来单位按单据方向取档案编码（入库供应商、出库客户）', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const warehouse = await createWarehouse(admin);
+  const itemId = await createItem(connection);
+  const dual = await createPartner(admin, { isCustomer: true, isSupplier: true });
+  const supplierRow = (await connection.repository<Row>('suppliers')
+    .findMany({ filter: { id: String(dual.id) } }))[0];
+  const supplierCode = String(supplierRow?.code);
+  const customerCode = String(dual.code);
+  expect(supplierCode).toMatch(/^SU/u);
+  expect(customerCode).toMatch(/^CU/u);
+
+  const inbound = await jsonOf(await admin.fetch('/stock-docs', write({
+    docType: 'in',
+    reason: 'purchase_receipt',
+    partnerId: dual.id,
+    lines: [{ itemId, warehouseId: String(warehouse.id), qty: 2 }],
+  })));
+  const outbound = await jsonOf(await admin.fetch('/stock-docs', write({
+    docType: 'out',
+    reason: 'sales_issue',
+    partnerId: dual.id,
+    lines: [{ itemId, warehouseId: String(warehouse.id), qty: 1 }],
+  })));
+  const inboundDetail = await jsonOf(await admin.fetch(`/stock-docs/${String(inbound.id)}`, get()));
+  const outboundDetail = await jsonOf(await admin.fetch(`/stock-docs/${String(outbound.id)}`, get()));
+  expect((inboundDetail.partner as Row).code, '入库回供应商编码').toBe(supplierCode);
+  expect((outboundDetail.partner as Row).code, '出库回客户编码').toBe(customerCode);
+});

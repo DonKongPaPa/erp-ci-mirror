@@ -278,6 +278,10 @@ describe('System settings navigation', () => {
       'businessQuality',
       // R-023 W3-1：生产设置作为质量之后的新分组。
       'businessProduction',
+      // R-096 第三片：新增 CRM 分组，排在已有业务分组之后。
+      'crm',
+      // R-096 第四片：新增供应商管理分组；往来单位入口已从侧栏移除。
+      'supplierManagement',
       'inventory',
       'approvals',
       // 主会话决定（R-078）：报表中心是跨模块工具，保留在侧栏顶层，与 inventory、approvals 同级，不并入业务组。
@@ -293,6 +297,7 @@ describe('System settings navigation', () => {
       'mesProcessRoutes',
       'mesDefectItems',
       'mesReportRules',
+      'processDocChanges',
       'mesOperationPrices',
       'workOrders',
       'workReports',
@@ -515,6 +520,7 @@ it('R-020 W3-2: 领料单与退料单排在生产分组末尾，接在工单、�
     'mesProcessRoutes',
     'mesDefectItems',
     'mesReportRules',
+    'processDocChanges',
     'mesOperationPrices',
     'workOrders',
     'workReports',

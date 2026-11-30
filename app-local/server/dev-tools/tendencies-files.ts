@@ -14,6 +14,7 @@ import {
   emptyConfirmationState,
   parseQuestionList,
   parseStateFile as parseConfirmationStateFile,
+  type AnswerValue,
   type ConfirmationQuestion,
 } from './confirmations.js';
 import {
@@ -161,7 +162,7 @@ export async function readTendencySources(
 ): Promise<{
   readonly sources: TendencySources;
   readonly questions: readonly ConfirmationQuestion[];
-  readonly answers: Readonly<Record<string, string>>;
+  readonly answers: Readonly<Record<string, AnswerValue>>;
   readonly corrections: readonly Correction[];
 }> {
   try {
@@ -191,7 +192,7 @@ export async function readTendencySources(
         ? emptyConfirmationState()
         : parseConfirmationStateFile(confirmationRaw);
     const questions = parseQuestionList(questionsRaw);
-    const answers: Record<string, string> = {};
+    const answers: Record<string, AnswerValue> = {};
     for (const answer of confirmationState.answers) {
       answers[answer.id] = answer.answer;
     }

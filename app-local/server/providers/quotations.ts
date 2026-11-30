@@ -18,6 +18,7 @@ import {
   type OperationActor,
 } from '../helpers/record-operation.js';
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
+import { partnerRef, partnerRefs } from './partner-refs.js';
 import { businessPeriod, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import {
@@ -347,9 +348,10 @@ async function assertItemsActive(knex: Knex, ids: readonly string[]): Promise<vo
 }
 
 async function requireCustomer(knex: Knex, customerId: string): Promise<void> {
-  const row = await knex<{ status: string; is_customer: boolean }>('partners')
-    .select('status', 'is_customer').where('id', customerId).first();
-  if (row === undefined || row.is_customer !== true || row.status !== 'active') {
+  // 客户没有状态列：只要档案存在就能报价，停用客户的概念随旧端点一起下线。
+  const row = await knex<{ id: string }>('customers')
+    .select('id').where('id', customerId).first();
+  if (row === undefined) {
     fail('customer-invalid', customerId);
   }
 }
@@ -524,8 +526,8 @@ export class DatabaseQuotationReader implements QuotationReader {
     const customerIds = rows.map((row) => row.customer_id).filter((id): id is string => id !== null);
     const customers = customerIds.length === 0
       ? new Map<string, PartnerRow>()
-      : new Map((await knex<PartnerRow>('partners')
-        .select('id', 'code', 'name').whereIn('id', customerIds)).map((row) => [row.id, row]));
+      : new Map([...await partnerRefs(knex, 'customers', customerIds)]
+          .map(([id, row]) => [id, { id: row.id, code: row.code, name: row.name }] as const));
     const warehouseIds = rows.map((row) => row.warehouse_id).filter((id): id is string => id !== null);
     const warehouses = warehouseIds.length === 0
       ? new Map<string, { id: string; name: string }>()
@@ -560,8 +562,7 @@ async function readDetail(
   if (row === undefined) return undefined;
   const partner = row.customer_id === null
     ? undefined
-    : await knex<PartnerRow>('partners')
-      .select('id', 'code', 'name').where({ id: row.customer_id }).first();
+    : await partnerRef(knex, 'customers', row.customer_id);
   const warehouse = row.warehouse_id === null
     ? undefined
     : await knex<{ id: string; name: string }>('warehouses')
@@ -891,7 +892,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
             deliveryDate: line.delivery_date === null ? null : dayString(line.delivery_date),
             note: line.note,
           })),
-        }, byUserId, tx, requestId);
+        }, byUserId, tx, requestId, `由报价单 ${header.doc_no} 转来`);
       } catch (error) {
         return fromOrder(error);
       }
@@ -903,6 +904,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         docId: id,
         docNo: header.doc_no,
         action: 'convert',
+        reason: `转为销售订单 ${order.orderNo}`,
         changeSummary: {
           changed: [
             { field: 'status', before: header.status, after: 'converted' },

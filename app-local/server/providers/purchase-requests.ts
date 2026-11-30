@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-import { authorizationToken, type AppAuthorization } from '@nocobase/app-plugin-authorization/server';
 import type { Application } from '@nocobase/app-server/application';
 import {
   databaseManagerToken,
@@ -15,13 +14,14 @@ import {
 } from '@nocobase/service-provider';
 import { assertActiveCodes } from './biz-dict.js';
 import type { LineViolation } from './line-violations.js';
-import { activeIdsOf } from '../active-users.js';
 import { recordOperation } from '../helpers/record-operation.js';
 import { approvalsServiceToken, type ApprovalsService } from '../approvals-service.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
-import { departmentServiceToken, type DepartmentService } from './departments.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
-import { createApprovalReviewerResolver } from '../lifecycles/approvals-engine.js';
+import {
+  approverResolutionServiceToken,
+  type ApproverResolutionService,
+} from './approver-resolution.js';
 import type { Knex } from 'knex';
 
 /**
@@ -216,6 +216,11 @@ const EDIT_FIELDS = ['requestDate', 'projectCode', 'customText1', 'customText2',
 const EDIT_SENSITIVE = ['departmentId', 'requesterUserId'] as const;
 const STATUS_FIELDS = ['status'] as const;
 const LINE_FIELDS = ['totalQty', 'estimatedTotal'] as const;
+/** 转出的采购订单是新建单据；只记业务字段，联系方式等敏感字段照旧只记「改过」。 */
+const GENERATED_ORDER_FIELDS = ['status', 'purchaseRequestId', 'orderDate', 'remark'] as const;
+const GENERATED_ORDER_SENSITIVE = [
+  'contactPhone', 'deliveryAddress', 'contactName', 'handlerUserId',
+] as const;
 
 /** 服务到服务调用的审批授权：端点已对请购单动作授权，这里只补建单所需的库范围。 */
 const INTERNAL_APPROVAL_POLICY: RepositoryPolicy = {
@@ -243,8 +248,7 @@ export class PurchaseRequestService {
     private readonly codes: CodeService,
     private readonly docFiles: DocFiles,
     private readonly approvals: ApprovalsService,
-    private readonly departments: DepartmentService,
-    private readonly authz: AppAuthorization,
+    private readonly approvers: ApproverResolutionService,
   ) {}
 
   private connection(): DatabaseConnection {
@@ -545,7 +549,8 @@ export class PurchaseRequestService {
     const department = await knex<{ code: string }>('departments')
       .select('code').where('id', row.departmentId).first();
     if (department === undefined) fail('department-not-found', row.departmentId);
-    const approvers = await this.resolveApprovers(connection, department.code, actor.id);
+    // R-080：审批人解析抽成共享服务，行为与原来的私有方法逐字一致。
+    const approvers = await this.approvers.resolveDepartment(connection, department.code, actor.id);
     // 这里只在连 root 都解析不到时走到；用内部原因码，不把部门编码露给用户。
     if (approvers.length === 0) fail('approval-failed', 'no-approver');
 
@@ -626,9 +631,10 @@ export class PurchaseRequestService {
       if (locked.status !== 'approved') fail('not-approved', locked.status);
       orderId = randomUUID();
       const now = new Date();
+      const orderNo = await this.codes.nextCode(tx, CODE_PREFIXES.purchaseOrder);
       await txKnex('purchase_orders').insert({
         id: orderId,
-        order_no: await this.codes.nextCode(tx, CODE_PREFIXES.purchaseOrder),
+        order_no: orderNo,
         // 请购单没有供应商列；采购补上之后再按既有流程提交。
         supplier_id: '',
         order_date: today(),
@@ -673,8 +679,20 @@ export class PurchaseRequestService {
       await recordOperation(txKnex, opActor(actor), {
         docType: 'purchaseRequests', docId: id, docNo: row.docNo,
         action: 'convert', requestId: requestIdOf(actor),
+        reason: `转为采购订单 ${orderNo}`,
         whitelist: STATUS_FIELDS, sensitiveFields: [],
         changeSummary: { changed: [{ field: 'status', before: 'approved', after: 'converted' }] },
+      });
+      // 代建的采购订单自己一行：操作人、requestId 与源单那行相同，理由写明来源。
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'purchaseOrders', docId: orderId, docNo: orderNo,
+        action: 'create', requestId: requestIdOf(actor),
+        reason: `由请购单 ${row.docNo ?? id} 转来`,
+        whitelist: GENERATED_ORDER_FIELDS, sensitiveFields: GENERATED_ORDER_SENSITIVE,
+        changeSummary: { changed: [
+          { field: 'status', after: 'draft' },
+          { field: 'purchaseRequestId', after: id },
+        ] },
       });
     });
     return { request: this.requireView(await this.detail(id, policy)), purchaseOrderId: orderId };
@@ -740,62 +758,6 @@ export class PurchaseRequestService {
       else if (found.status !== 'active') mark(row, 'item', 'item-inactive', line.itemId);
     }
     if (violations.length > 0) fail(firstCode ?? 'line-invalid', firstDetail, violations);
-  }
-
-  /** R-021：部门与其上级都没有在职主管时，审批任务回落到 root（unrestricted 权限集的指派人）。 */
-  private async rootApprovers(): Promise<readonly string[]> {
-    const sets = this.authz.permissionSets;
-    const ids = new Set<string>();
-    for (const set of await sets.list()) {
-      if (sets.protection(set.key)?.unrestricted !== true) continue;
-      for (const assignment of await sets.listAssignments(set.key)) {
-        if (assignment.subject.type === 'user') ids.add(assignment.subject.id);
-      }
-    }
-    return [...(await activeIdsOf(this.connection(), [...ids]))];
-  }
-
-  /** 按部门编码走 R-017 的部门选择器；没有主管就逐级上报，到顶无人回落到 root。 */
-  private async resolveApprovers(
-    connection: DatabaseConnection,
-    departmentCode: string,
-    applicantId: string,
-  ): Promise<readonly string[]> {
-    const knex = await this.knex(connection);
-    const resolver = createApprovalReviewerResolver({
-      departmentByCode: async (code) => {
-        const id = await this.departments.byCode(code);
-        if (id === null) return null;
-        const row = await knex<{ active: boolean }>('departments')
-          .select('active').where('id', id).first();
-        if (row?.active !== true) return null;
-        return { id, managerId: await this.departments.managerOf(id) };
-      },
-      eligible: async (userId) => (await activeIdsOf(connection, [userId])).has(userId),
-    });
-    const found = await resolver(
-      [{ group: 1, type: 'department', referenceId: departmentCode }],
-      { scope: 'app', applicantId },
-    );
-    if (found.length > 0) return found;
-
-    let departmentId = await this.departments.byCode(departmentCode);
-    const seen = new Set<string>();
-    while (departmentId !== null && !seen.has(departmentId)) {
-      seen.add(departmentId);
-      const row = await knex<{ parent_id: string | null }>('departments')
-        .select('parent_id').where('id', departmentId).first();
-      const parentId = row?.parent_id ?? null;
-      if (parentId === null) break;
-      departmentId = parentId;
-      const manager = await this.departments.managerOf(parentId);
-      if (manager !== null && (await activeIdsOf(connection, [manager])).has(manager)) {
-        return [manager];
-      }
-    }
-    // 整个部门链都没有主管，按 R-021 回落到 root；root 不是员工，不经过上面的 eligible 过滤。
-    const roots = await this.rootApprovers();
-    return roots.length > 0 ? roots : [];
   }
 
   /** 审批人只看到本节声明的窄列：没有电话、邮箱，没有附件的 storageKey 与上传人。 */
@@ -906,8 +868,7 @@ export default class PurchaseRequestsProvider extends ServiceProvider<Applicatio
         this.app.container.resolve(codeServiceToken),
         this.app.container.resolve(docFilesToken),
         this.app.container.resolve(approvalsServiceToken),
-        this.app.container.resolve(departmentServiceToken),
-        this.app.container.resolve(authorizationToken),
+        this.app.container.resolve(approverResolutionServiceToken),
       ),
     );
   }

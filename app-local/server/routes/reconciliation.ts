@@ -326,6 +326,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorize(context, kind === 'receivable' ? 'receivableRecons' : 'payableRecons', 'view');
+        await next();
+      },
       apiValidator('query', ReconOptionsQuery),
       async (context) => {
         await authorize(context, kind === 'receivable' ? 'receivableRecons' : 'payableRecons', 'view');
@@ -346,6 +350,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorize(context, 'salesOrders', 'financeView');
+      await next();
+    },
     apiValidator('query', ReceivableListQuery),
     async (context) => {
       // 金额列只给 finance：不能用销售的 view 兜底，必须持窄读 financeView。

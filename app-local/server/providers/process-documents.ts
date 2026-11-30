@@ -78,6 +78,43 @@ export interface ProcessDocumentChangeView {
   readonly notificationsSent: number;
 }
 
+/**
+ * 「近期变更」窄读视图（设计补节里的 ProcessDocumentChangeView）。
+ * 指向变更后的那一版，人员只回标识与姓名；没有 fromVersion/toVersion、
+ * notificationsSent 这些写端点回包才需要的键。
+ */
+export interface ProcessDocumentChangeListItem {
+  readonly id: string;
+  readonly documentId: string;
+  readonly docKey: string;
+  readonly version: number;
+  readonly category: ProcessDocCategory;
+  readonly name: string;
+  readonly reason: string;
+  readonly recipients: readonly { userId: string; name: string }[];
+  readonly uploader: { userId: string; name: string };
+  readonly item: { itemId: string; code: string; name: string };
+  readonly createdAt: string;
+}
+
+export interface ProcessDocumentChangeListFilter {
+  readonly itemId?: string;
+  readonly category?: string;
+  readonly from?: string;
+  readonly to?: string;
+  readonly page: number;
+  readonly pageSize: number;
+  /** 物料 items.view 的记录范围；undefined 表示不受限（root）。 */
+  readonly allowedItemIds?: readonly string[] | undefined;
+}
+
+export interface ProcessDocumentChangeListResult {
+  readonly items: readonly ProcessDocumentChangeListItem[];
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
 export interface CreateProcessDocumentInput {
   readonly itemId: string;
   readonly category: ProcessDocCategory;
@@ -113,6 +150,7 @@ export type ProcessDocumentRuleCode =
   | 'file-type-invalid'
   | 'file-too-large'
   | 'reason-required'
+  | 'recipients-invalid'
   | 'change-duplicate'
   | 'page-invalid';
 
@@ -148,6 +186,7 @@ const requestIdOf = (actor: ProcessDocumentActor): string => actor.requestId ?? 
 export interface ProcessDocumentsService {
   find(knex: Knex, id: string): Promise<ProcessDocumentRow | undefined>;
   list(filter: ProcessDocumentListFilter): Promise<ProcessDocumentListResult>;
+  listChanges(filter: ProcessDocumentChangeListFilter): Promise<ProcessDocumentChangeListResult>;
   create(
     connection: DatabaseConnection,
     input: CreateProcessDocumentInput,
@@ -163,6 +202,7 @@ export interface ProcessDocumentsService {
     id: string,
     reason: string,
     actor: ProcessDocumentActor,
+    recipients?: readonly string[],
   ): Promise<ProcessDocumentChangeView>;
 }
 
@@ -178,6 +218,39 @@ type DbRow = {
   uploader_id: string;
   created_at: string | Date;
 };
+
+type ChangeJoinRow = {
+  id: string;
+  processDocumentId: string;
+  reason: string;
+  actorId: string;
+  recipients: string;
+  at: string | Date;
+  docKey: string;
+  version: number | string;
+  category: string;
+  name: string;
+  itemId: string;
+};
+
+/** 收件人快照已在写端点收窄到两列；这里再收一次，坏行不会被原样透出。 */
+function recipientSnapshot(raw: string): { userId: string; name: string }[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const text = (value: unknown): string => typeof value === 'string' ? value : '';
+  return parsed
+    .filter((entry): entry is Record<string, unknown> =>
+      entry !== null && typeof entry === 'object' && !Array.isArray(entry))
+    .map((entry) => ({
+      userId: text(entry['userId']),
+      name: text(entry['name']),
+    }));
+}
 
 const docRow = (row: DbRow): ProcessDocumentRow => ({
   id: row.id,
@@ -243,6 +316,94 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
     );
     return {
       items: await this.views(knex, slice.map(docRow)),
+      total,
+      page: filter.page,
+      pageSize: filter.pageSize,
+    };
+  }
+
+  /**
+   * 「近期变更」只读列表：变更表连接它指向的那一版，按变更时刻倒序。
+   * 只回设计补节列出的键；收件人与经办人只取标识与姓名，不带文件、下载地址或人员明细。
+   */
+  public async listChanges(
+    filter: ProcessDocumentChangeListFilter,
+  ): Promise<ProcessDocumentChangeListResult> {
+    const knex = await this.database.client<Knex>();
+    const base = knex('process_document_changes')
+      .innerJoin(
+        'process_documents',
+        'process_document_changes.process_document_id',
+        'process_documents.id',
+      )
+      .modify((builder) => {
+        if (filter.itemId !== undefined) void builder.where('process_documents.item_id', filter.itemId);
+        if (filter.category !== undefined) void builder.where('process_documents.category', filter.category);
+        if (filter.from !== undefined) void builder.where('process_document_changes.at', '>=', filter.from);
+        if (filter.to !== undefined) void builder.where('process_document_changes.at', '<=', filter.to);
+        if (filter.allowedItemIds !== undefined) {
+          if (filter.allowedItemIds.length === 0) void builder.whereRaw('1 = 0');
+          else void builder.whereIn('process_documents.item_id', [...filter.allowedItemIds]);
+        }
+      });
+    const countRow = await base.clone()
+      .clearSelect().clearOrder()
+      .count<{ count: string | number }[]>({ count: '*' })
+      .first();
+    const total = Number(countRow?.count ?? 0);
+    const rows = await base
+      .select(
+        'process_document_changes.id as id',
+        'process_document_changes.process_document_id as processDocumentId',
+        'process_document_changes.reason as reason',
+        'process_document_changes.actor_id as actorId',
+        'process_document_changes.recipients as recipients',
+        'process_document_changes.at as at',
+        'process_documents.doc_key as docKey',
+        'process_documents.version as version',
+        'process_documents.category as category',
+        'process_documents.name as name',
+        'process_documents.item_id as itemId',
+      )
+      .orderBy('process_document_changes.at', 'desc')
+      .orderBy('process_document_changes.id', 'desc')
+      .limit(filter.pageSize)
+      .offset((filter.page - 1) * filter.pageSize) as ChangeJoinRow[];
+    if (rows.length === 0) {
+      return { items: [], total, page: filter.page, pageSize: filter.pageSize };
+    }
+    const itemIds = [...new Set(rows.map((row) => row.itemId))];
+    const actorIds = [...new Set(rows.map((row) => row.actorId))];
+    const [items, people] = await Promise.all([
+      knex('items').select('id', 'code', 'name').whereIn('id', itemIds),
+      this.people.byIds(actorIds),
+    ]);
+    const itemById = new Map(
+      (items as { id: string; code: string; name: string }[]).map((item) => [item.id, item]),
+    );
+    const peopleById = new Map(people.map((person) => [person.id, person]));
+    return {
+      items: rows.map((row) => {
+        const item = itemById.get(row.itemId);
+        const person = peopleById.get(row.actorId);
+        return {
+          id: row.id,
+          documentId: row.processDocumentId,
+          docKey: row.docKey,
+          version: Number(row.version),
+          category: row.category as ProcessDocCategory,
+          name: row.name,
+          reason: row.reason,
+          recipients: recipientSnapshot(row.recipients),
+          uploader: { userId: row.actorId, name: person?.name ?? '' },
+          item: {
+            itemId: row.itemId,
+            code: item?.code ?? '',
+            name: item?.name ?? '',
+          },
+          createdAt: iso(row.at),
+        };
+      }),
       total,
       page: filter.page,
       pageSize: filter.pageSize,
@@ -362,10 +523,14 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
     id: string,
     reason: string,
     actor: ProcessDocumentActor,
+    recipients?: readonly string[],
   ): Promise<ProcessDocumentChangeView> {
     const actorId = actor.id;
     const trimmed = reason.trim();
     if (trimmed.length === 0) fail('reason-required');
+    // 显式收件人去重后最多 20 个；不传则沿用既有解析，既有调用方行为不变。
+    const explicit = recipients === undefined ? undefined : [...new Set(recipients)];
+    if (explicit !== undefined && explicit.length > 20) fail('recipients-invalid');
     return await connection.transaction(async (tx) => {
       const knex = await tx.client<Knex>();
       const doc = await this.find(knex, id);
@@ -378,7 +543,20 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
       const fromVersion = previous?.max === null || previous?.max === undefined
         ? null
         : Number(previous.max);
-      const recipients = await this.notifier.resolveRecipients();
+      // 通知 recipients 照旧从权限集解析，不接显式收件人：设计「不改：通知」。
+      const notified = await this.notifier.resolveRecipients();
+      let snapshot: readonly ProcessDocumentRecipient[];
+      if (explicit === undefined) {
+        snapshot = notified;
+      } else {
+        const named = await this.people.byIds(explicit);
+        if (named.length !== explicit.length) fail('recipients-invalid');
+        const byId = new Map(named.map((person) => [person.id, person]));
+        snapshot = explicit.map((userId) => ({
+          userId,
+          name: byId.get(userId)?.name ?? '',
+        }));
+      }
       const changeId = randomUUID();
       const at = new Date();
       await knex('process_document_changes').insert({
@@ -389,7 +567,7 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
         reason: trimmed,
         actor_id: actorId,
         at,
-        recipients: JSON.stringify(recipients),
+        recipients: JSON.stringify(snapshot),
       });
       await recordOperation(knex, opActor(actor), {
         docType: 'processDocuments', docId: id, reason: trimmed,
@@ -398,21 +576,25 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
           { field: 'reason', after: trimmed },
           { field: 'fromVersion', after: fromVersion },
           { field: 'toVersion', after: doc.version },
+          { field: 'recipients', after: snapshot.length },
         ] },
         requestId: requestIdOf(actor),
-        whitelist: ['reason', 'fromVersion', 'toVersion'],
+        whitelist: ['reason', 'fromVersion', 'toVersion', 'recipients'],
         sensitiveFields: [],
       });
-      const notificationsSent = await this.notifier.send(
-        {
-          changeId,
-          documentName: doc.name,
-          fromVersion,
-          toVersion: doc.version,
-          reason: trimmed,
-        },
-        recipients,
-      );
+      // 显式收件人只进快照、不发通知；不传时沿用既有通知解析与发送。
+      const notificationsSent = explicit === undefined
+        ? await this.notifier.send(
+          {
+            changeId,
+            documentName: doc.name,
+            fromVersion,
+            toVersion: doc.version,
+            reason: trimmed,
+          },
+          notified,
+        )
+        : 0;
       const named = await this.people.byIds([actorId]);
       return {
         id: changeId,
@@ -422,7 +604,7 @@ export class DatabaseProcessDocuments implements ProcessDocumentsService {
         reason: trimmed,
         actor: { userId: actorId, name: named.find((p) => p.id === actorId)?.name ?? '' },
         at: iso(at),
-        recipients,
+        recipients: snapshot,
         notificationsSent,
       };
     });

@@ -530,7 +530,9 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
     }
     return await this.database.transaction(async (tx) => {
       const workOrderIds: string[] = [];
+      const workOrderNos: string[] = [];
       const now = new Date().toISOString();
+      const knex = await tx.client<Knex>();
       for (const line of lines) {
         const productId = String(line.itemId);
         const version = locked.get(productId)!;
@@ -555,17 +557,31 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
           } as never,
         });
         workOrderIds.push(String(record.id));
+        workOrderNos.push(docNo);
+        // 下达代建的工单自己记一行：同一事务、同操作人与 requestId，理由写明来源。
+        await recordOperation(knex, await operationActor(knex, actorId), {
+          docType: 'workOrders', docId: String(record.id), docNo,
+          action: 'create',
+          reason: `由内部生产单 ${stringOrNull(order.docNo) ?? id} 下达生成`,
+          changeSummary: { changed: [
+            { field: 'planQty', after: line.plannedQty },
+            { field: 'status', after: 'issued' },
+          ] },
+          requestId,
+          whitelist: ['planQty', 'demandDate', 'status', 'priority', 'remark'],
+          sensitiveFields: [],
+        });
       }
       await tx.repository<Row>('internalProductionOrders').updateOne({
         filter: { id } as never,
         values: { status: 'issued', updatedAt: now } as never,
       });
-      const knex = await tx.client<Knex>();
       await recordOperation(knex, await operationActor(knex, actorId), {
         docType: 'internalProductionOrders',
         docId: id,
         docNo: stringOrNull(order.docNo),
         action: 'issue',
+        reason: `下达生成工单 ${workOrderNos.join('、')}`,
         changeSummary: {
           changed: [
             { field: 'status', before: stringOrNull(order.status) ?? '', after: 'issued' },

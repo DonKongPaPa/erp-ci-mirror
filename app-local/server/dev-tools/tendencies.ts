@@ -6,7 +6,7 @@
  * 这里只进开发环境（见 `server/embedded.ts`），部署产物没有这个文件（R-073）。
  */
 
-import type { ConfirmationQuestion } from './confirmations.js';
+import type { AnswerValue, ConfirmationQuestion } from './confirmations.js';
 import type { FeedbackItem, RegistryRow } from './feedback.js';
 
 export const DIMENSION_IDS = [
@@ -64,7 +64,8 @@ export interface DimensionMap {
 export interface TendencySources {
   readonly feedbacks: readonly FeedbackItem[];
   readonly questions: readonly ConfirmationQuestion[];
-  readonly answers: Readonly<Record<string, string>>;
+  /** 单选一条字符串，多选一个字符串数组；画像按项各出一条信号。 */
+  readonly answers: Readonly<Record<string, AnswerValue>>;
   readonly ledger: string;
   readonly changeRecords: readonly {
     readonly path: string;
@@ -312,12 +313,14 @@ export function signalsFromSources(
   return [
     ...sources.feedbacks.map(labelFeedback),
     ...sources.questions.flatMap((question) => {
-      const signal = labelConfirmation(
-        question,
-        sources.answers[question.id] ?? null,
-        sources.dimensionMap,
-      );
-      return signal ? [signal] : [];
+      const raw = sources.answers[question.id];
+      // 多选答复逐项打信号；数组不当成一个带逗号的字符串。空数组不产生信号。
+      const values: readonly string[] =
+        raw === undefined ? [] : typeof raw !== 'string' ? raw : [raw];
+      return values.flatMap((value) => {
+        const signal = labelConfirmation(question, value, sources.dimensionMap);
+        return signal ? [signal] : [];
+      });
     }),
     ...parseLedgerSignals(sources.ledger),
     ...parseChangeRecordSignals(sources.changeRecords),

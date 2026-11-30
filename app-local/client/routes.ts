@@ -18,7 +18,8 @@ import { OUTSOURCING_ORDERS_PAGE_ID } from './pages/outsourcing-orders/page-id.j
 import { SALES_ORDERS_PAGE_ID } from './pages/sales-orders/page-id.js';
 import { QUOTATIONS_PAGE_ID } from './pages/quotations/page-id.js';
 import { ORDER_LEDGER_PAGE_ID } from './pages/order-ledger/page-id.js';
-import { PARTNERS_PAGE_ID } from './pages/partners/page-id.js';
+import { CUSTOMERS_PAGE_ID } from './pages/customers/page-id.js';
+import { SUPPLIERS_PAGE_ID } from './pages/suppliers/page-id.js';
 import { SHIFTS_PAGE_ID } from './pages/shifts/page-id.js';
 import {
   INBOUND_ORDERS_PAGE_ID,
@@ -48,7 +49,6 @@ import {
   Banknote,
   BadgePercent,
   Boxes,
-  Building2,
   Coins,
   FileCheck2,
   Bot,
@@ -58,16 +58,19 @@ import {
   ChartPie,
   ClipboardCheck,
   ClipboardList,
+  Contact,
   ClipboardPenLine,
   Clock,
   Cog,
   Cpu,
   CircleDollarSign,
   Factory,
+  FilePenLine,
   FilePlus2,
   HardHat,
   Hammer,
   HandCoins,
+  History,
   Home,
   IdCard,
   Inbox,
@@ -88,6 +91,7 @@ import {
   SlidersHorizontal,
   ShieldCheck,
   ShoppingCart,
+  Store,
   TableProperties,
   Undo2,
   Users,
@@ -183,74 +187,74 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     ],
   },
   {
-    // R-014 客户与供应商：一条路由、一个页面授权 id，「客户」「供应商」两个标签靠
-    // customers.view、suppliers.view 各自显隐（销售只看得到客户，采购只看得到供应商）。
+    // R-096 第三片：CRM 的客户页。旧的「往来单位」入口保留到第四片替换、第五片下线。
+    // 页面授权 `customers` 默认只给销售；打开之后读、写再按 customers 业务资源的动作决定。
     auth: 'required',
     authz: {
-      resource: { type: 'page', id: PARTNERS_PAGE_ID },
+      resource: { type: 'page', id: CUSTOMERS_PAGE_ID },
       action: 'access',
     },
-    breadcrumb: { title: 'navigation.partners' },
-    componentLoader: () => import('./pages/partners/index.js'),
-    name: 'partners',
-    navigation: { title: 'navigation.partners', icon: Building2 },
-    path: '/partners',
+    breadcrumb: { title: 'navigation.customers' },
+    componentLoader: () => import('./pages/customers/index.js'),
+    name: 'customers',
+    navigation: { title: 'navigation.customers', icon: Contact },
+    path: '/customers',
     children: [
       {
-        componentLoader: () => import('./pages/partners/new.js'),
-        name: 'partnerNew',
+        componentLoader: () => import('./pages/customers/new.js'),
+        name: 'customerNew',
         path: 'new',
-        presentation: { kind: 'dialog', title: 'partners.newTitle' },
+        presentation: { kind: 'dialog', title: 'customers.newTitle' },
       },
       {
-        // 详情是抽屉；编辑与联系人的对话框叠在抽屉上，都从它继承授权。
-        componentLoader: () => import('./pages/partners/detail.js'),
-        name: 'partnerDetail',
-        path: ':partnerId',
-        presentation: { kind: 'drawer', title: 'partners.title' },
+        // 详情是抽屉，编辑对话框叠在它上面、从它继承授权。
+        componentLoader: () => import('./pages/customers/detail.js'),
+        name: 'customerDetail',
+        path: ':customerId',
+        presentation: { kind: 'drawer', title: 'customers.title' },
         children: [
           {
-            componentLoader: () => import('./pages/partners/edit.js'),
-            name: 'partnerEdit',
+            componentLoader: () => import('./pages/customers/edit.js'),
+            name: 'customerEdit',
             path: 'edit',
-            presentation: { kind: 'dialog', title: 'partners.form.editTitle' },
+            presentation: { kind: 'dialog', title: 'customers.form.editTitle' },
           },
+        ],
+      },
+    ],
+  },
+  {
+    // R-096 第四片：供应商管理的供应商页。页面授权 `suppliers` 默认只给采购；
+    // 打开之后读、写再按 suppliers 业务资源的动作决定，关联订单另看 purchaseOrders.view。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: SUPPLIERS_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'navigation.suppliers' },
+    componentLoader: () => import('./pages/suppliers/index.js'),
+    name: 'suppliers',
+    navigation: { title: 'navigation.suppliers', icon: Store },
+    path: '/suppliers',
+    children: [
+      {
+        componentLoader: () => import('./pages/suppliers/new.js'),
+        name: 'supplierNew',
+        path: 'new',
+        presentation: { kind: 'dialog', title: 'suppliers.newTitle' },
+      },
+      {
+        // 详情是抽屉，编辑对话框叠在它上面、从它继承授权。
+        componentLoader: () => import('./pages/suppliers/detail.js'),
+        name: 'supplierDetail',
+        path: ':supplierId',
+        presentation: { kind: 'drawer', title: 'suppliers.title' },
+        children: [
           {
-            componentLoader: () => import('./pages/partners/contact-new.js'),
-            name: 'partnerContactNew',
-            path: 'contacts/new',
-            presentation: {
-              kind: 'dialog',
-              title: 'partners.contact.addTitle',
-            },
-          },
-          {
-            componentLoader: () => import('./pages/partners/contact-edit.js'),
-            name: 'partnerContactEdit',
-            path: 'contacts/:contactId/edit',
-            presentation: {
-              kind: 'dialog',
-              title: 'partners.contact.editTitle',
-            },
-          },
-          {
-            // R-014 加片：交货地址是客户侧的数据，两条写端点只认 customers.update。
-            componentLoader: () => import('./pages/partners/address-new.js'),
-            name: 'partnerAddressNew',
-            path: 'addresses/new',
-            presentation: {
-              kind: 'dialog',
-              title: 'partners.address.addTitle',
-            },
-          },
-          {
-            componentLoader: () => import('./pages/partners/address-edit.js'),
-            name: 'partnerAddressEdit',
-            path: 'addresses/:addressId/edit',
-            presentation: {
-              kind: 'dialog',
-              title: 'partners.address.editTitle',
-            },
+            componentLoader: () => import('./pages/suppliers/edit.js'),
+            name: 'supplierEdit',
+            path: 'edit',
+            presentation: { kind: 'dialog', title: 'suppliers.form.editTitle' },
           },
         ],
       },
@@ -562,6 +566,17 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
                 presentation: {
                   kind: 'dialog',
                   title: 'items.form.editTitle',
+                },
+              },
+              {
+                // R-067：工艺文件上传叠在物料详情抽屉上，docKey 写在地址栏里，刷新能回到同一份文件。
+                componentLoader: () =>
+                  import('./pages/items/process-document-upload.js'),
+                name: 'processDocumentNew',
+                path: 'process-documents/new',
+                presentation: {
+                  kind: 'dialog',
+                  title: 'processDocs.upload.newTitle',
                 },
               },
             ],
@@ -1269,6 +1284,29 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         path: '/approvals/tasks',
       },
       {
+        // R-080 一期第二片：更正申请列表与详情。页面授权直接用业务资源 view，
+        // 不写页面授权种子；「待我审批」页签另按 review 显隐，审批动作仍去审批页做。
+        auth: 'required',
+        authz: {
+          resource: { type: 'composite', id: 'documentCorrections' },
+          action: 'view',
+        },
+        breadcrumb: { title: 'navigation.documentCorrections' },
+        componentLoader: () => import('./pages/document-corrections/list.js'),
+        name: 'documentCorrections',
+        navigation: { title: 'navigation.documentCorrections', icon: FilePenLine },
+        path: '/document-corrections',
+        children: [
+          {
+            auth: 'required',
+            breadcrumb: { title: 'documentCorrections.detail.title' },
+            componentLoader: () => import('./pages/document-corrections/detail.js'),
+            name: 'documentCorrectionDetail',
+            path: ':id',
+          },
+        ],
+      },
+      {
         auth: 'required',
         authz: 'skip',
         breadcrumb: { title: 'approvals.detail.title' },
@@ -1438,6 +1476,20 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         },
       },
     ],
+  },
+  {
+    // R-067：近期变更只给工艺与计划看；页面授权直接用业务资源 processDocuments.view，
+    // 与六个设置页一样不写页面授权种子。只读，不挂新建或编辑子路由。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'processDocuments' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.processDocChanges' },
+    componentLoader: () => import('./pages/process-document-changes/index.js'),
+    name: 'processDocChanges',
+    navigation: { title: 'navigation.processDocChanges', icon: History },
+    path: '/process-documents/changes',
   },
   {
     auth: 'required',

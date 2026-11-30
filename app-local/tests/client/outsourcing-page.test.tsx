@@ -216,7 +216,7 @@ beforeEach(() => {
           status: 'active',
         },
       ),
-    'GET partners': () => page(PARTNER),
+    'GET suppliers/options': () => page(PARTNER),
     'GET outsourcing-orders': () =>
       page(
         listRow({ id: 'o1', status: 'draft', docNo: 'WW-20261129-0001' }),
@@ -241,6 +241,30 @@ beforeEach(() => {
 });
 
 describe('R-094 委外加工单页面', () => {
+  // 放在本文件第一条：Base UI 的受控/非受控警告每条消息只打一次，
+  // 必须让本用例先触发，才能断言「选择供应商时没有 console.error」。
+  it('新建委外单选供应商不会把 Select 从非受控切成受控', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const user = userEvent.setup();
+      await renderAt('/outsourcing-orders/new', admin);
+      expect(await screen.findByTestId('outsourcing-form', {}, WAIT)).toBeInTheDocument();
+
+      const partner = await screen.findByRole('combobox', { name: L.fields.partner }, WAIT);
+      await user.click(partner);
+      await user.click(await screen.findByRole('option', { name: PARTNER.name }, WAIT));
+      // 等到选择真的落到表单上，空断言才有意义。
+      await waitFor(() => expect(partner.textContent).toContain(PARTNER.name), WAIT);
+
+      const messages = errors.mock.calls
+        .map((args) => args.map((arg) => String(arg)).join(' '))
+        .join('\n');
+      expect(messages).not.toContain('uncontrolled value state');
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it('数量框带单位与步长、负号与超小数位被拦，加工费显示千分位', async () => {
     const user = userEvent.setup();
     await renderAt('/outsourcing-orders/new', admin);

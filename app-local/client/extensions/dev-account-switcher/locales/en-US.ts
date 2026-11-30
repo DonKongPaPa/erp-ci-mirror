@@ -8,5 +8,7 @@ export default {
     developmentOnly: 'Development only',
     current: 'Current account',
     failed: 'Could not switch to {{name}}.',
+    returnTo: 'Return to {{name}}',
+    returnFailed: 'Could not return to the previous account.',
   },
 };

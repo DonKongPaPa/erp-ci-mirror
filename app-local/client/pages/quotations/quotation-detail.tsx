@@ -285,6 +285,15 @@ export default function QuotationDetailPage(): ReactElement {
       <DocumentPage
         title={quotation?.docNo ?? t('quotations.detailTitle')}
         badge={quotation ? <QuotationStatusBadge status={quotation.status} /> : undefined}
+        correction={
+          quotation
+            ? {
+                docType: 'quotations',
+                docId: quotation.id,
+                editable: quotation.status === 'draft',
+              }
+            : undefined
+        }
         status={status}
         actions={
           quotation ? (

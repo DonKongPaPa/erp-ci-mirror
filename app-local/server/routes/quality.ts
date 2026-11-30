@@ -1245,6 +1245,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       guardIntakeAttachmentLimit,
+      async (context, next) => {
+        await authorizeFqc(context, 'intake');
+        await next();
+      },
       apiValidator('json', IngestMessageBody),
       async (context) => {
         const body = context.req.valid('json');
@@ -1379,6 +1383,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'view');
+        await next();
+      },
       apiValidator('query', ListTicketsQuery),
       async (context) => {
         const { state, departmentId, assigneeId, q, page, pageSize } =
@@ -1692,6 +1700,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'configure');
+        await next();
+      },
       apiValidator('json', ReplaceRoutingRulesBody),
       async (context) => {
         await authorizeFqc(context, 'configure');
@@ -1777,6 +1789,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'ticket');
+        await next();
+      },
       apiValidator('json', FireTransitionBody),
       async (context) => {
         const ticketId = context.req.param('ticketId');
@@ -1875,6 +1891,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'ticket');
+        await next();
+      },
       apiValidator('json', SetAssigneeBody),
       async (context) => {
         const ticketId = context.req.param('ticketId');
@@ -1983,6 +2003,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'ticket');
+        await next();
+      },
       apiValidator('query', TicketCandidatesQuery),
       async (context) => {
         const { departmentId, q, page, pageSize } =
@@ -2148,6 +2172,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'handle');
+        await next();
+      },
       apiValidator('json', DispatchScreeningBody),
       async (context) => {
         const screeningId = context.req.param('screeningId');
@@ -2379,6 +2407,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           const knex = await transaction.client<Knex>();
           await recordOperation(knex, opActor(actor), {
             docType: 'fqc', docId: screeningId, action: 'dispatch',
+            reason: `派单生成工单 ${values.code}（${values.id}）`,
             changeSummary: { changed: [
               { field: 'category', after: category },
               { field: 'severity', after: severity },
@@ -2465,6 +2494,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'handle');
+        await next();
+      },
       apiValidator('json', ApproveScreeningBody),
       async (context) => {
         const screeningId = context.req.param('screeningId');
@@ -2724,6 +2757,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'view');
+        await next();
+      },
       apiValidator('query', DraftingStatsQuery),
       async (context) => {
         const { from, to } = context.req.valid('query');
@@ -2803,6 +2840,22 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           },
         },
       }),
+      async (context, next) => {
+        const page = await context.get('authz').authorize({
+          resource: { type: 'page', id: 'qualityAsk' },
+          action: 'access',
+        });
+        if (page.effect !== 'permit') {
+          throw new ApiError({
+            status: 'PERMISSION_DENIED',
+            reason: 'QUALITY_ASK_REQUIRED',
+            domain: 'quality',
+            message: 'You do not have access to quality Q&A.',
+          });
+        }
+        await authorizeFqc(context, 'view');
+        await next();
+      },
       apiValidator('json', AskBodySchema),
       async (context) => {
         const page = await context.get('authz').authorize({
@@ -2971,6 +3024,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'submit');
+        await next();
+      },
       apiValidator('json', CreateFeedbackBody),
       async (context) => {
         const body: CreateFeedbackInput = context.req.valid('json');
@@ -3093,6 +3150,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'submit');
+        await next();
+      },
       apiValidator('query', MineFeedbackQuery),
       async (context) => {
         const { status, page, pageSize } = context.req.valid('query');
@@ -3144,6 +3205,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'maintain');
+        await next();
+      },
       apiValidator('query', ListFeedbackQuery),
       async (context) => {
         const {
@@ -3293,6 +3358,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'maintain');
+        await next();
+      },
       apiValidator('json', UpdateFeedbackBody),
       async (context) => {
         const id = context.req.param('feedbackId');
@@ -3439,6 +3508,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeFqc(context, 'maintain');
+        await next();
+      },
       apiValidator('json', DiscardFeedbackBody),
       async (context) => {
         const id = context.req.param('feedbackId');

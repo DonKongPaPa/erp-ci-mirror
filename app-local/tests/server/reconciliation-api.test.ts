@@ -289,6 +289,31 @@ test('应付对账单：支出与到票分别回写付款/到票两列', async (
   expect(detail.reconStatus).toBe('partial');
 }, TIMEOUT);
 
+test('应付对账单列表：每行带供应商的窄引用（id/code/name），不带联系人、电话', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const supplier = await createPartner(admin, { isSupplier: true });
+  await createDictEntry(connection, 'invoice_type', 'VAT-LIST');
+  const posted = await postedDoc(connection, admin, 'in', 1);
+
+  const recon = await expectStatus(await finance.fetch('/payable-recons', write({
+    reconDate: '2026-11-28', supplierId: supplier.id, periodAmount: 100,
+    purchaseStockDocIds: [posted.id], invoiceTypeCode: 'VAT-LIST',
+  })), 201);
+
+  const list = await expectStatus(
+    await finance.fetch('/payable-recons?page=1&pageSize=20', get()), 200,
+  );
+  const row = list.items?.find((item) => item.id === recon.id);
+  expect(row).toBeDefined();
+  // 名称在列表回包里就有：页面不用点进详情才看得到供应商；引用刻意只有这三个键。
+  expect(row?.supplier).toEqual({
+    id: String(supplier.id), code: String(supplier.code), name: String(supplier.name),
+  });
+}, TIMEOUT);
+
 test('拒绝：未确认对账单、混绑、跨客户、草稿来源、作废登记、重复引用', async ({
   testApp, connection,
 }) => {

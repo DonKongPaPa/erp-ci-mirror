@@ -1,4 +1,5 @@
 import type { Application } from '@nocobase/app-server/application';
+import { loggingToken } from '@nocobase/app-server/logging';
 import { databaseManagerToken, type DatabaseConnection, type DatabaseManager } from '@nocobase/db';
 import {
   createServiceToken,
@@ -15,11 +16,12 @@ import {
 } from '../helpers/record-operation.js';
 
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
+import { partnerNameSubquery } from './partner-refs.js';
 import type { LineViolation } from './line-violations.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { roundAmount } from './doc-amounts.js';
-import { writeBackPayableRecon } from './reconciliation.js';
+import { writeBackPurchaseOrders, type WriteBackLogger } from './finance-writeback.js';
 
 /**
  * R-065 第一片：支出记录与到票记录的读写服务。
@@ -217,6 +219,8 @@ export interface FinanceMutations {
 export interface FinanceLogCall {
   readonly actor: OperationActor;
   readonly requestId: string;
+  /** 代建场景写明来源；普通建单不传，reason 仍是 null。 */
+  readonly reason?: string;
 }
 
 const OPLOG_DOC_TYPE: Readonly<Record<FinanceKind, string>> = {
@@ -345,50 +349,30 @@ async function countOf(base: Knex.QueryBuilder): Promise<number> {
   return Number(row?.count ?? 0);
 }
 
-/** 往来单位的收款三列依赖另一片的扩展；列还不在库里时按空值回，不让整条接口失败。 */
-async function bankColumns(knex: Knex): Promise<readonly string[]> {
-  const result = await knex.raw<{ rows?: { column_name: string }[] }>(
-    `select column_name from information_schema.columns
-      where table_schema = current_schema() and table_name = 'partners'
-        and column_name in ('payee_account_no','payee_bank_name','payee_bank_code')`,
-  );
-  return (result.rows ?? []).map((row) => row.column_name);
-}
-
-const BANK_SELECT: Readonly<Record<string, string>> = {
-  payee_account_no: 'payee_account_no as payeeAccountNo',
-  payee_bank_name: 'payee_bank_name as payeeBankName',
-  payee_bank_code: 'payee_bank_code as payeeBankCode',
-};
-const BANK_FIELD: Readonly<Record<string, keyof SupplierRef>> = {
-  payee_account_no: 'payeeAccountNo',
-  payee_bank_name: 'payeeBankName',
-  payee_bank_code: 'payeeBankCode',
-};
-
+/** R-096：供应商档案 + 实体；收款三列在供应商档案上，名称在实体上。 */
 async function supplierOf(
   knex: Knex,
   id: string | null,
-  columns: readonly string[],
 ): Promise<SupplierRef | null> {
   if (id === null) return null;
-  const row = (await knex('partners')
-    .select('id', 'code', 'name', ...columns.map((column) => BANK_SELECT[column] ?? column))
-    .where({ id }).first()) as {
+  const row = (await knex('suppliers as s')
+    .join('business_entities as e', 'e.id', 's.entity_id')
+    .select(
+      's.id as id', 's.code as code', 'e.name as name',
+      's.payee_account_no as payeeAccountNo',
+      's.payee_bank_name as payeeBankName',
+      's.payee_bank_code as payeeBankCode',
+    )
+    .where('s.id', id).first()) as {
       id: string; code: string; name: string;
       payeeAccountNo?: string | null; payeeBankName?: string | null; payeeBankCode?: string | null;
     } | undefined;
   if (row === undefined) return null;
-  const bank = (column: string): string | null => {
-    if (!columns.includes(column)) return null;
-    const key = BANK_FIELD[column] as 'payeeAccountNo' | 'payeeBankName' | 'payeeBankCode';
-    return row[key] ?? null;
-  };
   return {
     id: row.id, code: row.code, name: row.name,
-    payeeAccountNo: bank('payee_account_no'),
-    payeeBankName: bank('payee_bank_name'),
-    payeeBankCode: bank('payee_bank_code'),
+    payeeAccountNo: row.payeeAccountNo ?? null,
+    payeeBankName: row.payeeBankName ?? null,
+    payeeBankCode: row.payeeBankCode ?? null,
   };
 }
 
@@ -472,10 +456,9 @@ export class DatabaseFinanceReader implements FinanceReader {
     const rows = (await base.clone()
       .orderBy(config.date, 'desc').orderBy('id', 'asc')
       .limit(query.pageSize).offset((query.page - 1) * query.pageSize)) as HeaderRow[];
-    const columns = await bankColumns(knex);
     return {
       total,
-      items: await Promise.all(rows.map(async (row) => this.view(kind, knex, row, [], columns, false))),
+      items: await Promise.all(rows.map(async (row) => this.view(kind, knex, row, [], false))),
     };
   }
 
@@ -485,8 +468,7 @@ export class DatabaseFinanceReader implements FinanceReader {
     if (row === undefined) return undefined;
     const lines = await knex<LineRow>(CONFIG[kind].lineTable)
       .where({ record_id: id }).orderBy('id', 'asc');
-    const columns = await bankColumns(knex);
-    return await this.view(kind, knex, row, lines, columns, true);
+    return await this.view(kind, knex, row, lines, true);
   }
 
   private async view(
@@ -494,7 +476,6 @@ export class DatabaseFinanceReader implements FinanceReader {
     knex: Knex,
     row: HeaderRow,
     lines: readonly LineRow[] | undefined,
-    columns: readonly string[],
     withDetail: boolean,
   ): Promise<FinanceRecord> {
     const config = CONFIG[kind];
@@ -518,7 +499,7 @@ export class DatabaseFinanceReader implements FinanceReader {
       date: day(config.date === 'expense_date' ? row.expense_date! : row.invoice_date!),
       status: row.status as FinanceStatus,
       payeeName: row.payee_name,
-      supplier: await supplierOf(knex, row.supplier_id, columns),
+      supplier: await supplierOf(knex, row.supplier_id),
       bindMode: row.bind_mode as BindMode,
       handler: await personOf(knex, row.handler_user_id),
       projectCode: row.project_code,
@@ -568,12 +549,14 @@ export class DatabaseFinanceReader implements FinanceReader {
       if (query.supplierId !== undefined) void builder.where('supplier_id', query.supplierId);
       if (query.status !== undefined) void builder.where('status', query.status);
       if (query.q !== undefined && query.q !== '') {
+        const term = query.q;
         void builder.where((inner) => {
-          inner.whereILike('order_no', `%${query.q}%`).orWhereExists((sub) => {
-            sub.select('id').from('partners')
-              .whereRaw('partners.id = purchase_orders.supplier_id')
-              .whereILike('name', `%${query.q}%`);
-          });
+          inner.whereILike('order_no', `%${term}%`).orWhereExists(partnerNameSubquery(
+            knex,
+            'suppliers',
+            'purchase_orders.supplier_id',
+            term,
+          ));
         });
       }
     });
@@ -581,7 +564,6 @@ export class DatabaseFinanceReader implements FinanceReader {
     const rows = (await base.clone()
       .orderBy('created_at', 'desc').orderBy('id', 'asc')
       .limit(query.pageSize).offset((query.page - 1) * query.pageSize)) as OrderRow[];
-    const columns = await bankColumns(knex);
     const items: PayableOrder[] = [];
     for (const row of rows) {
       items.push({
@@ -595,7 +577,7 @@ export class DatabaseFinanceReader implements FinanceReader {
         unpaidAmount: row.payable_total === null
           ? null
           : roundAmount(num(row.payable_total) - num(row.paid_amount), 2),
-        supplier: await supplierOf(knex, row.supplier_id, columns),
+        supplier: await supplierOf(knex, row.supplier_id),
       });
     }
     return { items, total };
@@ -603,28 +585,37 @@ export class DatabaseFinanceReader implements FinanceReader {
 
   public async supplierOptions(query: FinancePageQuery) {
     const knex = await this.knex();
-    const columns = await bankColumns(knex);
-    const base = knex<{
-      id: string; code: string; name: string; status: string; is_supplier: boolean;
-      payeeAccountNo?: string | null; payeeBankName?: string | null; payeeBankCode?: string | null;
-    }>('partners').modify((builder) => {
-      void builder.where({ status: 'active', is_supplier: true });
-      if (query.q !== undefined && query.q !== '') {
-        void builder.where((inner) => {
-          inner.whereILike('code', `%${query.q}%`).orWhereILike('name', `%${query.q}%`);
-        });
-      }
-    });
+    const base = knex('suppliers as s')
+      .join('business_entities as e', 'e.id', 's.entity_id')
+      .where('s.status', 'active')
+      .modify((builder) => {
+        if (query.q !== undefined && query.q !== '') {
+          void builder.where((inner) => {
+            inner.whereILike('s.code', `%${query.q}%`).orWhereILike('e.name', `%${query.q}%`);
+          });
+        }
+      });
     const total = await countOf(base);
-    const rows = (await base.clone().orderBy('code', 'asc')
+    const rows = (await base.clone()
+      .select(
+        's.id as id', 's.code as code', 'e.name as name',
+        's.payee_account_no as payeeAccountNo',
+        's.payee_bank_name as payeeBankName',
+        's.payee_bank_code as payeeBankCode',
+      )
+      .orderBy('s.code', 'asc')
       .limit(query.pageSize).offset((query.page - 1) * query.pageSize)) as readonly {
         id: string; code: string; name: string;
         payeeAccountNo?: string | null; payeeBankName?: string | null; payeeBankCode?: string | null;
       }[];
     return {
       total,
-      items: (await Promise.all(rows.map(async (row) => await supplierOf(knex, row.id, columns))))
-        .filter((supplier): supplier is SupplierRef => supplier !== null),
+      items: rows.map((row) => ({
+        id: row.id, code: row.code, name: row.name,
+        payeeAccountNo: row.payeeAccountNo ?? null,
+        payeeBankName: row.payeeBankName ?? null,
+        payeeBankCode: row.payeeBankCode ?? null,
+      })),
     };
   }
 }
@@ -634,6 +625,9 @@ export class DatabaseFinanceMutations implements FinanceMutations {
     private readonly database: DatabaseManager,
     private readonly codes: CodeService,
     private readonly docFiles: DocFiles,
+    private readonly logger: WriteBackLogger = {
+      warn: (bindings, message) => console.warn(message, bindings),
+    },
   ) {}
 
   private async knex(tx?: DatabaseConnection): Promise<Knex> {
@@ -668,9 +662,9 @@ export class DatabaseFinanceMutations implements FinanceMutations {
 
   private async assertSupplier(knex: Knex, supplierId: string | null | undefined): Promise<void> {
     if (supplierId === null || supplierId === undefined) return;
-    const row = await knex<{ id: string; status: string; is_supplier: boolean }>('partners')
-      .select('id', 'status', 'is_supplier').where({ id: supplierId }).first();
-    if (row === undefined || row.status !== 'active' || row.is_supplier !== true) {
+    const row = await knex<{ id: string; status: string }>('suppliers')
+      .select('id', 'status').where({ id: supplierId }).first();
+    if (row === undefined || row.status !== 'active') {
       fail('partner-invalid', supplierId);
     }
   }
@@ -823,27 +817,11 @@ export class DatabaseFinanceMutations implements FinanceMutations {
     }
   }
 
-  /** 重算已付/已到票：先锁订单头或对账单头，再按 confirmed 行求和。 */
+  /** 重算已付/已到票与对账单核销列：加锁与分摊都在 finance-writeback.ts 里统一做。 */
   private async writeBack(
     knex: Knex, kind: FinanceKind, orderIds: readonly string[], reconIds: readonly string[],
   ): Promise<void> {
-    await writeBackPayableRecon(knex, kind, reconIds);
-    const config = CONFIG[kind];
-    for (const orderId of [...new Set(orderIds)]) {
-      await knex.raw('select id from purchase_orders where id = ? for update', [orderId]);
-      const result = await knex.raw<{ rows?: readonly { total: string | number }[] }>(
-        `select coalesce(sum(l.amount), 0) as total
-           from ${config.lineTable} l
-           join ${config.headerTable} r on r.id = l.record_id
-          where l.purchase_order_id = ? and r.status = 'confirmed'`,
-        [orderId],
-      );
-      const total = roundAmount(num(result.rows?.[0]?.total ?? 0), 2);
-      await knex('purchase_orders').where({ id: orderId }).update({
-        [config.writeBack]: total,
-        updated_at: new Date(),
-      });
-    }
+    await writeBackPurchaseOrders(knex, kind, orderIds, reconIds, this.logger);
   }
 
   private async requireRecord(knex: Knex, kind: FinanceKind, id: string): Promise<HeaderRow> {
@@ -904,6 +882,7 @@ export class DatabaseFinanceMutations implements FinanceMutations {
         await recordOperation(knex, log.actor, {
           docType: OPLOG_DOC_TYPE[kind], docId: id, docNo,
           action: 'create',
+          ...(log.reason === undefined ? {} : { reason: log.reason }),
           changeSummary: { changed: changesOf({
             totalAmount: total,
             [config.date === 'expense_date' ? 'expenseDate' : 'invoiceDate']: input.date,
@@ -1127,6 +1106,9 @@ export default class FinanceProvider extends ServiceProvider<Application> {
         database,
         this.app.container.resolve(codeServiceToken),
         this.app.container.resolve(docFilesToken),
+        this.app.container.has(loggingToken)
+          ? this.app.container.resolve(loggingToken).getLogger('finance-writeback')
+          : { warn: (bindings, message) => console.warn(message, bindings) },
       );
     });
   }

@@ -246,7 +246,13 @@ test('金额改前改后落在记录里，但没有价格动作的会话读到�
   const { session: queryOnly } = await makeRoleUser(admin, testApp, 'r079finquery', [
     { resource: { type: 'composite', id: 'operationLogs' }, actions: [{ action: 'query' }] },
   ]);
-  const listed = await expectStatus(await queryOnly.fetch('/operation-logs/query', get()), 200);
+  // 按这条记录的单据类型、动作与操作人过滤：共享测试库里同时还有别的测试在写记录，
+  // 只翻第一页会把自己刚写的这行挤出去（2026-11-29 通道里因此假红过）。
+  const listed = await expectStatus(await queryOnly.fetch(
+    `/operation-logs/query?docType=${encodeURIComponent(String(row.docType))}&action=${encodeURIComponent(String(row.action))}` +
+    `&actorId=${encodeURIComponent(String(row.actorId))}&pageSize=100`,
+    get(),
+  ), 200);
   const read = (listed.items as Row[]).find((entry) => entry.id === row.id);
   expect(read, '全局查询查到这条记录').toBeDefined();
   const redacted = (read as Row).changeSummary as ReturnType<typeof summaryOf>;

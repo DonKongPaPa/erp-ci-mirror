@@ -15,6 +15,7 @@ import type { Knex } from 'knex';
 import { codeServiceToken, type CodeService } from './codes.js';
 import { recordOperation } from '../helpers/record-operation.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
+import { partnerRefs } from './partner-refs.js';
 
 /**
  * R-070 IQC：采购检验单的读写服务。
@@ -641,8 +642,9 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
   const [orders, suppliers, people, workOrders, stockDocs] = await Promise.all([
     orderIds.length === 0 ? [] : knex<OrderRow>('purchase_orders')
       .select('id', 'order_no', 'order_date').whereIn('id', orderIds),
-    supplierIds.length === 0 ? [] : knex<RefRow>('partners')
-      .select('id', 'code', 'name').whereIn('id', supplierIds),
+    supplierIds.length === 0
+      ? new Map<string, { id: string; code: string; name: string }>()
+      : partnerRefs(knex, 'suppliers', supplierIds),
     userIds.length === 0 ? [] : knex<RefRow>('user')
       .select('id', 'name').whereIn('id', userIds),
     workOrderIds.length === 0 ? [] : knex<DocRefRow>('work_orders')
@@ -661,9 +663,9 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
     ]));
   return {
     orders: orderRefs,
-    suppliers: new Map(suppliers.map((row) => [
-      row.id, { id: row.id, code: row.code ?? row.id, name: row.name ?? row.id },
-    ])),
+    suppliers: new Map([...suppliers].map(([id, row]) => [
+      id, { id: row.id, code: row.code ?? row.id, name: row.name ?? row.id },
+    ] as const)),
     people: new Map(people.map((row) => [
       row.id, { userId: row.id, name: row.name ?? row.id },
     ])),
@@ -1015,9 +1017,12 @@ export class DatabaseInspectionReader implements InspectionReader {
     const supplierIds = [...new Set(rows.map((row) => row.supplier_id).filter(
       (id): id is string => id !== null && id !== '',
     ))];
-    const supplierRows = supplierIds.length === 0 ? [] : await knex<RefRow>('partners')
-      .select('id', 'code', 'name').whereIn('id', supplierIds);
-    const suppliers = new Map(supplierRows.map((row) => [row.id, row]));
+    const supplierRows = supplierIds.length === 0
+      ? new Map<string, { id: string; code: string; name: string }>()
+      : await partnerRefs(knex, 'suppliers', supplierIds);
+    const suppliers = new Map(
+      [...supplierRows].map(([id, row]) => [id, { id: row.id, code: row.code, name: row.name }] as const),
+    );
     const items: InspectionOrderOption[] = [];
     for (const row of rows) {
       const lines = await knex<{

@@ -8,7 +8,7 @@ import {
   type AuthorizationSnapshot,
 } from '@nocobase/app-plugin-authorization/client';
 import { apiClientToken } from '@nocobase/app-client';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import {
   answerApi,
   renderWithApp,
@@ -246,5 +246,106 @@ describe('R-020 库存查询', () => {
     expect(gets('stock/balances')).toEqual([]);
     expect(gets('stock/transactions')).toEqual([]);
     expect(screen.queryByText('B01')).not.toBeInTheDocument();
+  });
+});
+
+/** SIMU-F01：现存量搜索框改了 URL 的 q，但列表没有按新 q 再取一次。 */
+const answerBalances = (call: ApiCall): unknown => {
+  if (call.method !== 'GET') return notFound();
+  if (call.path === 'stock/balances')
+    return pageOf(call.query?.q ? [] : [balance]);
+  if (call.path === 'items') return pageOf([item]);
+  if (call.path === 'warehouses') return pageOf([warehouse]);
+  return notFound();
+};
+
+describe('SIMU-F01 现存量搜索刷新', () => {
+  it('typing applies q after the debounce and refetches the list', async () => {
+    answer = answerBalances;
+    await renderAt('/stock', keeper);
+    expect(await screen.findByText('M001', {}, WAIT)).toBeVisible();
+    expect(gets('stock/balances').map((call) => call.query)).toEqual([
+      { page: '1', pageSize: '20' },
+    ]);
+
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: enUS.stock.searchLabel }),
+      'B02',
+    );
+
+    await waitFor(
+      () =>
+        expect(gets('stock/balances').at(-1)?.query).toEqual({
+          q: 'B02',
+          page: '1',
+          pageSize: '20',
+        }),
+      WAIT,
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('M001')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('clearing the box restores the full list', async () => {
+    answer = answerBalances;
+    await renderAt('/stock?q=B02', keeper);
+    expect(
+      await screen.findByText('No results', {}, WAIT),
+    ).toBeVisible();
+    expect(gets('stock/balances').at(-1)?.query).toMatchObject({ q: 'B02' });
+    const box = screen.getByRole('searchbox', { name: enUS.stock.searchLabel });
+    expect(box).toHaveValue('B02');
+
+    await userEvent.clear(box);
+
+    await waitFor(
+      () =>
+        expect(gets('stock/balances').at(-1)?.query).toEqual({
+          page: '1',
+          pageSize: '20',
+        }),
+      WAIT,
+    );
+    expect(await screen.findByText('M001', {}, WAIT)).toBeVisible();
+  });
+
+  it('reads q from the URL on a direct open', async () => {
+    answer = answerBalances;
+    await renderAt('/stock?q=B02', keeper);
+
+    expect(
+      await screen.findByText('No results', {}, WAIT),
+    ).toBeVisible();
+    expect(gets('stock/balances').map((call) => call.query)).toEqual([
+      { q: 'B02', page: '1', pageSize: '20' },
+    ]);
+  });
+
+  it('does not search in the middle of an IME composition', async () => {
+    answer = answerBalances;
+    await renderAt('/stock', keeper);
+    await screen.findByText('M001', {}, WAIT);
+    const box = screen.getByRole('searchbox', { name: enUS.stock.searchLabel });
+
+    fireEvent.compositionStart(box);
+    fireEvent.change(box, { target: { value: 'B02' } });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(
+      gets('stock/balances').some((call) => call.query?.q === 'B02'),
+    ).toBe(false);
+
+    fireEvent.compositionEnd(box);
+    await waitFor(
+      () =>
+        expect(gets('stock/balances').at(-1)?.query).toEqual({
+          q: 'B02',
+          page: '1',
+          pageSize: '20',
+        }),
+      WAIT,
+    );
   });
 });

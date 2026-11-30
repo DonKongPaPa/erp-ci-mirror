@@ -20,6 +20,7 @@ import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
 import {
   dictChoices,
@@ -226,6 +227,15 @@ function RequestForm({
   const formId = useId();
   const [values, setValues] = useState<RequestFormValues>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) => validateRequestForm(current, t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -322,6 +332,7 @@ function RequestForm({
           }
         />
         <FeedbackForm
+          onBlur={onBlur}
           id={formId}
           onSubmit={(event) => void onSubmit(event)}
           values={() => values}

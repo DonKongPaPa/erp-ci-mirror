@@ -10,39 +10,10 @@ import {
 } from '#components/erp/form-dialog';
 import { NumberField } from '#components/erp/number-field';
 import { Input } from '#components/ui/input';
-import { cn } from 'cn';
+import { TimeField } from '#components/ui/time-field';
 
 import { breakRange, timeRange, type ShiftFormValues } from './model.js';
 import type { Shift } from './client.js';
-
-/** 时间按时分填的文本框：不挑浏览器，写法由提交前的校验把住。 */
-function TimeInput({
-  id,
-  invalid,
-  value,
-  onChange,
-  className,
-}: {
-  readonly id: string;
-  readonly invalid: boolean;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly className?: string;
-}): ReactElement {
-  return (
-    <Input
-      id={id}
-      inputMode='numeric'
-      autoComplete='off'
-      maxLength={5}
-      placeholder='HH:MM'
-      aria-invalid={invalid}
-      className={cn('w-28', className)}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    />
-  );
-}
 
 /**
  * 班次表单的字段，新建、编辑、复制新建共用。编辑时编码、时间段、休息段画成只读的
@@ -147,11 +118,12 @@ export function ShiftFormFields({
       </FormField>
       <FormField name='start' label={t('shifts.form.start')} required>
         {(id, invalid) => (
-          <TimeInput
+          <TimeField
             id={id}
             invalid={invalid}
             value={values.start}
             onChange={(value) => form.set('start', value)}
+            className='w-28'
           />
         )}
       </FormField>
@@ -162,31 +134,34 @@ export function ShiftFormFields({
         hint={t('shifts.form.crossHint')}
       >
         {(id, invalid) => (
-          <TimeInput
+          <TimeField
             id={id}
             invalid={invalid}
             value={values.end}
             onChange={(value) => form.set('end', value)}
+            className='w-28'
           />
         )}
       </FormField>
       <FormField name='breakStart' label={t('shifts.form.breakStart')}>
         {(id, invalid) => (
-          <TimeInput
+          <TimeField
             id={id}
             invalid={invalid}
             value={values.breakStart}
             onChange={(value) => form.set('breakStart', value)}
+            className='w-28'
           />
         )}
       </FormField>
       <FormField name='breakEnd' label={t('shifts.form.breakEnd')}>
         {(id, invalid) => (
-          <TimeInput
+          <TimeField
             id={id}
             invalid={invalid}
             value={values.breakEnd}
             onChange={(value) => form.set('breakEnd', value)}
+            className='w-28'
           />
         )}
       </FormField>

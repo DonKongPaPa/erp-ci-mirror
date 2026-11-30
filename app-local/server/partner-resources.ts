@@ -5,27 +5,37 @@ import {
 } from '@nocobase/app-plugin-authorization/server';
 
 /**
- * R-014 MVP 的业务资源声明：客户与供应商各一份，共用 partners / partner_contacts 两张表；
- * 复刻波 0 加片再共用一张 partnerAddresses（交货地址）。
+ * R-096 第一片：往来单位拆成三层之后，`customers` / `suppliers` 两个复合资源改到新集合上。
+ *
+ * 库里的五张表 —— businessEntities（公司信息一份）、customers / suppliers（两张档案，
+ * id 沿用原 partners.id）、contacts（联系人按档案归属）、customerAddresses（客户交货地址）。
+ * 旧的 partners / partnerContacts / partnerAddresses 冻结不删、不再读：适配层与各业务
+ * 模块都改读新表，所以旧的表声明不再登记。
  *
  * 销售只持 customers 的三个动作，采购只持 suppliers 的三个动作；root 不受限。
  * 这样「销售读不到供应商」是授权本身的事实，不是端点记得过滤（照 R-013 的权限收窄）。
  * 数据范围初期用全部（R-013 裁定），所以授权里不带 policy。
  *
  * 授权没有字段这一层，写权限只列到端点真会写的列（同 shift-resources.ts）：
- * - `view` 读主档（没有 createdById 这个人员列）、联系人与交货地址；
- * - `create` 只建主档，建列是服务写进去的全列（编码由发号器给，建单人是调用者）；
- * - `update` 读三表、改主档的可改列、建改联系人与地址；编码、客户/供应商标志、建单人都不在改列里。
+ * - `view` 读实体、自己的档案、联系人与客户交货地址；
+ * - `create` 建实体与档案（编码由发号器给，建单人是调用者）；带 contactName 时也建联系人；
+ * - `update` 读两张表、改档案的可改列、建改联系人与地址；编码、实体归属、建单人都不在改列里。
  *
- * 加片补的七列按两侧归属声明在 partners 的读/建/改列里；按侧裁列是服务层的事（授权没有
- * 字段这一层），这里只保证「端点会写的列」都在写权限里、人员标识 createdById 不进读列。
- * 动作清单写全，不登记删除：往来单位与地址都只停用不删除。三张表不进角色编辑器（没有 placement），
- * 只供 customers / suppliers 的业务动作展开。
+ * 客户档案保留一列 status：设计里客户没有状态，但本片适配层要保持旧 PATCH status 的
+ * 行为，第五片下线旧端点时再删（见迁移 202611260043 的注释）。
  */
 const NAMESPACE = 'app-local';
 
-const partnersTitle = {
-  key: 'authorization.partners.tables.partners',
+const entityTitle = {
+  key: 'authorization.partners.tables.entities',
+  ns: NAMESPACE,
+} as const;
+const customersTitle = {
+  key: 'authorization.partners.tables.customers',
+  ns: NAMESPACE,
+} as const;
+const suppliersTitle = {
+  key: 'authorization.partners.tables.suppliers',
   ns: NAMESPACE,
 } as const;
 const contactsTitle = {
@@ -38,72 +48,105 @@ const addressesTitle = {
 } as const;
 
 /** 读响应逐列拼装；createdById 是人员标识，任何读动作都不回。 */
-const PARTNER_READ_FIELDS = [
+const ENTITY_READ_FIELDS = [
   'id',
-  'code',
   'name',
-  'isCustomer',
-  'isSupplier',
-  'status',
-  'contactName',
+  'entityType',
+  'unifiedCreditCode',
+  'registeredAddress',
   'phone',
   'email',
-  'address',
-  'taxId',
-  'note',
   'createdAt',
   'updatedAt',
-  // 复刻波 0 加片：库里存账号标识，姓名由服务从在职员工里取，其余人员列不读。
-  'customerGroupCode',
-  'supplierGroupCode',
-  'salespersonUserId',
-  'buyerUserId',
-  'payeeAccountNo',
-  'payeeBankName',
-  'payeeBankCode',
 ] as const;
 
-/** 服务建行真会写的列；编码与建单人由服务端写，仍要在建列里。 */
-const PARTNER_CREATE_FIELDS = [
-  ...PARTNER_READ_FIELDS,
-  'createdById',
-] as const;
+/** 建实体真会写的列；实体没有建单人列。 */
+const ENTITY_CREATE_FIELDS = ENTITY_READ_FIELDS;
 
-/** PATCH 能改的列：不含 code、isCustomer、isSupplier、createdById。 */
-const PARTNER_UPDATE_FIELDS = [
+/** PATCH 能改的实体列：entityType 不由这个端点改。 */
+const ENTITY_UPDATE_FIELDS = [
   'name',
-  'status',
-  'contactName',
+  'unifiedCreditCode',
+  'registeredAddress',
   'phone',
   'email',
-  'address',
-  'taxId',
-  'note',
   'updatedAt',
+] as const;
+
+const CUSTOMER_READ_FIELDS = [
+  'id',
+  'entityId',
+  'code',
   'customerGroupCode',
-  'supplierGroupCode',
   'salespersonUserId',
+  'note',
+  'primaryContactId',
+  'createdAt',
+  'updatedAt',
+] as const;
+const CUSTOMER_CREATE_FIELDS = [...CUSTOMER_READ_FIELDS, 'createdById'] as const;
+const CUSTOMER_UPDATE_FIELDS = [
+  'customerGroupCode',
+  'salespersonUserId',
+  'note',
+  'primaryContactId',
+  'updatedAt',
+] as const;
+
+const SUPPLIER_READ_FIELDS = [
+  'id',
+  'entityId',
+  'code',
+  'supplierGroupCode',
   'buyerUserId',
   'payeeAccountNo',
   'payeeBankName',
   'payeeBankCode',
+  'note',
+  'status',
+  'primaryContactId',
+  'createdAt',
+  'updatedAt',
+] as const;
+const SUPPLIER_CREATE_FIELDS = [...SUPPLIER_READ_FIELDS, 'createdById'] as const;
+const SUPPLIER_UPDATE_FIELDS = [
+  'supplierGroupCode',
+  'buyerUserId',
+  'payeeAccountNo',
+  'payeeBankName',
+  'payeeBankCode',
+  'note',
+  'status',
+  'primaryContactId',
+  'updatedAt',
 ] as const;
 
 const CONTACT_READ_FIELDS = [
   'id',
-  'partnerId',
+  'ownerType',
+  'ownerId',
   'name',
   'title',
   'phone',
   'email',
   'isPrimary',
+  'createdAt',
+  'updatedAt',
 ] as const;
-const CONTACT_UPDATE_FIELDS = ['name', 'title', 'phone', 'email', 'isPrimary'] as const;
+const CONTACT_CREATE_FIELDS = CONTACT_READ_FIELDS;
+const CONTACT_UPDATE_FIELDS = [
+  'name',
+  'title',
+  'phone',
+  'email',
+  'isPrimary',
+  'updatedAt',
+] as const;
 
 /** 交货地址：读全列、建全列、改内容/默认/状态；没有删除动作。 */
 const ADDRESS_READ_FIELDS = [
   'id',
-  'partnerId',
+  'customerId',
   'address',
   'isDefault',
   'status',
@@ -112,109 +155,190 @@ const ADDRESS_READ_FIELDS = [
 ] as const;
 const ADDRESS_UPDATE_FIELDS = ['address', 'isDefault', 'status', 'updatedAt'] as const;
 
-const viewPartners = defineDatabasePermission((permission) =>
+const viewEntities = defineDatabasePermission((permission) =>
   permission
-    .collection('partners')
-    .title(partnersTitle)
-    .read(PARTNER_READ_FIELDS),
+    .collection('businessEntities')
+    .title(entityTitle)
+    .read(ENTITY_READ_FIELDS),
+);
+
+const createEntities = defineDatabasePermission((permission) =>
+  permission
+    .collection('businessEntities')
+    .title(entityTitle)
+    .read(ENTITY_READ_FIELDS)
+    .create([...ENTITY_CREATE_FIELDS]),
+);
+
+const updateEntities = defineDatabasePermission((permission) =>
+  permission
+    .collection('businessEntities')
+    .title(entityTitle)
+    .read(ENTITY_READ_FIELDS)
+    .update([...ENTITY_UPDATE_FIELDS]),
+);
+
+const viewCustomers = defineDatabasePermission((permission) =>
+  permission.collection('customers').title(customersTitle).read(CUSTOMER_READ_FIELDS),
+);
+
+const createCustomers = defineDatabasePermission((permission) =>
+  permission
+    .collection('customers')
+    .title(customersTitle)
+    .read(CUSTOMER_READ_FIELDS)
+    .create([...CUSTOMER_CREATE_FIELDS]),
+);
+
+const updateCustomers = defineDatabasePermission((permission) =>
+  permission
+    .collection('customers')
+    .title(customersTitle)
+    .read(CUSTOMER_READ_FIELDS)
+    .update([...CUSTOMER_UPDATE_FIELDS]),
+);
+
+const viewSuppliers = defineDatabasePermission((permission) =>
+  permission.collection('suppliers').title(suppliersTitle).read(SUPPLIER_READ_FIELDS),
+);
+
+const createSuppliers = defineDatabasePermission((permission) =>
+  permission
+    .collection('suppliers')
+    .title(suppliersTitle)
+    .read(SUPPLIER_READ_FIELDS)
+    .create([...SUPPLIER_CREATE_FIELDS]),
+);
+
+const updateSuppliers = defineDatabasePermission((permission) =>
+  permission
+    .collection('suppliers')
+    .title(suppliersTitle)
+    .read(SUPPLIER_READ_FIELDS)
+    .update([...SUPPLIER_UPDATE_FIELDS]),
 );
 
 const viewContacts = defineDatabasePermission((permission) =>
-  permission
-    .collection('partnerContacts')
-    .title(contactsTitle)
-    .read(CONTACT_READ_FIELDS),
-);
-
-const createPartners = defineDatabasePermission((permission) =>
-  permission
-    .collection('partners')
-    .title(partnersTitle)
-    .read(PARTNER_READ_FIELDS)
-    .create(PARTNER_CREATE_FIELDS),
+  permission.collection('contacts').title(contactsTitle).read(CONTACT_READ_FIELDS),
 );
 
 /**
- * 改：主档读 + 改，联系人读 + 建 + 改。读不能省 —— 加完联系人要回读那一行，
- * 详情也要把联系人带出来；同一个动作里读与建必须是同一份声明。
+ * 改：联系人读 + 建 + 改。读不能省 —— 加完联系人要回读那一行，详情也要把联系人带出来；
+ * `create` 里也含联系人建：建档案时带 contactName 会落一条主联系人。
  */
-const updatePartners = defineDatabasePermission((permission) =>
+const writeContacts = defineDatabasePermission((permission) =>
   permission
-    .collection('partners')
-    .title(partnersTitle)
-    .read(PARTNER_READ_FIELDS)
-    .update(PARTNER_UPDATE_FIELDS),
-);
-
-const updateContacts = defineDatabasePermission((permission) =>
-  permission
-    .collection('partnerContacts')
+    .collection('contacts')
     .title(contactsTitle)
     .read(CONTACT_READ_FIELDS)
-    .create(CONTACT_READ_FIELDS)
-    .update(CONTACT_UPDATE_FIELDS),
+    .create([...CONTACT_CREATE_FIELDS])
+    .update([...CONTACT_UPDATE_FIELDS]),
+);
+
+/** 建单位时只建一条主联系人：与 writeContacts 同形，但各持一份声明，不共用 builder。 */
+const createContacts = defineDatabasePermission((permission) =>
+  permission
+    .collection('contacts')
+    .title(contactsTitle)
+    .read(CONTACT_READ_FIELDS)
+    .create([...CONTACT_CREATE_FIELDS])
+    .update([...CONTACT_UPDATE_FIELDS]),
 );
 
 const viewAddresses = defineDatabasePermission((permission) =>
-  permission
-    .collection('partnerAddresses')
-    .title(addressesTitle)
-    .read(ADDRESS_READ_FIELDS),
+  permission.collection('customerAddresses').title(addressesTitle).read(ADDRESS_READ_FIELDS),
 );
 
 /** 地址没有独立的建动作端点：两条写端点都挂在 update 上，所以建列也写在 update 里。 */
 const updateAddresses = defineDatabasePermission((permission) =>
   permission
-    .collection('partnerAddresses')
+    .collection('customerAddresses')
     .title(addressesTitle)
     .read(ADDRESS_READ_FIELDS)
-    .create(ADDRESS_READ_FIELDS)
-    .update(ADDRESS_UPDATE_FIELDS),
+    .create([...ADDRESS_READ_FIELDS])
+    .update([...ADDRESS_UPDATE_FIELDS]),
 );
 
 export const PARTNER_COLLECTIONS: readonly DatabaseCollectionDefinition[] = [
   {
-    name: 'partners',
-    title: partnersTitle,
+    name: 'businessEntities',
+    title: entityTitle,
     actions: ['read', 'create', 'update'],
   },
   {
-    name: 'partnerContacts',
+    name: 'customers',
+    title: customersTitle,
+    actions: ['read', 'create', 'update'],
+  },
+  {
+    name: 'suppliers',
+    title: suppliersTitle,
+    actions: ['read', 'create', 'update'],
+  },
+  {
+    name: 'contacts',
     title: contactsTitle,
     actions: ['read', 'create', 'update'],
   },
   {
-    name: 'partnerAddresses',
+    name: 'customerAddresses',
     title: addressesTitle,
     actions: ['read', 'create', 'update'],
   },
 ];
 
+/**
+ * 供别的业务资源复用的窄读：摘要只回 id / code / name，不碰联系方式。
+ * 名称在实体上，编码在档案上，所以一条摘要跨两张表。
+ */
+export type PartnerArchiveSide = 'customers' | 'suppliers';
+
+export function partnerSummaryPermissions(side: PartnerArchiveSide): {
+  readonly archive: ReturnType<typeof defineDatabasePermission>;
+  readonly entity: ReturnType<typeof defineDatabasePermission>;
+} {
+  const title = side === 'customers' ? customersTitle : suppliersTitle;
+  const archive = defineDatabasePermission((permission) =>
+    permission.collection(side).title(title).read(['id', 'code']),
+  );
+  const entity = defineDatabasePermission((permission) =>
+    permission.collection('businessEntities').title(entityTitle).read(['id', 'name']),
+  );
+  return { archive, entity };
+}
+
 /** 客户与供应商同形不同名：动作名一致，授权的对象不同。 */
 const definePartnerResource = (id: 'customers' | 'suppliers') =>
-  defineCompositeResource(id, (resource) =>
-    resource
+  defineCompositeResource(id, (resource) => {
+    const side = id === 'customers';
+    return resource
       .title({ key: `authorization.${id}.title`, ns: NAMESPACE })
       .action('view', (action) =>
         action
           .title({ key: `authorization.${id}.actions.view`, ns: NAMESPACE })
-          .grant('partners', viewPartners)
+          // 数据范围的键沿用旧名字（partners / partnerContacts / partnerAddresses），
+          // 已有环境里管理员设过的范围不因拆表失效；绑定的是新集合。
+          .grant('businessEntities', viewEntities)
+          .grant('partners', side ? viewCustomers : viewSuppliers)
           .grant('partnerContacts', viewContacts)
           .grant('partnerAddresses', viewAddresses),
       )
       .action('create', (action) =>
         action
           .title({ key: `authorization.${id}.actions.create`, ns: NAMESPACE })
-          .grant('partners', createPartners),
+          .grant('businessEntities', createEntities)
+          .grant('partners', side ? createCustomers : createSuppliers)
+          .grant('partnerContacts', createContacts),
       )
       .action('update', (action) =>
         action
           .title({ key: `authorization.${id}.actions.update`, ns: NAMESPACE })
-          .grant('partners', updatePartners)
-          .grant('partnerContacts', updateContacts)
+          .grant('businessEntities', updateEntities)
+          .grant('partners', side ? updateCustomers : updateSuppliers)
+          .grant('partnerContacts', writeContacts)
           .grant('partnerAddresses', updateAddresses),
-      ),
-  );
+      );
+  });
 
 export const customers = definePartnerResource('customers');
 export const suppliers = definePartnerResource('suppliers');

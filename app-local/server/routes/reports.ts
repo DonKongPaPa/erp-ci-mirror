@@ -206,6 +206,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await require(context, 'reports', 'view');
+      await next();
+    },
     apiValidator('query', TraceListQuery),
     async (context) => {
       await require(context, 'reports', 'view');
@@ -230,6 +234,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await require(context, 'reports', 'view');
+      await next();
+    },
     apiValidator('query', ReportListQuery),
     async (context) => {
       await require(context, 'reports', 'view');
@@ -283,6 +291,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '404': apiErrorResponse(404), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await load(context, engine, context.req.param('key'), 'run');
+      await next();
+    },
     apiValidator('json', RunReportBody),
     async (context) => {
       const definition = await load(context, engine, context.req.param('key'), 'run');
@@ -304,6 +316,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '404': apiErrorResponse(404), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await load(context, engine, context.req.param('key'), 'export');
+      await next();
+    },
     apiValidator('json', RunReportBody),
     async (context) => {
       const actor = actorOf(context);

@@ -164,6 +164,16 @@ const reader: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [grant('purchaseRequests', ['view']), grant('items', ['view'])],
 };
+/** 发起范围收窄后的 staff：只能看自己以前提的旧单，列表不再给新建入口。 */
+const staff: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    grant('purchaseRequests', ['view']),
+    grant('items', ['view']),
+    grant('bizDict', ['view']),
+    grant('bizOptions', ['view']),
+  ],
+};
 
 let permissions: AuthorizationSnapshot;
 let handlers: Readonly<Record<string, (call: ApiCall) => unknown>>;
@@ -616,6 +626,68 @@ describe('R-021 请购单页面', () => {
     expect(
       screen.queryByRole('button', { name: L.actions.convert }),
     ).not.toBeInTheDocument();
+  });
+
+  // SIMU-F10：请购单转采购订单后，详情页要有与订单详情同一套的操作记录区，
+  // 服务端已记的「转为采购订单 …」一行在请购单这一侧也能看到。
+  it('详情挂操作记录区：只调这张单自己的操作记录端点', async () => {
+    handlers = {
+      ...handlers,
+      'GET operation-logs/doc/purchaseRequests/r1': () =>
+        page({
+          id: 'log1',
+          at: '2026-11-27T09:00:00.000Z',
+          actor: { actorId: 'u9', actorName: 'Sample Buyer' },
+          docType: 'purchaseRequests',
+          docId: 'r1',
+          docNo: 'QG-20261127-0001',
+          action: 'convert',
+          changeSummary: {
+            changed: [{ field: 'status', before: 'approved', after: 'converted' }],
+          },
+          reason: '转为采购订单 CG-20261127-0009',
+          requestId: 'req-1',
+        }),
+    };
+    await renderAt('/purchase-requests/r1', reader);
+
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText(enUS.operationLog.tab, {}, WAIT)).toBeVisible();
+    expect(
+      await screen.findByText('转为采购订单 CG-20261127-0009', {}, WAIT),
+    ).toBeVisible();
+    // 页面只调这一个端点：分页参数与面板默认一致，没有别的 operation-logs 调用。
+    const oplogCalls = api.mock.calls
+      .map(([call]) => call)
+      .filter((call) => call.path.startsWith('operation-logs'));
+    expect(oplogCalls).toHaveLength(1);
+    expect(oplogCalls[0]).toMatchObject({
+      method: 'GET',
+      path: 'operation-logs/doc/purchaseRequests/r1',
+      query: { page: '1', pageSize: '20' },
+    });
+  });
+
+  it('操作记录端点 404 时只留一句说明，不渲染任何记录内容', async () => {
+    handlers = {
+      ...handlers,
+      'GET operation-logs/doc/purchaseRequests/r1': () => notFound(),
+    };
+    await renderAt('/purchase-requests/r1', reader);
+
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    expect(
+      await screen.findByText(enUS.operationLog.notFound, {}, WAIT),
+    ).toBeVisible();
+    expect(screen.queryByText(/转为采购订单/u)).not.toBeInTheDocument();
+  });
+
+  it('staff 会话读得到旧单，但列表不画「新建请购单」入口', async () => {
+    await renderAt('/purchase-requests', staff);
+
+    // 先等到列表真的渲染出数据，再断言入口不存在。
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    expect(screen.queryByRole('button', { name: L.actions.new })).not.toBeInTheDocument();
   });
 
   it('gives the cancel button on the new page an icon', async () => {

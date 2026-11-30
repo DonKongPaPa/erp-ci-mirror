@@ -15,6 +15,7 @@ import { RowActions } from '#components/row-actions';
 
 import { DateFilter } from '../orders/fields.js';
 import { formatAmount } from '../orders/model.js';
+import type { PartnerRef } from './client.js';
 import { Dash, DocStatusBadge, ReconStatusBadge } from './fields.js';
 import type { ReconciliationKind } from './kinds.js';
 
@@ -23,14 +24,19 @@ interface ListRow {
   readonly docNo: string;
   readonly date?: string;
   readonly reconDate?: string;
-  readonly partner?: string;
-  readonly customer?: unknown;
-  readonly supplier?: unknown;
+  readonly customer?: PartnerRef | null;
+  readonly supplier?: PartnerRef | null;
   readonly typeLabel?: string | null;
   readonly reconStatus?: 'unsettled' | 'partial' | 'settled';
   readonly totalAmount?: number;
   readonly periodAmount?: number;
   readonly status: string;
+}
+
+/** 列表回包带往来单位的窄引用（只有 id/code/name）：列与卡片直接读名称，不必点进详情。 */
+function partnerNameOf(kind: ReconciliationKind, record: ListRow): string {
+  if (kind.group !== 'recon') return record.customer?.name ?? '';
+  return kind.id === 'receivable' ? record.customer?.name ?? '' : record.supplier?.name ?? '';
 }
 
 /** 四张财务单的列表：同构列、状态筛选与日期区间；没有写权限就没有新建与行操作。 */
@@ -74,7 +80,7 @@ export function ReconciliationListPage({ kind }: {
       {
         id: 'partner', header: t(kind.group === 'recon' && kind.id === 'receivable'
           ? 'reconciliation.customer' : kind.group === 'recon' ? 'reconciliation.supplier' : 'reconciliation.customer'),
-        cell: ({ row }) => row.original.partner ?? <Dash />,
+        cell: ({ row }) => partnerNameOf(kind, row.original) || <Dash />,
       },
       {
         id: 'amount',
@@ -132,7 +138,7 @@ export function ReconciliationListPage({ kind }: {
         <span className='text-muted-foreground'>
           {record.reconDate ?? record.date ?? <Dash />}
         </span>
-        <span>{record.partner ?? <Dash />}</span>
+        <span>{partnerNameOf(kind, record) || <Dash />}</span>
         <span className='tabular-nums text-right'>
           {typeof value === 'number' ? formatAmount(value, locale) : <Dash />}
         </span>

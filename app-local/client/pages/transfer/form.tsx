@@ -21,6 +21,7 @@ import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DetailSection } from '#components/erp/detail';
 import { LinesTable } from '#components/erp/document';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
 import {
   personChoices,
@@ -219,6 +220,15 @@ function TransferForm({
   const formId = useId();
   const [values, setValues] = useState<TransferFormValues>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) => validateTransferForm(current, t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [touched, setTouched] = useState(false);
@@ -346,6 +356,7 @@ function TransferForm({
           }
         />
         <FeedbackForm
+          onBlur={onBlur}
           id={formId}
           onSubmit={(event) => void onSubmit(event)}
           values={() => values}
@@ -361,7 +372,7 @@ function TransferForm({
           <DetailSection title={t('transfer.form.header')}>
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>
               <SelectField
-                id={`${formId}-warehouseIn`}
+                id={`${formId}-transferInWarehouseId`}
                 label={t('transfer.fields.warehouseIn')}
                 required
                 error={errors.transferInWarehouseId}
@@ -372,7 +383,7 @@ function TransferForm({
                 disabled={busy}
               />
               <SelectField
-                id={`${formId}-warehouseOut`}
+                id={`${formId}-transferOutWarehouseId`}
                 label={t('transfer.fields.warehouseOut')}
                 error={errors.transferOutWarehouseId}
                 value={values.transferOutWarehouseId}

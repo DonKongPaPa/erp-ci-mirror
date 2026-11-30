@@ -77,7 +77,7 @@ export function OrderListPage({
     [list.rows, def],
   );
   const partners = useReferencePage<PartnerOption>(
-    `partners?kind=${def.partnerKind}&status=active`,
+    def.partnerKind === 'supplier' ? 'suppliers/options' : 'customers/options',
     partnerView.can,
   );
   const [expanded, setExpanded] = useState(false);

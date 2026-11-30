@@ -297,6 +297,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'view');
+        await next();
+      },
       apiValidator('query', EmployeeCandidatesQuery),
       async (context) => {
         const { q, departmentId, departmentIds, page, pageSize } =
@@ -337,6 +341,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'manage');
+        await next();
+      },
       apiValidator('json', LinkEmployeeBody),
       async (context) => {
         const body = context.req.valid('json');
@@ -366,6 +374,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'view');
+        await next();
+      },
       apiValidator('query', ListEmployeesQuery),
       async (context) => {
         const query = context.req.valid('query');
@@ -396,6 +408,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'manage');
+        await next();
+      },
       apiValidator('json', HireEmployeeBody),
       async (context) => {
         const body = context.req.valid('json');
@@ -456,6 +472,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'manage');
+        await next();
+      },
       apiValidator('json', LeaveEmployeeBody),
       async (context) => {
         const body = context.req.valid('json');
@@ -487,6 +507,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'manage');
+        await next();
+      },
       apiValidator('json', RehireEmployeeBody),
       async (context) => {
         const body = context.req.valid('json');
@@ -541,6 +565,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'manage');
+        await next();
+      },
       apiValidator('json', UpdateEmployeeBody),
       async (context) => {
         const body = context.req.valid('json');
@@ -586,6 +614,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'manage');
+        await next();
+      },
       apiValidator('json', CreatePositionBody),
       async (context) => {
         await authorizeEmployees(context, 'manage');
@@ -612,6 +644,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'manage');
+        await next();
+      },
       apiValidator('json', UpdatePositionBody),
       async (context) => {
         await authorizeEmployees(context, 'manage');
@@ -656,6 +692,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'manage');
+        await next();
+      },
       apiValidator('json', CreateJobGradeBody),
       async (context) => {
         await authorizeEmployees(context, 'manage');
@@ -682,6 +722,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeEmployees(context, 'manage');
+        await next();
+      },
       apiValidator('json', UpdateJobGradeBody),
       async (context) => {
         await authorizeEmployees(context, 'manage');

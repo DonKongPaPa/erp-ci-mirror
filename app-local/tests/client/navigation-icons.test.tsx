@@ -116,9 +116,25 @@ describe('侧栏导航图标齐全', () => {
     expect(declared?.navigation?.icon).toBe(PAGE_ICONS.operationLogs);
   });
 
+  it('maps the R-080 correction list to its own sidebar icon beside approvals', () => {
+    expect(PAGE_ICONS.documentCorrections).toBe(Lucide.FilePenLine);
+    const walk = (list: readonly any[]): any[] =>
+      list.flatMap((route) => [route, ...walk(route.children ?? [])]);
+    const declared = walk(routes).find(
+      (route) => route.name === 'documentCorrections',
+    );
+    expect(declared).toBeDefined();
+    expect(declared?.navigation?.icon).toBe(PAGE_ICONS.documentCorrections);
+    const approvals = walk(routes).find((route) => route.name === 'approvals');
+    expect(
+      approvals?.children?.map((child: any) => child.name),
+    ).toContain('documentCorrections');
+  });
+
   it('keeps the disambiguated page icons unique across the sidebar', () => {
     for (const name of [
-      'partners',
+      // R-096 第四片：往来单位入口已从侧栏移除，换成供应商页的图标钉住。
+      'suppliers',
       'purchaseRequests',
       'quotations',
       'financeRequests',
@@ -356,6 +372,7 @@ describe('生产分组的导航图标', () => {
       mesProcessRoutes: 'Route',
       mesDefectItems: 'TriangleAlert',
       mesReportRules: 'SlidersHorizontal',
+      processDocChanges: 'History',
       mesOperationPrices: 'CircleDollarSign',
       productionBoard: 'ChartGantt',
       productionStats: 'ChartPie',
@@ -395,6 +412,7 @@ describe('生产分组的导航图标', () => {
       'mesProcessRoutes',
       'mesDefectItems',
       'mesReportRules',
+      'processDocChanges',
       'mesOperationPrices',
       'workOrders',
       'workReports',

@@ -17,6 +17,9 @@ import { Route, Routes } from 'react-router';
 import enUS from '../../client/locales/en-US.js';
 import SalesOrderDetailPage from '../../client/pages/sales-orders/detail/index.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
+import { planningPermissionSet } from '../../database/main/seeds/202611280003_seed_order_review_grants.js';
+import { planningPageGrants } from '../../database/main/seeds/202611280015_seed_order_review_page_grants.js';
+import { planningReviewGrants } from '../../database/main/seeds/202611280044_seed_planning_review_grants.js';
 
 /** R-064 评审页签：显隐按会话实际动作，提交体按设计逐键钉住。全部数据编造。 */
 const T = 15_000;
@@ -87,6 +90,22 @@ const planner: AuthorizationSnapshot = {
 const sales: AuthorizationSnapshot = {
   ...base,
   permissions: [...base.permissions, grant('orderReviews', ['view'])],
+};
+/**
+ * R-077 P-4：计划身份的真实授权快照，逐条取自种子（003 的评审六动作与台账窄读、
+ * 015 的页面与选人、本片新增的 salesOrders.view），不是手搓的「有 view」夹具。
+ * 少掉本片那条授权，订单详情加载不出来，这条测试就会红。
+ */
+const realPlanning: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    ...planningPermissionSet.grants,
+    ...planningPageGrants,
+    ...planningReviewGrants,
+  ].map((entry) => ({
+    resource: entry.resource,
+    actions: entry.actions.map((action) => action.action),
+  })),
 };
 
 let permissions: AuthorizationSnapshot;
@@ -231,5 +250,18 @@ describe('sales order review tab (R-064)', () => {
     await waitFor(() => expect(detail).toHaveTextContent('2026-12-20'), WAIT);
     expect(screen.queryByRole('button', { name: enUS.orderReviews.new })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: enUS.orderReviews.confirm })).not.toBeInTheDocument();
+  });
+
+  it('R-077 P-4: a real planning session opens sales order detail and reaches the review tab', async () => {
+    await renderDetail(realPlanning);
+    // 先真的等到详情装配出来：没有 salesOrders.view 时订单号根本不会出现。
+    expect(await screen.findByText(ORDER.orderNo, {}, WAIT)).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('order-review-tab-trigger', {}, WAIT));
+    expect(await screen.findByTestId('order-review-tab', {}, WAIT)).toBeInTheDocument();
+    // 没有 viewPrice 的会话不渲染单价、金额列。
+    expect(
+      screen.queryByRole('columnheader', { name: enUS.orderDocs.fields.price }),
+    ).not.toBeInTheDocument();
   });
 });

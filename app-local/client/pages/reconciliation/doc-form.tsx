@@ -12,6 +12,7 @@ import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import {
   dictChoices, partnerChoiceFrom, personChoiceFrom, personChoices,
   useDictEntries, usePersonOptions, withKnownChoices, type DictEntry,
@@ -157,6 +158,15 @@ function DocForm({
   const formId = useId();
   const [values, setValues] = useState<DocFormValues>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) => validateDoc(current, t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -335,6 +345,7 @@ function DocForm({
           }
         />
         <FeedbackForm
+          onBlur={onBlur}
           id={formId}
           onSubmit={(event) => { event.preventDefault(); void doSubmit(false); }}
           submitting={busy}
@@ -394,7 +405,7 @@ function DocForm({
               {values.bindMode === 'sales_order' ? (
                 <ReconField id={`${formId}-customerId`} label={t('reconciliation.customer')} error={errors.customerId}>
                   <Select items={partnerChoices} value={values.customerId || null} onValueChange={(next) => set('customerId', next ?? '')}>
-                    <SelectTrigger id={`${formId}-customerId`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
+                    <SelectTrigger id={`${formId}-customerId`} className='w-full'><SelectValue placeholder={t('erp.partyPick.customer')} /></SelectTrigger>
                     <SelectContent>{partnerChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
                   </Select>
                 </ReconField>

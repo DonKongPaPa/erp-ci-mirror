@@ -5,6 +5,7 @@ import devTools from '../extensions/dev-account-switcher/locales/zh-CN.js';
 import requirementsBoard from '../extensions/dev-requirements-board/locales/zh-CN.js';
 import confirmations from '../extensions/dev-confirmations/locales/zh-CN.js';
 import feedback from '../extensions/dev-feedback/locales/zh-CN.js';
+import designSamples from '../extensions/dev-design-samples/locales/zh-CN.js';
 
 const zhCN: AppResource = {
   // The template's own copy; see `./en-US.ts`.
@@ -20,6 +21,15 @@ const zhCN: AppResource = {
     clear: '清空日期',
     invalid: '请按「年-月-日」填写有效日期。',
   },
+  timePicker: {
+    placeholder: 'HH:MM',
+    openPicker: '打开时间选择',
+    now: '此刻',
+    clear: '清空时间',
+    invalid: '请按「时:分」填写，时 0–23、分 0–59。',
+    hours: '时',
+    minutes: '分',
+  },
   navigation: {
     ...systemZhCN.navigation,
     quality: '质量工单',
@@ -33,7 +43,11 @@ const zhCN: AppResource = {
     aiUsage: '用量',
     hr: '人事',
     shifts: '班次定义',
-    partners: '客户与供应商',
+    crm: 'CRM',
+    customers: '客户',
+    // R-096 第四片：供应商管理分组与供应商页；往来单位入口已从侧栏移除。
+    supplierManagement: '供应商管理',
+    suppliers: '供应商',
     inventory: '物料与库存',
     stock: '库存查询',
     inboundOrders: '入库单',
@@ -67,6 +81,7 @@ const zhCN: AppResource = {
     approvals: '审批',
     approvalMine: '我的申请',
     approvalTasks: '我的审批',
+    documentCorrections: '更正申请',
     resetCompact: '恢复默认导航',
     businessMasterData: '基础资料',
     businessPurchase: '采购',
@@ -90,6 +105,8 @@ const zhCN: AppResource = {
     materialReturnDocs: '退料单',
     // R-092：单台码与追溯查询共用一页，挂在「生产」分组最后。
     productUnits: '单台码',
+    // R-067：近期变更排在五个 MES 设置页之后。
+    processDocChanges: '工艺文件近期变更',
   },
   settings: {
     ...systemZhCN.settings,
@@ -845,6 +862,7 @@ const zhCN: AppResource = {
     },
   },
   erp: {
+    partyPick: { supplier: '选供应商', customer: '选客户' },
     actions: {
       create: '创建',
       save: '保存',
@@ -923,32 +941,33 @@ const zhCN: AppResource = {
       lineSummary: '第 {{rows}} 行有问题。',
     },
   },
-  // R-014 客户与供应商的页面（《基座ERP前端设计》3.2）。
-  partners: {
-    title: '客户与供应商',
-    description:
-      '客户与供应商各有一个标签；同一家单位既买又卖时，两个标签里都有它。',
-    newTitle: '新建客户或供应商',
-    detailTitle: '客户与供应商详情',
+  // 单据表单里「往来单位」选择器复用的两侧标签（旧页面已下线，只留这两个词条）。
+  partners: { kind: { customer: '客户', supplier: '供应商' } },
+  // R-096 第三片：CRM 客户页面。
+  customers: {
+    title: '客户',
+    description: '客户档案与供应商共用往来实体信息；客户没有启用、停用状态。',
+    newTitle: '新建客户',
+    detailTitle: '客户详情',
     searchLabel: '按名称或编码搜索',
-    empty: '还没有客户或供应商',
-    kind: { customer: '客户', supplier: '供应商' },
-    noun: { customer: '客户', supplier: '供应商', both: '往来单位' },
-    newKind: '新建{{kind}}',
-    editKind: '编辑{{kind}}',
+    empty: '还没有客户',
     codeLabel: '编码 {{code}}',
+    entityType: { company: '公司', person: '个人' },
+    entity: { title: '实体信息' },
+    profile: { title: '客户档案' },
+    relatedOrders: '关联订单',
+    relatedOrdersCount: '关联订单（{{count}}）',
     form: {
-      editTitle: '编辑客户或供应商',
-      editDescription: '编码 {{code}} 和类型不能修改。',
-      kindsHint: '至少勾一项；两项都勾表示这家单位既是客户也是供应商。',
+      editTitle: '编辑客户',
+      editDescription: '编码 {{code}} 不能修改。',
       noSelection: '不选',
     },
-    createdToast: '已创建{{kind}}“{{name}}”',
-    savedToast: '已保存“{{name}}”',
-    activatedToast: '已启用“{{name}}”',
-    deactivatedToast: '已停用“{{name}}”',
-    deactivateTitle: '停用“{{name}}”？',
-    deactivateDescription: '停用后新单据里不能再选它，已有的单据不受影响。',
+    fields: {
+      entityType: '实体类型',
+      primaryContact: '主要联系人 / 电话 / 职务',
+      group: '客户分组',
+      salesperson: '销售员',
+    },
     contacts: '联系人',
     contact: {
       title: '职务',
@@ -956,27 +975,8 @@ const zhCN: AppResource = {
       primary: '首要',
       setPrimary: '设为首要联系人',
       add: '添加联系人',
-      addTitle: '添加联系人',
-      addDescription: '加到“{{name}}”名下。',
-      editTitle: '编辑联系人',
-      editDescription: '{{partner}}的联系人 {{name}}。',
+      remove: '删除联系人',
       empty: '还没有联系人',
-      addedToast: '已添加联系人',
-      savedToast: '已保存联系人“{{name}}”',
-    },
-    errors: {
-      inactive: '这条记录已停用，请先启用。',
-      kindRequired: '客户与供应商至少勾一项。',
-      invalidBankCode: '联行号只能包含字母和数字。',
-    },
-    fields: {
-      customerGroup: '客户分组',
-      supplierGroup: '供应商分组',
-      salesperson: '销售员',
-      buyer: '采购员',
-      payeeAccountNo: '收款账号',
-      payeeBankName: '开户行',
-      payeeBankCode: '联行号',
     },
     address: {
       title: '交货地址',
@@ -984,18 +984,69 @@ const zhCN: AppResource = {
       isDefault: '默认地址',
       default: '默认',
       add: '添加地址',
-      addTitle: '新增交货地址',
-      editTitle: '编辑交货地址',
-      addDescription: '为“{{name}}”添加一条交货地址。',
-      editDescription: '编辑“{{name}}”的一条交货地址。',
+      remove: '删除地址',
       setDefault: '设为默认',
-      notCustomer: '交货地址是客户侧的数据，采购侧不能维护。',
       empty: '还没有交货地址',
-      addedToast: '已添加交货地址',
-      savedToast: '已保存交货地址',
-      defaultToast: '已把“{{address}}”设为默认地址',
-      deactivatedToast: '已停用交货地址',
-      activatedToast: '已启用交货地址',
+    },
+    createdToast: '已创建客户“{{name}}”',
+    createdLinkedToast: '已在已有往来实体上创建客户“{{name}}”',
+    linkedSupplierToast: '这家公司同时也是供应商',
+    savedToast: '已保存“{{name}}”',
+    sharedWarning: '这家公司同时也是供应商，名称改了以后供应商那边也会一起改。',
+    sharedEditToast: '供应商那边已同步为同一个名称',
+    errors: {
+      contactRows: '每一行联系人都要填姓名。',
+      addressRows: '每一行地址都要填详细地址。',
+      partialSave: '客户已保存，但以下几行没存上：{{rows}}。请留在本页重试。',
+    },
+  },
+  // R-096 第四片：供应商档案与联系人小表；没有交货地址，状态承接供应商准入。
+  suppliers: {
+    title: '供应商',
+    description: '供应商档案与客户共用往来实体信息；供应商保留启用、停用状态。',
+    newTitle: '新建供应商',
+    detailTitle: '供应商详情',
+    searchLabel: '按名称或编码搜索',
+    empty: '还没有供应商',
+    codeLabel: '编码 {{code}}',
+    entityType: { company: '公司', person: '个人' },
+    entity: { title: '实体信息' },
+    profile: { title: '供应商档案' },
+    relatedOrders: '关联订单',
+    relatedOrdersCount: '关联订单（{{count}}）',
+    form: {
+      editTitle: '编辑供应商',
+      editDescription: '编码 {{code}} 不能修改。',
+      noSelection: '不选',
+    },
+    fields: {
+      entityType: '实体类型',
+      contact: '联系人',
+      group: '供应商分组',
+      buyer: '采购员',
+      payeeAccountNo: '收款账号',
+      payeeBankName: '开户银行',
+      payeeBankCode: '银行代码',
+    },
+    contacts: '联系人',
+    contact: {
+      title: '职务',
+      isPrimary: '首要',
+      primary: '首要',
+      setPrimary: '设为首要联系人',
+      add: '添加联系人',
+      remove: '删除联系人',
+      empty: '还没有联系人',
+    },
+    createdToast: '已创建供应商“{{name}}”',
+    createdLinkedToast: '已在已有往来实体上创建供应商“{{name}}”',
+    linkedCustomerToast: '这家公司同时也是客户',
+    savedToast: '已保存“{{name}}”',
+    sharedWarning: '这家公司同时也是客户，名称改了以后客户那边也会一起改。',
+    sharedEditToast: '客户那边已同步为同一个名称',
+    errors: {
+      contactRows: '每一行联系人都要填姓名。',
+      partialSave: '供应商已保存，但以下几行没存上：{{rows}}。请留在本页重试。',
     },
   },
   // R-020 仓库页（《基座ERP前端设计》3.3）。仓库不设详情：字段太少，列表里已经看全。
@@ -1342,6 +1393,9 @@ const zhCN: AppResource = {
       orderNo: '单号',
       // R-021 请购单转单回链：只有带 purchaseRequestId 的采购订单才画这一行。
       sourcePurchaseRequest: '来源请购单',
+      // SIMU-F06：回链文案自述「请购单 + 单据号」；没有请购单读权限的会话只看到不带编号的一句。
+      sourceRequestLink: '请购单 {{docNo}}',
+      sourceRequestPlain: '请购单',
       orderDate: '单据日期',
       submittedAt: '提交时间',
       item: '物料',
@@ -2554,7 +2608,16 @@ const zhCN: AppResource = {
         update: '修改供应商',
       },
     },
-    partners: { tables: { partners: '往来单位', contacts: '联系人' } },
+    partners: {
+      tables: {
+        partners: '往来单位',
+        entities: '往来实体',
+        customers: '客户档案',
+        suppliers: '供应商档案',
+        contacts: '联系人',
+        addresses: '交货地址',
+      },
+    },
     expenses: {
       title: '支出记录',
       tables: { records: '支出记录', lines: '支出记录 lines' },
@@ -2657,8 +2720,9 @@ const zhCN: AppResource = {
       warehouseInactive: '这个仓库已停用，请换一个。',
     },
   },
-  // R-037 / R-082 / R-083 / R-087：头像菜单的账户切换、需求池看板、待确认事项与测试反馈，都是开发环境专用。R-073：只在开发构建里并入 ——
-  // 生产构建把 `import.meta.env.DEV` 换成常量假，这个展开连同它引入的词条表一起被摇掉；check-dist.sh 再断言一次。
+  // R-037 / R-082 / R-083 / R-087 / R-101：头像菜单的账户切换、需求池看板、待确认事项、测试反馈与列表打样，
+  // 都是开发环境专用。R-073：只在开发构建里并入 —— 生产构建把 `import.meta.env.DEV` 换成常量假，
+  // 这个展开连同它引入的词条表一起被摇掉；check-dist.sh 再断言一次。
   ...(import.meta.env.DEV
     ? {
         devTools: {
@@ -2666,6 +2730,7 @@ const zhCN: AppResource = {
           ...requirementsBoard,
           ...confirmations,
           ...feedback,
+          ...designSamples,
         },
       }
     : {}),
@@ -3222,6 +3287,69 @@ const zhCN: AppResource = {
       search: '搜索候选人',
       empty: '没有匹配的候选人。',
       loadFailed: '候选人读取失败。',
+    },
+  },
+  // R-080 一期第二片：更正申请列表、详情与单据详情上的标注 / 记录页签。
+  documentCorrections: {
+    title: '更正申请',
+    description: '查看更正申请及其审批状态。',
+    badge: '更',
+    changed: '已修改',
+    scope: {
+      pending: '待我审批',
+      submitted: '我提交的',
+    },
+    pending: {
+      empty: '没有待你审批的更正申请。',
+    },
+    submitted: {
+      empty: '你还没有提交过更正申请。',
+    },
+    fields: {
+      doc: '单据',
+      applicant: '申请人',
+      reason: '原因',
+      status: '状态',
+      createdAt: '申请时间',
+      details: '更正明细',
+      approvalId: '审批单号',
+    },
+    status: {
+      requested: '申请中',
+      approved: '已通过',
+      rejected: '已驳回',
+      returned: '已退回',
+      withdrawn: '已撤回',
+    },
+    errors: {
+      forbidden: '你没有查看这张更正申请的权限。',
+      notFound: '这张更正申请不存在。',
+    },
+    records: {
+      tab: '更正记录',
+      empty: '还没有已通过的更正。',
+    },
+    detail: {
+      title: '更正详情',
+      summary: '申请内容',
+      approval: '审批信息',
+      openDoc: '打开原单据',
+      openApproval: '去审批',
+    },
+    request: {
+      action: '申请更正',
+      title: '申请更正',
+      description: '填写原因与至少一条更正明细，提交后需要审批。',
+      submit: '提交申请',
+      reasonRequired: '原因不能为空。',
+      detailRequired: '至少添加一条更正明细。',
+      detailFieldRequired: '每条明细都要填字段名。',
+      addRow: '添加明细',
+      removeRow: '移除第 {{row}} 条明细',
+      field: '字段名',
+      before: '改前',
+      after: '改后',
+      submitted: '更正申请已提交。',
     },
   },
   stocktaking: {
@@ -4608,6 +4736,100 @@ const zhCN: AppResource = {
       issueVoided: '已作废领料单',
       returnVoided: '已作废退料单',
     },
+  },
+  processDocs: {
+    tab: '工艺文件',
+    loading: '正在确认权限…',
+    columns: {
+      name: '文件名',
+      category: '分类',
+      version: '版本',
+      status: '状态',
+      uploader: '上传人',
+      createdAt: '上传时间',
+    },
+    categories: {
+      drawing: '图纸',
+      workInstruction: '作业指导书',
+      toolingPlan: '工装夹具方案',
+      other: '其它',
+    },
+    status: {
+      disabled: '已停用',
+    },
+    filters: {
+      category: '分类',
+      history: '查看历史',
+    },
+    actions: {
+      upload: '上传工艺文件',
+      uploadVersion: '上传新版本',
+      download: '下载',
+      disable: '停用',
+      disableConfirm: '停用工艺文件',
+    },
+    disable: {
+      title: '停用“{name}”？',
+      description: '停用后默认列表不再显示，历史中仍可查到并下载。',
+    },
+    empty: '这条物料还没有工艺文件。',
+    upload: {
+      newTitle: '上传工艺文件',
+      versionTitle: '上传新版本',
+      file: '文件',
+      category: '分类',
+      reason: '变更原因',
+      recipients: '收件人',
+      recipientsHint: '只显示标识与姓名，不显示邮箱与手机号。',
+      recipientsPlaceholder: '选择收件人',
+      recipientsSearch: '按标识或姓名搜索',
+      recipientsEmpty: '没有匹配的收件人',
+      submit: '上传',
+      success: '工艺文件已上传',
+      noAccess: '你没有上传工艺文件的权限。',
+      fileRequired: '请先选择文件。',
+      reasonRequired: '请填写变更原因。',
+    },
+  },
+  processDocChanges: {
+    title: '工艺文件近期变更',
+    description: '按时间倒序查看工艺文件的变更记录。',
+    filters: {
+      item: '物料',
+      itemPlaceholder: '全部物料',
+      itemSearch: '按编码或名称搜索',
+      itemEmpty: '没有匹配的物料',
+      itemLoading: '正在加载物料',
+      itemError: '物料加载失败',
+      itemRetry: '重试',
+      itemClear: '清除物料',
+      category: '分类',
+      period: '时间',
+      range: '起止日期',
+      from: '开始日期',
+      to: '结束日期',
+      clearRange: '清除区间',
+    },
+    periods: {
+      all: '全部时间',
+      days7: '近 7 天',
+      days30: '近 30 天',
+      days90: '近 90 天',
+      custom: '自定义',
+    },
+    columns: {
+      item: '物料',
+      docKey: '文件键',
+      category: '分类',
+      name: '文件名',
+      reason: '变更原因',
+      version: '版本',
+      createdAt: '变更时间',
+      recipients: '收件人',
+      uploader: '操作人',
+    },
+    noRecipients: '无',
+    empty: '暂无工艺文件变更记录。',
   },
 };
 

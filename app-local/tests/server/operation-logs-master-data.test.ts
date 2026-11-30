@@ -13,7 +13,8 @@ import { get, unique, write } from '../helpers/orders.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
 /**
- * R-079 接入批次⑤（主数据）：22 个写端点逐条在同事务追加操作记录。
+ * R-079 接入批次⑤（主数据）：下线与旧适配层的 6 个写端点后，16 条逐条追加操作记录。
+ * 旧 partners 类型的行仍保留在库里并可查，读取映射见 operation-logs-read-closing。
  * 全部在真 Postgres 上跑；每一行都断言「调用后恰好多一行，action / docType / docId 对得上」。
  */
 const it = createAppTest({
@@ -51,7 +52,7 @@ async function logsOf(connection: Conn, docId: string, action: string): Promise<
 const bodyOf = async (response: Response): Promise<Row> =>
   (await response.clone().json()) as Row;
 
-it('22 个主数据写端点逐条在同事务追加操作记录', async ({ testApp, connection }) => {
+it('16 个主数据写端点逐条在同事务追加操作记录', async ({ testApp, connection }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
 
   // 前提：每个端点的入参都来自它自己已经接受、业务表本来就存的字段。
@@ -86,51 +87,7 @@ it('22 个主数据写端点逐条在同事务追加操作记录', async ({ test
     expect(String(rows[0]!.actorId)).toBe(String(admin.user.id));
   };
 
-  // ① 往来单位 6 条：建 / 改 / 联系人建改 / 地址建改。
-  let partnerId = '';
-  await run('partners 建单位', 201, { docType: DOC_TYPE.partners, action: 'create' }, async () => {
-    const response = await admin.fetch('/partners', write({
-      name: `编造的往来单位${unique('P')}`, isCustomer: true,
-    }));
-    partnerId = String((await bodyOf(response)).id ?? '');
-    return { response, docId: partnerId };
-  });
-  await run('partners 改单位', 200, { docType: DOC_TYPE.partners, action: 'update' }, async () => {
-    const response = await admin.fetch(`/partners/${partnerId}`, write({
-      name: `编造的往来单位改名${unique('P')}`,
-    }, 'PATCH'));
-    return { response, docId: partnerId };
-  });
-  let contactId = '';
-  await run('partners 建联系人', 200, { docType: DOC_TYPE.partners, action: 'add_contact' }, async () => {
-    const response = await admin.fetch(`/partners/${partnerId}/contacts`, write({
-      name: '编造的联系人', title: '采购',
-    }));
-    contactId = String((await bodyOf(response)).id ?? '');
-    return { response, docId: partnerId };
-  });
-  await run('partners 改联系人', 200, { docType: DOC_TYPE.partners, action: 'update_contact' }, async () => {
-    const response = await admin.fetch(`/partners/${partnerId}/contacts/${contactId}`, write({
-      title: '销售',
-    }, 'PATCH'));
-    return { response, docId: partnerId };
-  });
-  let addressId = '';
-  await run('partners 建地址', 201, { docType: DOC_TYPE.partners, action: 'add_address' }, async () => {
-    const response = await admin.fetch(`/partners/${partnerId}/addresses`, write({
-      address: `编造的交货地址${unique('A')}`,
-    }));
-    addressId = String((await bodyOf(response)).id ?? '');
-    return { response, docId: partnerId };
-  });
-  await run('partners 改地址', 200, { docType: DOC_TYPE.partners, action: 'update_address' }, async () => {
-    const response = await admin.fetch(`/partners/${partnerId}/addresses/${addressId}`, write({
-      address: `编造的交货地址改${unique('A')}`,
-    }, 'PATCH'));
-    return { response, docId: partnerId };
-  });
-
-  // ② 物料 2 条。
+  // ① 物料 2 条。
   let itemId = '';
   await run('items 建物料', 201, { docType: DOC_TYPE.items, action: 'create' }, async () => {
     const response = await admin.fetch('/items', write({
@@ -276,18 +233,18 @@ it('敏感字段与白名单：电话与采购价只记改过，白名单字段�
 
   // 字段都是端点本来就收、业务表本来就存的：联系人 phone、物料 basePurchasePrice。
   const phone = `R079_PRIVATE_${randomUUID().replaceAll('-', '').slice(0, 8)}`;
-  const partnerResponse = await admin.fetch('/partners', write({
-    name: `编造的往来单位${unique('P')}`, isCustomer: true,
+  const customerResponse = await admin.fetch('/customers', write({
+    name: `编造的客户${unique('P')}`,
   }));
-  expect(partnerResponse.status, `建往来单位失败：${await partnerResponse.clone().text()}`).toBe(201);
-  const partnerId = String((await bodyOf(partnerResponse)).id);
-  const contactResponse = await admin.fetch(`/partners/${partnerId}/contacts`, write({
+  expect(customerResponse.status, `建客户失败：${await customerResponse.clone().text()}`).toBe(201);
+  const partnerId = String((await bodyOf(customerResponse)).id);
+  const contactResponse = await admin.fetch(`/customers/${partnerId}/contacts`, write({
     name: '编造的联系人', phone,
   }));
-  expect(contactResponse.status, `建联系人失败：${await contactResponse.clone().text()}`).toBe(200);
+  expect(contactResponse.status, `建联系人失败：${await contactResponse.clone().text()}`).toBe(201);
   const contactId = String((await bodyOf(contactResponse)).id);
   const updatedPhone = `R079_PRIVATE_${randomUUID().replaceAll('-', '').slice(0, 8)}`;
-  const contactPatch = await admin.fetch(`/partners/${partnerId}/contacts/${contactId}`, write({
+  const contactPatch = await admin.fetch(`/customers/${partnerId}/contacts/${contactId}`, write({
     phone: updatedPhone,
   }, 'PATCH'));
   expect(contactPatch.status, `改联系人失败：${await contactPatch.clone().text()}`).toBe(200);

@@ -21,6 +21,7 @@ import {
 import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { errorText, type Translate } from '#components/erp/messages';
+import { OperationLogPanel } from '#components/erp/operation-log-panel';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import { TableCell } from '#components/ui/table';
@@ -264,6 +265,11 @@ export default function PurchaseRequestDetailPage(): ReactElement {
       <DocumentPage
         title={request?.docNo ?? t('purchaseRequests.detailTitle')}
         badge={request ? <RequestStatusBadge status={request.status} /> : undefined}
+        correction={
+          request
+            ? { docType: 'purchaseRequests', docId: request.id, editable }
+            : undefined
+        }
         status={status}
         actions={
           request ? (
@@ -342,6 +348,13 @@ export default function PurchaseRequestDetailPage(): ReactElement {
                   {fileError}
                 </p>
               ) : null}
+            </DocumentSection>
+            {/*
+              R-079 / SIMU-F10：转出采购订单后，这一侧也能看到「转为采购订单 …」一行。
+              读取端点与授权沿用服务端现成的 operation-logs/doc；没读权限时组件只给一句说明。
+            */}
+            <DocumentSection title={t('operationLog.tab')}>
+              <OperationLogPanel docType='purchaseRequests' docId={request.id} />
             </DocumentSection>
           </>
         ) : null}

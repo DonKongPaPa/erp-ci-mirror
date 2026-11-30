@@ -307,6 +307,11 @@ export default function WorkOrderDetailPage(): ReactElement {
     <>
       <DocumentPage
         title={workOrder?.docNo ?? t('workOrders.detailTitle')}
+        correction={
+          workOrder
+            ? { docType: 'internalProductionOrders', docId: workOrder.id, editable: false }
+            : undefined
+        }
         badge={
           workOrder ? (
             <StatusBadge size='sm' tone={statusTone(workOrder.status)}>

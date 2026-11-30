@@ -133,6 +133,14 @@ const viewer: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [grant('materialShortages', ['view']), grant('items', ['view'])],
 };
+/** 发起范围收窄后的 staff：能记缺料、看缺料，但没有 convert。 */
+const staff: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    grant('materialShortages', ['view', 'create', 'update', 'void']),
+    grant('items', ['view']),
+  ],
+};
 const nobody: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [grant('items', ['view'])],
@@ -425,6 +433,21 @@ describe('缺料查询页面（R-019 W3-5）', () => {
       table.getByRole('link', { name: L.fields.purchaseRequest }),
     ).toHaveAttribute('href', expect.stringContaining('/purchase-requests/pr1'));
     expect(screen.getAllByTestId('shortage-card')).toHaveLength(3);
+  });
+
+  it('staff 会话仍可新建缺料单，列表给新建入口', async () => {
+    await renderAt('/material-shortages', staff);
+    expect(await screen.findByText(DOC, {}, WAIT)).toBeVisible();
+    expect(
+      screen.getAllByRole('button', { name: L.actions.new }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('staff 会话的缺料详情不画「转请购」按钮', async () => {
+    await renderAt('/material-shortages/q1', staff);
+    // 先等到单据真的渲染出来，再断言按钮不存在。
+    expect(await screen.findByText(DOC, {}, WAIT)).toBeVisible();
+    expect(screen.queryByRole('button', { name: L.actions.convert })).not.toBeInTheDocument();
   });
 
   it('转请购：勾选行写进 PATCH、部门写进 convert 请求体，确认框点名单号', async () => {

@@ -285,6 +285,15 @@ export default function StocktakingDetailPage(): ReactElement {
       <DocumentPage
         title={stock?.docNo ?? t('stocktaking.detailTitle')}
         badge={stock ? <StocktakingStatusBadge status={stock.status} /> : undefined}
+        correction={
+          stock
+            ? {
+                docType: 'stocktakings',
+                docId: stock.id,
+                editable: stock.status === 'staging',
+              }
+            : undefined
+        }
         status={status}
         actions={
           stock ? (

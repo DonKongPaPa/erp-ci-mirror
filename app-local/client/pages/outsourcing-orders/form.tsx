@@ -22,6 +22,7 @@ import { FeedbackForm } from '#components/feedback-form';
 import { DetailSection } from '#components/erp/detail';
 import { LinesTable } from '#components/erp/document';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -94,7 +95,7 @@ export default function OutsourcingFormPage({
   const record = useOutsourcing(id, editing && view.can);
   const items = useReferencePage<Item>('items', view.can);
   const warehouses = useReferencePage<WarehouseOption>('warehouses', view.can);
-  const partners = useReferencePage<PartnerOption>('partners', view.can);
+  const partners = useReferencePage<PartnerOption>('suppliers/options', view.can);
   const order = record.data;
 
   const owner = useResolvedPath(editing ? '../..' : '..').pathname;
@@ -211,6 +212,15 @@ function OutsourceForm({
   const formId = useId();
   const [values, setValues] = useState<OutsourcingFormValues>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) => validateOutsourcingForm(current, t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -297,10 +307,10 @@ function OutsourceForm({
     label: one.name,
     disabled: one.status !== 'active',
   }));
+  // 供应商选项端点只回在用的，不用 status 再裁一次。
   const partnerOpts = (partners ?? []).map((one) => ({
     value: one.id,
     label: one.name,
-    disabled: one.status !== 'active',
   }));
 
   const linesColumns = (
@@ -325,7 +335,8 @@ function OutsourceForm({
           >
             <Select
               items={itemOpts}
-              value={line.itemId || undefined}
+              // 新行是空串，选中后变成标识：两态都给受控值，避免同页另一处同样的警告。
+              value={line.itemId || null}
               onValueChange={(value) => {
                 const chosen = items?.find((item) => item.id === value);
                 setLine(section, line.key, {
@@ -429,6 +440,7 @@ function OutsourceForm({
           }
         />
         <FeedbackForm
+          onBlur={onBlur}
           id={formId}
           data-testid='outsourcing-form'
           onSubmit={(event) => void onSubmit(event)}
@@ -460,7 +472,7 @@ function OutsourceForm({
                 value={values.partnerId}
                 onChange={(value) => set('partnerId', value)}
                 options={partnerOpts}
-                placeholder={t('outsourcing.form.choose')}
+                placeholder={t('erp.partyPick.supplier')}
                 disabled={busy}
               />
               <SelectField

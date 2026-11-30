@@ -13,6 +13,36 @@ const zhCN: AppServerResource = {
       dictCodeInvalid: '分组的码不是字典里在用的取值：{{reason}}。',
       personInvalid: '这个人不是在职员工：{{reason}}。',
       addressNotFound: '这个往来单位下没有这条交货地址。',
+      entityConflict: '这个税号已经被另一家往来实体占用。',
+    },
+  },
+  // R-096 第二片：客户与供应商两组新端点的规则码文案。
+  customers: {
+    errors: {
+      invalidName: '名称必填。',
+      notFound: '这个客户不存在。',
+      entityNotFound: '指定的往来实体不存在。',
+      entityConflict: '这个实体已经有客户档案，或者税号已经被另一家实体占用。',
+      invalidUpdate: '至少要给一项要改的内容。',
+      contactNotFound: '这个客户下没有这条联系人。',
+      addressNotFound: '这个客户下没有这条交货地址。',
+      dictCodeInvalid: '客户分组的码不是字典里在用的取值：{{reason}}。',
+      personInvalid: '销售员不是在职员工：{{reason}}。',
+      entityArgsConflict: '指定已有实体时不能再带实体信息：{{reason}}。',
+    },
+  },
+  suppliers: {
+    errors: {
+      invalidName: '名称必填。',
+      notFound: '这个供应商不存在。',
+      entityNotFound: '指定的往来实体不存在。',
+      entityConflict: '这个实体已经有供应商档案，或者税号已经被另一家实体占用。',
+      invalidUpdate: '至少要给一项要改的内容。',
+      contactNotFound: '这个供应商下没有这条联系人。',
+      addressNotFound: '这个供应商下没有交货地址。',
+      dictCodeInvalid: '供应商分组的码不是字典里在用的取值：{{reason}}。',
+      personInvalid: '采购员不是在职员工：{{reason}}。',
+      entityArgsConflict: '指定已有实体时不能再带实体信息：{{reason}}。',
     },
   },
   items: {
@@ -286,6 +316,12 @@ const zhCN: AppServerResource = {
       recipients: '过期任务的审批人。',
       title: '{{workflowKey}} 仍待处理',
       body: '{{applicantName}} 提交的 {{workflowKey}} 审批单 {{approvalId}} 仍等待你处理。',
+    },
+  },
+  // 工艺文件写端点的规则码文案；端点用 getRequestTranslator + defaultValue 兜底。
+  processDocuments: {
+    errors: {
+      recipientsInvalid: '收件人去重后最多 20 个，且每个账号都必须存在。',
     },
   },
   // R-067 第一片：工艺文件变更的站内通知模板词条；只发站内，邮件是预案。

@@ -44,7 +44,8 @@ import { isDevAccountSwitcherEnabled } from '../dev-tools/settings.js';
  */
 
 const AnswerSchema = z.object({
-  answer: z.string(),
+  // 单选传字符串、多选传字符串数组；具体是否合法由 answerError 按题目判定。
+  answer: z.union([z.string(), z.array(z.string())]),
   note: z.string().optional(),
 });
 
@@ -59,10 +60,16 @@ const QuestionSchema = z.object({
   question: z.string(),
   default: z.string(),
   options: z.array(z.string()).optional(),
+  multi: z.boolean().optional(),
   source: z.string(),
   closed: z.boolean().optional(),
   latestAnswer: z
-    .object({ id: z.string(), answer: z.string(), note: z.string(), at: z.string() })
+    .object({
+      id: z.string(),
+      answer: z.union([z.string(), z.array(z.string())]),
+      note: z.string(),
+      at: z.string(),
+    })
     .nullable(),
   processed: z
     .object({
@@ -196,7 +203,7 @@ export function createConfirmationsRoutes(): AppApiRouteContribution<Application
         tags: ['Dev tools'],
         summary: 'Append an answer to a pending confirmation',
         description:
-          'Development builds only, administrators only. Appends an answer; a single-choice answer must be one of the listed options.',
+          'Development builds only, administrators only. Appends an answer; a single-choice answer must be one listed option, a multi-choice answer is an array of listed options.',
         operationId: 'postDevConfirmationAnswer',
         responses: {
           '201': dataResponse(SnapshotSchema),
@@ -206,6 +213,10 @@ export function createConfirmationsRoutes(): AppApiRouteContribution<Application
           '503': apiErrorResponse(503),
         },
       }),
+      async (context, next) => {
+        await requireAdmin(context, authz);
+        await next();
+      },
       apiValidator('json', AnswerSchema),
       async (context) => {
         await requireAdmin(context, authz);
@@ -216,11 +227,16 @@ export function createConfirmationsRoutes(): AppApiRouteContribution<Application
           const questions = await readQuestions();
           const question = questions.find((item) => item.id === id);
           if (question === undefined) throw badRequest('UNKNOWN_ID');
-          const reason = answerError(question, body.answer);
+          // 多选题统一按数组存；老调用方给单字符串时归一成一项，状态文件里形状一致。
+          const answer =
+            question.multi === true && typeof body.answer === 'string'
+              ? [body.answer]
+              : body.answer;
+          const reason = answerError(question, answer);
           if (reason !== null) throw badRequest(reason);
           const at = new Date().toISOString();
           const state = await mutateState((current) => {
-            const next = appendAnswer(current, id, body.answer, note, at);
+            const next = appendAnswer(current, id, answer, note, at);
             return { state: next, result: next };
           });
           return context.json({ data: buildSnapshot(questions, state) }, 201);
@@ -250,6 +266,10 @@ export function createConfirmationsRoutes(): AppApiRouteContribution<Application
           '503': apiErrorResponse(503),
         },
       }),
+      async (context, next) => {
+        await requireAdmin(context, authz);
+        await next();
+      },
       apiValidator('json', ClarificationSchema),
       async (context) => {
         // 和答复端点一样：先认管理员，再读清单，403 的响应里不带任何题目文本。

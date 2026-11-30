@@ -1,4 +1,5 @@
 import ApiKeysPolicyProvider from './api-keys-policy.js';
+import ApproverResolutionProvider from './approver-resolution.js';
 import ApprovalNotificationsProvider from './approval-notifications.js';
 import ApprovalTimeoutProvider from './approval-timeout.js';
 import ApprovalsProvider from '../approvals-service.js';
@@ -10,6 +11,7 @@ import DocPrintProvider from './doc-print.js';
 import DepartmentMutationsProvider from './department-mutations.js';
 import DepartmentProvider from './departments.js';
 import DevToolsGuardProvider from './dev-tools-guard.js';
+import DocumentCorrectionsProvider from './document-corrections.js';
 import EmployeesProvider from './employee-service.js';
 import FinanceProvider from './finance.js';
 import ReconciliationProvider from './reconciliation.js';
@@ -42,6 +44,7 @@ import FinanceRequestsProvider from './finance-requests.js';
 import OrderLedgerProvider from './order-ledger.js';
 import OrderReviewsProvider from './order-reviews.js';
 import PartnersProvider from './partners.js';
+import PartyProfilesProvider from './party-profiles.js';
 import QualityDraftingProvider from './quality-drafting.js';
 import QualityAskProvider from './quality-ask.js';
 import QualityModelGatewayProvider from './quality-model-gateway.js';
@@ -63,6 +66,10 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   SubmissionProvider,
   // R-016：统一发号器，内部服务；没有页面与端点，顺序无关。
   CodesProvider,
+  // R-080 一期第二片：审批人解析的共享服务；请购与更正申请共用，顺序无关。
+  ApproverResolutionProvider,
+  // R-080 一期第二片：更正申请读写服务；审批终态回写挂在 lifecycle 回调上，顺序无关。
+  DocumentCorrectionsProvider,
   // R-021 加片：单据附件的盘存储与绑定服务；无调用方时也能被容器解析。
   DocFilesProvider,
   // R-076：打印数据与痕迹的只读/追加服务；无调用方时也能被容器解析。
@@ -84,6 +91,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   ShiftsProvider,
   // R-014：往来单位的读服务与写服务；发号器由 CodesProvider 提供，顺序无关。
   PartnersProvider,
+  // R-096 第二片：客户与供应商两组新端点的读写服务；发号器与员工服务同上。
+  PartyProfilesProvider,
   // R-019：物料、单位、分类的读服务与写服务；发号器由 CodesProvider 提供。
   ItemsProvider,
   // R-019 波 2：BOM 读写、版本选取与唯一的递归展开服务；登记顺序无关。

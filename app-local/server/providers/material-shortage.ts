@@ -514,6 +514,7 @@ export class MaterialShortageService {
           docType: 'materialShortages', docId: id,
           docNo: current.docNo === undefined ? null : String(current.docNo),
           action: 'convert',
+          reason: `转为请购单 ${requestRow?.docNo ?? purchaseRequestId}`,
           changeSummary: { changed: [
             { field: 'status', before: String(current.status), after: 'converted' },
           ] },
@@ -526,7 +527,7 @@ export class MaterialShortageService {
           docType: 'purchaseRequests', docId: purchaseRequestId,
           docNo: requestRow?.docNo ?? null,
           action: 'create',
-          reason: `缺料查询 ${String(current.docNo ?? id)} 转请购生成`,
+          reason: `由缺料查询 ${String(current.docNo ?? id)} 转请购生成（请购单 ${requestRow?.docNo ?? purchaseRequestId}）`,
           changeSummary: { changed: [
             { field: 'status', after: 'draft' },
           ] },

@@ -209,6 +209,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeOutsource(context, 'view');
+        await next();
+      },
       apiValidator('query', OutsourceListQuery),
       async (context) => {
         await authorizeOutsource(context, 'view');
@@ -231,6 +235,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '404': apiErrorResponse(404), '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeOutsource(context, 'view');
+        await next();
+      },
       apiValidator('query', DetailQuery),
       async (context) => {
         await authorizeOutsource(context, 'view');
@@ -264,6 +272,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '422': unprocessable, '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeOutsource(context, 'create');
+        await next();
+      },
       apiValidator('json', CreateOutsourceBody),
       async (context) => {
         await authorizeOutsource(context, 'create');
@@ -287,6 +299,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeOutsource(context, 'update');
+        await next();
+      },
       apiValidator('json', UpdateOutsourceBody),
       async (context) => {
         await authorizeOutsource(context, 'update');
@@ -332,6 +348,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeOutsource(context, 'void');
+        await next();
+      },
       apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeOutsource(context, 'void');

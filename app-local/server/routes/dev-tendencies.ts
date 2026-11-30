@@ -177,6 +177,10 @@ export function createTendenciesRoutes(): AppApiRouteContribution<Application> {
           '503': apiErrorResponse(503),
         },
       }),
+      async (context, next) => {
+        await requireAdmin(context, authz);
+        await next();
+      },
       apiValidator('json', CorrectionSchema),
       async (context) => {
         await requireAdmin(context, authz);

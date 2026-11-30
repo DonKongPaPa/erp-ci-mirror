@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent, type ReactElement,
 import { useNavigate } from 'react-router';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { FeedbackForm } from '#components/feedback-form';
 import { useOptionPage } from '#components/erp/options';
 import { PageContainer } from '#components/page-container';
@@ -82,6 +83,23 @@ export default function IssueFormPage(): ReactElement {
   const [actionError, setActionError] = useState<string>();
   const [workOrders, setWorkOrders] = useState<readonly WorkOrderOption[]>([]);
   const warehouses = useOptionPage<WarehouseOption>('warehouses?status=active', warehouseView.can);
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  // 放在所有提前返回之前，保证每种渲染路径的 hook 数量一致；仓库默认值与提交时一致。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) =>
+      validateIssueForm(
+        {
+          ...current,
+          warehouseId: current.warehouseId || warehouses.items?.[0]?.id || '',
+        },
+        t,
+      ),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const items = useOptionPage<ItemOption>('items?status=active', itemsView.can);
 
   useEffect(() => {
@@ -209,6 +227,7 @@ export default function IssueFormPage(): ReactElement {
   return (
     <FormShell>
       <FeedbackForm
+        onBlur={onBlur}
         id={formId}
         onSubmit={(event) => void onSubmit(event)}
         values={() => values}
@@ -217,7 +236,7 @@ export default function IssueFormPage(): ReactElement {
       >
         <div className='grid gap-4 sm:grid-cols-2'>
           <SelectField
-            id={`${formId}-work-order`}
+            id={`${formId}-workOrderId`}
             label={t('productionMaterials.fields.workOrder')}
             required
             error={errors.workOrderId}
@@ -234,7 +253,7 @@ export default function IssueFormPage(): ReactElement {
             }
           />
           <SelectField
-            id={`${formId}-warehouse`}
+            id={`${formId}-warehouseId`}
             label={t('productionMaterials.fields.warehouse')}
             required
             error={errors.warehouseId}

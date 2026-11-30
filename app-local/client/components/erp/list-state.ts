@@ -79,10 +79,18 @@ export function useEntityList<T>({
   pending = false,
   defaultPageSize = 20,
 }: EntityListOptions) {
-  const { params, setParams, active: visible } = useListLocation();
+  const {
+    params,
+    setParams,
+    active: visible,
+    q: searchQ,
+    setSearch: applySearch,
+    clearSearch,
+  } = useListLocation();
   // 权限还没落定时先不发请求，列表照常画骨架。
   const active = visible && enabled && !pending;
-  const q = searchable ? (params.get('q') ?? '') : '';
+  // q 由共享的 URL 状态钩子统一读，页签作用域与顶层地址栏不再是两套真值（SIMU-F01/F09）。
+  const q = searchable ? searchQ : '';
   const includeInactive = params.get('includeInactive') === 'true';
   const filterKey = filterKeys.join('\u0000');
   const keys = useMemo(
@@ -168,19 +176,21 @@ export function useEntityList<T>({
     [write],
   );
   const setSearch = useCallback(
-    (value: string) => setFilter('q', value),
-    [setFilter],
+    (value: string) => applySearch(value),
+    [applySearch],
   );
   const setIncludeInactive = useCallback(
     (checked: boolean) => setFilter('includeInactive', checked ? 'true' : ''),
     [setFilter],
   );
   const clearFilters = useCallback(
-    () =>
+    () => {
+      clearSearch();
       write((next) => {
         for (const key of [...OWN_KEYS, ...keys]) next.delete(key);
-      }),
-    [write, keys],
+      });
+    },
+    [clearSearch, write, keys],
   );
 
   const filtered =

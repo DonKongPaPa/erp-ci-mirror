@@ -5,7 +5,13 @@ import {
 } from '@nocobase/app-client';
 import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Check, ClipboardList, MessageSquareWarning } from 'lucide-react';
+import {
+  Check,
+  ClipboardList,
+  CornerUpLeft,
+  MessageSquareWarning,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { useEffect, useState, type ReactElement } from 'react';
 import { Link } from 'react-router';
 
@@ -26,6 +32,10 @@ interface DemoAccount {
   readonly name: string;
   readonly username: string;
   readonly role: string;
+}
+
+interface ReturnTo {
+  readonly displayName: string;
 }
 
 /** 权限集 key 到词条键：服务端回 key，角色名用已有的角色词条。 */
@@ -56,17 +66,24 @@ function EnabledDevAccountSwitcher(): ReactElement {
   const { t } = useTranslation();
   const toaster = useToaster();
   const [accounts, setAccounts] = useState<readonly DemoAccount[]>([]);
+  const [returnTo, setReturnTo] = useState<ReturnTo | null>(null);
   const [switching, setSwitching] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
     void api
-      .request<{ data: readonly DemoAccount[] }>({
+      .request<{
+        data: readonly DemoAccount[];
+        returnTo: ReturnTo | null;
+      }>({
         path: '/dev-tools/accounts',
         signal: controller.signal,
       })
       .then((body) => {
-        if (!controller.signal.aborted) setAccounts(body.data);
+        if (!controller.signal.aborted) {
+          setAccounts(body.data);
+          setReturnTo(body.returnTo ?? null);
+        }
       })
       // 读不到就只显示标题：开关可能刚被关掉，接口已经 404。
       .catch(() => undefined);
@@ -98,6 +115,24 @@ function EnabledDevAccountSwitcher(): ReactElement {
     window.location.reload();
   };
 
+  const returnToAccount = async (): Promise<void> => {
+    setSwitching(true);
+    try {
+      await api.request({
+        path: '/dev-tools/return-account',
+        method: 'POST',
+      });
+    } catch {
+      toaster.show({
+        type: 'error',
+        title: t('devTools.accountSwitcher.returnFailed'),
+      });
+      setSwitching(false);
+      return;
+    }
+    window.location.reload();
+  };
+
   return (
     <>
       <DropdownMenuSeparator />
@@ -109,6 +144,23 @@ function EnabledDevAccountSwitcher(): ReactElement {
           {t('devTools.accountSwitcher.developmentOnly')}
         </p>
       </div>
+      {returnTo ? (
+        <DropdownMenuItem
+          className='gap-2'
+          disabled={switching}
+          closeOnClick
+          onClick={() => {
+            void returnToAccount();
+          }}
+        >
+          <CornerUpLeft className='size-4' />
+          <span className='min-w-0 flex-1 truncate'>
+            {t('devTools.accountSwitcher.returnTo', {
+              name: returnTo.displayName,
+            })}
+          </span>
+        </DropdownMenuItem>
+      ) : null}
       <DropdownMenuItem
         className='gap-2'
         closeOnClick
@@ -132,6 +184,25 @@ function EnabledDevAccountSwitcher(): ReactElement {
       >
         <MessageSquareWarning className='size-4' />
         {t('devTools.feedback.menuEntry')}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        className='gap-2'
+        closeOnClick
+        onClick={() => {
+          // 头像菜单是生产常驻代码，不能静态引入开发工具模块；用事件让只在开发构建登记的反馈宿主弹出面板。
+          window.dispatchEvent(new Event('dev-feedback:open'));
+        }}
+      >
+        <MessageSquareWarning className='size-4' />
+        {t('devTools.feedback.panelTitle')}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        className='gap-2'
+        closeOnClick
+        render={<Link to='/dev/design-samples/list' />}
+      >
+        <SlidersHorizontal className='size-4' />
+        {t('devTools.designSamples.menuEntry')}
       </DropdownMenuItem>
       {accounts.map((account) => (
         <DropdownMenuItem

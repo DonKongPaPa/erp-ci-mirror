@@ -91,6 +91,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeItems(context, 'view');
+        await next();
+      },
       apiValidator('query', DictionaryListQuery),
       async (context) => {
         await authorizeItems(context, 'view');
@@ -145,6 +149,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeItems(context, 'manage');
+        await next();
+      },
       apiValidator('json', CreateUnitBody),
       async (context) => {
         await authorizeItems(context, 'manage');
@@ -173,6 +181,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeItems(context, 'manage');
+        await next();
+      },
       apiValidator('json', UpdateUnitBody),
       async (context) => {
         await authorizeItems(context, 'manage');

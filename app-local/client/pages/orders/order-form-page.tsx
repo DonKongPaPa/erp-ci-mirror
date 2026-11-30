@@ -28,6 +28,7 @@ import { DateField } from '#components/erp/date-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
 import {
   defaultDictCode,
@@ -38,6 +39,7 @@ import {
   type DictEntry,
   type PersonOption,
 } from '#components/erp/options';
+import { partyAutofillOf, partyDetailPath, partyOptionsPath } from '#components/erp/party-detail';
 import { FeedbackForm } from '#components/feedback-form';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -123,7 +125,7 @@ export function OrderFormPage({
   const record = useOrder(def, orderId, editing && view.can);
   const items = useReferencePage<Item>('items', itemsView.can);
   const partners = useReferencePage<PartnerOption>(
-    `partners?kind=${def.partnerKind}&status=active`,
+    partyOptionsPath(def.partnerKind),
     partnerView.can,
   );
   const warehouses = useReferencePage<WarehouseOption>(
@@ -290,6 +292,15 @@ function OrderForm({
   }>();
   // 做了没保存就想离开（取消、面包屑、浏览器后退）会先问一句。
   const leave = usePageLeave(touched && !saved, busy);
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走下面 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) =>
+      validateOrderForm(current, t(`${def.l}.partnerLabel`), t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
 
   // 选往来单位后带出档案里本来就存在这张单据上的三列。只认「带出来且没被用户改过」的值，
   // 用户填过的（含清空）都不动；换单位时只有带出的值跟着换。详情端点只读自身档案，够用。
@@ -304,28 +315,25 @@ function OrderForm({
     if (!autofillPartnerId) return;
     const controller = new AbortController();
     void api
-      .request<{
-        contactName: string | null;
-        phone: string | null;
-        address: string | null;
-      }>({
-        path: `partners/${encodeURIComponent(autofillPartnerId)}`,
+      .request<Parameters<typeof partyAutofillOf>[0]>({
+        path: partyDetailPath(def.partnerKind, autofillPartnerId),
         signal: controller.signal,
       })
       .then((detail) => {
         if (controller.signal.aborted) return;
         setTouched(true);
         setValues((old) => {
-          const defaults = {
-            contactName: detail.contactName ?? '',
-            contactPhone: detail.phone ?? '',
-            deliveryAddress: detail.address ?? '',
+          const defaults = partyAutofillOf(detail);
+          const values = {
+            contactName: defaults.contactName ?? '',
+            contactPhone: defaults.phone ?? '',
+            deliveryAddress: defaults.address ?? '',
           };
           const next = { ...old };
           for (const key of ['contactName', 'contactPhone', 'deliveryAddress'] as const) {
-            if (!defaults[key]) continue;
+            if (!values[key]) continue;
             if (autofilledRef.current[key] || !old[key].trim()) {
-              next[key] = defaults[key];
+              next[key] = values[key];
               autofilledRef.current[key] = true;
             }
           }
@@ -334,7 +342,7 @@ function OrderForm({
       })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [api, autofillPartnerId]);
+  }, [api, autofillPartnerId, def.partnerKind]);
 
   const set = <K extends keyof OrderFormValues>(
     key: K,
@@ -492,6 +500,7 @@ function OrderForm({
         <FeedbackForm
           id={formId}
           onSubmit={(event) => void onSubmit(event)}
+          onBlur={onBlur}
           submitting={busy}
           className='flex flex-col gap-6'
         >
@@ -513,7 +522,7 @@ function OrderForm({
                   setAutofillPartnerId(partnerId);
                 }}
                 options={partnerChoices}
-                placeholder={t('orderDocs.form.choose')}
+                placeholder={t(def.partnerKind === 'supplier' ? 'erp.partyPick.supplier' : 'erp.partyPick.customer')}
                 hint={
                   inactivePartner
                     ? t('orders.errors.partnerInactive')

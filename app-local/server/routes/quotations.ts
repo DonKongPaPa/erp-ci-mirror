@@ -229,6 +229,10 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeQuotation(context, 'view');
+        await next();
+      },
       apiValidator('query', QuotationListQuery),
       async (context) => {
         await authorizeQuotation(context, 'view');
@@ -294,6 +298,10 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeQuotation(context, 'create');
+        await next();
+      },
       apiValidator('json', CreateQuotationBody),
       async (context) => {
         await authorizeQuotation(context, 'create');
@@ -337,6 +345,10 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeQuotation(context, 'update');
+        await next();
+      },
       apiValidator('json', UpdateQuotationBody),
       async (context) => {
         await authorizeQuotation(context, 'update');
@@ -428,6 +440,10 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeQuotation(context, 'void');
+        await next();
+      },
       apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeQuotation(context, 'void');

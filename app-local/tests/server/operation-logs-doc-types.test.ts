@@ -92,7 +92,8 @@ const ADDED = [
   'employees', 'departments', 'shifts', 'positions', 'jobGrades',
   'fqc', 'bizDict', 'processDocuments', 'productUnits', 'reports', 'mesSettings',
   'warehouses', 'workCenters', 'operations', 'processRoutes', 'processRouteSteps',
-  'defectItems', 'operationPrices', 'approval', 'partners',
+  'defectItems', 'operationPrices', 'approval', 'partners', 'documentCorrections',
+  'customers', 'suppliers',
 ];
 
 interface ColumnInfo {
@@ -332,4 +333,49 @@ it('未登记的类型：读取端点行为不变，404 OPLOG_NOT_FOUND', async 
   const body = await jsonOf(response);
   expect(body.error?.reason).toBe('OPLOG_NOT_FOUND');
   expect(body).not.toHaveProperty('items');
+}, TIMEOUT);
+
+it('documentCorrections：持 view 的申请人可读自己的更正申请记录，范围外与无动作都读不到内容', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const scope = {
+    type: 'composite',
+    scopes: { documentCorrections: 'documentCorrections.creatorOwn' },
+  };
+  const owner = await makeUser(admin, testApp, 'r080co', [viewGrant('documentCorrections', ['view'], scope)]);
+  const other = await makeUser(admin, testApp, 'r080cn', [viewGrant('documentCorrections', ['view'], scope)]);
+  const docId = await seedDoc(connection, 'document_corrections', {
+    doc_type: 'purchaseOrders', doc_id: 'po-r080', doc_no: 'PO-R080',
+    reason: '数量填错需要更正', details: '[]', status: 'requested',
+    requested_by_user_id: owner.user.id, request_id: `r080-doc-${randomUUID()}`,
+    created_at: new Date().toISOString(),
+  });
+  const requestId = await addLog(admin, 'documentCorrections', docId, [
+    { field: 'status', before: 'requested', after: 'withdrawn' },
+  ]);
+  const path = `/operation-logs/doc/documentCorrections/${docId}`;
+
+  const own = await owner.fetch(path, { method: 'GET' });
+  expect(own.status, '更正申请的 view 能读自己的日志').toBe(200);
+  expect(summaryOf(await jsonOf(own), requestId).status).toEqual({
+    field: 'status', before: 'requested', after: 'withdrawn',
+  });
+
+  const detail = await other.fetch(`/document-corrections/${docId}`, { method: 'GET' });
+  const detailBody = await jsonOf(detail);
+  const foreign = await other.fetch(path, { method: 'GET' });
+  expect(foreign.status, '仅本人范围外与详情端点一样回 404').toBe(404);
+  const foreignBody = await jsonOf(foreign);
+  expect(foreignBody.error?.reason).toBe(detailBody.error?.reason);
+  for (const key of ['items', 'changeSummary', requestId, docId]) {
+    expect(JSON.stringify(foreignBody), `404 不应回 ${key}`).not.toContain(String(key));
+  }
+
+  const noView = await makeUser(admin, testApp, 'r080cz', []);
+  const denied = await noView.fetch(path, { method: 'GET' });
+  expect(denied.status, '没有 documentCorrections.view 应被挡在内容之前').toBe(403);
+  const deniedBody = await jsonOf(denied);
+  expect(deniedBody.error?.reason).toBe('OPLOG_DOC_FORBIDDEN');
+  for (const key of ['items', 'changeSummary', requestId, docId]) {
+    expect(JSON.stringify(deniedBody), `403 不应回 ${key}`).not.toContain(String(key));
+  }
 }, TIMEOUT);

@@ -14,6 +14,11 @@ import { describe, expect, test, vi } from 'vitest';
 
 import { createAppTest, createTestApp } from '../helpers/test-app.js';
 import { isDevelopmentNodeEnv } from '../../server/dev-tools/settings.js';
+import {
+  hashReturnCookie,
+  returnTicketCookiePath,
+  snapshotReturnTickets,
+} from '../../server/providers/dev-account-switcher.js';
 import DevAccountSwitcherProvider from '../../server/providers/dev-account-switcher.js';
 import DevToolsGuardProvider from '../../server/providers/dev-tools-guard.js';
 import { createStandaloneServer } from '../../server/standalone.js';
@@ -706,3 +711,462 @@ async function markAccount(
     .repository<{ id: string }>('user')
     .updateMany({ filter: { id: userId }, values });
 }
+
+
+/**
+ * R-037 回程票（2026-11-30 加节），服务端验收 1–7。
+ * 票跟着浏览器走，所以这里显式构造 cookie 头：TestSession.fetch 总带签发时的那个会话 cookie，
+ * 不会吸收切换与回程响应里新下的 Set-Cookie。
+ */
+describe('return ticket', () => {
+  const test = createAppTest({
+    createServer: createStandaloneServer,
+    scope: 'test',
+    server: { env: { NODE_ENV: 'development' } },
+    config: { ...config, devTools: { accountSwitcher: { enabled: true } } },
+  });
+
+  const COOKIE = 'hs_dev_return';
+
+  interface RequestApp {
+    request(path: string, init?: RequestInit): Promise<Response>;
+  }
+
+  const pairsOf = (response: Response): readonly string[] =>
+    response.headers.getSetCookie().map((header) => header.split(';')[0] ?? '');
+
+  const ticketOf = (response: Response): string | undefined =>
+    pairsOf(response).find((pair) => pair.startsWith(`${COOKIE}=`));
+
+  const withoutTicket = (response: Response): string =>
+    pairsOf(response)
+      .filter((pair) => !pair.startsWith(`${COOKIE}=`))
+      .join('; ');
+
+  const allCookies = (response: Response): string => pairsOf(response).join('; ');
+
+  const as = (
+    app: RequestApp,
+    path: string,
+    cookie: string,
+    init: RequestInit = {},
+  ) =>
+    app.request(path, {
+      ...init,
+      headers: { cookie, origin: 'http://localhost', ...(init.headers ?? {}) },
+    });
+
+  const switchAs = (app: RequestApp, cookie: string, userId: string) =>
+    as(app, '/dev-tools/switch-account', cookie, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    });
+
+  const returnAs = (app: RequestApp, cookie: string) =>
+    as(app, '/dev-tools/return-account', cookie, { method: 'POST' });
+
+  const accountsAs = async (app: RequestApp, cookie: string) => {
+    const response = await as(app, '/dev-tools/accounts', cookie);
+    expect(response.status).toBe(200);
+    return (await response.json()) as {
+      data: readonly Account[];
+      returnTo: { displayName: string } | null;
+    };
+  };
+
+  const findAccount = (
+    accounts: readonly Account[],
+    username: string,
+  ): Account => {
+    const account = accounts.find((entry) => entry.username === username);
+    expect(account).toBeDefined();
+    return account!;
+  };
+
+  // 验收 1：真实账户切到演示账户，菜单读得到回程目标，点一下就回到原账户，全程不输密码。
+  test('round-trips from a real account through a demo account without a password', async ({
+    testApp,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+
+    const switched = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    expect(switched.status).toBe(200);
+    expect(ticketOf(switched)).toBeDefined();
+    const demoCookie = allCookies(switched);
+
+    const listed = await accountsAs(testApp, demoCookie);
+    expect(listed.returnTo).toEqual({ displayName: admin.user.name });
+
+    const returned = await returnAs(testApp, demoCookie);
+    expect(returned.status).toBe(200);
+    const session = await testApp.request('/auth/get-session', {
+      headers: { cookie: allCookies(returned) },
+    });
+    expect(session.status).toBe(200);
+    const body = (await session.json()) as { user: { id: string } };
+    expect(body.user.id).toBe(admin.user.id);
+  });
+
+  // 验收 2：一次性。第二次持同一张票、以一个仍然有效的会话发过来，只能得 410。
+  test('a ticket cannot be spent twice', async ({ testApp }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+    const switched = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    const oldTicket = ticketOf(switched)!;
+    expect((await returnAs(testApp, allCookies(switched))).status).toBe(200);
+
+    const stillSignedIn = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const reused = await returnAs(
+      testApp,
+      `${stillSignedIn.cookie}; ${oldTicket}`,
+    );
+    expect(reused.status).toBe(410);
+    expect(((await reused.json()) as ApiErrorBody).error.reason).toBe(
+      'RETURN_TICKET_INVALID',
+    );
+  });
+
+  // 验收 3：只认这个浏览器。复制演示会话、不带票，回程被拒。
+  test('a demo session copied to another browser context cannot return', async ({
+    testApp,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+    const switched = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    const copied = withoutTicket(switched);
+    expect(copied).not.toContain(COOKIE);
+
+    const rejected = await returnAs(testApp, copied);
+    expect(rejected.status).toBe(410);
+    expect(((await rejected.json()) as ApiErrorBody).error.reason).toBe(
+      'RETURN_TICKET_INVALID',
+    );
+  });
+
+  // 验收 4：过期。把时钟拨过四小时，票即作废（finally 里恢复真实时钟）。
+  test('a ticket past its expiry is refused', async ({ testApp }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+    const switched = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    const demoCookie = allCookies(switched);
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 5 * 60 * 60 * 1000);
+      const expired = await returnAs(testApp, demoCookie);
+      expect(expired.status).toBe(410);
+      expect(((await expired.json()) as ApiErrorBody).error.reason).toBe(
+        'RETURN_TICKET_INVALID',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 验收 5：演示账户之间来回换之后，票仍指向最早那个真实账户，且内存里没有别的 userId。
+  test('demo-to-demo switches keep the ticket bound to the original account', async ({
+    testApp,
+    app,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const accounts = await readAccounts(admin);
+    const staff = findAccount(accounts, 'demo.staff');
+    const manager = findAccount(accounts, 'demo.quality_manager');
+
+    const first = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    const firstTicket = ticketOf(first)!;
+    const second = await switchAs(testApp, withoutTicket(first), manager.id);
+    expect(second.status).toBe(200);
+    expect(ticketOf(second), '演示账户切换不动原来的票').toBeUndefined();
+
+    const demoCookie = `${allCookies(second)}; ${firstTicket}`;
+    expect((await accountsAs(testApp, demoCookie)).returnTo).toEqual({
+      displayName: admin.user.name,
+    });
+    const returned = await returnAs(testApp, demoCookie);
+    expect(returned.status).toBe(200);
+    const session = await testApp.request('/auth/get-session', {
+      headers: { cookie: allCookies(returned) },
+    });
+    expect(
+      ((await session.json()) as { user: { id: string } }).user.id,
+    ).toBe(admin.user.id);
+
+    const tickets = snapshotReturnTickets(app);
+    expect(tickets).toHaveLength(1);
+    expect(tickets[0]!.userId).toBe(admin.user.id);
+  });
+
+  // 验收 6：真实账户再次切走时，旧票作废、新票可用。
+  test('switching away again invalidates the previous ticket', async ({
+    testApp,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const accounts = await readAccounts(admin);
+    const staff = findAccount(accounts, 'demo.staff');
+    const manager = findAccount(accounts, 'demo.quality_manager');
+    const first = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    const oldTicket = ticketOf(first)!;
+
+    const again = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const second = await switchAs(
+      testApp,
+      `${again.cookie}; ${oldTicket}`,
+      manager.id,
+    );
+    expect(second.status).toBe(200);
+    const newTicket = ticketOf(second)!;
+    expect(newTicket).not.toBe(oldTicket);
+
+    const stale = await returnAs(
+      testApp,
+      `${withoutTicket(second)}; ${oldTicket}`,
+    );
+    expect(stale.status).toBe(410);
+    expect(((await stale.json()) as ApiErrorBody).error.reason).toBe(
+      'RETURN_TICKET_INVALID',
+    );
+    expect((await returnAs(testApp, allCookies(second))).status).toBe(200);
+  });
+
+  // 验收 7：Cookie 各标志逐项断言；内存表只有哈希与元数据，没有明文、没有密码。
+  test('cookie flags are exact and the in-memory table keeps no secret', async ({
+    testApp,
+    app,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+    const init = json({ userId: staff.id });
+    const switched = await admin.fetch('/dev-tools/switch-account', {
+      ...init,
+      headers: {
+        ...(init.headers as Record<string, string>),
+        'x-forwarded-proto': 'https',
+      },
+    });
+    expect(switched.status).toBe(200);
+    const header = switched.headers
+      .getSetCookie()
+      .find((value) => value.startsWith(`${COOKIE}=`));
+    expect(header).toBeDefined();
+    expect(header).toContain('HttpOnly');
+    expect(header).toContain('SameSite=Strict');
+    expect(header).toContain(`Path=${app.publicBasePath}/api/dev-tools`);
+    expect(header).toMatch(/Max-Age=14400(?:;|$)/u);
+    expect(header).toContain('Secure');
+
+    // 普通 http 请求不带 Secure：标志按请求判定，不是写死的。
+    const plainAdmin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const plainStaff = findAccount(
+      await readAccounts(plainAdmin),
+      'demo.staff',
+    );
+    const plain = await plainAdmin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: plainStaff.id }),
+    );
+    const plainHeader = plain.headers
+      .getSetCookie()
+      .find((value) => value.startsWith(`${COOKIE}=`))!;
+    expect(plainHeader).not.toContain('Secure');
+
+    const value = ticketOf(switched)!.slice(`${COOKIE}=`.length);
+    const tickets = snapshotReturnTickets(app);
+    expect(tickets).toHaveLength(2);
+    const row = tickets[0]!;
+    expect(Object.keys(row).sort()).toEqual([
+      'cookieHash',
+      'displayName',
+      'expiresAt',
+      'usedAt',
+      'userId',
+    ]);
+    expect(row.cookieHash).toBe(hashReturnCookie(value));
+    expect(row.cookieHash).not.toBe(value);
+    expect(row.userId).toBe(admin.user.id);
+    expect(row.displayName).toBe(admin.user.name);
+    expect(row.usedAt).toBeUndefined();
+    expect(row.expiresAt - Date.now()).toBeGreaterThan(3 * 60 * 60 * 1000);
+    expect(row.expiresAt - Date.now()).toBeLessThanOrEqual(4 * 60 * 60 * 1000);
+    const dump = JSON.stringify(tickets);
+    expect(dump).not.toContain(value);
+    expect(dump).not.toContain(DEFAULT_ADMIN_CREDENTIALS.password);
+  });
+
+
+  // 真浏览器走查的回归：转发时框架把 base path 从请求地址里剥掉，Cookie 的 Path 仍要带它。
+  test('cookie path keeps the public base path when a proxy strips it', async ({
+    testApp,
+    app,
+  }) => {
+    expect(app.publicBasePath).toBe('/main');
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+
+    // 浏览器请求 /main/api/dev-tools/...，应用收到的是剥掉 /main 的 /api/dev-tools/...。
+    const switched = await app.fetch(
+      new Request('http://localhost/api/dev-tools/switch-account', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'http://localhost',
+          cookie: admin.cookie,
+        },
+        body: JSON.stringify({ userId: staff.id }),
+      }),
+    );
+    expect(switched.status).toBe(200);
+    const header = switched.headers
+      .getSetCookie()
+      .find((value) => value.startsWith(`${COOKIE}=`));
+    expect(header).toBeDefined();
+    expect(header).toContain('Path=/main/api/dev-tools');
+  });
+
+  test('cookie path is derived from the request address plus the app base path', () => {
+    expect(
+      returnTicketCookiePath('/main/api/dev-tools/return-account', '/main'),
+    ).toBe('/main/api/dev-tools');
+    expect(returnTicketCookiePath('/api/dev-tools/return-account', '')).toBe(
+      '/api/dev-tools',
+    );
+    expect(
+      returnTicketCookiePath(
+        '/erp/main/api/dev-tools/return-account',
+        '/erp/main',
+      ),
+    ).toBe('/erp/main/api/dev-tools');
+    // 代理剥掉前缀时，用应用发布的前缀补回来。
+    expect(returnTicketCookiePath('/api/dev-tools/return-account', '/main')).toBe(
+      '/main/api/dev-tools',
+    );
+  });
+
+  // 复核 B1：验票与置 usedAt 必须是一步；十路并发下也只能有一个成功。
+  test('ten concurrent returns with the same ticket yield exactly one success', async ({
+    testApp,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+    const switched = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    expect(switched.status).toBe(200);
+    const demoCookie = allCookies(switched);
+
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, () => returnAs(testApp, demoCookie)),
+    );
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      200,
+      ...Array.from({ length: 9 }, () => 410),
+    ]);
+    const rejected = responses.find((response) => response.status === 410)!;
+    expect(((await rejected.json()) as ApiErrorBody).error.reason).toBe(
+      'RETURN_TICKET_INVALID',
+    );
+  });
+
+  // 复核 B2：签发失败时票必须作废并清 Cookie，不能留一张重试永远 401 的票。
+  test('a failed sign-in burns the ticket and clears the cookie', async ({
+    testApp,
+    app,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+    const switched = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    expect(switched.status).toBe(200);
+    const demoCookie = allCookies(switched);
+    const oldTicket = ticketOf(switched)!;
+
+    const auth = app.container.resolve(authenticationToken);
+    const failed = vi
+      .spyOn(auth, 'signInUser')
+      .mockResolvedValue(new Response('sign-in is down', { status: 500 }));
+    try {
+      const response = await returnAs(testApp, demoCookie);
+      expect(response.status).toBe(500);
+      const clearing = response.headers
+        .getSetCookie()
+        .find((header) => header.startsWith(`${COOKIE}=`));
+      expect(clearing).toBeDefined();
+      expect(clearing).toContain('Max-Age=0');
+      const tickets = snapshotReturnTickets(app);
+      expect(tickets).toHaveLength(1);
+      expect(tickets[0]!.usedAt).toBeTypeOf('number');
+    } finally {
+      failed.mockRestore();
+    }
+
+    // 注销已成功，旧会话没了；用新签发的会话再拿旧票试，必须是 410。
+    const again = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const retry = await returnAs(testApp, `${again.cookie}; ${oldTicket}`);
+    expect(retry.status).toBe(410);
+  });
+
+  // 复核 B3：写端点的来源校验必须有测试守着。
+  test('refuses a foreign Origin on the return endpoint', async ({ testApp }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+    const switched = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    const demoCookie = allCookies(switched);
+
+    const foreign = await as(testApp, '/dev-tools/return-account', demoCookie, {
+      method: 'POST',
+      headers: { origin: 'https://untrusted.example' },
+    });
+    expect(foreign.status).toBe(403);
+    expect(((await foreign.json()) as ApiErrorBody).error.reason).toBe(
+      'INVALID_CSRF_ORIGIN',
+    );
+    // 被来源校验挡住的请求不能把票用掉。
+    expect((await returnAs(testApp, demoCookie)).status).toBe(200);
+  });
+
+  test('refuses a missing Origin on the return endpoint', async ({ testApp }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const staff = findAccount(await readAccounts(admin), 'demo.staff');
+    const switched = await admin.fetch(
+      '/dev-tools/switch-account',
+      json({ userId: staff.id }),
+    );
+    const demoCookie = allCookies(switched);
+
+    const missing = await testApp.request('/dev-tools/return-account', {
+      method: 'POST',
+      headers: { cookie: demoCookie },
+    });
+    expect(missing.status).toBe(403);
+    expect(((await missing.json()) as ApiErrorBody).error.reason).toBe(
+      'INVALID_CSRF_ORIGIN',
+    );
+    expect((await returnAs(testApp, demoCookie)).status).toBe(200);
+  });
+});

@@ -1,0 +1,269 @@
+import { z } from 'zod';
+
+/**
+ * R-096 第二片：CRM 与供应商管理两组端点的 zod schema。
+ *
+ * 请求体里没有 `code`：编码只由发号器给（客户 CU-、供应商 SU-），客户端传了也被剥掉。
+ * 客户的请求与响应都没有 status —— 第五片已删掉第一片暂留的 customers.status 列；
+ * 供应商保留状态，停用是 PATCH 的一个字段，不另开端点。
+ */
+const page = z.coerce.number().int().min(1).default(1);
+const pageSize = z.coerce.number().int().min(1).max(100).default(20);
+const id = z.string().min(1).max(64);
+const status = z.enum(['active', 'inactive']);
+const partyName = z.string().trim().min(1).max(128);
+const nullableText = (max: number) =>
+  z.union([z.string().trim().min(1).max(max), z.null()]).optional();
+const nullableBankCode = z
+  .union([z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9]+$/u), z.null()])
+  .optional();
+/** 空关键词与纯空白等价于不传；去掉首尾空格后交给服务按词拆。 */
+const optionalQ = z
+  .string()
+  .max(128)
+  .optional()
+  .transform((value) =>
+    value === undefined || value.trim() === '' ? undefined : value.trim(),
+  );
+
+const personRef = z.object({ userId: z.string(), name: z.string().nullable() });
+const primaryContact = z.object({
+  name: z.string(),
+  phone: z.string().nullable(),
+  title: z.string().nullable(),
+});
+const partyContact = z.object({
+  id: z.string(),
+  name: z.string(),
+  title: z.string().nullable(),
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+  isPrimary: z.boolean(),
+});
+const partyAddress = z.object({
+  id: z.string(),
+  address: z.string(),
+  isDefault: z.boolean(),
+  status,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+const partyEntity = z.object({
+  id: z.string(),
+  name: z.string(),
+  entityType: z.string(),
+  unifiedCreditCode: z.string().nullable(),
+  registeredAddress: z.string().nullable(),
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+});
+
+const paged = <T extends z.ZodTypeAny>(item: T) =>
+  z.object({ items: z.array(item), total: z.number(), page: z.number(), pageSize: z.number() });
+
+const partyOption = z.object({ id: z.string(), code: z.string(), name: z.string() });
+
+const createPartyBody = {
+  // 名称在服务层校验（有授权的人先过 schema，再拿规则码）；指定 entityId 时可以不填。
+  name: partyName.optional(),
+  entityId: id.optional(),
+  entityType: z.enum(['company', 'person']).optional(),
+  taxId: nullableText(64),
+  address: nullableText(512),
+  phone: nullableText(64),
+  email: nullableText(254),
+  group: nullableText(32),
+  note: nullableText(2000),
+} as const;
+
+const updatePartyBody = {
+  name: partyName.optional(),
+  taxId: nullableText(64),
+  address: nullableText(512),
+  phone: nullableText(64),
+  email: nullableText(254),
+  group: nullableText(32),
+  note: nullableText(2000),
+} as const;
+
+const addressBody = {
+  address: z.string().trim().min(1).max(512),
+  isDefault: z.boolean().optional(),
+} as const;
+
+/* -------------------------------------------------------------------------- */
+/* 客户（CRM）                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export const CustomerListQuery = z.object({
+  q: optionalQ,
+  group: z.string().min(1).max(32).optional(),
+  salesperson: z.string().min(1).max(64).optional(),
+  page,
+  pageSize,
+});
+export type CustomerListQueryInput = z.infer<typeof CustomerListQuery>;
+
+export const CustomerOptionsQuery = z.object({ q: optionalQ, page, pageSize });
+
+export const CustomerListRowSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  name: z.string(),
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+  group: z.string().nullable(),
+  salesperson: personRef.nullable(),
+  primaryContact: primaryContact.nullable(),
+  // 只有 salesOrders.view 才回这一列；没有权限时键不存在，不是 0。
+  relatedOrderCount: z.number().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export const CustomerListSchema = paged(CustomerListRowSchema);
+
+export const CustomerDetailSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  name: z.string(),
+  entity: partyEntity,
+  group: z.string().nullable(),
+  salesperson: personRef.nullable(),
+  note: z.string().nullable(),
+  contacts: z.array(partyContact),
+  addresses: z.array(partyAddress),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  // 写端点的回包才有：新建时是否挂到已有实体、该实体是否也是供应商；
+  // 改实体信息时该实体是否也有供应商档案（页面据此提示会一起改）。
+  linkedExistingEntity: z.boolean().optional(),
+  linkedEntityIsSupplier: z.boolean().optional(),
+  sharedWithSupplier: z.boolean().optional(),
+  // 同侧详情/写回包都有；只回答「另一侧档案是否存在」，不暴露另一侧字段。
+  alsoSupplier: z.boolean(),
+});
+
+export const CustomerOptionsSchema = paged(partyOption);
+
+export const CreateCustomerBody = z.object({
+  ...createPartyBody,
+  salespersonUserId: nullableText(64),
+});
+export type CreateCustomerInput = z.infer<typeof CreateCustomerBody>;
+
+export const UpdateCustomerBody = z.object({
+  ...updatePartyBody,
+  salespersonUserId: nullableText(64),
+});
+export type UpdateCustomerInput = z.infer<typeof UpdateCustomerBody>;
+
+/* -------------------------------------------------------------------------- */
+/* 供应商                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export const SupplierListQuery = z.object({
+  q: optionalQ,
+  group: z.string().min(1).max(32).optional(),
+  buyer: z.string().min(1).max(64).optional(),
+  status: status.optional(),
+  page,
+  pageSize,
+});
+export type SupplierListQueryInput = z.infer<typeof SupplierListQuery>;
+
+export const SupplierOptionsQuery = z.object({ q: optionalQ, page, pageSize });
+
+export const SupplierListRowSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  name: z.string(),
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+  group: z.string().nullable(),
+  buyer: personRef.nullable(),
+  primaryContact: primaryContact.nullable(),
+  status,
+  // 只有 purchaseOrders.view 才回这一列；没有权限时键不存在，不是 0。
+  relatedOrderCount: z.number().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export const SupplierListSchema = paged(SupplierListRowSchema);
+
+export const SupplierDetailSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  name: z.string(),
+  entity: partyEntity,
+  group: z.string().nullable(),
+  buyer: personRef.nullable(),
+  payeeAccountNo: z.string().nullable(),
+  payeeBankName: z.string().nullable(),
+  payeeBankCode: z.string().nullable(),
+  note: z.string().nullable(),
+  status,
+  contacts: z.array(partyContact),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  linkedExistingEntity: z.boolean().optional(),
+  linkedEntityIsCustomer: z.boolean().optional(),
+  sharedWithCustomer: z.boolean().optional(),
+  alsoCustomer: z.boolean(),
+});
+
+export const SupplierOptionsSchema = paged(partyOption);
+
+export const CreateSupplierBody = z.object({
+  ...createPartyBody,
+  buyerUserId: nullableText(64),
+  payeeAccountNo: nullableText(64),
+  payeeBankName: nullableText(128),
+  payeeBankCode: nullableBankCode,
+});
+export type CreateSupplierInput = z.infer<typeof CreateSupplierBody>;
+
+export const UpdateSupplierBody = z.object({
+  ...updatePartyBody,
+  buyerUserId: nullableText(64),
+  payeeAccountNo: nullableText(64),
+  payeeBankName: nullableText(128),
+  payeeBankCode: nullableBankCode,
+  status: status.optional(),
+});
+export type UpdateSupplierInput = z.infer<typeof UpdateSupplierBody>;
+
+/* -------------------------------------------------------------------------- */
+/* 联系人 / 地址（两组共用形状，响应各自只回本档案的行）                       */
+/* -------------------------------------------------------------------------- */
+
+export const PartyContactSchema = partyContact;
+
+export const CreateContactBody = z.object({
+  name: partyName,
+  title: nullableText(128),
+  phone: nullableText(64),
+  email: nullableText(254),
+  isPrimary: z.boolean().optional(),
+});
+export type CreateContactInput = z.infer<typeof CreateContactBody>;
+
+export const UpdateContactBody = z.object({
+  name: partyName.optional(),
+  title: nullableText(128),
+  phone: nullableText(64),
+  email: nullableText(254),
+  isPrimary: z.boolean().optional(),
+});
+export type UpdateContactInput = z.infer<typeof UpdateContactBody>;
+
+export const AddressSchema = partyAddress;
+
+export const CreateAddressBody = z.object({ ...addressBody });
+export type CreateAddressInput = z.infer<typeof CreateAddressBody>;
+
+export const UpdateAddressBody = z.object({
+  address: z.string().trim().min(1).max(512).optional(),
+  isDefault: z.boolean().optional(),
+  status: status.optional(),
+});
+export type UpdateAddressInput = z.infer<typeof UpdateAddressBody>;

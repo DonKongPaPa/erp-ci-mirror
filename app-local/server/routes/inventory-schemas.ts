@@ -116,6 +116,10 @@ export const DocListQuery = z.object({
   status: docStatus.optional(),
   reason: docReason.optional(),
   partnerId: z.string().min(1).max(64).optional(),
+  // R-096 第二片：出入库没有类型的 partnerId 列；按原因判侧（不能按 doc_type）——
+  // 销售出库 / 销售退货算客户；采购入库 / 采购退货 / 委外回厂（other_in）/ 委外领料（other_out）算供应商。
+  customerId: z.string().min(1).max(64).optional(),
+  supplierId: z.string().min(1).max(64).optional(),
   projectCode: z.string().max(32).optional(),
   handlerUserId: z.string().min(1).max(64).optional(),
   takerDepartmentId: z.string().min(1).max(64).optional(),

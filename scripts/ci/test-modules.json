@@ -9,7 +9,9 @@
     "app-local/**/*.mdx",
     "wiki/**",
     "raw/**",
-    "HANDOFF/**",
+    "HANDOFF/**/*.md",
+    "HANDOFF/tasks/feature-registry.json",
+    "HANDOFF/tasks/tendencies-dimension-map.json",
     "HANDOFF.md",
     "AGENTS.md",
     "app-local/AGENTS.md",
@@ -86,6 +88,12 @@
       "tests/server/business-permission-sets.test.ts",
       "tests/cli/authz-export-import.test.ts"
     ],
+    "routesOrder": [
+      "tests/server/routes-order-guard.test.ts"
+    ],
+    "pageTitles": [
+      "tests/client/page-permission-titles.test.ts"
+    ],
     "authz": [
       "tests/cli/authz-export-import.test.ts",
       "tests/cli/authz-import-validation.test.ts",
@@ -105,6 +113,9 @@
     ],
     "migrationOrder": [
       "tests/database/employees-migration.test.ts"
+    ],
+    "confirmationsList": [
+      "tests/project/confirmations-list-valid.test.ts"
     ]
   },
   "rules": [
@@ -157,6 +168,11 @@
       "searchRoots": ["tests/cli", "tests/server", "tests/project"]
     },
     {
+      "id": "confirmationsList",
+      "paths": ["HANDOFF/tasks/confirmations.json"],
+      "group": "confirmationsList"
+    },
+    {
       "id": "ciScripts",
       "paths": ["scripts/**", ".github/**"],
       "group": "ciScripts",
@@ -164,8 +180,18 @@
       "searchRoots": ["tests/project"]
     },
     {
+      "id": "routesOrder",
+      "paths": ["app-local/server/routes/**"],
+      "group": "routesOrder"
+    },
+    {
+      "id": "pageTitles",
+      "paths": ["app-local/client/routes.ts", "app-local/client/pages/settings/page-permission-titles.ts"],
+      "group": "pageTitles"
+    },
+    {
       "id": "serverModule",
-      "paths": ["app-local/server/**"],
+      "paths": ["app-local/server/**", "app-local/shared/**"],
       "derive": "moduleTokens",
       "searchRoots": ["tests/server", "tests/client", "tests/database", "tests/cli"]
     },

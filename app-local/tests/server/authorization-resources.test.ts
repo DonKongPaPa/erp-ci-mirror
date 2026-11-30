@@ -1328,11 +1328,12 @@ test('R-013: booting the authorization resources provider twice registers once',
     ...APPROVAL_TABLES,
     // R-025 S1：班次定义一张表，独立 composite 资源。
     'shifts',
-    // R-014：往来单位两张表（main 已并入，这里的钉子此前漏了）。
-    'partners',
-    'partnerContacts',
-    // R-014 加片：交货地址表（只登记，不进角色编辑器目录）。
-    'partnerAddresses',
+    // R-096：往来单位拆成五张表 —— 实体、两张档案、联系人、客户交货地址。
+    'businessEntities',
+    'customers',
+    'suppliers',
+    'contacts',
+    'customerAddresses',
     // R-019：物料三张表（main 已并入，这里的钉子此前漏了）。
     'units',
     'itemCategories',
@@ -1391,6 +1392,8 @@ test('R-013: booting the authorization resources provider twice registers once',
     'purchaseRequestLines',
     // R-079：操作记录表，只登记 read。
     'operationLogs',
+    // R-080 一期第二片：更正申请表，只有 request / view / review 三个动作。
+    'documentCorrections',
     // R-070：采购检验单头与明细。
     'inspectionOrders', 'inspectionLines',
     // R-023 W3-1：七张基础设置表。
@@ -1485,6 +1488,16 @@ test('R-013: booting the authorization resources provider twice registers once',
   const logs = registered.collections.find((collection) => collection.name === 'operationLogs');
   expect(logs, 'operationLogs 表没有登记').toBeDefined();
   expect(logs?.actions, '操作记录表只登记 read').toEqual(['read']);
+
+  // R-080 一期第二片：三个动作、view 绑「仅本人」记录范围键。
+  const documentCorrections = registered.composites.find(
+    (composite) => composite.name === 'documentCorrections',
+  );
+  expect(documentCorrections, 'documentCorrections 资源没有登记').toBeDefined();
+  expect(documentCorrections?.actions.map((action) => action.name)).toEqual([
+    'request', 'view', 'review',
+  ]);
+  expect(registered.recordAccess).toContain('documentCorrections.creatorOwn');
 
   await expect(provider.boot()).resolves.toBeUndefined();
   expect(registrationSnapshot(authz)).toEqual(registered);

@@ -128,6 +128,64 @@ describe('待确认事项端点（开发环境，开关打开）', () => {
     expect(gitStatus()).toBe('');
   }, 60_000);
 
+  test('单选给两项 400；多选给两项 200，附注随选项写进状态文件', async ({
+    testApp,
+  }) => {
+    const questionsFile = path.join(repo, 'HANDOFF', 'tasks', 'confirmations.json');
+    const original = readFileSync(questionsFile, 'utf8');
+    const multiQuestion = {
+      id: 'QA-05',
+      topic: 'ALPHA',
+      question: '夹具：哪几类人也保留提请购？',
+      default: '都不保留。',
+      options: ['部门主管也保留', '办公室人员也保留', '其他'],
+      multi: true,
+      source: FIXTURE_QUESTIONS[0]!.source,
+    };
+    try {
+      writeFileSync(
+        questionsFile,
+        JSON.stringify([...JSON.parse(original) as unknown[], multiQuestion]),
+      );
+      const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+      const bad = await admin.fetch(
+        '/dev/confirmations/QA-01/answers',
+        json({ answer: ['本地盘', '对象存储'] }),
+      );
+      expect(bad.status).toBe(400);
+
+      const response = await admin.fetch(
+        '/dev/confirmations/QA-05/answers',
+        json({
+          answer: ['部门主管也保留', '办公室人员也保留'],
+          note: '另附一句',
+        }),
+      );
+      expect(response.status).toBe(201);
+      const body = (await response.json()) as {
+        data: {
+          questions: readonly {
+            id: string;
+            latestAnswer: { answer: unknown; note: string } | null;
+          }[];
+        };
+      };
+      expect(
+        body.data.questions.find((item) => item.id === 'QA-05')?.latestAnswer,
+      ).toMatchObject({
+        answer: ['部门主管也保留', '办公室人员也保留'],
+        note: '另附一句',
+      });
+      const stored = readState().answers.find((item) => item.id === 'QA-05') as
+        | { answer: unknown; note: string }
+        | undefined;
+      expect(stored?.answer).toEqual(['部门主管也保留', '办公室人员也保留']);
+      expect(stored?.note).toBe('另附一句');
+    } finally {
+      writeFileSync(questionsFile, original);
+    }
+  }, 60_000);
+
   test('补充说明请求只追加、快照透传说明、「等补充」随 answeredAt 变化', async ({
     testApp,
   }) => {

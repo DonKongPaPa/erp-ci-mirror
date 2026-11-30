@@ -25,6 +25,7 @@ import InboundOrderEditPage from '../../client/pages/inbound-orders/edit.js';
 import InboundOrdersPage from '../../client/pages/inbound-orders/index.js';
 import InboundOrderNewPage from '../../client/pages/inbound-orders/new.js';
 import OutboundOrdersPage from '../../client/pages/outbound-orders/index.js';
+import OutboundOrderNewPage from '../../client/pages/outbound-orders/new.js';
 import OutboundOrderDetailPage from '../../client/pages/outbound-orders/detail.js';
 import OutboundOrderEditPage from '../../client/pages/outbound-orders/edit.js';
 
@@ -171,6 +172,7 @@ async function renderAt(route: string, grants: AuthorizationSnapshot) {
           </Route>
         </Route>
         <Route path='/outbound-orders' element={<OutboundOrdersPage />}>
+          <Route path='new' element={<OutboundOrderNewPage />} />
           <Route path=':docId' element={<OutboundOrderDetailPage />}>
             <Route path='edit' element={<OutboundOrderEditPage />} />
           </Route>
@@ -722,7 +724,7 @@ describe('R-020 入库单', () => {
         return pageOf([{ userId: 'u1', name: 'Sam Keeper', departmentId: 'd1', departmentName: 'Sample Dept' }]);
       if (call.method === 'GET' && call.path === 'department-options')
         return pageOf([{ id: 'd1', name: 'Sample Dept' }]);
-      if (call.method === 'GET' && call.path === 'partners/options')
+      if (call.method === 'GET' && call.path === 'suppliers/options')
         return pageOf([{ id: 's1', code: 'SU1', name: 'Sample Vendor' }]);
       if (call.method === 'POST' && call.path === 'stock-docs') {
         created = call.json;
@@ -811,7 +813,7 @@ describe('R-020 入库单', () => {
       ],
     };
     answer = (call) => {
-      if (call.method === 'GET' && call.path === 'partners/options')
+      if (call.method === 'GET' && call.path === 'suppliers/options')
         return pageOf([{ id: 's1', code: 'SU1', name: 'Sample Vendor' }]);
       if (call.method === 'GET' && call.path === 'purchase-orders/receivable')
         return pageOf([{
@@ -1127,14 +1129,20 @@ describe('R-076 详情打印痕迹', () => {
 describe('库存单据的往来单位搜索下拉', () => {
   it('选中往来单位后带出默认联系人、电话与交货地址，且带出的值仍能改', async () => {
     answer = (call) => {
-      if (call.method === 'GET' && call.path === 'partners/options')
+      if (call.method === 'GET' && call.path === 'suppliers/options')
         return pageOf([{ id: 's1', code: 'SU001', name: 'Sample Supplier' }]);
-      if (call.method === 'GET' && call.path === 'partners/s1')
+      if (call.method === 'GET' && call.path === 'suppliers/s1')
         return {
           id: 's1', code: 'SU001', name: 'Sample Supplier',
-          contactName: 'Default Contact',
-          phone: '1234567',
-          address: 'Default Address',
+          entity: {
+            id: 'e1', name: 'Sample Supplier', entityType: 'company',
+            unifiedCreditCode: null, registeredAddress: 'Default Address',
+            phone: '1234567', email: null,
+          },
+          group: null, buyer: null, payeeAccountNo: null, payeeBankName: null,
+          payeeBankCode: null, note: null, status: 'active',
+          contacts: [{ id: 'c1', name: 'Default Contact', title: null, phone: '1234567', email: null, isPrimary: true }],
+          createdAt: '2026-11-29T00:00:00.000Z', updatedAt: '2026-11-29T00:00:00.000Z',
         };
       return lookups(call);
     };
@@ -1157,5 +1165,170 @@ describe('库存单据的往来单位搜索下拉', () => {
     await user.clear(contact);
     await user.type(contact, 'Changed Contact');
     expect(contact).toHaveValue('Changed Contact');
+  });
+});
+
+describe('R-096 出入库按原因判侧', () => {
+  it('销售退货是入库但对方是客户：选项与详情都读客户侧', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('customers/options'))
+        return pageOf([{ id: 'c1', code: 'CU001', name: 'Sample Customer' }]);
+      if (call.method === 'GET' && call.path === 'customers/c1')
+        return {
+          id: 'c1', code: 'CU001', name: 'Sample Customer',
+          entity: {
+            id: 'e1', name: 'Sample Customer', entityType: 'company',
+            unifiedCreditCode: null, registeredAddress: 'Customer Address',
+            phone: '999-0001', email: null,
+          },
+          group: null, salesperson: null, note: null,
+          contacts: [{ id: 'pc1', name: 'Customer Contact', title: null, phone: '999-0001', email: null, isPrimary: true }],
+          addresses: [],
+          createdAt: at, updatedAt: at,
+        };
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Sales return' }, WAIT));
+
+    const partner = await screen.findByRole('combobox', { name: 'Customer' }, WAIT);
+    await user.click(partner);
+    await user.click(await screen.findByRole('option', { name: 'CU001 Sample Customer' }, WAIT));
+    await waitFor(() => expect(calls('GET', 'customers/c1').length).toBeGreaterThan(0), WAIT);
+    expect(calls('GET', 'suppliers/c1')).toHaveLength(0);
+    expect(screen.getByRole('textbox', { name: 'Contact' })).toHaveValue('Customer Contact');
+  });
+
+  it('无侧的原因不显示往来单位选择器，换原因时清掉旧单位', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('suppliers/options'))
+        return pageOf([{ id: 's1', code: 'SU001', name: 'Sample Supplier' }]);
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+
+    const partner = await screen.findByRole('combobox', { name: 'Supplier' }, WAIT);
+    await user.click(partner);
+    await user.click(await screen.findByRole('option', { name: 'SU001 Sample Supplier' }, WAIT));
+
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Production receipt' }, WAIT));
+
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Supplier' })).toBeNull(), WAIT);
+  });
+});
+
+describe('换原因后的往来单位字段与标签', () => {
+  function partnerAnswers(): (call: ApiCall) => unknown {
+    return (call) => {
+      if (call.method === 'GET' && call.path.startsWith('suppliers/options'))
+        return pageOf([{ id: 's1', code: 'SU001', name: 'Sample Supplier' }]);
+      if (call.method === 'GET' && call.path === 'suppliers/s1')
+        return {
+          id: 's1', code: 'SU001', name: 'Sample Supplier',
+          entity: {
+            id: 'e1', name: 'Sample Supplier', entityType: 'company',
+            unifiedCreditCode: null, registeredAddress: 'Supplier Address',
+            phone: '111-0001', email: null,
+          },
+          group: null, buyer: null, payeeAccountNo: null, payeeBankName: null,
+          payeeBankCode: null, note: null, status: 'active',
+          contacts: [{ id: 'sc1', name: 'Supplier Contact', title: null, phone: '111-0001', email: null, isPrimary: true }],
+          createdAt: at, updatedAt: at,
+        };
+      if (call.method === 'GET' && call.path.startsWith('customers/options'))
+        return pageOf([{ id: 'c1', code: 'CU001', name: 'Sample Customer' }]);
+      if (call.method === 'GET' && call.path === 'customers/c1')
+        return {
+          id: 'c1', code: 'CU001', name: 'Sample Customer',
+          entity: {
+            id: 'e2', name: 'Sample Customer', entityType: 'company',
+            unifiedCreditCode: null, registeredAddress: null,
+            phone: '222-0002', email: null,
+          },
+          group: null, salesperson: null, note: null,
+          contacts: [{ id: 'cc1', name: 'Customer Contact', title: null, phone: '222-0002', email: null, isPrimary: true }],
+          addresses: [],
+          createdAt: at, updatedAt: at,
+        };
+      return lookups(call);
+    };
+  }
+
+  async function selectSupplier(user: ReturnType<typeof userEvent.setup>) {
+    const partner = await screen.findByRole('combobox', { name: 'Supplier' }, WAIT);
+    await user.click(partner);
+    await user.click(await screen.findByRole('option', { name: 'SU001 Sample Supplier' }, WAIT));
+    // 等到带出结果再动原因，否则测的只是空字段。
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'Contact' })).toHaveValue('Supplier Contact');
+      expect(screen.getByRole('textbox', { name: 'Phone' })).toHaveValue('111-0001');
+      expect(screen.getByRole('textbox', { name: 'Delivery address' })).toHaveValue('Supplier Address');
+    }, WAIT);
+  }
+
+  it('跨侧换原因：选客户后联系人与电话是客户的，交货地址不再留供应商的', async () => {
+    answer = partnerAnswers();
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    await selectSupplier(user);
+
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Sales return' }, WAIT));
+    // 等到新侧的选择器出现再选客户（标签此时按侧，不按单据方向）。
+    const partner = await screen.findByRole('combobox', { name: /^(Supplier|Customer)$/ }, WAIT);
+    await user.click(partner);
+    await user.click(await screen.findByRole('option', { name: 'CU001 Sample Customer' }, WAIT));
+    await waitFor(() => expect(calls('GET', 'customers/c1').length).toBeGreaterThan(0), WAIT);
+
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'Contact' })).toHaveValue('Customer Contact');
+      expect(screen.getByRole('textbox', { name: 'Phone' })).toHaveValue('222-0002');
+      expect(screen.getByRole('textbox', { name: 'Delivery address' })).toHaveValue('');
+    }, WAIT);
+  });
+
+  it('同侧换原因也清掉上次带出的联系人、电话与地址', async () => {
+    answer = partnerAnswers();
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    await selectSupplier(user);
+
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Purchase receipt' }, WAIT));
+    // 等到原因真的切过去：同侧选择器还在，且不再显示上一次选中的单位。
+    const partner = await screen.findByRole('combobox', { name: 'Supplier' }, WAIT);
+    await waitFor(() => expect(partner.textContent).not.toContain('SU001'), WAIT);
+
+    expect(screen.getByRole('textbox', { name: 'Contact' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: 'Phone' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: 'Delivery address' })).toHaveValue('');
+  });
+
+  it('往来单位标签按原因判侧，不按单据方向', async () => {
+    answer = partnerAnswers();
+    const user = userEvent.setup();
+    await renderAt('/outbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New outbound order' }, WAIT);
+
+    // 其他出库：出库但对方是供应商。
+    expect(await screen.findByRole('combobox', { name: 'Supplier' }, WAIT)).toBeVisible();
+    // 采购退货：出库但对方仍是供应商。
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Purchase return' }, WAIT));
+    expect(await screen.findByRole('combobox', { name: 'Supplier' }, WAIT)).toBeVisible();
+    // 销售出库：对方是客户。
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Sales issue' }, WAIT));
+    expect(await screen.findByRole('combobox', { name: 'Customer' }, WAIT)).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: 'Supplier' })).toBeNull();
   });
 });

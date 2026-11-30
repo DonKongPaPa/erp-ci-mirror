@@ -356,6 +356,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBizDict(context, 'view');
+        await next();
+      },
       apiValidator('query', EntryListQuery),
       async (context) => {
         await authorizeBizDict(context, 'view');
@@ -382,6 +386,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBizDict(context, 'manage');
+        await next();
+      },
       apiValidator('json', ReorderBody),
       async (context) => {
         await authorizeBizDict(context, 'manage');
@@ -410,6 +418,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBizDict(context, 'manage');
+        await next();
+      },
       apiValidator('json', CreateEntryBody),
       async (context) => {
         await authorizeBizDict(context, 'manage');
@@ -439,6 +451,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBizDict(context, 'manage');
+        await next();
+      },
       apiValidator('json', UpdateEntryBody),
       async (context) => {
         await authorizeBizDict(context, 'manage');
@@ -482,6 +498,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBizOptions(context);
+        await next();
+      },
       apiValidator('query', PersonOptionsQuery),
       async (context) => {
         // 先授权后读内容：这一行在任何取数之前。
@@ -530,6 +550,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBizOptions(context);
+        await next();
+      },
       apiValidator('query', DepartmentOptionsQuery),
       async (context) => {
         await authorizeBizOptions(context);

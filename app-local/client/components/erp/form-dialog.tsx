@@ -5,13 +5,12 @@ import {
   useContext,
   useEffect,
   useId,
-  useRef,
   useState,
-  type FocusEvent,
   type FormEvent,
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { useNavigate, type To } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
 import { FeedbackForm } from '#components/feedback-form';
@@ -33,6 +32,7 @@ import {
 import { cn } from 'cn';
 
 import { formErrorText, type Translate } from './messages.js';
+import { useBlurValidation } from './use-blur-validation.js';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
 
 /**
@@ -72,6 +72,12 @@ export interface FormDialogProps<V, R> {
   readonly save: (values: V) => Promise<R>;
   /** 服务端收下了：提示、刷新列表都在这里做，之后对话框自己关。 */
   readonly onSuccess: (result: R) => unknown;
+  /**
+   * 保存成功、对话框关掉之后去的地址（新记录的详情页，用回包里的 id 拼）。
+   * 不能在 onSuccess 里 navigate：关闭对话框的导航（回父路由、replace）在它之后发起，
+   * 同一拍里会把它盖回列表；这里等 close 完成后再导航，先后顺序是确定的。
+   */
+  readonly successTo?: (result: R) => To;
   /** 被拒时哪个规则码落到哪一项下面（编码重复就把光标放到编码上）。 */
   readonly fieldErrors?: (
     error: unknown,
@@ -112,6 +118,7 @@ export function FormDialog<V, R>({
   relatedFields,
   save,
   onSuccess,
+  successTo,
   fieldErrors,
   blockSubmitOn,
   size = 'wide',
@@ -145,6 +152,7 @@ export function FormDialog<V, R>({
           relatedFields={relatedFields}
           save={save}
           onSuccess={onSuccess}
+          successTo={successTo}
           fieldErrors={fieldErrors}
           busy={busy}
           setBusy={setBusy}
@@ -164,6 +172,7 @@ function FormDialogBody<V, R>({
   relatedFields,
   save,
   onSuccess,
+  successTo,
   fieldErrors,
   busy,
   setBusy,
@@ -177,6 +186,7 @@ function FormDialogBody<V, R>({
   readonly relatedFields: FormDialogProps<V, R>['relatedFields'];
   readonly save: FormDialogProps<V, R>['save'];
   readonly onSuccess: FormDialogProps<V, R>['onSuccess'];
+  readonly successTo: FormDialogProps<V, R>['successTo'];
   readonly fieldErrors: FormDialogProps<V, R>['fieldErrors'];
   readonly busy: boolean;
   readonly setBusy: (busy: boolean) => void;
@@ -188,6 +198,7 @@ function FormDialogBody<V, R>({
   const { t } = useTranslation();
   // useRouteOverlay 要在 RouteDialog 的上下文里调用，所以表单逻辑放在对话框里面的这一层。
   const { close } = useRouteOverlay();
+  const navigate = useNavigate();
   const { formId, errors } = useForm();
   const [values, setValues] = useState<V>(initialValues);
   const [touched, setTouched] = useState(false);
@@ -199,10 +210,6 @@ function FormDialogBody<V, R>({
     readonly at: number;
   }>();
   const leave = usePageLeave(touched && !saved, busy);
-  // 已经离开过的字段：失焦时只重算这些字段，没离开过的字段不提前标红。
-  // 用 ref 而不是 state：一次失焦里要立刻用同一份集合参与计算，不必等下一次渲染。
-  const activeFieldsRef = useRef<Set<string>>(new Set());
-
   const set = useCallback(<K extends keyof V & string>(key: K, value: V[K]) => {
     setTouched(true);
     setValues((old) => ({ ...old, [key]: value }));
@@ -210,44 +217,16 @@ function FormDialogBody<V, R>({
     // 真值以失焦（或提交）时按当前 values 重算为准。
   }, []);
 
-  /** 失焦触发：字段失焦时按当前值重算它与相关字段，输入中的半成品不当成错。 */
-  const handleBlur = (event: FocusEvent<HTMLFormElement>): void => {
-    const target = event.target as HTMLElement | null;
-    const prefix = `${formId}-`;
-    if (!target || !target.id.startsWith(prefix)) return;
-    const field = target.id.slice(prefix.length);
-    if (!field) return;
-
-    const active = activeFieldsRef.current;
-    active.add(field);
-    // 跨字段规则：声明的任一边失焦，就把那组字段一起激活重算。
-    for (const [key, others] of Object.entries(relatedFields ?? {})) {
-      if (key === field || others?.includes(field)) {
-        active.add(key);
-        for (const other of others ?? []) active.add(other);
-      }
-    }
-    const found = validate?.(values) ?? {};
-    setErrors((old) => {
-      const next: Record<string, string | undefined> = { ...old };
-      // 只覆盖已激活的字段，其余（提交或服务端先前的落点）保持原样。
-      // 异步查重写出的提示不被本地规则覆盖，按钮的禁用态与红字保持一致。
-      for (const key of active) {
-        if (asyncErrors[key] === undefined) next[key] = found[key];
-      }
-      return next;
-    });
-  };
-
-  // 异步校验（失焦查重）只写一个字段；它同时记进 asyncErrors 供 blockSubmitOn 用，
-  // 与失焦/提交写出的普通校验错误分开，两者互不挡路。
-  const setFieldError = useCallback(
-    (key: string, message: string | undefined) => {
-      setErrors((old) => ({ ...old, [key]: message }));
-      setAsyncErrors((old) => ({ ...old, [key]: message }));
-    },
-    [setErrors, setAsyncErrors],
-  );
+  // 失焦即校验与异步查重提示收在共享钩子里；对话框与整页表单同一份逻辑。
+  const { onBlur, setFieldError } = useBlurValidation({
+    formId,
+    values,
+    validate,
+    relatedFields,
+    setErrors,
+    asyncErrors,
+    setAsyncErrors,
+  });
 
   useEffect(() => {
     if (!focus) return;
@@ -273,6 +252,10 @@ function FormDialogBody<V, R>({
       // 保存成功了，关掉对话框不再问「放弃未保存的更改」。
       leave.allow();
       await close();
+      // 关掉对话框的导航（回父路由）先走完，再去 successTo：它在同一拍里 replace 回父路由，
+      // 会盖掉同一拍里更早发起的导航，所以去详情页只能排在 close 之后。
+      const destination = successTo?.(result);
+      if (destination !== undefined) await navigate(destination);
     } catch (next) {
       setError(formErrorText(next, t));
       setErrors(() => fieldErrors?.(next, t) ?? {});
@@ -286,7 +269,7 @@ function FormDialogBody<V, R>({
       <FeedbackForm
         id={formId}
         onSubmit={(event) => void onSubmit(event)}
-        onBlur={handleBlur}
+        onBlur={onBlur}
         className='flex flex-col gap-4'
       >
         {error ? (

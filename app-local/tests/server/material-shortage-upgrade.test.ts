@@ -68,10 +68,11 @@ test('R-019 加片二 验收12: 旧环境缺授权逐条补齐，重跑不写；
   const report = await upgradeR019Shortage({ authorization: authz }, { info: () => {} });
   expect(report.changed).toEqual([...TARGETS]);
   expect(report.created).toEqual([]);
-  for (const key of ['planning', 'staff'] as const) {
-    expect(actionsOf((await authz.permissionSets.get(key))!.grants as unknown as Grants))
-      .toEqual(['convert', 'create', 'update', 'view', 'void']);
-  }
+  expect(actionsOf((await authz.permissionSets.get('planning'))!.grants as unknown as Grants))
+    .toEqual(['convert', 'create', 'update', 'view', 'void']);
+  // 发起范围收窄后，旧升级命令补回的 staff 授权也不含 convert。
+  expect(actionsOf((await authz.permissionSets.get('staff'))!.grants as unknown as Grants))
+    .toEqual(['create', 'update', 'view', 'void']);
   for (const key of ['craft', 'purchase'] as const) {
     expect(actionsOf((await authz.permissionSets.get(key))!.grants as unknown as Grants))
       .toEqual(['view']);

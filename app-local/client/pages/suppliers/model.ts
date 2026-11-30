@@ -1,0 +1,194 @@
+import { ApiClientError } from '@nocobase/app-client';
+
+import type { FieldErrors } from '#components/erp/form-dialog';
+import { serverMessage, type Translate } from '#components/erp/messages';
+
+import type {
+  Contact,
+  ContactInput,
+  CreateSupplierInput,
+  SupplierDetail,
+  UpdateSupplierInput,
+} from './client.js';
+
+/** 可填可不填的文本：空串服务端会拒，清空要传 null。 */
+export const optional = (text: string): string | null => {
+  const value = text.trim();
+  return value ? value : null;
+};
+
+/** 小表里的一行：`key` 只用于 React 渲染，`id` 有值表示服务端已有这一行。 */
+export interface ContactRow {
+  readonly key: string;
+  readonly id?: string;
+  readonly name: string;
+  readonly title: string;
+  readonly phone: string;
+  readonly email: string;
+  readonly isPrimary: boolean;
+}
+
+export interface SupplierFormValues {
+  readonly name: string;
+  readonly entityType: 'company' | 'person';
+  readonly taxId: string;
+  readonly registeredAddress: string;
+  readonly phone: string;
+  readonly email: string;
+  readonly group: string;
+  readonly buyerUserId: string;
+  readonly payeeAccountNo: string;
+  readonly payeeBankName: string;
+  readonly payeeBankCode: string;
+  readonly note: string;
+  readonly status: 'active' | 'inactive';
+  readonly contacts: readonly ContactRow[];
+}
+
+let rowSequence = 0;
+/** 新行的本地键：不进请求体，只用来让增删行时 React 不串位。 */
+export const nextRowKey = (): string => `row-${++rowSequence}`;
+
+export const contactRowOf = (
+  contact?: Pick<Contact, 'id' | 'name' | 'title' | 'phone' | 'email' | 'isPrimary'>,
+): ContactRow => ({
+  key: contact?.id ?? nextRowKey(),
+  ...(contact?.id === undefined ? {} : { id: contact.id }),
+  name: contact?.name ?? '',
+  title: contact?.title ?? '',
+  phone: contact?.phone ?? '',
+  email: contact?.email ?? '',
+  isPrimary: contact?.isPrimary ?? false,
+});
+
+export const emptySupplierForm = (): SupplierFormValues => ({
+  name: '',
+  entityType: 'company',
+  taxId: '',
+  registeredAddress: '',
+  phone: '',
+  email: '',
+  group: '',
+  buyerUserId: '',
+  payeeAccountNo: '',
+  payeeBankName: '',
+  payeeBankCode: '',
+  note: '',
+  status: 'active',
+  contacts: [],
+});
+
+export const supplierFormOf = (detail: SupplierDetail): SupplierFormValues => ({
+  name: detail.entity.name,
+  entityType: detail.entity.entityType === 'person' ? 'person' : 'company',
+  taxId: detail.entity.unifiedCreditCode ?? '',
+  registeredAddress: detail.entity.registeredAddress ?? '',
+  phone: detail.entity.phone ?? '',
+  email: detail.entity.email ?? '',
+  group: detail.group ?? '',
+  buyerUserId: detail.buyer?.userId ?? '',
+  payeeAccountNo: detail.payeeAccountNo ?? '',
+  payeeBankName: detail.payeeBankName ?? '',
+  payeeBankCode: detail.payeeBankCode ?? '',
+  note: detail.note ?? '',
+  status: detail.status,
+  contacts: detail.contacts.map((contact) => contactRowOf(contact)),
+});
+
+/** 名称必填；小表里的每一行都要有内容，空白行在保存前拦下来。 */
+export function validateSupplier(
+  values: SupplierFormValues,
+  t: Translate,
+): FieldErrors {
+  const errors: Record<string, string | undefined> = {};
+  if (!values.name.trim()) errors.name = t('erp.form.required');
+  const contacts: Record<string, string> = {};
+  for (const row of values.contacts) {
+    if (!row.name.trim()) contacts[row.key] = t('erp.form.required');
+  }
+  if (Object.keys(contacts).length > 0)
+    errors.contacts = t('suppliers.errors.contactRows');
+  return errors;
+}
+
+export function createInputOf(values: SupplierFormValues): CreateSupplierInput {
+  return {
+    name: values.name.trim(),
+    entityType: values.entityType,
+    taxId: optional(values.taxId),
+    address: optional(values.registeredAddress),
+    phone: optional(values.phone),
+    email: optional(values.email),
+    group: optional(values.group),
+    note: optional(values.note),
+    buyerUserId: optional(values.buyerUserId),
+    payeeAccountNo: optional(values.payeeAccountNo),
+    payeeBankName: optional(values.payeeBankName),
+    payeeBankCode: optional(values.payeeBankCode),
+  };
+}
+
+export function updateInputOf(
+  values: SupplierFormValues,
+  original: SupplierDetail,
+): UpdateSupplierInput {
+  const result: Record<string, unknown> = {
+    name: values.name.trim(),
+    status: values.status,
+  };
+  const text = (key: string, value: string, stored: unknown): void => {
+    const next = optional(value);
+    if (next !== null || stored !== null && stored !== undefined)
+      result[key] = next;
+  };
+  text('taxId', values.taxId, original.entity.unifiedCreditCode);
+  text('address', values.registeredAddress, original.entity.registeredAddress);
+  text('phone', values.phone, original.entity.phone);
+  text('email', values.email, original.entity.email);
+  text('group', values.group, original.group);
+  text('note', values.note, original.note);
+  text('buyerUserId', values.buyerUserId, original.buyer);
+  text('payeeAccountNo', values.payeeAccountNo, original.payeeAccountNo);
+  text('payeeBankName', values.payeeBankName, original.payeeBankName);
+  text('payeeBankCode', values.payeeBankCode, original.payeeBankCode);
+  return result;
+}
+
+export const contactInputOf = (row: ContactRow): ContactInput => ({
+  name: row.name.trim(),
+  title: optional(row.title),
+  phone: optional(row.phone),
+  email: optional(row.email),
+  isPrimary: row.isPrimary,
+});
+
+/** 服务端的规则码落到哪一项下面；提示用服务端翻好的那句话。 */
+export function supplierFieldErrors(error: unknown): FieldErrors {
+  if (!(error instanceof ApiClientError)) return {};
+  switch (error.reason) {
+    case 'SUPPLIER_INVALID_NAME':
+      return { name: serverMessage(error) };
+    case 'SUPPLIER_DICT_CODE_INVALID':
+      return { group: serverMessage(error) };
+    case 'SUPPLIER_PERSON_INVALID':
+      return { buyerUserId: serverMessage(error) };
+    default:
+      return {};
+  }
+}
+
+/**
+ * 逐条写小表时的部分失败：留在表单上，把没存上的行号说清楚。
+ * 用带本地化文案的 ApiClientError，走 FormDialog 的统一错误出口，不把英文原话端给用户。
+ */
+export function partialSaveError(rows: readonly string[], t: Translate): unknown {
+  const message = t('suppliers.errors.partialSave', {
+    rows: rows.join('、'),
+  });
+  return new ApiClientError(message, {
+    status: 422,
+    payload: { error: { localizedMessage: { message } } },
+    method: 'POST',
+    url: 'suppliers',
+  });
+}

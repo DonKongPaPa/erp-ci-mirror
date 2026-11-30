@@ -317,6 +317,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             '500': apiErrorResponse(500),
           },
         }),
+        async (context, next) => {
+          await authorizeMes(context, 'view');
+          await next();
+        },
         apiValidator('query', MesListQuery),
         async (context) => {
           await authorizeMes(context, 'view');
@@ -343,6 +347,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             '500': apiErrorResponse(500),
           },
         }),
+        async (context, next) => {
+          await authorizeMes(context, 'maintain');
+          await next();
+        },
         apiValidator('json', CreateMesBody),
         async (context) => {
           await authorizeMes(context, 'maintain');
@@ -372,6 +380,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             '500': apiErrorResponse(500),
           },
         }),
+        async (context, next) => {
+          await authorizeMes(context, 'maintain');
+          await next();
+        },
         apiValidator('json', UpdateMesBody),
         async (context) => {
           await authorizeMes(context, 'maintain');
@@ -424,6 +436,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeMes(context, 'view');
+        await next();
+      },
       apiValidator('query', StepsQuery),
       async (context) => {
         await authorizeMes(context, 'view');
@@ -453,6 +469,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeMes(context, 'maintain');
+        await next();
+      },
       apiValidator('json', SaveStepsBody),
       async (context) => {
         await authorizeMes(context, 'maintain');
@@ -477,6 +497,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeMes(context, 'view');
+        await next();
+      },
       apiValidator('query', MesListQuery),
       async (context) => {
         await authorizeMes(context, 'view');
@@ -503,6 +527,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeMes(context, 'maintain');
+        await next();
+      },
       apiValidator('json', UpdateRuleBody),
       async (context) => {
         await authorizeMes(context, 'maintain');
@@ -535,6 +563,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        const canSeePrice = await hasPriceView(context);
+        if (!canSeePrice) await authorizeMes(context, 'view');
+        await next();
+      },
       apiValidator('query', MesPriceQuery),
       async (context) => {
         // 读工价窄读动作或设置查看动作任一放行；先授权再读库。
@@ -570,6 +603,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeMes(context, 'maintain');
+        await next();
+      },
       apiValidator('json', CreatePriceBody),
       async (context) => {
         await authorizeMes(context, 'maintain');

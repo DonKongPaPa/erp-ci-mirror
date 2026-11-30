@@ -25,6 +25,7 @@ import {
   type AmountLineResult,
 } from './doc-amounts.js';
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
+import { partnerNameSubquery, partnerRef } from './partner-refs.js';
 import type { LineViolation } from './line-violations.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import {
@@ -228,9 +229,6 @@ export interface NarrowOrder {
   readonly supplier?: NarrowPartner | null;
   readonly customer?: NarrowPartner | null;
   readonly lines: readonly NarrowOrderLine[];
-}
-interface NarrowPartnerRow {
-  id: string; code: string; name: string; contact_name: string | null; phone: string | null;
 }
 interface NarrowItemRow {
   id: string; code: string; name: string; spec: string | null; unit_code: string;
@@ -699,7 +697,7 @@ export interface OrderMutations {
   /** 传入事务时复用调用方的事务（转单需要同一事务）；普通建单不传。 */
   create(
     kind: OrderKind, input: CreateOrderInput, byUserId: string,
-    transaction?: DatabaseConnection, requestId?: string,
+    transaction?: DatabaseConnection, requestId?: string, reason?: string,
   ): Promise<OrderRecord>;
   update(kind: OrderKind, id: string, input: UpdateOrderInput, byUserId?: string, requestId?: string): Promise<OrderRecord>;
   submit(kind: OrderKind, id: string, byUserId: string, requestId: string): Promise<OrderRecord>;
@@ -734,17 +732,17 @@ export class DatabaseOrderReader implements OrderReader {
       if (query.status !== undefined) void builder.where('status', query.status);
       if (query.partnerId !== undefined) void builder.where(config.headerPartner, query.partnerId);
       if (query.q !== undefined && query.q !== '') {
+        const term = query.q;
         void builder.where((inner) => {
           inner
-            .whereILike('order_no', `%${query.q}%`)
-            .orWhereILike('remark', `%${query.q}%`)
-            .orWhereExists((sub) => {
-              sub
-                .select('id')
-                .from('partners')
-                .whereRaw('partners.id = ??', [`${config.headerTable}.${config.headerPartner}`])
-                .whereILike('name', `%${query.q}%`);
-            });
+            .whereILike('order_no', `%${term}%`)
+            .orWhereILike('remark', `%${term}%`)
+            .orWhereExists(partnerNameSubquery(
+              knex,
+              kind === 'purchase' ? 'suppliers' : 'customers',
+              `${config.headerTable}.${config.headerPartner}`,
+              term,
+            ));
         });
       }
       const dateColumn = query.dateField === 'orderDate' ? 'order_date' : 'created_at';
@@ -794,12 +792,14 @@ export class DatabaseOrderReader implements OrderReader {
       void builder.whereIn('status', [...config.issuable]);
       if (query.partnerId !== undefined) void builder.where(config.headerPartner, query.partnerId);
       if (query.q !== undefined && query.q !== '') {
+        const term = query.q;
         void builder.where((inner) => {
-          inner.whereILike('order_no', `%${query.q}%`).orWhereExists((sub) => {
-            sub.select('id').from('partners')
-              .whereRaw('partners.id = ??', [`${config.headerTable}.${config.headerPartner}`])
-              .whereILike('name', `%${query.q}%`);
-          });
+          inner.whereILike('order_no', `%${term}%`).orWhereExists(partnerNameSubquery(
+            knex,
+            kind === 'purchase' ? 'suppliers' : 'customers',
+            `${config.headerTable}.${config.headerPartner}`,
+            term,
+          ));
         });
       }
     });
@@ -817,8 +817,7 @@ export class DatabaseOrderReader implements OrderReader {
       const partnerId = kind === 'purchase' ? row.supplier_id : row.customer_id;
       const partner = partnerId === null
         ? undefined
-        : await knex<NarrowPartnerRow>('partners')
-          .select('id', 'code', 'name', 'contact_name', 'phone').where({ id: partnerId }).first();
+        : await partnerRef(knex, kind === 'purchase' ? 'suppliers' : 'customers', partnerId);
       const itemIds = [...new Set(open.map((line) => line.item_id))];
       const itemRows = (await knex('items')
         .select('id', 'code', 'name', 'spec', 'unit_code').whereIn('id', itemIds)) as readonly NarrowItemRow[];
@@ -852,12 +851,12 @@ export class DatabaseOrderReader implements OrderReader {
         ...(kind === 'purchase'
           ? { supplier: partner ? {
             id: partner.id, code: partner.code, name: partner.name,
-            contactName: partner.contact_name ?? null,
+            contactName: partner.contactName ?? null,
             phone: partner.phone ?? null,
           } : null }
           : { customer: partner ? {
             id: partner.id, code: partner.code, name: partner.name,
-            contactName: partner.contact_name ?? null,
+            contactName: partner.contactName ?? null,
             phone: partner.phone ?? null,
           } : null }),
         lines: narrowLines,
@@ -890,10 +889,7 @@ async function readDetail(
   const partnerId = kind === 'purchase' ? row.supplier_id : row.customer_id;
   const partner = partnerId === null
     ? undefined
-    : await knex<PartnerRow>('partners')
-      .select('id', 'code', 'name', 'status')
-      .where({ id: partnerId })
-      .first();
+    : await partnerRef(knex, kind === 'purchase' ? 'suppliers' : 'customers', partnerId);
   const lines = await knex<LineRow>(config.lineTable)
     .where({ order_id: id })
     .orderBy('id', 'asc');
@@ -956,13 +952,20 @@ export class DatabaseOrderMutations implements OrderMutations {
     partnerId: string,
   ): Promise<void> {
     const config = CONFIG[kind];
-    const row = await knex<PartnerRow>('partners')
-      .select('id', 'status', config.partnerFlag)
+    const side = kind === 'purchase' ? 'suppliers' : 'customers';
+    // 客户没有状态列；只有供应商的准入状态会挡单。
+    const row = await knex(side)
+      .select(side === 'suppliers' ? ['id', 'status'] : ['id'])
       .where({ id: partnerId })
-      .first();
-    if (row === undefined) return fail('partner-not-found', partnerId);
-    if (row.status !== 'active') return fail('partner-inactive', partnerId);
-    if (row[config.partnerFlag] !== true) return fail(config.wrongPartner, partnerId);
+      .first<{ id: string; status?: string } | undefined>();
+    if (row === undefined) {
+      // 拆表后「存在但不是这一侧」要照旧报 partner-not-supplier / partner-not-customer。
+      const other = kind === 'purchase' ? 'customers' : 'suppliers';
+      const exists = await knex<{ id: string }>(other).select('id').where({ id: partnerId }).first();
+      if (exists !== undefined) return fail(config.wrongPartner, partnerId);
+      return fail('partner-not-found', partnerId);
+    }
+    if (row.status !== undefined && row.status !== 'active') return fail('partner-inactive', partnerId);
   }
 
   private async requireHeader(
@@ -1021,6 +1024,7 @@ export class DatabaseOrderMutations implements OrderMutations {
     byUserId: string,
     transaction?: DatabaseConnection,
     requestId?: string,
+    reason?: string,
   ): Promise<OrderRecord> {
     validateLines(input.lines);
     return await this.inTransaction(transaction, async (tx) => {
@@ -1102,6 +1106,7 @@ export class DatabaseOrderMutations implements OrderMutations {
         docId: id,
         docNo: orderNo,
         action: 'create',
+        ...(reason === undefined ? {} : { reason }),
         changeSummary: { changed },
         requestId: requestId ?? randomUUID(),
         whitelist: [
@@ -1427,12 +1432,18 @@ export class DatabaseOrderMutations implements OrderMutations {
         },
         byUserId,
         tx,
+        {
+          actor: await operationActor(knex, byUserId),
+          requestId,
+          generatedReason: `由订单 ${header.order_no} 生成库存单据`,
+        },
       );
       await recordOperation(knex, await operationActor(knex, byUserId), {
         docType: kind === 'purchase' ? 'purchaseOrders' : 'salesOrders',
         docId: id,
         docNo: header.order_no,
         action: 'create',
+        reason: `生成库存单据 ${stockDoc.docNo}`,
         changeSummary: {
           changed: [{ field: 'stockDocId', after: String(stockDoc.id) }],
         },

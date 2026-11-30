@@ -114,8 +114,8 @@ test('未绑定文件只有上传者本人能取；别人的文件不能绑定',
   expect(refused.status).toBeGreaterThanOrEqual(400);
 
   const theirFile = await jsonOf(await upload(other, 'theirs.pdf'));
-  const supplierId = String((await jsonOf(await admin.fetch('/partners', write({
-    name: unique('供应商'), isSupplier: true,
+  const supplierId = String((await jsonOf(await admin.fetch('/suppliers', write({
+    name: unique('供应商'),
   })))).id);
   const taken = await admin.fetch('/purchase-orders', write({
     supplierId, orderDate: '2026-11-28', lines: [{ itemId: item, qty: 1 }],
@@ -134,8 +134,8 @@ test('别人已绑在本单据上的文件可以保留：乙改单时带上甲�
   const yi = await makeUser(admin, testApp, 'r021bindyi', ['purchase']);
   const jiaFile = await jsonOf(await upload(jia, 'jia.pdf'));
   const yiFile = await jsonOf(await upload(yi, 'yi.pdf'));
-  const supplierId = String((await jsonOf(await admin.fetch('/partners', write({
-    name: unique('供应商'), isSupplier: true,
+  const supplierId = String((await jsonOf(await admin.fetch('/suppliers', write({
+    name: unique('供应商'),
   })))).id);
 
   // 甲上传并绑定到一张草稿采购订单。

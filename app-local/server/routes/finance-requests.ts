@@ -257,6 +257,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           ...errorResponses,
         },
       }),
+      async (context, next) => {
+        await authorizeRequest(context, 'view');
+        await next();
+      },
       apiValidator('query', RequestListQuery),
       async (context) => {
         const decision = await authorizeRequest(context, 'view');
@@ -312,6 +316,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           ...errorResponses,
         },
       }),
+      async (context, next) => {
+        await authorizeRequest(context, 'create');
+        await next();
+      },
       apiValidator('json', CreateFinanceRequestBody),
       async (context) => {
         await authorizeRequest(context, 'create');
@@ -336,6 +344,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       apiValidator('param', RequestIdParam),
+      async (context, next) => {
+        await authorizeRequest(context, 'update');
+        await next();
+      },
       apiValidator('json', UpdateFinanceRequestBody),
       async (context) => {
         const decision = await authorizeRequest(context, 'update');

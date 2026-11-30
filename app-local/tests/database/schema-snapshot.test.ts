@@ -45,6 +45,8 @@ const BUSINESS_TABLES = [
   'operations', 'orderReviewLines', 'orderReviews', 'outsourcingMaterialLines',
   'outsourcingOrders', 'outsourcingProductLines', 'partnerAddresses', 'partnerContacts',
   'partners', 'payableRecons', 'positions', 'processDocumentChanges', 'processDocuments',
+  // R-096：迁移 202611260043_partners_split 新建的五张表（旧的 partners 三张冻结保留）。
+  'businessEntities', 'customers', 'suppliers', 'contacts', 'customerAddresses',
   'processRouteSteps', 'processRoutes', 'productUnits',
   'purchaseOrderLines', 'purchaseOrders', 'purchaseRequestLines',
   'purchaseRequests', 'quotationLines', 'quotations', 'receivableRecons',
@@ -60,6 +62,8 @@ const BUSINESS_TABLES = [
   // R-020 复刻波 3：迁移 202611260038_production_material_docs 的四张新表。
   'productionIssueDocs', 'productionIssueLines',
   'materialReturnDocs', 'materialReturnLines',
+  // R-080 一期第二片：迁移 202611260043_document_corrections 新建的申请表。
+  'documentCorrections',
 ].sort();
 
 const physicalName = (collection: string): string =>

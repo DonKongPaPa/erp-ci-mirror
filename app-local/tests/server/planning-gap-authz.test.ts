@@ -117,8 +117,10 @@ test('R-077 P-3: purchaseOrders.ledgerView 与销售同口径逐列裁切，既�
         : [];
     }
   }
+  // R-096：名称在实体上、编码在档案上 —— 摘要从 partners 一个键展开到 suppliers（供应商档案）
+  // 与 businessEntities 两张表；范围键仍叫 partners，已有环境的数据范围不受影响。
   expect(Object.keys(fields).sort(), '窄读不该展开到价格或明细之外的表').toEqual([
-    'bizDictEntries', 'partners', 'purchaseOrderLines', 'purchaseOrders',
+    'bizDictEntries', 'businessEntities', 'purchaseOrderLines', 'purchaseOrders', 'suppliers',
   ]);
   expect(fields['purchaseOrders'], '采购台账头列与销售口径不一致').toEqual(
     PURCHASE_LEDGER_HEADER_FIELDS,
@@ -126,7 +128,8 @@ test('R-077 P-3: purchaseOrders.ledgerView 与销售同口径逐列裁切，既�
   expect(fields['purchaseOrderLines'], '采购台账明细列与销售口径不一致').toEqual(
     PURCHASE_LEDGER_LINE_FIELDS,
   );
-  expect(fields['partners'], '往来单位不该带联系方式').toEqual(['code', 'id', 'name']);
+  expect(fields['suppliers'], '供应商档案摘要只回 id 与 code').toEqual(['code', 'id']);
+  expect(fields['businessEntities'], '实体摘要只回 id 与 name').toEqual(['id', 'name']);
   const allFields = Object.values(fields).flat();
   for (const key of FORBIDDEN_KEYS) {
     expect(allFields, `窄读声明里出现了 ${key}`).not.toContain(key);

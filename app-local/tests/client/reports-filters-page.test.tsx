@@ -141,9 +141,11 @@ describe('report filters by type (R-078 补节)', () => {
     await openReport(user);
 
     await waitFor(() => {
-      expect(screen.getByTestId('filter-date')).toHaveAttribute('type', 'date');
-      expect(screen.getByTestId('filter-dateRange-from')).toHaveAttribute('type', 'date');
-      expect(screen.getByTestId('filter-dateRange-to')).toHaveAttribute('type', 'date');
+    // 日期筛选用的是应用级 DatePicker（#470）：可打字的文本框 + 日历按钮，不再是浏览器原生的日期输入。
+    for (const id of ['filter-date', 'filter-dateRange-from', 'filter-dateRange-to']) {
+      expect(screen.getByTestId(id)).toHaveAttribute('type', 'text');
+      expect(screen.getByTestId(id)).toHaveAttribute('placeholder', 'YYYY-MM-DD');
+    }
       expect(screen.getByRole('combobox', { name: 'shipStatus' })).toBeInTheDocument();
       expect(screen.getByRole('combobox', { name: 'expenseType' })).toBeInTheDocument();
       expect(screen.getByRole('combobox', { name: 'customer' })).toBeInTheDocument();

@@ -347,6 +347,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeIqc(context, 'receiveView');
+      await next();
+    },
     apiValidator('query', ReceivableQuery),
     async (context) => {
       await authorizeIqc(context, 'receiveView');
@@ -369,6 +373,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeIqc(context, 'view');
+      await next();
+    },
     apiValidator('query', OrderOptionsQuery),
     async (context) => {
       await authorizeIqc(context, 'view');
@@ -390,6 +398,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeIqc(context, 'fqcReceiveView');
+      await next();
+    },
     apiValidator('query', FqcReceivableQuery),
     async (context) => {
       await authorizeIqc(context, 'fqcReceiveView');
@@ -410,6 +422,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeIqc(context, 'view');
+      await next();
+    },
     apiValidator('query', InspectionListQuery),
     async (context) => {
       await authorizeIqc(context, 'view');
@@ -457,6 +473,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeIqc(context, 'create');
+      await next();
+    },
     apiValidator('json', CreateInspectionBody),
     async (context) => {
       await authorizeIqc(context, 'create');
@@ -480,6 +500,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeIqc(context, 'update');
+      await next();
+    },
     apiValidator('json', UpdateInspectionBody),
     async (context) => {
       await authorizeIqc(context, 'update');
@@ -523,6 +547,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeIqc(context, 'void');
+      await next();
+    },
     apiValidator('json', VoidReasonBody),
     async (context) => {
       await authorizeIqc(context, 'void');

@@ -236,6 +236,15 @@ export default function TransferDetailPage(): ReactElement {
       <DocumentPage
         title={transfer?.docNo ?? t('transfer.detailTitle')}
         badge={transfer ? <TransferStatusBadge status={transfer.status} /> : undefined}
+        correction={
+          transfer
+            ? {
+                docType: 'transfers',
+                docId: transfer.id,
+                editable: transfer.status === 'draft',
+              }
+            : undefined
+        }
         status={status}
         actions={
           transfer ? (

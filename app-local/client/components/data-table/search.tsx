@@ -18,6 +18,13 @@ export interface DataTableSearchProps {
   readonly placeholder?: string;
   /** How long typing pauses before the search applies; Enter applies at once. */
   readonly debounceMs?: number;
+  /**
+   * Focus the field when the list appears. R-101: a list page puts the cursor here so a
+   * person can type straight away; narrow screens leave it off so the keyboard stays down.
+   * Implemented with a ref and an effect rather than the `autoFocus` attribute: the lint
+   * rule forbids the attribute, and focusing after mount also waits for the field to exist.
+   */
+  readonly focusOnMount?: boolean;
 }
 
 /**
@@ -31,7 +38,9 @@ export function DataTableSearch({
   label,
   placeholder,
   debounceMs = 300,
+  focusOnMount = false,
 }: DataTableSearchProps): ReactElement {
+  const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(value);
   const [seen, setSeen] = useState(value);
   const [composing, setComposing] = useState(false);
@@ -46,6 +55,9 @@ export function DataTableSearch({
     if (value !== sent) setText(value);
   }
   useEffect(() => {
+    if (focusOnMount) inputRef.current?.focus();
+  }, [focusOnMount]);
+  useEffect(() => {
     if (composing || text.trim() === value) return;
     const timer = setTimeout(() => {
       setSent(text.trim());
@@ -59,6 +71,7 @@ export function DataTableSearch({
         <SearchIcon aria-hidden='true' />
       </InputGroupAddon>
       <InputGroupInput
+        ref={inputRef}
         type='search'
         enterKeyHint='search'
         aria-label={label}

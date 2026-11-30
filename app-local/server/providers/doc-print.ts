@@ -8,6 +8,7 @@ import {
 
 import { type OperationLogCall } from '../helpers/operation-log-call.js';
 import { recordOperation } from '../helpers/record-operation.js';
+import { anyPartnerRefs } from './partner-refs.js';
 import type { Knex } from 'knex';
 
 /**
@@ -260,8 +261,12 @@ export class DatabaseDocPrintService implements DocPrintService {
             .select('id', 'title')
             .where('id', row.taker_department_id),
       row.partner_id === null
-        ? []
-        : knex<RefRow>('partners').select('id', 'name').where('id', row.partner_id),
+        ? new Map<string, { id: string; code: string; name: string }>()
+        : anyPartnerRefs(
+          knex,
+          [row.partner_id],
+          row.doc_type === 'in' ? 'suppliers' : 'customers',
+        ),
       row.project_code === null
         ? []
         : knex<RefRow & { dict_type: string }>('biz_dict_entries')
@@ -272,14 +277,16 @@ export class DatabaseDocPrintService implements DocPrintService {
     const warehouses = refs[1] as RefRow[];
     const users = refs[2] as RefRow[];
     const departments = refs[3] as { id: string; title: string }[];
-    const partners = refs[4] as RefRow[];
+    const partnerNames = refs[4] as Map<string, { id: string; code: string; name: string }>;
     const projects = refs[5] as RefRow[];
     const itemsById = new Map(items.map((item) => [item.id, item]));
     const warehousesById = new Map(warehouses.map((warehouse) => [warehouse.id, warehouse]));
     const usersById = new Map(users.map((user) => [user.id, user]));
     const userName = (id: string | null): string =>
       id === null ? '' : usersById.get(id)?.name ?? id;
-    const partnerName = partners[0]?.name ?? '';
+    const partnerName = row.partner_id === null
+      ? ''
+      : partnerNames.get(row.partner_id)?.name ?? '';
 
     const printedLines: PrintLine[] = lines.map((line, index) => {
       const item = itemsById.get(line.item_id);

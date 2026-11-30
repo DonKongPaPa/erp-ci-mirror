@@ -328,7 +328,8 @@ beforeEach(() => {
   getSession.mockClear();
   handlers = {
     'GET items': () => page(ITEM_A, ITEM_B),
-    'GET partners': () => page(PARTNER),
+    'GET suppliers/options': () => page(PARTNER),
+    'GET customers/options': () => page(PARTNER),
     'GET warehouses': () => page(WAREHOUSE),
     'GET purchase-orders': () => page(rawOrder(KINDS[0]!)),
     'GET sales-orders': () => page(rawOrder(KINDS[1]!)),
@@ -1040,25 +1041,69 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
   });
 });
 
-// 缺陷 5：请购单转出的采购订单详情里，purchaseRequestId 要回链到请购单。
+// 缺陷 5 与界面模拟 SIMU-F06（欠账 D-077 的老缺口）：请购单转出的采购订单详情里，
+// 「来源请购单」要是一条能点回原单的链接，文案自述「请购单 + 单据号」；
+// 会话没有请购单读权限时不给链接、也不出现编号，只留一句不带编号的「请购单」。
 describe('purchase order backlink to its purchase request', () => {
-  it('renders a labelled link back to the source purchase request', async () => {
-    handlers = {
-      ...handlers,
-      'GET purchase-orders/o1': () =>
-        rawOrder(KINDS[0]!, {
-          purchaseRequestId: 'pr-20261128-0001',
-          purchaseRequestDocNo: 'QG-20261128-0001',
-        }),
-    };
-    await renderAt('/purchase-orders/o1', writer(KINDS[0]!));
-    expect(await screen.findByText(enUS.orderDocs.fields.sourcePurchaseRequest, {}, WAIT)).toBeVisible();
-    const link = await screen.findByRole(
-      'link', { name: enUS.orderDocs.fields.sourcePurchaseRequest }, WAIT,
+  const sourcedOrder = () =>
+    rawOrder(KINDS[0]!, {
+      purchaseRequestId: 'pr-20261128-0001',
+      purchaseRequestDocNo: 'QG-20261128-0001',
+    });
+  /** writer 的授权之外再给请购单的窄读（view）：只有它能看到回链。 */
+  const withRequestView = (kind: Kind): AuthorizationSnapshot => {
+    const snapshot = writer(kind);
+    snapshot.permissions.push(grant('purchaseRequests', ['view']));
+    return snapshot;
+  };
+
+  it('renders a self-describing link back to the source purchase request', async () => {
+    handlers = { ...handlers, 'GET purchase-orders/o1': sourcedOrder };
+    await renderAt('/purchase-orders/o1', withRequestView(KINDS[0]!));
+    expect(
+      await screen.findByText(
+        enUS.orderDocs.fields.sourcePurchaseRequest,
+        {},
+        WAIT,
+      ),
+    ).toBeVisible();
+    const linkText = enUS.orderDocs.fields.sourceRequestLink.replace(
+      '{{docNo}}',
+      'QG-20261128-0001',
     );
-    expect(link).toHaveAttribute('href', '/purchase-requests/pr-20261128-0001');
-    expect(link, '回链显示请购单单据号而不是内部编号').toHaveTextContent('QG-20261128-0001');
+    const link = await screen.findByRole('link', { name: linkText }, WAIT);
+    expect(link).toHaveAttribute(
+      'href',
+      '/purchase-requests/pr-20261128-0001',
+    );
+    expect(link, '文案带「请购单」与单据号，而不是内部编号').toHaveTextContent(
+      linkText,
+    );
     expect(link).not.toHaveTextContent('pr-20261128-0001');
+  });
+
+  it('shows no link and no number to a session that cannot read purchase requests', async () => {
+    handlers = { ...handlers, 'GET purchase-orders/o1': sourcedOrder };
+    // writer 不带 purchaseRequests 的任何动作：行保留，但链接与编号都不出现。
+    await renderAt('/purchase-orders/o1', writer(KINDS[0]!));
+    expect(
+      await screen.findByText(
+        enUS.orderDocs.fields.sourcePurchaseRequest,
+        {},
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(
+      await screen.findByText(
+        enUS.orderDocs.fields.sourceRequestPlain,
+        {},
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(
+      document.querySelector('a[href="/purchase-requests/pr-20261128-0001"]'),
+    ).toBeNull();
+    expect(screen.queryAllByText(/QG-20261128-0001/u)).toEqual([]);
   });
 
   it('shows no backlink on an order that did not come from a purchase request', async () => {

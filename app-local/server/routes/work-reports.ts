@@ -226,6 +226,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorize(context, 'view');
+      await next();
+    },
     apiValidator('query', WorkReportListQuery),
     async (context) => {
       await authorize(context, 'view');
@@ -271,6 +275,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorize(context, 'create');
+      await next();
+    },
     apiValidator('json', CreateWorkReportBody),
     async (context) => {
       await authorize(context, 'create');
@@ -297,6 +305,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorize(context, 'create');
+      await next();
+    },
     apiValidator('json', UpdateWorkReportBody),
     async (context) => {
       await authorize(context, 'create');

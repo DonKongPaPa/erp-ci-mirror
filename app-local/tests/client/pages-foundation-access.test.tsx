@@ -127,7 +127,7 @@ function flatten<R extends { children?: readonly R[] }>(
 const sidebar = (): HTMLElement =>
   document.querySelector<HTMLElement>('[data-slot=sidebar]') ?? document.body;
 
-it('hides the shifts, partners and items entries from someone with no page grant, and shows them with one', async () => {
+it('hides the shifts and items entries from someone with no page grant, and shows them with one', async () => {
   permissions = noPageGrant;
   await renderMenu();
   await screen.findByRole(
@@ -145,6 +145,7 @@ it('hides the shifts, partners and items entries from someone with no page grant
   expect(
     within(sidebar()).queryByRole('link', { name: 'Shifts' }),
   ).not.toBeInTheDocument();
+  // R-096 第四片：往来单位入口已从侧栏移除，连页面授权都不该让它回来。
   expect(
     within(sidebar()).queryByRole('link', { name: 'Customers & suppliers' }),
   ).not.toBeInTheDocument();
@@ -170,13 +171,10 @@ it('shows the entries once the page grants are given', async () => {
       { timeout: 15_000 },
     ),
   ).toHaveAttribute('href', '/shifts');
+  // R-096 第四片：即使给了页面授权，往来单位入口也不再出现在侧栏。
   expect(
-    await within(sidebar()).findByRole(
-      'link',
-      { name: 'Customers & suppliers' },
-      { timeout: 15_000 },
-    ),
-  ).toHaveAttribute('href', '/partners');
+    within(sidebar()).queryByRole('link', { name: 'Customers & suppliers' }),
+  ).not.toBeInTheDocument();
   expect(
     await within(sidebar()).findByRole(
       'link',
@@ -192,7 +190,6 @@ it('shows the entries once the page grants are given', async () => {
  * （把整个外壳起起来需要真实的应用服务，那条路在 `tests/client/client-shell.test.tsx` 里。）
  */
 it.each([
-  ['/partners', 'partners'],
   ['/shifts', 'shifts'],
   ['/items', 'items'],
 ])('%s asks for its page grant before anything loads', async (path, id) => {

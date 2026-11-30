@@ -486,6 +486,25 @@ export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocTyp
     collection: 'partners', table: 'partners', useRecordAccess: false,
     notFoundReason: 'OPLOG_NOT_FOUND', priceActions: [], readMapping: 'partners',
   },
+  // R-096 第二片：新端点按各自档案的 view 授权与自己的表判存在性；
+  // 客户与供应商可能是同一个 id（两张表各一行），各查各的表，不按另一侧的类别分支。
+  customers: {
+    docType: 'customers', resource: 'customers', action: 'view',
+    collection: 'customers', table: 'customers', useRecordAccess: false,
+    notFoundReason: 'CUSTOMER_NOT_FOUND', priceActions: [],
+  },
+  suppliers: {
+    docType: 'suppliers', resource: 'suppliers', action: 'view',
+    collection: 'suppliers', table: 'suppliers', useRecordAccess: false,
+    notFoundReason: 'SUPPLIER_NOT_FOUND', priceActions: [],
+  },
+  // R-080：更正申请详情按 documentCorrections.view 授权，集合、「仅本人」范围键
+  // 与 404 规则码都照 /document-corrections/:id；details 已属写登记的敏感列，不回原值。
+  documentCorrections: {
+    docType: 'documentCorrections', resource: 'documentCorrections', action: 'view',
+    collection: 'documentCorrections', table: 'document_corrections', useRecordAccess: true,
+    notFoundReason: 'CORRECTION_NOT_FOUND', priceActions: [],
+  },
 };
 
 /**

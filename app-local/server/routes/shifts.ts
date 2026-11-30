@@ -219,6 +219,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeShifts(context, 'view');
+        await next();
+      },
       apiValidator('query', ShiftListQuery),
       async (context) => {
         await authorizeShifts(context, 'view');
@@ -251,6 +255,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeShifts(context, 'manage');
+        await next();
+      },
       apiValidator('json', CreateShiftBody),
       async (context) => {
         await authorizeShifts(context, 'manage');
@@ -282,6 +290,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeShifts(context, 'manage');
+        await next();
+      },
       apiValidator('json', CreateShiftBody),
       async (context) => {
         await authorizeShifts(context, 'manage');
@@ -363,6 +375,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeShifts(context, 'manage');
+        await next();
+      },
       apiValidator('json', UpdateShiftBody),
       async (context) => {
         await authorizeShifts(context, 'manage');

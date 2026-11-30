@@ -269,6 +269,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeStocktaking(context, 'view');
+      await next();
+    },
     apiValidator('query', StocktakingListQuery),
     async (context) => {
       await authorizeStocktaking(context, 'view');
@@ -317,6 +321,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeStocktaking(context, 'create');
+      await next();
+    },
     apiValidator('json', CreateStocktakingBody),
     async (context) => {
       await authorizeStocktaking(context, 'create');
@@ -340,6 +348,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeStocktaking(context, 'update');
+      await next();
+    },
     apiValidator('json', UpdateStocktakingBody),
     async (context) => {
       await authorizeStocktaking(context, 'update');
@@ -365,6 +377,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeStocktaking(context, 'finish');
+      await next();
+    },
     apiValidator('json', FinishStocktakingBody),
     async (context) => {
       await authorizeStocktaking(context, 'finish');
@@ -387,6 +403,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await authorizeStocktaking(context, 'void');
+      await next();
+    },
     apiValidator('json', VoidReasonBody),
     async (context) => {
       await authorizeStocktaking(context, 'void');

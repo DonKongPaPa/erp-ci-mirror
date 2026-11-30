@@ -19,8 +19,11 @@ export const LIST_Q_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // providers/biz-dict.ts · DatabaseBizDictReader.list()（dictType 是独立精确过滤，不是 q）。
   'biz-dict/entries': ['code', 'name'],
 
-  // providers/partners.ts · DatabasePartnerReader.list()（kind 是独立精确过滤）。
+  // 拆表后按侧分别走 customers / suppliers 的列表读取（kind 是独立精确过滤）。
   partners: ['name', 'code'],
+  // providers/party-profiles.ts · CustomerService.options() / SupplierService.options()：q 搜实体名称与档案编码。
+  customers: ['name', 'code'],
+  suppliers: ['name', 'code'],
 
   // providers/inventory.ts · DatabaseStockReader.listWarehouses() / listDocs()。
   warehouses: ['code', 'name'],
@@ -36,6 +39,9 @@ export const LIST_Q_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // providers/finance.ts · DatabaseFinanceReader.list()，两类共用；invoiceReceipt 额外搜单号。
   expenses: ['docNo', 'payeeName', 'remark'],
   'invoice-receipts': ['docNo', 'issuerName', 'remark', 'invoiceNo'],
+
+  // providers/reconciliation.ts · listRecons()：q 搜单号、备注与往来单位名（供应商名走子查询）。
+  'payable-recons': ['docNo', 'remark'],
 
   // providers/mes-settings.ts · DatabaseMesSettingsService.list()：搜 code/docNo 与 name。
   'work-centers': ['code', 'docNo', 'name'],

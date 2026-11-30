@@ -2,7 +2,13 @@ import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useMemo, type ReactElement } from 'react';
-import { Link, Outlet, useLocation, useParams } from 'react-router';
+import {
+  Link,
+  Outlet,
+  useLocation,
+  useParams,
+  useSearchParams,
+} from 'react-router';
 
 import {
   ActiveBadge,
@@ -14,6 +20,9 @@ import {
 import { RecordRoute } from '#components/erp/form-route';
 import { useRecord } from '#components/erp/record';
 import { Button } from '#components/ui/button';
+import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
+
+import { PROCESS_DOC_RESOURCE } from '#lib/process-documents';
 
 import { ItemsClient, type Item } from './client.js';
 import {
@@ -23,6 +32,7 @@ import {
 } from './dictionaries.js';
 import { itemTypeLabel } from './model.js';
 import { ITEMS_RESOURCE } from './page-id.js';
+import { ProcessDocumentsPanel } from './process-documents-panel.js';
 import { useStatusChange } from './status-change.js';
 
 /**
@@ -44,8 +54,16 @@ export default function ItemDetailPage(): ReactElement {
     resource: ITEMS_RESOURCE,
     action: 'viewSalesPrice',
   });
+  const processDocMaintain = useCan({
+    resource: PROCESS_DOC_RESOURCE,
+    action: 'maintain',
+  });
   const pending =
-    view.isPending || manage.isPending || purchasePrice.isPending || salesPrice.isPending;
+    view.isPending ||
+    manage.isPending ||
+    purchasePrice.isPending ||
+    salesPrice.isPending ||
+    processDocMaintain.isPending;
   const record = useRecord<Item>(
     `items/${encodeURIComponent(itemId)}`,
     view.can,
@@ -64,6 +82,7 @@ export default function ItemDetailPage(): ReactElement {
             canManage={manage.can}
             canViewPurchasePrice={purchasePrice.can}
             canViewSalesPrice={salesPrice.can}
+            canMaintainProcessDocs={processDocMaintain.can}
             // 字典只是把编码换成名字：还没读到或读不到时照常显示这一条，编码照写。
             unit={
               dictionaries.data
@@ -89,6 +108,7 @@ function ItemDrawer({
   canManage,
   canViewPurchasePrice,
   canViewSalesPrice,
+  canMaintainProcessDocs,
   unit,
   category,
 }: {
@@ -98,11 +118,14 @@ function ItemDrawer({
   readonly canManage: boolean;
   readonly canViewPurchasePrice: boolean;
   readonly canViewSalesPrice: boolean;
+  readonly canMaintainProcessDocs: boolean;
   readonly unit: string;
   readonly category: string | null;
 }): ReactElement {
   const { t } = useTranslation();
   const location = useLocation();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'processDocs' ? 'processDocs' : 'info';
   const base = `/items/${encodeURIComponent(item.id)}`;
   const active = item.status === 'active';
   const { dialog, ask, activate } = useStatusChange<Item>({
@@ -144,8 +167,31 @@ function ItemDrawer({
         ) : undefined
       }
     >
-      <DetailSection title={t('erp.detail.basic')}>
-        <DetailFields
+      <Tabs
+        value={tab}
+        onValueChange={(next) =>
+          setParams(
+            (old) => {
+              const updated = new URLSearchParams(old);
+              updated.set('tab', String(next));
+              return updated;
+            },
+            { replace: true },
+          )
+        }
+      >
+        <TabsList variant='line'>
+          <TabsTrigger value='info' className='px-3'>
+            {t('erp.detail.basic')}
+          </TabsTrigger>
+          <TabsTrigger value='processDocs' className='px-3'>
+            {t('processDocs.tab')}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {tab === 'info' ? (
+        <DetailSection title={t('erp.detail.basic')}>
+          <DetailFields
           fields={[
             { label: t('erp.fields.name'), value: item.name },
             { label: t('erp.fields.code'), value: item.code },
@@ -195,7 +241,13 @@ function ItemDrawer({
             { label: t('erp.fields.note'), value: item.note, wide: true },
           ]}
         />
-      </DetailSection>
+        </DetailSection>
+      ) : (
+        <ProcessDocumentsPanel
+          itemId={item.id}
+          canMaintain={canMaintainProcessDocs}
+        />
+      )}
       {dialog}
     </RecordDrawer>
   );

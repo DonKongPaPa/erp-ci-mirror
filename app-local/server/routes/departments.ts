@@ -297,6 +297,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeDepartments(context, 'manage');
+        await next();
+      },
       apiValidator('query', CandidateQuery),
       async (context) => {
         const { q, excludeDepartmentId, page, pageSize } =
@@ -350,6 +354,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeDepartments(context, 'view');
+        await next();
+      },
       apiValidator('query', ListDepartmentMembersQuery),
       async (context) => {
         const departmentId = context.req.param('id');
@@ -417,6 +425,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeDepartments(context, 'manage');
+        await next();
+      },
       apiValidator('json', CreateDepartmentBody),
       async (context) => {
         const body = context.req.valid('json');
@@ -445,6 +457,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeDepartments(context, 'manage');
+        await next();
+      },
       apiValidator('json', UpdateDepartmentBody),
       async (context) => {
         const departmentId = context.req.param('id');
@@ -472,6 +488,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeDepartments(context, 'manage');
+        await next();
+      },
       apiValidator('json', DeactivateDepartmentBody),
       async (context) => {
         const departmentId = context.req.param('id');
@@ -524,6 +544,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeDepartments(context, 'manage');
+        await next();
+      },
       apiValidator('json', AddMembersBody),
       async (context) => {
         const departmentId = context.req.param('id');
@@ -619,6 +643,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeDepartments(context, 'manage');
+        await next();
+      },
       apiValidator('json', MergeDepartmentBody),
       async (context) => {
         const sourceId = context.req.param('id');
@@ -661,6 +689,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeDepartments(context, 'manage');
+        await next();
+      },
       apiValidator('json', TransferMembersBody),
       async (context) => {
         const body = context.req.valid('json');

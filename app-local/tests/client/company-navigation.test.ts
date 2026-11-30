@@ -53,6 +53,10 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       'businessQuality',
       // R-023 W3-1：生产设置作为质量之后的新分组。
       'businessProduction',
+      // R-096 第三片：新增 CRM 分组，排在已有业务分组之后。
+      'crm',
+      // R-096 第四片：新增供应商管理分组；往来单位入口已从侧栏移除。
+      'supplierManagement',
       'inventory',
       'approvals',
       // R-078 报表中心按主会话决定保留在侧栏顶层，与 inventory、approvals 同级。
@@ -70,6 +74,8 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       'mesProcessRoutes',
       'mesDefectItems',
       'mesReportRules',
+      // R-067：近期变更紧接五个 MES 设置页，排在窄读的工价页之前。
+      'processDocChanges',
       'mesOperationPrices',
       // 侧栏按路由登记次序排列：两个只读看板在工单与报工之前，委外与两张单据收在最后。
       'workOrders',
@@ -135,7 +141,8 @@ describe('R-085 加片：侧栏只放公司事务', () => {
     {
       role: 'purchase',
       allowed: [
-        'partners',
+        // R-096 第四片：往来单位换成供应商管理页。
+        'suppliers',
         'warehouses',
         'items',
         'purchaseOrders',
@@ -148,7 +155,7 @@ describe('R-085 加片：侧栏只放公司事务', () => {
     {
       role: 'sales',
       allowed: [
-        'partners',
+        // R-096 第四片：往来单位入口已移除；销售看不到供应商页。
         'warehouses',
         'items',
         'purchaseRequests',
@@ -158,7 +165,7 @@ describe('R-085 加片：侧栏只放公司事务', () => {
         'financeRequests',
         'feedback',
       ],
-      links: 12,
+      links: 11,
     },
     {
       role: 'warehouse',
@@ -210,6 +217,8 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       'mesProcessRoutes',
       'mesDefectItems',
       'mesReportRules',
+      // R-067：近期变更紧接五个 MES 设置页，排在窄读的工价页之前。
+      'processDocChanges',
       'mesOperationPrices',
       'workOrders',
       'workReports',
@@ -233,5 +242,30 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       'productionIssueDocs',
       'materialReturnDocs',
     ]);
+  });
+
+  // R-096 第四片：供应商管理分组只挂供应商；往来单位入口不再出现在侧栏。
+  it('groups the supplier page under supplierManagement and drops the partners entry', () => {
+    const menu = buildRouteNavigation(routes, none);
+    const group = menu.find((item) => item.route.name === 'supplierManagement');
+    expect(group?.children.map((item) => item.route.name)).toEqual(['suppliers']);
+    const names = menu.flatMap((item) => [
+      item.route.name,
+      ...item.children.map((child) => child.route.name),
+    ]);
+    expect(names).not.toContain('partners');
+  });
+
+  it('hides the supplier page from roles without its page grant', () => {
+    const menu = buildRouteNavigation(routes, denyPagesExcept(['customers']));
+    const supplierGroup = menu.find(
+      (item) => item.route.name === 'supplierManagement',
+    );
+    expect(supplierGroup).toBeUndefined();
+    expect(
+      menu
+        .find((item) => item.route.name === 'crm')
+        ?.children.some((child) => child.route.name === 'customers'),
+    ).toBe(true);
   });
 });

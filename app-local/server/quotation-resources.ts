@@ -18,7 +18,8 @@ const headerTitle = title('authorization.quotations.tables.orders');
 const lineTitle = title('authorization.quotations.tables.lines');
 const itemTitle = title('authorization.items.tables.items');
 const warehouseTitle = title('authorization.inventory.tables.warehouses');
-const partnerTitle = title('authorization.partners.tables.partners');
+const customerTitle = title('authorization.partners.tables.customers');
+const entityTitle = title('authorization.partners.tables.entities');
 const dictTitle = title('authorization.bizDict.tables.entries');
 
 const ACTIONS = ['view', 'create', 'update', 'confirm', 'convert', 'void'] as const;
@@ -65,9 +66,12 @@ const writeLines = defineDatabasePermission((permission) =>
     .create(LINE_READ)
     .delete(),
 );
-/** 摘要只回三列：没有联系人邮箱、地址与客户原始素材。 */
+/** 摘要只回三列：没有联系人邮箱、地址与客户原始素材。名称在实体上，编码在档案上。 */
 const readPartner = defineDatabasePermission((permission) =>
-  permission.collection('partners').title(partnerTitle).read(['id', 'code', 'name']),
+  permission.collection('customers').title(customerTitle).read(['id', 'code']),
+);
+const readPartnerEntity = defineDatabasePermission((permission) =>
+  permission.collection('businessEntities').title(entityTitle).read(['id', 'name']),
 );
 /** 物料摘要没有基准采购价与销售价。 */
 const readItem = defineDatabasePermission((permission) =>
@@ -99,6 +103,7 @@ export const quotations = defineCompositeResource('quotations', (resource) => {
         .grant('quotations', action === 'view' ? readHeader : writeHeader)
         .grant('quotationLines', action === 'view' ? readLines : writeLines)
         .grant('partners', readPartner)
+        .grant('businessEntities', readPartnerEntity)
         .grant('items', readItem)
         .grant('warehouses', readWarehouse)
         .grant('bizDictEntries', readDict),

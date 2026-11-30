@@ -169,7 +169,11 @@ test('R-068 验收1: 五类试运行只出报告，不写库', async ({ testApp,
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const seedData = await seed(admin);
   const files = validFiles(seedData);
-  const tables = ['items', 'partners', 'warehouses', 'biz_dict_entries', 'stock_docs', 'stock_balances'];
+  // R-096：往来单位导入写 customers / suppliers 与 contacts；冻结的 partners 也不该被写。
+  const tables = [
+    'items', 'partners', 'customers', 'suppliers', 'contacts',
+    'warehouses', 'biz_dict_entries', 'stock_docs', 'stock_balances',
+  ];
   const before = Object.fromEntries(await Promise.all(
     tables.map(async (table) => [table, await countOf(connection, table)]),
   ));
@@ -219,7 +223,13 @@ test('R-068 验收3: 重复导入按码幂等；期初第二次被拒', async ({
   const files = validFiles(seedData);
 
   for (const kind of ['items', 'partners', 'warehouses', 'bizDict']) {
-    const table = kind === 'bizDict' ? 'biz_dict_entries' : kind === 'openingStock' ? 'stock_docs' : kind;
+    const table = kind === 'bizDict'
+      ? 'biz_dict_entries'
+      : kind === 'openingStock'
+        ? 'stock_docs'
+        : kind === 'partners'
+          ? 'customers'
+          : kind;
     const before = await countOf(connection, table);
     const first = await parse(admin, kind, files[kind]);
     expect((await dry(admin, kind, String(first.report.token))).response.status).toBe(200);
@@ -252,7 +262,8 @@ test('R-068 验收5: 五类各一条导入成功的正向用例', async ({ testA
   const files = validFiles(seedData);
   const expectations: Record<string, { table: string; before: number }> = {};
   for (const [kind, table] of [
-    ['items', 'items'], ['partners', 'partners'], ['warehouses', 'warehouses'],
+    // R-096：导入模板的 partnerType 是 customer，档案落在 customers。
+    ['items', 'items'], ['partners', 'customers'], ['warehouses', 'warehouses'],
     ['bizDict', 'biz_dict_entries'], ['openingStock', 'stock_docs'],
   ] as const) {
     expectations[kind] = { table, before: await countOf(connection, table) };
@@ -302,4 +313,45 @@ test('R-068 令牌与请求约束：非法类型、编码、表头、重复键�
   expect((await commit(admin, 'warehouses', String(noDry.report.token))).report.error?.reason)
     .toBe('IMPORT_NOT_DRY_RUN');
   expect((await dry(admin, 'items', randomUUID())).report.error?.reason).toBe('IMPORT_TOKEN_INVALID');
+});
+
+test('R-096: 带旧 CU 码的供应商行按 partnerType 查供应商档案，不静默丢行也不改客户档案', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const seedData = await seed(admin);
+  const customer = (await (await admin.fetch('/customers', json({
+    name: unique('导入客户'),
+    group: seedData.customerGroup,
+  }))).json()) as { id: string; code: string };
+  const customerCode = String(customer.code);
+  expect(customerCode).toMatch(/^CU/u);
+  const supplierName = unique('导入供应商');
+  const text = csv(PARTNER_HEADERS, [[
+    customerCode, '', 'supplier', supplierName, seedData.supplierGroup,
+    '', '', '', '',
+  ]]);
+
+  const parsed = await parse(admin, 'partners', text);
+  expect(parsed.response.status).toBe(201);
+  const tried = await dry(admin, 'partners', String(parsed.report.token));
+  expect(tried.response.status).toBe(200);
+  // 不静默丢行：报出原因，而不是算成 skip。
+  expect(tried.report.errorCount).toBe(1);
+  expect(tried.report.wouldSkip).toBe(0);
+  expect(tried.report.issues?.[0]?.code).toBe('IMPORT_VALUE_INVALID');
+  expect(String(tried.report.issues?.[0]?.message)).toContain('partnerType');
+
+  const done = await commit(admin, 'partners', String(parsed.report.token));
+  expect(done.response.status).toBe(422);
+  expect(done.report.error?.reason).toBe('IMPORT_VALIDATION_FAILED');
+  expect(JSON.stringify(done.report.error?.metadata?.issues)).toContain('IMPORT_VALUE_INVALID');
+
+  // 客户档案一个字没改，也没有建出同名供应商实体。
+  const customerRow = (await connection.repository<Row>('customers')
+    .findMany({ filter: { id: String(customer.id) } }))[0];
+  expect(customerRow?.customerGroupCode).toBe(seedData.customerGroup);
+  const entities = await connection.repository<Row>('businessEntities').findMany();
+  expect(entities.some((row) => String(row.name) === supplierName)).toBe(false);
 });

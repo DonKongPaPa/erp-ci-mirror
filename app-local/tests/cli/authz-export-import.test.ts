@@ -43,10 +43,14 @@ import AuthzUpgradeR020WorkOrderMaterials from '../../cli/authz/upgrade-r020-wor
 import AuthzUpgradeR070IpqcFqc from '../../cli/authz/upgrade-r070-ipqc-fqc.js';
 import AuthzUpgradeR091Dashboard from '../../cli/authz/upgrade-r091-dashboard.js';
 import AuthzUpgradeR077PlanningGap from '../../cli/authz/upgrade-r077-planning-gap.js';
+import AuthzUpgradeR077PlanningReview from '../../cli/authz/upgrade-r077-planning-review.js';
 import AuthzUpgradeR077ItemView from '../../cli/authz/upgrade-r077-item-view.js';
 import AuthzUpgradeR064 from '../../cli/authz/upgrade-r064.js';
 import AuthzUpgradeR072 from '../../cli/authz/upgrade-r072.js';
 import AuthzUpgradeR079OperationLog from '../../cli/authz/upgrade-r079-operation-log.js';
+import AuthzUpgradeR017InitiatorScope from '../../cli/authz/upgrade-r017-initiator-scope.js';
+import AuthzUpgradeR096CustomerPage from '../../cli/authz/upgrade-r096-customer-page.js';
+import AuthzUpgradeR096SupplierPage from '../../cli/authz/upgrade-r096-supplier-page.js';
 import cliPlugins from '../../cli/plugins.js';
 import {
   appRoot,
@@ -73,6 +77,8 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r014',
     'upgrade-r014-page',
     'upgrade-r017-assign',
+    // 发起范围收窄：只撤 staff 的请购写、缺料转请购与请购单页面授权。
+    'upgrade-r017-initiator-scope',
     'upgrade-r019-bom',
     'upgrade-r019-bom-pages',
     'upgrade-r019-page',
@@ -110,14 +116,24 @@ test('R-013: the authz commands are registered under their own topic', () => {
     // R-077 P-3：给 planning 补采购台账窄读与盘点只读。
     'upgrade-r077-item-view',
     'upgrade-r077-planning-gap',
+    // R-077 P-4：给 planning 补销售订单 view（打开详情与评审页签）。
+    'upgrade-r077-planning-review',
     'upgrade-r078-pages',
     'upgrade-r078-reports',
     'upgrade-r079-operation-log',
+    // R-080 一期第二片：给业务角色补更正申请动作，可单独跑、可重跑。
+    'upgrade-r080-correction',
     // 命令列表按名字排序输出；这三条是波 3 的片带进来的，期望清单也按名字排。
     'upgrade-r091-dashboard',
     // R-092：给计划、仓管、车间补单台码动作，可单独跑、可重跑。
     'upgrade-r092-product-units',
     'upgrade-r094-outsourcing',
+    'upgrade-r096',
+    // R-096 第三片：只给销售补客户页页面授权；已执行的 upgrade-r096 不改。
+    'upgrade-r096-customer-page',
+    'upgrade-r096-partners-page-revocation',
+    // R-096 第四片：只给采购补供应商页页面授权。
+    'upgrade-r096-supplier-page',
   ]);
   expect(plugin!.commands.export).toBe(AuthzExport);
   expect(plugin!.commands.import).toBe(AuthzImport);
@@ -145,6 +161,10 @@ test('R-013: the authz commands are registered under their own topic', () => {
   expect(plugin!.commands['upgrade-r077-item-view']).toBe(AuthzUpgradeR077ItemView);
   expect(AuthzUpgradeR077ItemView.description).toContain('items.view');
   expect(AuthzUpgradeR077ItemView.description).toContain('viewPurchasePrice');
+  // R-077 P-4 的升级步骤：只给 planning 补 salesOrders.view，明确不给价格与改单。
+  expect(plugin!.commands['upgrade-r077-planning-review']).toBe(AuthzUpgradeR077PlanningReview);
+  expect(AuthzUpgradeR077PlanningReview.description).toContain('salesOrders.view');
+  expect(AuthzUpgradeR077PlanningReview.description).toContain('viewPrice');
   expect(AuthzUpgradeR076.description).toContain('printPrice');
   // R-070 的升级步骤：给四个现成角色补检验动作，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r070-iqc']).toBe(AuthzUpgradeR070Iqc);
@@ -215,6 +235,10 @@ test('R-013: the authz commands are registered under their own topic', () => {
   expect(plugin!.commands['upgrade-r021-purchase-request']).toBe(AuthzUpgradeR021PurchaseRequest);
   expect(AuthzUpgradeR021PurchaseRequest.description).toContain('purchaseRequests');
   expect(AuthzUpgradeR021PurchaseRequest.description).toContain('creator');
+  // 发起范围收窄：撤 staff 三条、给 purchase 补缺料 convert，pinning 命令名与声明。
+  expect(plugin!.commands['upgrade-r017-initiator-scope']).toBe(AuthzUpgradeR017InitiatorScope);
+  expect(AuthzUpgradeR017InitiatorScope.description).toContain('materialShortages.convert');
+  expect(AuthzUpgradeR017InitiatorScope.description).toContain('Planning and every other role are untouched');
   // R-022 复刻波 1：给已有环境的 sales 补报价六个动作，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r022-quotation']).toBe(AuthzUpgradeR022Quotation);
   expect(AuthzUpgradeR022Quotation.description).toContain('quotations.view');
@@ -241,6 +265,18 @@ test('R-013: the authz commands are registered under their own topic', () => {
   expect(AuthzUpgradeR072.description).toContain('bizOptions.view');
   // R-014 的升级步骤：给销售/采购补客户/供应商授权。
   expect(AuthzUpgradeR014.description).toContain('customers');
+  // R-096 第三片：客户页页面授权用新命令，已执行的 upgrade-r096 不改。
+  expect(plugin!.commands['upgrade-r096-customer-page']).toBe(
+    AuthzUpgradeR096CustomerPage,
+  );
+  expect(AuthzUpgradeR096CustomerPage.description).toContain('customers');
+  expect(AuthzUpgradeR096CustomerPage.description).toContain('sales');
+  // R-096 第四片：供应商页页面授权用新命令，已执行的命令不改。
+  expect(plugin!.commands['upgrade-r096-supplier-page']).toBe(
+    AuthzUpgradeR096SupplierPage,
+  );
+  expect(AuthzUpgradeR096SupplierPage.description).toContain('suppliers');
+  expect(AuthzUpgradeR096SupplierPage.description).toContain('purchase');
 });
 
 test('R-013: the import help explains how to unblock rules that exchange resources', () => {

@@ -229,7 +229,7 @@ beforeEach(() => {
   getSession.mockClear();
   handlers = {
     'GET items': () => page(ITEM),
-    'GET partners': () => page(CUSTOMER),
+    'GET customers/options': () => page(CUSTOMER),
     'GET warehouses': () => page(WAREHOUSE),
     'GET biz-dict/entries': () => page(PROJECT, SETTLEMENT, TAX_RATE),
     'GET person-options': () => page(PERSON),

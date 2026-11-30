@@ -242,6 +242,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReturns(context, kind, 'view');
+        await next();
+      },
       apiValidator('query', SourceOptionQuery),
       async (context) => {
         await authorizeReturns(context, kind, 'view');
@@ -262,6 +266,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
             '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
           },
         }),
+        async (context, next) => {
+          await authorizeReturns(context, kind, 'financeView');
+          await next();
+        },
         apiValidator('query', FinanceOptionQuery),
         async (context) => {
           await authorizeReturns(context, kind, 'financeView');
@@ -281,6 +289,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReturnsRead(context, kind);
+        await next();
+      },
       apiValidator('query', ReturnListQuery),
       async (context) => {
         await authorizeReturnsRead(context, kind);
@@ -324,6 +336,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReturns(context, kind, 'create');
+        await next();
+      },
       apiValidator('json', CreateReturnBody),
       async (context) => {
         await authorizeReturns(context, kind, 'create');
@@ -344,6 +360,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           '422': unprocessable, '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReturns(context, kind, 'update');
+        await next();
+      },
       apiValidator('json', UpdateReturnBody),
       async (context) => {
         await authorizeReturns(context, kind, 'update');
@@ -382,6 +402,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeReturns(context, kind, 'void');
+        await next();
+      },
       apiValidator('json', VoidReturnBody),
       async (context) => {
         await authorizeReturns(context, kind, 'void');

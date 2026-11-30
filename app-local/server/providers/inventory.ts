@@ -29,6 +29,12 @@ import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { syncOrderProgress } from './order-progress.js';
 import { syncOutsourcingProgress } from './outsourcing-progress.js';
+import {
+  anyPartnerRefs,
+  partnerReasonsOfSide,
+  partnerSideOfReason,
+  type PartnerSide,
+} from './partner-refs.js';
 
 /** R-079 接入：路由传来的会话操作人；requestId 缺失时由服务层生成一个。 */
 export interface OperationContext {
@@ -281,6 +287,8 @@ export interface DocListQuery extends PageQuery {
   readonly dateField?: 'docDate';
   readonly reason?: DocReason;
   readonly partnerId?: string;
+  readonly customerId?: string;
+  readonly supplierId?: string;
   readonly projectCode?: string;
   readonly handlerUserId?: string;
   readonly takerDepartmentId?: string;
@@ -546,7 +554,12 @@ interface LineRow {
 interface RefRow { id: string; name: string | null; code?: string; }
 interface Refs {
   handlers: Map<string, PersonRef>;
-  partners: Map<string, PartnerRef>;
+  /** 无类型的 partnerId 按原因判侧（退货不能按 doc_type）：各侧一张，另留一张兜底。 */
+  partners: {
+    readonly customers: Map<string, PartnerRef>;
+    readonly suppliers: Map<string, PartnerRef>;
+    readonly fallback: Map<string, PartnerRef>;
+  };
   departments: Map<string, DepartmentRef>;
 }
 interface BalanceRow {
@@ -620,15 +633,33 @@ async function refsOf(knex: Knex, rows: readonly DocRow[]): Promise<Refs> {
   const handlerIds = [
     ...new Set([...ids((row) => row.handler_user_id), ...ids((row) => row.taker_user_id)]),
   ];
-  const partnerIds = ids((row) => row.partner_id);
+  // R-096：往来单位列没有类型，按原因判侧（退货不能按 doc_type）：
+  // 采购入库 / 采购退货 / 委外回厂入库（other_in）/ 委外领料出库（other_out）→ 供应商；
+  // 销售出库 / 销售退货 → 客户。没有对方的原因（生产入库 / 内部领用）若旧数据带了
+  // partnerId，兜底先查客户再查供应商。
+  const partnerIds = (side: PartnerSide | 'fallback'): string[] =>
+    ids((row) => {
+      const rowSide = partnerSideOfReason(row.reason);
+      if (side === 'fallback') return rowSide === null ? row.partner_id : null;
+      return rowSide === side ? row.partner_id : null;
+    });
+  const customerPartnerIds = partnerIds('customers');
+  const supplierPartnerIds = partnerIds('suppliers');
+  const fallbackPartnerIds = partnerIds('fallback');
   const departmentIds = ids((row) => row.taker_department_id);
-  const [users, partners, departments] = await Promise.all([
+  const [users, customerPartners, supplierPartners, fallbackPartners, departments] = await Promise.all([
     handlerIds.length === 0
       ? []
       : knex<RefRow>('user').select('id', 'name').whereIn('id', handlerIds),
-    partnerIds.length === 0
-      ? []
-      : knex<RefRow & { code: string }>('partners').select('id', 'code', 'name').whereIn('id', partnerIds),
+    customerPartnerIds.length === 0
+      ? new Map<string, { id: string; code: string; name: string }>()
+      : anyPartnerRefs(knex, customerPartnerIds, 'customers'),
+    supplierPartnerIds.length === 0
+      ? new Map<string, { id: string; code: string; name: string }>()
+      : anyPartnerRefs(knex, supplierPartnerIds, 'suppliers'),
+    fallbackPartnerIds.length === 0
+      ? new Map<string, { id: string; code: string; name: string }>()
+      : anyPartnerRefs(knex, fallbackPartnerIds, 'customers'),
     departmentIds.length === 0
       ? []
       : knex<{ id: string; title: string }>('departments').select('id', 'title').whereIn('id', departmentIds),
@@ -637,9 +668,17 @@ async function refsOf(knex: Knex, rows: readonly DocRow[]): Promise<Refs> {
   for (const id of handlerIds) {
     if (!handlerMap.has(id)) handlerMap.set(id, { userId: id, name: id });
   }
+  const partnerMap = (
+    rows: Map<string, { id: string; code: string; name: string }>,
+  ): Map<string, PartnerRef> =>
+    new Map([...rows].map(([id, row]) => [id, { id: row.id, code: row.code, name: row.name ?? '' }] as const));
   return {
     handlers: handlerMap,
-    partners: new Map(partners.map((row) => [row.id, { id: row.id, code: row.code, name: row.name ?? '' }])),
+    partners: {
+      customers: partnerMap(customerPartners),
+      suppliers: partnerMap(supplierPartners),
+      fallback: partnerMap(fallbackPartners),
+    },
     departments: new Map(departments.map((row) => [row.id, { id: row.id, name: row.title }])),
   };
 }
@@ -677,7 +716,11 @@ function docView(
     takerUserId: row.taker_user_id,
     taker: refs.handlers.get(row.taker_user_id ?? '') ?? null,
     takerDepartment: refs.departments.get(row.taker_department_id ?? '') ?? null,
-    partner: refs.partners.get(row.partner_id ?? '') ?? null,
+    partner: (() => {
+      const side = partnerSideOfReason(row.reason);
+      const map = side === null ? refs.partners.fallback : refs.partners[side];
+      return map.get(row.partner_id ?? '') ?? null;
+    })(),
     totalQty: nullableNum(row.total_qty),
     ...(row.stocktaking_id === null ? {} : { stocktakingId: row.stocktaking_id }),
     ...(row.transfer_doc_id === null ? {} : { transferDocId: row.transfer_doc_id }),
@@ -900,15 +943,19 @@ async function assertPartnerReason(
   partnerId?: string | null,
 ): Promise<void> {
   if (partnerId === undefined || partnerId === null) return;
-  const partner = await knex<{ id: string; is_supplier: boolean; is_customer: boolean }>('partners')
-    .select('is_supplier', 'is_customer').where({ id: partnerId }).first();
-  if (partner === undefined) return fail('partner-mismatch', partnerId);
+  // R-096：有没有某一侧，就是 id 在不在那张档案表里。
+  const [supplierRow, customerRow] = await Promise.all([
+    knex<{ id: string }>('suppliers').select('id').where({ id: partnerId }).first(),
+    knex<{ id: string }>('customers').select('id').where({ id: partnerId }).first(),
+  ]);
   const supplier = ['purchase_receipt', 'purchase_return'].includes(reason);
   const customer = ['sales_issue', 'sales_return'].includes(reason);
   const forbidden = ['production_receipt', 'internal_use'].includes(reason);
-  if (forbidden || (supplier && partner.is_supplier !== true) ||
-      (customer && partner.is_customer !== true) ||
-      (!supplier && !customer && partner.is_supplier !== true && partner.is_customer !== true)) {
+  if (supplierRow === undefined && customerRow === undefined) {
+    return fail('partner-mismatch', partnerId);
+  }
+  if (forbidden || (supplier && supplierRow === undefined) ||
+      (customer && customerRow === undefined)) {
     return fail('partner-mismatch', partnerId);
   }
 }
@@ -1105,6 +1152,18 @@ export class DatabaseStockReader implements StockReader {
       if (query.to !== undefined) void builder.where(dateColumn, '<=', query.to);
       if (query.reason !== undefined) void builder.where('reason', query.reason);
       if (query.partnerId !== undefined) void builder.where('partner_id', query.partnerId);
+      // R-096 第二片：没有类型的引用按原因判侧（与 refsOf 同口径，退货不能按 doc_type）。
+      // reason 集合只从 partnerReasonsOfSide 取，不在端点上另写一份列表。
+      if (query.customerId !== undefined) {
+        void builder
+          .where('partner_id', query.customerId)
+          .whereIn('reason', partnerReasonsOfSide('customers'));
+      }
+      if (query.supplierId !== undefined) {
+        void builder
+          .where('partner_id', query.supplierId)
+          .whereIn('reason', partnerReasonsOfSide('suppliers'));
+      }
       if (query.projectCode !== undefined) void builder.where('project_code', query.projectCode);
       if (query.handlerUserId !== undefined) void builder.where('handler_user_id', query.handlerUserId);
       if (query.takerDepartmentId !== undefined) void builder.where('taker_department_id', query.takerDepartmentId);

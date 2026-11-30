@@ -124,6 +124,15 @@ export function IssueDetailPage(): ReactElement {
       <DocumentPage
         title={doc?.docNo ?? t('productionMaterials.detailTitle.issue')}
         badge={doc ? <ProductionStatusBadge status={doc.status} /> : undefined}
+        correction={
+          doc
+            ? {
+                docType: 'productionIssues',
+                docId: doc.id,
+                editable: doc.status === 'draft',
+              }
+            : undefined
+        }
         status={status}
         actions={
           doc?.status === 'draft' && voiding.can ? (
@@ -242,6 +251,15 @@ export function ReturnDetailPage(): ReactElement {
       <DocumentPage
         title={doc?.docNo ?? t('productionMaterials.detailTitle.return')}
         badge={doc ? <ProductionStatusBadge status={doc.status} /> : undefined}
+        correction={
+          doc
+            ? {
+                docType: 'materialReturns',
+                docId: doc.id,
+                editable: doc.status === 'draft',
+              }
+            : undefined
+        }
         status={status}
         actions={
           doc?.status === 'draft' && voiding.can ? (

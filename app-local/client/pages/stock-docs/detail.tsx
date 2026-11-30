@@ -530,6 +530,11 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
     <DocumentPage
       title={doc.docNo}
       badge={<StatusBadgeOf status={doc.status} />}
+      correction={{
+        docType: 'stockDocs',
+        docId: doc.id,
+        editable: doc.status === 'draft',
+      }}
       actions={actions}
       status={
         doc.status === 'posted' ? (

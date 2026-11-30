@@ -21,6 +21,7 @@ import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-rout
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { LinesTable } from '#components/erp/document';
 import { errorText } from '#components/erp/messages';
 import { personChoices, usePersonOptions, type PersonOption } from '#components/erp/options';
@@ -200,6 +201,15 @@ function ReturnForm({
   const formId = useId();
   const [values, setValues] = useState<ReturnFormValues>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) => validateReturnForm(current, t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [touched, setTouched] = useState(false);
@@ -395,6 +405,7 @@ function ReturnForm({
           }
         />
         <FeedbackForm
+          onBlur={onBlur}
           id={formId}
           onSubmit={(event) => void onSubmit(event)}
           values={() => values}
@@ -405,7 +416,7 @@ function ReturnForm({
           {error ? <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert> : null}
           <DetailSection title={t('returns.form.header')}>
             <FieldGroup className='grid gap-4 sm:grid-cols-2'>
-              <PageField id={`${formId}-source`} label={t('returns.fields.source')} required error={errors.sourceId}>
+              <PageField id={`${formId}-sourceId`} label={t('returns.fields.source')} required error={errors.sourceId}>
                 <div className='flex items-center gap-2'>
                   <span className='min-w-0 truncate text-sm'>{values.sourceLabel || t('returns.form.sourceEmpty')}</span>
                   <Button type='button' variant='outline' size='sm' disabled={busy || editing} onClick={openPicker}>

@@ -35,6 +35,7 @@ import { TableCell } from '#components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
+import { PURCHASE_REQUESTS_RESOURCE } from '../purchase-requests/page-id.js';
 import { OrdersClient, type Order, type OrderLine } from './client.js';
 import { OrderReviewPanel } from './order-review-panel.js';
 import { useReviewAccess } from './review-access.js';
@@ -118,6 +119,12 @@ export function OrderDetailPage({
   const warehouseView = useCan({
     resource: { type: 'composite', id: 'inventory' },
     action: 'warehouseView',
+  });
+  // SIMU-F06（D-077）：来源请购单回链只给持请购单窄读的会话；没有动作的只画
+  // 一句不带编号的「请购单」。链接只做导航，目标页面的授权由服务端把守。
+  const requestView = useCan({
+    resource: PURCHASE_REQUESTS_RESOURCE,
+    action: 'view',
   });
   // R-064：评审页签按会话实际持有的动作显隐；采购订单本就没有这张页签。
   const review = useReviewAccess();
@@ -385,13 +392,17 @@ export function OrderDetailPage({
           ? [
               {
                 label: t('orderDocs.fields.sourcePurchaseRequest'),
-                value: (
+                value: requestView.can ? (
                   <Link
-                    aria-label={t('orderDocs.fields.sourcePurchaseRequest')}
                     to={`/purchase-requests/${encodeURIComponent(order.purchaseRequestId)}`}
                   >
-                    {order.purchaseRequestDocNo ?? order.purchaseRequestId}
+                    {t('orderDocs.fields.sourceRequestLink', {
+                      docNo:
+                        order.purchaseRequestDocNo ?? order.purchaseRequestId,
+                    })}
                   </Link>
+                ) : (
+                  t('orderDocs.fields.sourceRequestPlain')
                 ),
               },
             ]
@@ -453,6 +464,15 @@ export function OrderDetailPage({
       <DocumentPage
         title={recordLevel.label}
         badge={order ? <OrderStatusBadge def={def} order={order} /> : undefined}
+        correction={
+          order
+            ? {
+                docType: def.id === 'sales' ? 'salesOrders' : 'purchaseOrders',
+                docId: order.id,
+                editable: order.status === 'draft',
+              }
+            : undefined
+        }
         actions={
           order ? (
             <>

@@ -53,6 +53,21 @@ const DETAIL_B = {
   id: 'p2', contactName: 'Contact B', phone: '222-BBBB', address: 'Address B',
   contacts: [], addresses: [],
 };
+/** 新详情端点把实体信息、联系人与交货地址分开放；旧夹具的扁平值映射过去。 */
+const partyDetail = (flat: typeof DETAIL_A) => ({
+  id: flat.id,
+  code: 'CU1',
+  name: 'Vendor A',
+  entity: {
+    id: 'e1', name: 'Vendor A', entityType: 'company',
+    unifiedCreditCode: null, registeredAddress: flat.address,
+    phone: flat.phone, email: null,
+  },
+  group: null, salesperson: null, note: null,
+  contacts: [{ id: 'c1', name: flat.contactName, title: null, phone: flat.phone, email: null, isPrimary: true }],
+  addresses: [],
+  createdAt: '2026-11-29T00:00:00.000Z', updatedAt: '2026-11-29T00:00:00.000Z',
+});
 const ITEM = {
   id: 'i1', code: 'M1', name: 'Item One', spec: null, itemType: 'material',
   categoryCode: null, unitCode: 'KG', status: 'active',
@@ -169,14 +184,15 @@ const fieldValue = async (
 
 function baseHandlers(): Record<string, (call: ApiCall) => unknown> {
   return {
-    'GET partners': () => pageOf(PARTNER_A, PARTNER_B),
-    'GET partners/p1': () => DETAIL_A,
-    'GET partners/p2': () => DETAIL_B,
+    'GET customers/options': () => pageOf(PARTNER_A, PARTNER_B),
+    'GET suppliers/options': () => pageOf(PARTNER_A, PARTNER_B),
+    'GET reconciliation/partners': () => pageOf(PARTNER_A),
+    'GET customers/p1': () => partyDetail(DETAIL_A),
+    'GET customers/p2': () => partyDetail(DETAIL_B),
     'GET items': () => pageOf(ITEM),
     'GET warehouses': () => pageOf([]),
     'GET biz-dict/entries': () => pageOf([]),
     'GET person-options': () => pageOf([]),
-    'GET reconciliation/partners': () => pageOf(PARTNER_A),
     'GET sales-orders/receivable': () => pageOf(upstreamOrder),
     'GET receivable-recons/options': () => pageOf([]),
   };
@@ -238,7 +254,7 @@ describe('input batch 4: partner autofill on order and quotation forms', () => {
       contactPhone: DETAIL_A.phone,
       deliveryAddress: DETAIL_A.address,
     });
-    expect(calls('GET', 'partners/p1').length).toBeGreaterThan(0);
+    expect(calls('GET', 'customers/p1').length).toBeGreaterThan(0);
   });
 
   it('keeps user-typed values and only replaces previously autofilled values when the partner changes', async () => {

@@ -23,6 +23,7 @@ import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-rout
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import type { EntityPage } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
 import {
@@ -281,6 +282,15 @@ function StockForm({
   const formId = useId();
   const [values, setValues] = useState<StocktakingFormValues>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) => validateStocktakingForm(current, t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [touched, setTouched] = useState(false);
@@ -422,6 +432,7 @@ function StockForm({
           }
         />
         <FeedbackForm
+          onBlur={onBlur}
           id={formId}
           onSubmit={(event) => void onSubmit(event)}
           values={() => values}

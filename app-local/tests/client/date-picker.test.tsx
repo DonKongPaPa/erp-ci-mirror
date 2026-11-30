@@ -8,6 +8,7 @@ import { useState, type ReactElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DatePicker } from '#components/date-picker';
+import { normalizeDateInput } from '#components/erp/date';
 
 import enUS from '../../client/locales/en-US.js';
 import zhCN from '../../client/locales/zh-CN.js';
@@ -265,5 +266,50 @@ describe('application date picker', () => {
     });
     await screen.findByLabelText(/Delivery date/u, {}, WAIT);
     expect(await openAndGetContent()).toHaveAttribute('data-align', 'start');
+  });
+});
+
+describe('hand-typed date normalization (D-101)', () => {
+  it('normalizes loose shapes with any of the three separators into padded YYYY-MM-DD', () => {
+    expect(normalizeDateInput('2026-1-5')).toBe('2026-01-05');
+    expect(normalizeDateInput('2026/1/5')).toBe('2026-01-05');
+    expect(normalizeDateInput('2026.1.5')).toBe('2026-01-05');
+    expect(normalizeDateInput('2026-11-20')).toBe('2026-11-20');
+    expect(normalizeDateInput('  2026/12/3  ')).toBe('2026-12-03');
+  });
+
+  it('rejects impossible dates, other shapes and the empty string', () => {
+    expect(normalizeDateInput('2026-02-30')).toBeUndefined();
+    expect(normalizeDateInput('2026-13-01')).toBeUndefined();
+    expect(normalizeDateInput('')).toBeUndefined();
+    expect(normalizeDateInput('20261120')).toBeUndefined();
+    expect(normalizeDateInput('26-1-5')).toBeUndefined();
+    expect(normalizeDateInput('2026-1-5-')).toBeUndefined();
+    expect(normalizeDateInput('2026-1/5')).toBeUndefined();
+  });
+
+  it('commits the padded value when a loose date is committed and flags impossible ones', async () => {
+    const onChange = vi.fn();
+    const wrapper = await wrapperFor('en-US');
+    const user = userEvent.setup();
+    render(<Controlled initial='' onChange={onChange} label='Delivery date' />, {
+      wrapper,
+    });
+
+    const input = await screen.findByLabelText(/Delivery date/u, {}, WAIT);
+    await user.type(input, '2026/1/5');
+    await user.tab();
+    expect(onChange).toHaveBeenCalledWith('2026-01-05');
+    expect(await screen.findByLabelText(/Delivery date/u, {}, WAIT)).toHaveValue(
+      '2026-01-05',
+    );
+
+    await user.clear(input);
+    await user.type(input, '2026.2.30');
+    await user.tab();
+    expect(await screen.findByRole('alert', {}, WAIT)).toHaveTextContent(
+      enUS.datePicker.invalid,
+    );
+    expect(onChange).not.toHaveBeenCalledWith('2026-02-30');
   });
 });

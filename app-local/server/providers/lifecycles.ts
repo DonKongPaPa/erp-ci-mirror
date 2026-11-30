@@ -76,6 +76,11 @@ export default class LifecycleProvider extends ServiceProvider<Application> {
           const { financeRequestsServiceToken } = await import('./finance-requests.js');
           await this.app.container.resolve(financeRequestsServiceToken).onApprovalFinal(event);
         },
+        // R-080 一期第二片：更正申请终态回写在转移事务内完成；延迟 import 避开模块环。
+        syncDocumentCorrection: async (event) => {
+          const { documentCorrectionsServiceToken } = await import('./document-corrections.js');
+          await this.app.container.resolve(documentCorrectionsServiceToken).onApprovalFinal(event);
+        },
       }),
     });
     runtime.register(fqcTicketsLifecycle, {

@@ -20,6 +20,7 @@ import { buildRouteNavigation, routeKey } from '../../client/routing/route-navig
 import enUS from '../../client/locales/en-US.js';
 import zhCN from '../../client/locales/zh-CN.js';
 import { BUSINESS_GROUPS } from '../../client/lib/business-navigation.js';
+import { today } from '../../client/pages/orders/model.js';
 import { ACTION_ICONS } from '../../client/lib/action-icons.js';
 import { expectActionIcon } from './action-icon-assert.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
@@ -236,7 +237,7 @@ describe('R-020 工单领料 / 退料页面：路由与入口', () => {
     const group = BUSINESS_GROUPS.find((entry) => entry.name === 'businessProduction');
     expect(group?.pages).toEqual([
       'mesWorkCenters', 'mesOperations', 'mesProcessRoutes', 'mesDefectItems',
-      'mesReportRules', 'mesOperationPrices', 'workOrders', 'workReports',
+      'mesReportRules', 'processDocChanges', 'mesOperationPrices', 'workOrders', 'workReports',
       'productionBoard', 'productionStats', 'outsourcingOrders',
       'productionIssueDocs', 'materialReturnDocs', 'productUnits',
     ]);
@@ -289,7 +290,7 @@ describe('R-020 工单领料 / 退料页面：新建', () => {
     await waitFor(() => expect(stored.body).toBeDefined(), WAIT);
     expect(stored.body).toEqual({
       workOrderId: 'wo1',
-      issueDate: '2026-11-29',
+      issueDate: today(),
       warehouseId: 'w1',
       remark: '',
       lines: [{ itemId: 'item1', plannedQty: 10, bomNodeId: 'n1', qty: 4, note: '' }],

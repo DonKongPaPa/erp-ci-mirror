@@ -331,6 +331,10 @@ export function createOrderApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeOrder(context, resourceId, 'view');
+        await next();
+      },
       apiValidator('query', listQuery),
       async (context) => {
         await authorizeOrder(context, resourceId, 'view');
@@ -368,6 +372,14 @@ export function createOrderApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        const decision = await context.get('authz').authorize({
+          resource: { type: 'composite', id: resourceId },
+          action: purchase ? 'receive' : 'ship',
+        });
+        if (decision.effect === 'deny') await authorizeOrder(context, resourceId, 'view');
+        await next();
+      },
       apiValidator('query', listQuery),
       async (context) => {
         const narrowAction: OrderAction = purchase ? 'receive' : 'ship';
@@ -433,6 +445,10 @@ export function createOrderApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeOrder(context, resourceId, 'create');
+        await next();
+      },
       apiValidator('json', createBody),
       async (context) => {
         await authorizeOrder(context, resourceId, 'create');
@@ -476,6 +492,10 @@ export function createOrderApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeOrder(context, resourceId, 'update');
+        await next();
+      },
       apiValidator('json', updateBody),
       async (context) => {
         await authorizeOrder(context, resourceId, 'update');
@@ -545,6 +565,10 @@ export function createOrderApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeOrder(context, resourceId, 'cancel');
+        await next();
+      },
       apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeOrder(context, resourceId, 'cancel');
@@ -575,6 +599,16 @@ export function createOrderApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        const decision = await context.get('authz').authorize({
+          resource: { type: 'composite', id: resourceId },
+          action: issueAction,
+        });
+        if (decision.effect === 'deny') {
+          await authorizeOrder(context, resourceId, purchase ? 'receive' : 'ship');
+        }
+        await next();
+      },
       apiValidator('json', issueBody),
       async (context) => {
         // 仓管用 receive / ship 也能按订单生成草稿；采购/销售用原来的动作。

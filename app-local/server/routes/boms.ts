@@ -235,6 +235,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBoms(context, 'explode');
+        await next();
+      },
       apiValidator('query', EffectiveQuery),
       async (context) => {
         await authorizeBoms(context, 'explode');
@@ -262,6 +266,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBoms(context, 'explode');
+        await next();
+      },
       apiValidator('query', ExplodeQuery),
       async (context) => {
         await authorizeBoms(context, 'explode');
@@ -289,6 +297,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBoms(context, 'view');
+        await next();
+      },
       apiValidator('query', BomListQuery),
       async (context) => {
         await authorizeBoms(context, 'view');
@@ -345,6 +357,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBoms(context, 'create');
+        await next();
+      },
       apiValidator('json', CreateBomBody),
       async (context) => {
         await authorizeBoms(context, 'create');
@@ -377,6 +393,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBoms(context, 'update');
+        await next();
+      },
       apiValidator('json', UpdateBomBody),
       async (context) => {
         await authorizeBoms(context, 'update');
@@ -400,6 +420,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBoms(context, 'void');
+        await next();
+      },
       apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeBoms(context, 'void');

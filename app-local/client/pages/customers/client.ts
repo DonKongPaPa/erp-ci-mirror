@@ -1,0 +1,198 @@
+import type { ApiClient } from '@nocobase/app-client';
+import type { EntityPage } from '#components/erp/list-state';
+
+/** 服务端的窄人员选项：只有标识与姓名，没有邮箱、手机号。 */
+export interface PersonRef {
+  readonly userId: string;
+  readonly name: string | null;
+}
+
+export interface PrimaryContact {
+  readonly name: string;
+  readonly phone: string | null;
+  readonly title: string | null;
+}
+
+/** 联系人是客户档案自己的表，供应商那侧的行不会出现在这里。 */
+export interface Contact {
+  readonly id: string;
+  readonly name: string;
+  readonly title: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly isPrimary: boolean;
+}
+
+export interface Address {
+  readonly id: string;
+  readonly address: string;
+  readonly isDefault: boolean;
+  readonly status: 'active' | 'inactive';
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface Entity {
+  readonly id: string;
+  readonly name: string;
+  readonly entityType: string;
+  readonly unifiedCreditCode: string | null;
+  readonly registeredAddress: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+}
+
+export interface CustomerRow {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly phone: string | null;
+  readonly email: string | null;
+  readonly group: string | null;
+  readonly salesperson: PersonRef | null;
+  readonly primaryContact: PrimaryContact | null;
+  /** 服务端只在会话有 salesOrders.view 时回这个键；没有权限时不存在。 */
+  readonly relatedOrderCount?: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface CustomerDetail {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly entity: Entity;
+  readonly group: string | null;
+  readonly salesperson: PersonRef | null;
+  readonly note: string | null;
+  readonly contacts: readonly Contact[];
+  readonly addresses: readonly Address[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  /** 只有写端点的回包才有：新建是否挂到已有实体、该实体是否也是供应商、改实体是否同时改了供应商。 */
+  readonly linkedExistingEntity?: boolean;
+  readonly linkedEntityIsSupplier?: boolean;
+  readonly sharedWithSupplier?: boolean;
+  /** 详情端点也回这个布尔；只回答另一侧档案是否存在，不含另一侧字段。 */
+  readonly alsoSupplier?: boolean;
+}
+
+export interface CreateCustomerInput {
+  readonly name?: string;
+  readonly entityId?: string;
+  readonly entityType?: 'company' | 'person';
+  readonly taxId?: string | null;
+  readonly address?: string | null;
+  readonly phone?: string | null;
+  readonly email?: string | null;
+  readonly group?: string | null;
+  readonly note?: string | null;
+  readonly salespersonUserId?: string | null;
+}
+
+export interface UpdateCustomerInput {
+  readonly name?: string;
+  readonly taxId?: string | null;
+  readonly address?: string | null;
+  readonly phone?: string | null;
+  readonly email?: string | null;
+  readonly group?: string | null;
+  readonly note?: string | null;
+  readonly salespersonUserId?: string | null;
+}
+
+export interface ContactInput {
+  readonly name: string;
+  readonly title?: string | null;
+  readonly phone?: string | null;
+  readonly email?: string | null;
+  readonly isPrimary?: boolean;
+}
+
+export interface AddressInput {
+  readonly address: string;
+  readonly isDefault?: boolean;
+}
+
+export interface AddressUpdateInput {
+  readonly address?: string;
+  readonly isDefault?: boolean;
+  readonly status?: 'active' | 'inactive';
+}
+
+/** 编码不进请求体（服务端剥掉）；客户也没有 status，停用不是客户的概念。 */
+export class CustomersClient {
+  constructor(private readonly api: ApiClient) {}
+
+  list(query: Readonly<Record<string, string | number | undefined>>): Promise<EntityPage<CustomerRow>> {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== '') search.set(key, String(value));
+    }
+    return this.api.request<EntityPage<CustomerRow>>({
+      path: `customers?${search.toString()}`,
+    });
+  }
+
+  get(id: string): Promise<CustomerDetail> {
+    return this.api.request<CustomerDetail>({
+      path: `customers/${encodeURIComponent(id)}`,
+    });
+  }
+
+  create(input: CreateCustomerInput): Promise<CustomerDetail> {
+    return this.api.request<CustomerDetail>({
+      path: 'customers',
+      method: 'POST',
+      json: input,
+    });
+  }
+
+  update(id: string, input: UpdateCustomerInput): Promise<CustomerDetail> {
+    return this.api.request<CustomerDetail>({
+      path: `customers/${encodeURIComponent(id)}`,
+      method: 'PATCH',
+      json: input,
+    });
+  }
+
+  addContact(id: string, input: ContactInput): Promise<Contact> {
+    return this.api.request<Contact>({
+      path: `customers/${encodeURIComponent(id)}/contacts`,
+      method: 'POST',
+      json: input,
+    });
+  }
+
+  updateContact(
+    id: string,
+    contactId: string,
+    input: ContactInput,
+  ): Promise<Contact> {
+    return this.api.request<Contact>({
+      path: `customers/${encodeURIComponent(id)}/contacts/${encodeURIComponent(contactId)}`,
+      method: 'PATCH',
+      json: input,
+    });
+  }
+
+  addAddress(id: string, input: AddressInput): Promise<Address> {
+    return this.api.request<Address>({
+      path: `customers/${encodeURIComponent(id)}/addresses`,
+      method: 'POST',
+      json: input,
+    });
+  }
+
+  updateAddress(
+    id: string,
+    addressId: string,
+    input: AddressUpdateInput,
+  ): Promise<Address> {
+    return this.api.request<Address>({
+      path: `customers/${encodeURIComponent(id)}/addresses/${encodeURIComponent(addressId)}`,
+      method: 'PATCH',
+      json: input,
+    });
+  }
+}

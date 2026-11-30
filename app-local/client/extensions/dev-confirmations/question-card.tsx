@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
   type ReactElement,
+  type ReactNode,
   type Ref,
   type RefObject,
 } from 'react';
@@ -24,6 +25,7 @@ import { ActionGlyph } from '#components/action-glyph';
 import { StatusBadge } from '#components/status-badge';
 import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
+import { Checkbox } from '#components/ui/checkbox';
 import {
   Empty,
   EmptyDescription,
@@ -156,27 +158,52 @@ function ChoiceTile({
   item,
   index,
   groupId,
+  multi,
+  checked,
+  onToggle,
 }: {
   readonly choice: Choice;
   readonly item: ConfirmationItem;
   readonly index: number;
   readonly groupId: string;
+  readonly multi: boolean;
+  readonly checked: boolean;
+  readonly onToggle: () => void;
 }): ReactElement {
   const { t } = useTranslation();
   const id = `${groupId}-${index}`;
   const label = choice.isOther
-    ? t('devTools.confirmations.other')
+    ? t(
+        multi
+          ? 'devTools.confirmations.otherMulti'
+          : 'devTools.confirmations.other',
+      )
     : choice.isTakeDefault
       ? t('devTools.confirmations.takeDefault')
       : choice.label;
   return (
     <FieldLabel
-      htmlFor={id}
-      className='*:data-[slot=field]:p-3 has-data-checked:border-primary has-data-checked:bg-primary/5'
+      // 多选的磁贴整块可点：Checkbox 自带的隐藏 input 是 label 的后代，点文字会激活它，
+      // onCheckedChange 再切一次；这里不再挂 onClick，否则同一点击会被切两次。
+      htmlFor={multi ? undefined : id}
+      className={cn(
+        '*:data-[slot=field]:p-3 has-data-checked:border-primary has-data-checked:bg-primary/5',
+        multi ? 'cursor-pointer' : undefined,
+      )}
     >
       <Field orientation='horizontal'>
-        {/* 单选原语只留读屏与键盘焦点；圆点不画，选中看边框、底色和对勾。 */}
-        <RadioGroupItem id={id} value={choice.value} className='sr-only' />
+        {/* 原语只留读屏与键盘焦点；圆点不画，选中看边框、底色和对勾。 */}
+        {multi ? (
+          <Checkbox
+            id={id}
+            checked={checked}
+            onCheckedChange={() => onToggle()}
+            aria-label={label}
+            className='sr-only pointer-events-none'
+          />
+        ) : (
+          <RadioGroupItem id={id} value={choice.value} className='sr-only' />
+        )}
         <FieldContent className='gap-0.5'>
           <FieldTitle className='font-normal break-words'>
             {label}
@@ -249,7 +276,24 @@ function ExpandableText({
   );
 }
 
-/** 一条说明：时刻 + 多段纯文本。空行分段，「- 」开头的连续行收成列表，HTML 原样当文字。 */
+/** 行内「**粗体**」：成对的星号折成 <strong>，落单的原样当文字；纯 React 节点，不走 HTML。 */
+function inlineBold(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(/\*\*(.+?)\*\*/gu)) {
+    const start = match.index ?? 0;
+    if (start > cursor) nodes.push(text.slice(cursor, start));
+    nodes.push(<strong key={`bold:${start}`}>{match[1]}</strong>);
+    cursor = start + match[0].length;
+  }
+  if (cursor < text.length) nodes.push(text.slice(cursor));
+  return nodes;
+}
+
+/**
+ * 一条说明：用户原话（asked，可空）+ 时刻 + 正文。正文空行分段、「- 」开头的连续行收成列表、
+ * 「# 」开头的标题行去记号当段落；行内成对的「**」折成粗体、落单的原样；HTML 原样当文字，不进 innerHTML。
+ */
 function ExplanationView({
   explanation,
 }: {
@@ -261,6 +305,13 @@ function ExplanationView({
       data-testid='explanation-block'
       className='flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-muted/40 p-3'
     >
+      {explanation.asked.length > 0 ? (
+        <p className='text-xs break-words text-muted-foreground'>
+          {t('devTools.confirmations.explanationAsked', {
+            asked: explanation.asked,
+          })}
+        </p>
+      ) : null}
       <p className='text-xs text-muted-foreground'>
         {t('devTools.confirmations.explanationAt', { at: explanation.at })}
       </p>
@@ -272,7 +323,7 @@ function ExplanationView({
           >
             {block.items.map((item) => (
               <li key={item} className='break-words'>
-                {item}
+                {inlineBold(item)}
               </li>
             ))}
           </ul>
@@ -281,7 +332,7 @@ function ExplanationView({
             key={`para:${block.text}`}
             className='whitespace-pre-line break-words text-sm'
           >
-            {block.text}
+            {inlineBold(block.text)}
           </p>
         ),
       )}
@@ -373,20 +424,49 @@ function QuestionCardBase({
     draftRef.current = next;
     setDraft(next);
   }, []);
+  /** 多选题磁贴可切换：点中的加进去，再点一次去掉；原题与附注草稿都不受影响。 */
+  const toggleMulti = useCallback(
+    (value: string) => {
+      const current =
+        typeof draftRef.current.answer !== 'string'
+          ? draftRef.current.answer
+          : [];
+      change({
+        ...draftRef.current,
+        answer: current.includes(value)
+          ? current.filter((entry) => entry !== value)
+          : [...current, value],
+      });
+    },
+    [change],
+  );
   useImperativeHandle(
     ref,
     () => ({
       pick(index: number) {
         const choice = choicesOf(item)[index];
         if (!choice) return;
-        change({ ...draftRef.current, answer: choice.value });
+        if (item.multi === true) {
+          toggleMulti(choice.value);
+          return;
+        }
+        change({ ...draftRef.current, answer: choice.value, own: '' });
       },
       getDraft: () => draftRef.current,
     }),
-    [item, change],
+    [item, change, toggleMulti],
   );
   const choices = choicesOf(item);
+  const multi = item.multi === true;
+  const selected = Array.isArray(draft.answer) ? draft.answer : [];
   const usingOther = draft.answer === OTHER;
+  // 「补充一句」只在选了选项后出现：填空题自己写的文字就是答复；「其他」用自己的输入框，
+  // 免得同一张卡出现两个长文本框。多选题里这个框同时是「另附一句」的正文。
+  const showSupplement =
+    item.options !== undefined &&
+    (multi
+      ? selected.length > 0
+      : draft.answer !== '' && draft.answer !== OTHER);
   const pending = item.group === 'pending';
   // 补充请求的草稿同样只在这张卡里，打字不惊动页面；发出后收起并清空。
   const [clarifyOpen, setClarifyOpen] = useState(false);
@@ -479,9 +559,28 @@ function QuestionCardBase({
         className='flex flex-col gap-3'
         data-testid={`answer-form-${item.id}`}
       >
-        {choices.length > 0 ? (
+        {multi ? (
+          <div
+            role='group'
+            aria-label={t('devTools.confirmations.yourAnswer')}
+            className='grid gap-3 xl:grid-cols-2'
+          >
+            {choices.map((choice, index) => (
+              <ChoiceTile
+                key={choice.value}
+                choice={choice}
+                item={item}
+                index={index}
+                groupId={groupId}
+                multi
+                checked={selected.includes(choice.value)}
+                onToggle={() => toggleMulti(choice.value)}
+              />
+            ))}
+          </div>
+        ) : choices.length > 0 ? (
           <RadioGroup
-            value={draft.answer}
+            value={typeof draft.answer === 'string' ? draft.answer : ''}
             onValueChange={(value: unknown) =>
               change({
                 ...draftRef.current,
@@ -498,6 +597,9 @@ function QuestionCardBase({
                 item={item}
                 index={index}
                 groupId={groupId}
+                multi={false}
+                checked={false}
+                onToggle={() => undefined}
               />
             ))}
           </RadioGroup>
@@ -506,6 +608,17 @@ function QuestionCardBase({
           <Textarea
             aria-label={t('devTools.confirmations.yourAnswer')}
             placeholder={t('devTools.confirmations.writeHint')}
+            rows={2}
+            value={draft.own}
+            onChange={(event) =>
+              change({ ...draftRef.current, own: event.target.value })
+            }
+          />
+        ) : null}
+        {showSupplement ? (
+          <Textarea
+            aria-label={t('devTools.confirmations.supplement')}
+            placeholder={t('devTools.confirmations.supplementHint')}
             rows={2}
             value={draft.note}
             onChange={(event) =>
@@ -574,6 +687,13 @@ export function AnsweredRow({
 }): ReactElement {
   const { t } = useTranslation();
   const answer = item.latestAnswer;
+  // 多选答复是数组：在收起的一行里用顿号连起来，不把 React 数组直接渲染成一串。
+  const answerText =
+    answer === null
+      ? ''
+      : typeof answer.answer !== 'string'
+        ? answer.answer.join('、')
+        : answer.answer;
   const details = [
     answer?.note
       ? t('devTools.confirmations.withNote', { note: answer.note })
@@ -603,10 +723,7 @@ export function AnsweredRow({
       />
       <ExpandableText
         testId='row-answer'
-        lines={[
-          `${answer?.answer ?? ''}${details[0] ?? ''}`,
-          ...details.slice(1),
-        ]}
+        lines={[`${answerText}${details[0] ?? ''}`, ...details.slice(1)]}
         expandLabel={t('devTools.confirmations.expandAnswer')}
         collapseLabel={t('devTools.confirmations.collapseAnswer')}
         className='max-w-md text-muted-foreground'

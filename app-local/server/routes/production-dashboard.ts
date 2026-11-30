@@ -154,6 +154,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await requireView(context);
+      await next();
+    },
     apiValidator('query', BoardQuery),
     async (context) => {
       await requireView(context);
@@ -182,6 +186,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await requireView(context);
+      await next();
+    },
     apiValidator('query', StatQuery),
     async (context) => {
       await requireView(context);

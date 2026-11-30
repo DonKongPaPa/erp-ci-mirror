@@ -27,6 +27,7 @@ import { FeedbackForm } from '#components/feedback-form';
 import { LinesTable } from '#components/erp/document';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
 import {
   personChoices,
@@ -238,6 +239,15 @@ function InspectionForm({
   const formId = useId();
   const [values, setValues] = useState<InspectionFormValues>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) => validateInspectionForm(current, t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [touched, setTouched] = useState(false);
@@ -431,7 +441,7 @@ function InspectionForm({
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
               <NumberField
-                id={`${formId}-inspection-${line.key}`}
+                id={`${formId}-inspectionTypeCode-${line.key}`}
                 label={t('inspections.fields.inspectionQtyLine', { n: row.index + 1 })}
                 value={line.inspectionQty}
                 onChange={(value) => setLine(line.key, { inspectionQty: value })}
@@ -600,6 +610,7 @@ function InspectionForm({
         />
         <div className={`w-full max-w-3xl ${focusRing}`}>
         <FeedbackForm
+          onBlur={onBlur}
           id={formId}
           onSubmit={(event) => void onSubmit(event)}
           values={() => values}
@@ -623,10 +634,10 @@ function InspectionForm({
                   onChange={(next) => set('inspectionDate', next)}
                 />
               </PageField>
-              <PageField id={`${formId}-purchaseOrder`} label={t('inspections.fields.purchaseOrder')} required error={errors.purchaseOrderId}>
+              <PageField id={`${formId}-purchaseOrderId`} label={t('inspections.fields.purchaseOrder')} required error={errors.purchaseOrderId}>
                 <div className='flex items-center gap-2'>
                   <Input
-                    id={`${formId}-purchaseOrder`}
+                    id={`${formId}-purchaseOrderId`}
                     readOnly
                     value={values.purchaseOrderLabel}
                     placeholder={t('inspections.form.chooseOrder')}

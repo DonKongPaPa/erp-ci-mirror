@@ -118,6 +118,12 @@ const salesOrder = {
   receivedAmount: 120, invoicedAmount: 80, remark: '', submittedAt: at,
   createdAt: at, updatedAt: at, lines: [],
 };
+/** 应付对账单的列表行：供应商只有窄引用（id/code/name）；数据编造。 */
+const supplier = { id: 's1', code: 'SU1', name: 'Sample Supplier' };
+const payableRecon = recon({
+  id: 'p1', docNo: 'YF-20261128-0001', customer: null, supplier,
+  reconciledPaidAmount: 0,
+});
 
 let permissions: AuthorizationSnapshot;
 let answer: (call: ApiCall) => unknown;
@@ -631,6 +637,28 @@ describe('finance list and form adaptation', () => {
     expect(cards).toHaveLength(1);
     expect(cards[0]).toHaveTextContent('INCM-20261128-0001');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('shows the supplier name in the payable list column and on the phone card', async () => {
+    answer = (call) => (call.path === 'payable-recons' ? pageOf([payableRecon]) : lookups(call));
+    await renderAt('/payable-recons', finance());
+    const cell = await screen.findByText('Sample Supplier', {}, WAIT);
+    expect(cell).toBeVisible();
+    // 名称就在这一行的供应商列里，不在别处。
+    const row = cell.closest('tr');
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent('YF-20261128-0001');
+
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    await renderAt('/payable-recons', finance());
+    const list = await screen.findByRole('list', {}, WAIT);
+    const cards = await within(list).findAllByRole('article', {}, WAIT);
+    const card = cards.find((entry) => entry.textContent?.includes('YF-20261128-0001'));
+    expect(card).toBeDefined();
+    expect(card).toHaveTextContent('Sample Supplier');
   });
 
   it('confirms leaving a dirty form and leaves a clean one directly', async () => {

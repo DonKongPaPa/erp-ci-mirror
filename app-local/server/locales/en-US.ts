@@ -17,6 +17,36 @@ const enUS = {
       dictCodeInvalid: 'That group code is not an active dictionary entry: {{reason}}.',
       personInvalid: 'That person is not an active employee: {{reason}}.',
       addressNotFound: 'That delivery address does not exist on this partner.',
+      entityConflict: 'Another business entity already uses that tax number.',
+    },
+  },
+  // R-096 second slice: rule messages for the customer and supplier endpoint groups.
+  customers: {
+    errors: {
+      invalidName: 'The name is required.',
+      notFound: 'That customer does not exist.',
+      entityNotFound: 'The given business entity does not exist.',
+      entityConflict: 'That entity already has a customer profile, or another entity uses that tax number.',
+      invalidUpdate: 'Give at least one field to change.',
+      contactNotFound: 'That contact does not exist on this customer.',
+      addressNotFound: 'That delivery address does not exist on this customer.',
+      dictCodeInvalid: 'That customer group code is not an active dictionary entry: {{reason}}.',
+      personInvalid: 'That salesperson is not an active employee: {{reason}}.',
+      entityArgsConflict: 'Do not send entity fields together with entityId: {{reason}}.',
+    },
+  },
+  suppliers: {
+    errors: {
+      invalidName: 'The name is required.',
+      notFound: 'That supplier does not exist.',
+      entityNotFound: 'The given business entity does not exist.',
+      entityConflict: 'That entity already has a supplier profile, or another entity uses that tax number.',
+      invalidUpdate: 'Give at least one field to change.',
+      contactNotFound: 'That contact does not exist on this supplier.',
+      addressNotFound: 'Suppliers have no delivery addresses.',
+      dictCodeInvalid: 'That supplier group code is not an active dictionary entry: {{reason}}.',
+      personInvalid: 'That buyer is not an active employee: {{reason}}.',
+      entityArgsConflict: 'Do not send entity fields together with entityId: {{reason}}.',
     },
   },
   items: {
@@ -290,6 +320,12 @@ const enUS = {
       recipients: 'The approver of the overdue task.',
       title: '{{workflowKey}} is waiting',
       body: 'Approval {{approvalId}} of {{workflowKey}}, submitted by {{applicantName}}, is still waiting for your review.',
+    },
+  },
+  // 工艺文件写端点的规则码文案；端点用 getRequestTranslator + defaultValue 兜底。
+  processDocuments: {
+    errors: {
+      recipientsInvalid: 'Recipients must be at most 20 distinct existing accounts.',
     },
   },
   // R-067 第一片：工艺文件变更的站内通知模板词条；只发站内，邮件是预案。

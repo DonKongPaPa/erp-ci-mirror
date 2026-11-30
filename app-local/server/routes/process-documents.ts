@@ -7,6 +7,7 @@ import {
   type AuthorizationEnv,
 } from '@nocobase/app-plugin-authorization/server';
 import type { Application } from '@nocobase/app-server/application';
+import { getRequestTranslator } from '@nocobase/i18n/server';
 import {
   ApiError,
   apiErrorResponse,
@@ -38,6 +39,7 @@ import {
 import {
   CreateProcessDocumentBody,
   CreateProcessDocumentChangeBody,
+  ListProcessDocumentChangesQuery,
   ListProcessDocumentsQuery,
   ProcessDocumentIdParam,
 } from './process-document-schemas.js';
@@ -90,6 +92,20 @@ const changeSchema = z.object({
   at: z.string(),
   recipients: z.array(z.object({ userId: z.string(), name: z.string() })),
   notificationsSent: z.number(),
+});
+/** 近期变更只回这些列；没有文件、下载地址与人员明细。 */
+const changeListItemSchema = z.object({
+  id: z.string(),
+  documentId: z.string(),
+  docKey: z.string(),
+  version: z.number(),
+  category: z.string(),
+  name: z.string(),
+  reason: z.string(),
+  recipients: z.array(z.object({ userId: z.string(), name: z.string() })),
+  uploader: z.object({ userId: z.string(), name: z.string() }),
+  item: z.object({ itemId: z.string(), code: z.string(), name: z.string() }),
+  createdAt: z.string(),
 });
 
 function forbidden(reason = 'PROCESS_DOC_FORBIDDEN'): ApiError {
@@ -191,7 +207,7 @@ function actorOf(context: DocContext): {
   };
 }
 
-function ruleError(error: unknown): never {
+function ruleError(error: unknown, context?: DocContext): never {
   if (!(error instanceof ProcessDocumentRuleError)) throw error;
   switch (error.code) {
     case 'item-forbidden':
@@ -231,6 +247,17 @@ function ruleError(error: unknown): never {
       throw new ApiError({
         status: 'INVALID_ARGUMENT', reason: 'PROCESS_DOC_REASON_REQUIRED', domain: DOMAIN,
         message: 'A non-empty change reason is required.',
+      });
+    case 'recipients-invalid':
+      throw new ApiError({
+        status: 'INVALID_ARGUMENT', reason: 'PROCESS_DOC_RECIPIENTS_INVALID', domain: DOMAIN,
+        // 文案在 server/locales，端点只给 defaultValue 兜底。
+        message: context === undefined
+          ? 'Recipients must be at most 20 distinct existing accounts.'
+          : getRequestTranslator(context)('processDocuments.errors.recipientsInvalid', {
+            defaultValue: 'Recipients must be at most 20 distinct existing accounts.',
+          }),
+        cause: error,
       });
     case 'change-duplicate':
       throw new ApiError({
@@ -366,6 +393,52 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       },
     );
 
+    router.get(
+      '/process-documents/changes',
+      describeRoute({
+        tags: ['Process documents'],
+        summary: 'List recent process document changes (read-only, newest first)',
+        description: 'Requires processDocuments.view and items.view, checked before reading.',
+        operationId: 'listProcessDocumentChanges',
+        responses: {
+          '200': {
+            description: 'The change page.',
+            content: {
+              'application/json': {
+                schema: resolver(z.object({
+                  items: z.array(changeListItemSchema),
+                  total: z.number(),
+                  page: z.number(),
+                  pageSize: z.number(),
+                })),
+              },
+            },
+          },
+          ...errorResponses,
+        },
+      }),
+      async (context, next) => {
+        await authorize(context, 'view');
+        await next();
+      },
+      apiValidator('query', ListProcessDocumentChangesQuery),
+      async (context) => {
+        const query = context.req.valid('query');
+        const connection = database.connection();
+        const policy = await itemPolicy(context);
+        const allowedItemIds = await visibleItemIds(connection, policy);
+        return context.json(await documents.listChanges({
+          ...(query.itemId === undefined ? {} : { itemId: query.itemId }),
+          ...(query.category === undefined ? {} : { category: query.category }),
+          ...(query.from === undefined ? {} : { from: query.from }),
+          ...(query.to === undefined ? {} : { to: query.to }),
+          page: query.page,
+          pageSize: query.pageSize,
+          allowedItemIds,
+        }));
+      },
+    );
+
     router.post(
       '/process-documents',
       describeRoute({
@@ -459,15 +532,20 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             key: context.req.header('Idempotency-Key')!,
             principal,
             operation: `${context.req.method} ${new URL(context.req.url).pathname}`,
-            input: { id: context.req.param('id'), reason },
+            input: {
+              id: context.req.param('id'), reason,
+              recipients: body.recipients ?? [],
+            },
             authorize: () => authorize(context, 'maintain'),
             authorizeReplay: () => undefined,
-            execute: (tx) => documents.appendChange(tx, context.req.param('id'), reason, actor),
+            execute: (tx) => documents.appendChange(
+              tx, context.req.param('id'), reason, actor, body.recipients,
+            ),
           });
           context.header('Idempotency-Replayed', String(result.replayed));
           return context.json(result.data, 201);
         } catch (error) {
-          return ruleError(error);
+          return ruleError(error, context);
         }
       },
     );

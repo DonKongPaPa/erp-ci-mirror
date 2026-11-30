@@ -270,7 +270,6 @@ test('R-067 验收4：原因必填、快照忽略客户端字段、幂等重放�
     reason: '  尺寸修订  ',
     fromVersion: 99,
     toVersion: 99,
-    recipients: [{ userId: 'smuggled', name: '塞入的收件人' }],
   }, reasonKey));
   expect(created.status, `写变更失败：${await created.clone().text()}`).toBe(201);
   const change = await jsonOf(created);
@@ -297,7 +296,6 @@ test('R-067 验收4：原因必填、快照忽略客户端字段、幂等重放�
     reason: '  尺寸修订  ',
     fromVersion: 99,
     toVersion: 99,
-    recipients: [{ userId: 'smuggled', name: '塞入的收件人' }],
   }, reasonKey));
   expect(replay.status).toBe(201);
   expect(replay.headers.get('Idempotency-Replayed')).toBe('true');

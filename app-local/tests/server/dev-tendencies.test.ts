@@ -95,6 +95,24 @@ describe('倾向画像端点（开发环境）', () => {
     expect(body.data.generatedAt).toBeTruthy();
   });
 
+  test('多选答复数组不报错，按项各出一条信号', async ({ testApp }) => {
+    const stored = sources.answers as Record<string, unknown>;
+    const original = stored['PERM01'];
+    stored['PERM01'] = ['不放宽（默认）', '放宽给部门主管'];
+    try {
+      const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+      const response = await admin.fetch('/dev/tendencies');
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        data: { signals: { total: number } };
+      };
+      // 原先一条答复出一条信号；两项各出一条，总数 +1。
+      expect(body.data.signals.total).toBe(16);
+    } finally {
+      stored['PERM01'] = original;
+    }
+  }, 60_000);
+
   test('非管理员 403 且响应体没有任何信号文本', async ({ testApp }) => {
     const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
     const listed = await admin.fetch('/dev-tools/accounts');

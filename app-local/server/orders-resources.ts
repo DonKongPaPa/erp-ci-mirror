@@ -1,6 +1,7 @@
 import { defineCompositeResource } from '@nocobase/authorization/core';
 import { financeViewOrdersPermission } from './finance-resources.js';
 import {
+  financeViewSalesCustomerEntityPermission,
   financeViewSalesCustomerPermission,
   financeViewSalesOrdersPermission,
 } from './reconciliation-resources.js';
@@ -173,11 +174,32 @@ const readLinesForReceive = (kind: 'purchase' | 'sales') =>
       .title(kind === 'purchase' ? purchaseLineTitle : salesLineTitle)
       .read(receiveLineRead),
   );
-const readPartnerForReceive = defineDatabasePermission((permission) =>
+/**
+ * R-096：往来单位拆表后，收货/发货窄读跨三张表 —— 档案（编码、状态、主联系人）、
+ * 实体（名称、电话，名称在这里）与联系人（主联系人的姓名）。名称不在档案上。
+ */
+const readPartnerForReceive = (kind: 'purchase' | 'sales') =>
+  defineDatabasePermission((permission) =>
+    permission
+      .collection(kind === 'purchase' ? 'suppliers' : 'customers')
+      .title(title(
+        kind === 'purchase'
+          ? 'authorization.partners.tables.suppliers'
+          : 'authorization.partners.tables.customers',
+      ))
+      .read(['id', 'code', 'status', 'primaryContactId']),
+  );
+const readPartnerEntityForReceive = defineDatabasePermission((permission) =>
   permission
-    .collection('partners')
-    .title(title('authorization.partners.tables.partners'))
-    .read(['id', 'code', 'name', 'contactName', 'phone']),
+    .collection('businessEntities')
+    .title(title('authorization.partners.tables.entities'))
+    .read(['id', 'name', 'phone']),
+);
+const readPartnerContactForReceive = defineDatabasePermission((permission) =>
+  permission
+    .collection('contacts')
+    .title(title('authorization.partners.tables.contacts'))
+    .read(['id', 'ownerId', 'name']),
 );
 const readItemForReceive = defineDatabasePermission((permission) =>
   permission.collection('items').title(itemTitle).read(['id', 'code', 'name', 'spec', 'unitCode']),
@@ -198,11 +220,23 @@ const ledgerLineRead = defineDatabasePermission((permission) =>
     'id', 'qty', 'shippedQty',
   ]),
 );
-const ledgerPartnerRead = defineDatabasePermission((permission) =>
+/** 台账摘要：编码在档案上、名称在实体上，两张表各一条窄读。 */
+const ledgerPartnerRead = (kind: 'purchase' | 'sales') =>
+  defineDatabasePermission((permission) =>
+    permission
+      .collection(kind === 'purchase' ? 'suppliers' : 'customers')
+      .title(title(
+        kind === 'purchase'
+          ? 'authorization.partners.tables.suppliers'
+          : 'authorization.partners.tables.customers',
+      ))
+      .read(['id', 'code']),
+  );
+const ledgerEntityRead = defineDatabasePermission((permission) =>
   permission
-    .collection('partners')
-    .title(title('authorization.partners.tables.partners'))
-    .read(['id', 'code', 'name']),
+    .collection('businessEntities')
+    .title(title('authorization.partners.tables.entities'))
+    .read(['id', 'name']),
 );
 const ledgerReviewRead = defineDatabasePermission((permission) =>
   permission
@@ -303,7 +337,8 @@ const defineOrderResource = (kind: 'purchase' | 'sales') => {
           .title(title('authorization.purchaseOrders.actions.ledgerView'))
           .grant('purchaseOrders', purchaseLedgerHeaderRead)
           .grant('purchaseOrderLines', purchaseLedgerLineRead)
-          .grant('partners', ledgerPartnerRead)
+          .grant('partners', ledgerPartnerRead('purchase'))
+          .grant('businessEntities', ledgerEntityRead)
           .grant('bizDictEntries', ledgerProjectRead),
       );
     }
@@ -314,7 +349,8 @@ const defineOrderResource = (kind: 'purchase' | 'sales') => {
           .title(title('authorization.salesOrders.actions.ledgerView'))
           .grant('salesOrders', ledgerHeaderRead)
           .grant('salesOrderLines', ledgerLineRead)
-          .grant('partners', ledgerPartnerRead)
+          .grant('partners', ledgerPartnerRead('sales'))
+          .grant('businessEntities', ledgerEntityRead)
           .grant('orderReviews', ledgerReviewRead)
           .grant('bizDictEntries', ledgerProjectRead),
       );
@@ -324,7 +360,8 @@ const defineOrderResource = (kind: 'purchase' | 'sales') => {
         action
           .title(title('authorization.salesOrders.actions.financeView'))
           .grant('salesOrders', financeViewSalesOrdersPermission)
-          .grant('partners', financeViewSalesCustomerPermission),
+          .grant('partners', financeViewSalesCustomerPermission)
+          .grant('businessEntities', financeViewSalesCustomerEntityPermission),
       );
     }
     return result.action('submit', (action) =>
@@ -352,7 +389,9 @@ const defineOrderResource = (kind: 'purchase' | 'sales') => {
           .title(title(`authorization.${id}.actions.${kind === 'purchase' ? 'receive' : 'ship'}`))
           .grant(kind === 'purchase' ? 'purchaseOrders' : 'salesOrders', readHeaderForReceive(kind))
           .grant(kind === 'purchase' ? 'purchaseOrderLines' : 'salesOrderLines', readLinesForReceive(kind))
-          .grant('partners', readPartnerForReceive)
+          .grant('partners', readPartnerForReceive(kind))
+          .grant('businessEntities', readPartnerEntityForReceive)
+          .grant('contacts', readPartnerContactForReceive)
           .grant('items', readItemForReceive)
           .grant('warehouses', readWarehouses)
           .grant('stockDocs', createDoc)

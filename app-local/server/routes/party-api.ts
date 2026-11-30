@@ -1,0 +1,113 @@
+import type { AuthorizationEnv } from '@nocobase/app-plugin-authorization/server';
+import type { Context } from 'hono';
+import type { AuthEnv } from '@nocobase/app-plugin-authentication';
+import { AuthorizationDeniedError } from '@nocobase/authorization/core';
+import {
+  ApiError,
+  getRequestId,
+  resolver,
+  type ApiErrorStatus,
+} from '@nocobase/app-server/router';
+import type { Translator } from '@nocobase/i18n/server';
+
+import {
+  PartyRuleError,
+  type PartyRuleCode,
+} from '../providers/party-profiles.js';
+
+/** 两组端点共用的规则码 → 框架状态与 reason 前缀。 */
+const RULE_STATUS: Readonly<
+  Record<PartyRuleCode, { readonly status: ApiErrorStatus; readonly httpStatus?: 422 }>
+> = {
+  'invalid-name': { status: 'INVALID_ARGUMENT' },
+  'not-found': { status: 'NOT_FOUND' },
+  'entity-not-found': { status: 'NOT_FOUND' },
+  'entity-conflict': { status: 'ALREADY_EXISTS' },
+  'invalid-update': { status: 'INVALID_ARGUMENT' },
+  'contact-not-found': { status: 'NOT_FOUND' },
+  'address-not-found': { status: 'NOT_FOUND' },
+  'dict-code-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'entity-args-conflict': { status: 'INVALID_ARGUMENT' },
+};
+
+export type PartyDomain = 'customers' | 'suppliers';
+type PartyContext = Context<AuthEnv & AuthorizationEnv>;
+
+const camelOf = (code: PartyRuleCode): string =>
+  code.replace(/-([a-z])/gu, (_, letter: string) => letter.toUpperCase());
+
+/** 规则码前缀用单数：customers → CUSTOMER_…，suppliers → SUPPLIER_…。 */
+const reasonOf = (domain: PartyDomain, code: PartyRuleCode): string =>
+  `${domain === 'customers' ? 'CUSTOMER' : 'SUPPLIER'}_${code.replaceAll('-', '_').toUpperCase()}`;
+
+export const objectResponse = (
+  schema: Parameters<typeof resolver>[0],
+  description: string,
+) => ({
+  description,
+  content: { 'application/json': { schema: resolver(schema) } },
+});
+
+/** 授权只问本侧资源；没有动作的人 403，回包不含内容。 */
+export async function authorizeParty(
+  context: PartyContext,
+  domain: PartyDomain,
+  action: 'view' | 'create' | 'update',
+): Promise<void> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: domain },
+    action,
+  });
+  if (decision.effect === 'deny') throw new AuthorizationDeniedError(decision);
+}
+
+/** 规则码翻成 404 / 409 / 422，带本地化文案；不是 PartyRuleError 的原样抛。 */
+export function partyApiError(
+  domain: PartyDomain,
+  error: unknown,
+  translate: Translator,
+  locale: string,
+): ApiError {
+  if (!(error instanceof PartyRuleError)) throw error;
+  const rule = RULE_STATUS[error.code];
+  return new ApiError({
+    status: rule.status,
+    reason: reasonOf(domain, error.code),
+    domain,
+    message: error.message,
+    localizedMessage: {
+      locale,
+      message: translate(`${domain}.errors.${camelOf(error.code)}`, {
+        reason: error.detail ?? '',
+        defaultValue: error.message,
+      }),
+    },
+    metadata: error.detail === undefined ? undefined : { reason: error.detail },
+    ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
+    cause: error,
+  });
+}
+
+/** 记录不存在：404，不透露这个 id 在另一张档案表里是否存在。 */
+export function missingParty(domain: PartyDomain): ApiError {
+  return new ApiError({
+    status: 'NOT_FOUND',
+    reason: reasonOf(domain, 'not-found'),
+    domain,
+    message: `The ${domain === 'customers' ? 'customer' : 'supplier'} does not exist.`,
+  });
+}
+
+/** R-079：操作人来自会话；requestId 优先幂等键，缺失取框架请求标识。 */
+export function operationOf(context: PartyContext): {
+  readonly actor: { readonly actorId: string; readonly actorName: string };
+  readonly requestId: string;
+} {
+  const session = context.get('auth');
+  const actorId = String(session?.user?.id ?? '');
+  return {
+    actor: { actorId, actorName: String(session?.user?.name ?? actorId) },
+    requestId: context.req.header('Idempotency-Key') ?? getRequestId(context),
+  };
+}

@@ -464,13 +464,18 @@ export class FinanceRequestService {
         projectCode: locked.project_code,
         remark: locked.reason,
         confirm: false,
-      }, actor.id, tx);
+      }, actor.id, tx, {
+        actor: opActor(actor),
+        requestId: requestIdOf(actor),
+        reason: `由请款单 ${row.docNo ?? id} 转来`,
+      });
       await txKnex('finance_request_docs').where({ id }).update({
         expense_record_id: record.id, status: 'converted', updated_at: new Date(),
       });
       await recordOperation(txKnex, opActor(actor), {
         docType: 'financeRequests', docId: id, docNo: row.docNo,
         action: 'convert', requestId: requestIdOf(actor),
+        reason: `转为费用单 ${record.docNo}`,
         whitelist: STATUS_FIELDS, sensitiveFields: [],
         changeSummary: { changed: [{ field: 'status', before: 'approved', after: 'converted' }] },
       });

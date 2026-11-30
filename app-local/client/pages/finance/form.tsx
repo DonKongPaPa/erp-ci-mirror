@@ -26,6 +26,7 @@ import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
 import {
   dictChoices,
@@ -243,6 +244,15 @@ function FinanceForm({
   const formId = useId();
   const [values, setValues] = useState<FinanceFormValues>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
+  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
+  const { onBlur } = useBlurValidation({
+    formId,
+    values,
+    validate: (current) => validate(current, t),
+    setErrors,
+    skipComboboxBlur: true,
+  });
+
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -379,6 +389,7 @@ function FinanceForm({
           }
         />
         <FeedbackForm
+          onBlur={onBlur}
           id={formId}
           onSubmit={(event) => {
             event.preventDefault();
@@ -440,7 +451,7 @@ function FinanceForm({
               </FinanceField>
               <FinanceField id={`${formId}-supplierId`} label={t('finance.supplier')} error={errors.supplierId}>
                 <Select items={supplierChoices} value={values.supplierId || null} onValueChange={(next) => set('supplierId', next ?? '')}>
-                  <SelectTrigger id={`${formId}-supplierId`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
+                  <SelectTrigger id={`${formId}-supplierId`} className='w-full'><SelectValue placeholder={t('erp.partyPick.supplier')} /></SelectTrigger>
                   <SelectContent>{supplierChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
                 </Select>
               </FinanceField>

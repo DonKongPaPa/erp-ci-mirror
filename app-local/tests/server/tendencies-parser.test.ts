@@ -76,6 +76,29 @@ describe('用户倾向画像 信号标签', () => {
     expect(labelConfirmation(FIXTURE_QUESTIONS[0]!, null, map)).toBeNull();
   });
 
+  it('多选答复按每项各出一条信号，不把数组当成奇怪字符串', () => {
+    const map = parseDimensionMap(JSON.stringify(FIXTURE_DIMENSION_MAP));
+    const question = { ...FIXTURE_QUESTIONS[0]!, multi: true };
+    const answers: Record<string, string | readonly string[]> = {
+      PERM01: ['不放宽（默认）', '放宽给部门主管'],
+    };
+    const signals = signalsFromSources({
+      feedbacks: [],
+      questions: [question],
+      answers,
+      ledger: '',
+      changeRecords: [],
+      dimensionMap: map,
+    });
+    expect(signals).toHaveLength(2);
+    expect(signals.map((signal) => signal.direction)).toEqual([
+      'accepted',
+      'overturned',
+    ]);
+    expect(signals.every((signal) => signal.id === 'PERM01')).toBe(true);
+    expect(() => buildSnapshot(signals, [])).not.toThrow();
+  });
+
   it('反馈台账与设计变更记录：只认写明的类型与措辞，猜不出维度就单列', () => {
     const ledger = parseLedgerSignals(FIXTURE_LEDGER);
     expect(ledger).toHaveLength(3);

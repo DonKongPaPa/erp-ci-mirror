@@ -184,6 +184,15 @@ export function ReturnDetailPage({ def }: { readonly def: ReturnKindDef }): Reac
       <DocumentPage
         title={doc?.docNo ?? t('returns.detailTitle')}
         badge={doc ? <ReturnStatusBadge status={doc.status} /> : undefined}
+        correction={
+          doc
+            ? {
+                docType: def.kind === 'purchase' ? 'purchaseReturns' : 'salesReturns',
+                docId: doc.id,
+                editable: doc.status === 'draft',
+              }
+            : undefined
+        }
         status={statusBar}
         actions={
           doc ? (

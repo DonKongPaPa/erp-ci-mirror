@@ -121,6 +121,11 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
     <DocumentPage
       title={doc.docNo}
       badge={<DocStatusBadge status={doc.status} />}
+      correction={{
+        docType: kind.id === 'receivable' ? 'receivableRecons' : 'payableRecons',
+        docId: doc.id,
+        editable: doc.status === 'draft',
+      }}
       status={
         doc.status === 'draft' ? <DocumentStatusBar>{t('reconciliation.draftStatus')}</DocumentStatusBar>
           : doc.status === 'confirmed' ? <DocumentStatusBar tone='info'>

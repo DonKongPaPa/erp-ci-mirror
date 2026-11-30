@@ -7,7 +7,7 @@ import type { Application } from '@nocobase/app-server/application';
 import { loggingToken } from '@nocobase/app-server/logging';
 import { databaseManagerToken } from '@nocobase/db';
 import { ServiceProvider } from '@nocobase/service-provider';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import { DEMO_ACCOUNTS, demoAccountEmail } from '../dev-tools/demo-accounts.js';
 import { isDevAccountSwitcherEnabled } from '../dev-tools/settings.js';
@@ -15,6 +15,172 @@ import { STAFF_PERMISSION_SET } from './staff-baseline.js';
 
 interface StartupLogger {
   warn(bindings: Record<string, unknown>, message: string): void;
+}
+
+
+/**
+ * R-037 回程票（2026-11-30 加节）。一张票只认签发它的那个浏览器、只能用一次、只限四小时，
+ * 且只能回到签发时那个人。服务端只留 Cookie 的 SHA-256，不留明文与口令。
+ */
+export const RETURN_TICKET_COOKIE = 'hs_dev_return';
+export const RETURN_TICKET_TTL_SECONDS = 4 * 60 * 60;
+
+interface ReturnTicket {
+  readonly cookieHash: string;
+  readonly userId: string;
+  readonly displayName: string;
+  readonly expiresAt: number;
+  usedAt: number | undefined;
+}
+
+/** 一个应用实例一张表：生产里每进程一个应用，测试里按 app 隔离，票不互相串。 */
+const ticketTables = new WeakMap<Application, Map<string, ReturnTicket>>();
+
+function ticketTable(app: Application): Map<string, ReturnTicket> {
+  let table = ticketTables.get(app);
+  if (!table) {
+    table = new Map<string, ReturnTicket>();
+    ticketTables.set(app, table);
+  }
+  return table;
+}
+
+export function hashReturnCookie(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+export function readReturnCookie(request: Request): string | undefined {
+  const header = request.headers.get('cookie');
+  if (!header) return undefined;
+  for (const pair of header.split(';')) {
+    const separator = pair.indexOf('=');
+    if (separator < 0) continue;
+    if (pair.slice(0, separator).trim() === RETURN_TICKET_COOKIE) {
+      return pair.slice(separator + 1).trim();
+    }
+  }
+  return undefined;
+}
+
+function isSecureRequest(request: Request): boolean {
+  if (new URL(request.url).protocol === 'https:') return true;
+  // 转发到本机时外层是 https：代理带上 x-forwarded-proto，按它判定。
+  const forwarded = request.headers.get('x-forwarded-proto');
+  return forwarded?.split(',')[0]?.trim().toLowerCase() === 'https';
+}
+
+/**
+ * Cookie 的 Path = 请求地址里 `/api/dev-tools` 之前的前缀 + `/api/dev-tools`，不写死。
+ * 直连时前缀来自请求地址；经转发到本机时框架把 base path 剥掉，这时用应用自己发布的
+ * `publicBasePath` 补回来 —— 否则浏览器请求的是 `/main/api/dev-tools/*`，却拿不到
+ * Path 为 `/api/dev-tools` 的票。
+ */
+export function returnTicketCookiePath(
+  pathname: string,
+  publicBasePath: string,
+): string {
+  const marker = '/api/dev-tools';
+  const at = pathname.indexOf(marker);
+  const prefix = at > 0 ? pathname.slice(0, at) : publicBasePath;
+  return `${prefix.replace(/\/+$/u, '')}${marker}`;
+}
+
+function serializeReturnCookie(
+  app: Application,
+  request: Request,
+  value: string,
+  maxAge: number,
+): string {
+  const parts = [
+    `${RETURN_TICKET_COOKIE}=${value}`,
+    `Max-Age=${maxAge}`,
+    `Path=${returnTicketCookiePath(
+      new URL(request.url).pathname,
+      app.publicBasePath,
+    )}`,
+    'HttpOnly',
+    'SameSite=Strict',
+  ];
+  if (isSecureRequest(request)) parts.push('Secure');
+  return parts.join('; ');
+}
+
+/** 真实账户切走时签票；同浏览器上一张票先作废，已过期的票顺手清掉。 */
+export function issueReturnTicket(
+  app: Application,
+  request: Request,
+  userId: string,
+  displayName: string,
+): string {
+  const table = ticketTable(app);
+  const now = Date.now();
+  const previous = readReturnCookie(request);
+  if (previous !== undefined) {
+    const old = table.get(hashReturnCookie(previous));
+    if (old && old.usedAt === undefined) old.usedAt = now;
+  }
+  for (const [hash, ticket] of table) {
+    if (ticket.expiresAt <= now) table.delete(hash);
+  }
+
+  const value = randomBytes(16).toString('base64url');
+  const hash = hashReturnCookie(value);
+  table.set(hash, {
+    cookieHash: hash,
+    userId,
+    displayName,
+    expiresAt: now + RETURN_TICKET_TTL_SECONDS * 1000,
+    usedAt: undefined,
+  });
+  return serializeReturnCookie(app, request, value, RETURN_TICKET_TTL_SECONDS);
+}
+
+export interface UsableReturnTicket {
+  readonly userId: string;
+  readonly displayName: string;
+}
+
+/** 票存在、未用、未过期、哈希对得上才可用；任何一样不满足都回 undefined。 */
+export function usableReturnTicket(
+  app: Application,
+  request: Request,
+): UsableReturnTicket | undefined {
+  const value = readReturnCookie(request);
+  if (!value) return undefined;
+  const ticket = ticketTable(app).get(hashReturnCookie(value));
+  if (!ticket || ticket.usedAt !== undefined || ticket.expiresAt <= Date.now()) {
+    return undefined;
+  }
+  return { userId: ticket.userId, displayName: ticket.displayName };
+}
+
+/**
+ * 验票与消费一步完成：同一个同步段里查表、判未用未过期、立刻置 usedAt，之后才有 await。
+ * Node 单线程保证同票并发只有一个请求拿到它；后续注销或签发失败也不会把票放回可用。
+ */
+export function consumeUsableReturnTicket(
+  app: Application,
+  request: Request,
+): UsableReturnTicket | undefined {
+  const value = readReturnCookie(request);
+  if (!value) return undefined;
+  const ticket = ticketTable(app).get(hashReturnCookie(value));
+  if (!ticket || ticket.usedAt !== undefined || ticket.expiresAt <= Date.now()) {
+    return undefined;
+  }
+  ticket.usedAt = Date.now();
+  return { userId: ticket.userId, displayName: ticket.displayName };
+}
+
+export function clearReturnCookie(app: Application, request: Request): string {
+  return serializeReturnCookie(app, request, '', 0);
+}
+
+/** 排障与测试用：只回拷贝；表里没有 Cookie 明文与口令。 */
+export function snapshotReturnTickets(
+  app: Application,
+): readonly ReturnTicket[] {
+  return [...ticketTable(app).values()].map((ticket) => ({ ...ticket }));
 }
 
 /**

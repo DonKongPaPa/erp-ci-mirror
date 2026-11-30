@@ -195,6 +195,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await requireAction(context, 'productUnits', 'generate');
+      await next();
+    },
     apiValidator('json', GenerateBody),
     async (context) => {
       await requireAction(context, 'productUnits', 'generate');
@@ -217,6 +221,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '403': apiErrorResponse(403), '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await requireAction(context, 'productUnits', 'view');
+      await next();
+    },
     apiValidator('query', ListQuery),
     async (context) => {
       await requireAction(context, 'productUnits', 'view');
@@ -240,6 +248,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await requireAction(context, 'productUnits', 'void');
+      await next();
+    },
     apiValidator('json', VoidReasonBody),
     async (context) => {
       await requireAction(context, 'productUnits', 'void');
@@ -264,6 +276,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
+    async (context, next) => {
+      await requireAction(context, 'productUnits', 'lookup');
+      await next();
+    },
     apiValidator('query', LookupQuery),
     async (context) => {
       await requireAction(context, 'productUnits', 'lookup');

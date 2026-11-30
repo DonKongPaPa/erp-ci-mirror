@@ -165,6 +165,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       apiValidator('param', ImportKindRawParam),
+      async (context, next) => {
+        await withImportErrors(async () => {
+          await requireRoot(context, authz);
+        });
+        await next();
+      },
       apiValidator('json', ImportDryRunBody),
       async (context) => {
         return await withImportErrors(async () => {
@@ -196,6 +202,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       apiValidator('param', ImportKindRawParam),
+      async (context, next) => {
+        await withImportErrors(async () => {
+          await requireRoot(context, authz);
+        });
+        await next();
+      },
       apiValidator('json', ImportCommitBody),
       async (context) => {
         return await withImportErrors(async () => {

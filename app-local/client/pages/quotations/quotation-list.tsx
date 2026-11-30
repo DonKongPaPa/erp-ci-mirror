@@ -57,7 +57,7 @@ export default function QuotationListPage(): ReactElement {
     pending: view.isPending,
   });
   const customers = useReferencePage<PartnerOption>(
-    'partners?kind=customer&status=active',
+    'customers/options',
     customerView.can,
   );
   const projects = useDictEntries('project', dictView.can);

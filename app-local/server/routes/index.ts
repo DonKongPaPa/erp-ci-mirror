@@ -14,7 +14,8 @@ import { apiRoutes as productionDashboardRoutes } from './production-dashboard.j
 import { apiRoutes as qualityRoutes } from './quality.js';
 import { apiRoutes as departmentRoutes } from './departments.js';
 import { apiRoutes as employeeRoutes } from './employees.js';
-import { apiRoutes as partnerRoutes } from './partners.js';
+import { apiRoutes as customerRoutes } from './customers.js';
+import { apiRoutes as supplierRoutes } from './suppliers.js';
 import { apiRoutes as shiftRoutes } from './shifts.js';
 import { apiRoutes as inventoryRoutes } from './inventory.js';
 import { apiRoutes as purchaseOrderRoutes } from './purchase-orders.js';
@@ -41,6 +42,7 @@ import { apiRoutes as unitRoutes } from './units.js';
 import { apiRoutes as itemCategoryRoutes } from './item-categories.js';
 import { apiRoutes as importRoutes } from './import-tool.js';
 import { apiRoutes as operationLogRoutes } from './operation-logs.js';
+import { apiRoutes as documentCorrectionRoutes } from './document-corrections.js';
 
 const routes: readonly AppRouteContribution<Application>[] = [
   // R-017 M3：静态段（mine / tasks / :id/candidates）要在 /approvals/:id 之前。
@@ -58,7 +60,9 @@ const routes: readonly AppRouteContribution<Application>[] = [
   qualityRoutes,
   departmentRoutes,
   employeeRoutes,
-  partnerRoutes,
+  // R-096 第二片：CRM 与供应商管理两组新端点。
+  customerRoutes,
+  supplierRoutes,
   shiftRoutes,
   inventoryRoutes,
   stocktakingRoutes,
@@ -102,6 +106,8 @@ const routes: readonly AppRouteContribution<Application>[] = [
   // R-068：/imports/:kind/* 是工程工具，放在业务路由之后；没有删除端点。
   importRoutes,
   operationLogRoutes,
+  // R-080 一期第二片：更正申请四条端点；路径不与其它模块冲突。
+  documentCorrectionRoutes,
   applicationApiKeyRoutes,
 ];
 

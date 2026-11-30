@@ -608,8 +608,17 @@ export class DatabaseTransferMutations implements TransferMutations {
         status: 'posted',
         updated_at: new Date(),
       });
+      // A 行写明本次过账生成的库存单业务编号（代建行的 reason 指回调拨单 id）。
+      const generatedDocNos: string[] = [];
+      for (const generatedId of [outDocId, inDocId]) {
+        if (generatedId === null) continue;
+        const generated = await knex('stock_docs')
+          .select('doc_no').where({ id: generatedId }).first<{ doc_no: string }>();
+        generatedDocNos.push(String(generated?.doc_no ?? generatedId));
+      }
       await logOperation(knex, op, {
         docType: 'transfers', docId: id, docNo: String(header.doc_no), action: 'post',
+        reason: `生成库存单据 ${generatedDocNos.join('、')}`,
         changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
       });
       return { transfer: await this.detailIn(tx, id), outDocId, inDocId };

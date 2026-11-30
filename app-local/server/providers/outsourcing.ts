@@ -170,10 +170,14 @@ async function warehousesOf(
   return new Map(rows.map((row) => [row.id, { id: row.id, name: row.name }]));
 }
 
+/** R-096：委外加工方按供应商侧校验；名称在实体上。 */
 async function supplierOf(knex: Knex, id: string): Promise<PartnerRef> {
-  const row = await knex<{ id: string; code: string; name: string; is_supplier: boolean; status: string }>('partners')
-    .select('id', 'code', 'name', 'is_supplier', 'status').where('id', id).first();
-  if (row === undefined || row.status !== 'active' || row.is_supplier !== true) {
+  const row = await knex<{ id: string; code: string; name: string; status: string }>('suppliers as s')
+    .join('business_entities as e', 'e.id', 's.entity_id')
+    .select('s.id as id', 's.code as code', 'e.name as name', 's.status as status')
+    .where('s.id', id)
+    .first<{ id: string; code: string; name: string; status: string } | undefined>();
+  if (row === undefined || row.status !== 'active') {
     return fail('partner-invalid', id);
   }
   return { id: row.id, code: row.code, name: row.name };
@@ -553,6 +557,7 @@ export class DatabaseOutsourcingMutations implements OutsourcingMutations {
           docType: 'outsourcingOrders', docId: id,
           docNo: String(current.doc_no),
           action: 'complete',
+          reason: `生成库存单据 ${String(doc.docNo)}`,
           changeSummary: { changed: [
             { field: 'status', before: 'issued', after: 'completed' },
           ] },

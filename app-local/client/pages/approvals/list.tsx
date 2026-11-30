@@ -22,6 +22,7 @@ import { StatusBadge } from '#components/status-badge';
 import type { MineRow, TaskRow } from './client.js';
 import {
   APPROVAL_RESOURCE,
+  applicationLabel,
   formatTime,
   MINE_SCOPES,
   recordStatusLabel,
@@ -126,7 +127,8 @@ export function ApprovalListPage({
       {
         id: 'approvalId',
         header: t('approvals.fields.approvalId'),
-        cell: ({ row }) => (row.original as TaskRow).approvalId,
+        // SIMU-F11：显示服务端解析的单号；解析不了回落「类型名 + 短 id」。
+        cell: ({ row }) => applicationLabel(t, row.original as TaskRow),
       },
       {
         id: 'status',

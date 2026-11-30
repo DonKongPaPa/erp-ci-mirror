@@ -141,7 +141,7 @@ test('规则码：往来单位与物料校验、重复物料、空明细、空 P
   const customer = await createPartner(admin, { isCustomer: true });
   const supplier = await createPartner(admin, { isSupplier: true });
   const inactiveSupplier = await createPartner(admin, { isSupplier: true });
-  expect((await admin.fetch(`/partners/${String(inactiveSupplier.id)}`, write(
+  expect((await admin.fetch(`/suppliers/${String(inactiveSupplier.id)}`, write(
     { status: 'inactive' }, 'PATCH',
   ))).status).toBe(200);
 

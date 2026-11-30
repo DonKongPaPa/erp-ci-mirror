@@ -47,6 +47,13 @@ const opActor = (actor: ApprovalActor) => ({
   actorName: actor.name ?? actor.id,
 });
 const requestIdOf = (actor: ApprovalActor): string => actor.requestId ?? randomUUID();
+/**
+ * R-080 一期第二片：更正申请在自己的事务里撤审批单，理由由更正申请自己的
+ * operation_logs 行记；审批单这一层的内部调用没有理由入参，记下这个事实、
+ * 不编造操作人理由，也不让「终态必填理由」的守门把这个内部调用挡下来。
+ * 直接走 /approvals/:id/withdraw 的调用仍传真实的 reason（#476），缺省时仍报 400。
+ */
+const NO_REASON_PARAM = '端点未提供理由入参';
 const STATUS_FIELDS = ['status'] as const;
 const DECISION_FIELDS = ['status', 'comment'] as const;
 const ACTION_CODE: Readonly<Record<
@@ -399,27 +406,39 @@ export class ApprovalsService {
     }
   }
 
-  /** 撤回：当前轮还没有人处理过才允许；轮次与任务行随转移一起收场。 */
-  async withdraw(approval: ApprovalRow, actor: ApprovalActor, reason?: string): Promise<ApprovalRow> {
+  /**
+   * 撤回：当前轮还没有人处理过才允许；轮次与任务行随转移一起收场。
+   * `reason` 进撤回的操作记录；`connection` 让业务片把撤回放进自己的事务
+   * （更正申请先改状态、再撤审批单，同一事务）。具名入参，避免两个可选值传反。
+   * 直连端点传 { reason }，缺省仍报 400；内部更正流程传 { connection }，
+   * 留痕理由用固定串 NO_REASON_PARAM。
+   */
+  async withdraw(
+    approval: ApprovalRow,
+    actor: ApprovalActor,
+    options: { connection?: DatabaseConnection; reason?: string },
+  ): Promise<ApprovalRow> {
+    const { connection, reason } = options;
     if (approval.status !== 'submitted') {
       throw approvalError('FAILED_PRECONDITION', 'APPROVAL_NOT_WITHDRAWABLE', 'Only an unprocessed submitted approval can be withdrawn.', 422);
     }
     const round = await this.currentRoundOf(approval.id, approval.currentRound);
     const records = round === undefined
       ? []
-      : await this.recordsOfRound(this.connection(), round.id);
+      : await this.recordsOfRound(connection ?? this.connection(), round.id);
     if (records.some((record) => record.status !== 'pending' && record.status !== 'assigned')) {
       throw approvalError('FAILED_PRECONDITION', 'APPROVAL_ALREADY_ACTED', 'Someone already acted on this round.', 422);
     }
     try {
-      return await this.connection().transaction(async (tx) => {
+      return await (connection ?? this.connection()).transaction(async (tx) => {
         await this.closeRound(tx, round, 'withdrawn');
         await this.markRecords(tx, records, 'withdrawn');
         await this.fire(tx, approval.id, 'withdraw', actor, {});
         const result = await this.readApproval(tx, approval.id);
         await recordOperation(await this.knex(tx), opActor(actor), {
           docType: 'approval', docId: approval.id, docNo: null,
-          action: 'withdraw', reason, requestId: requestIdOf(actor),
+          action: 'withdraw', reason: reason ?? (connection === undefined ? undefined : NO_REASON_PARAM),
+          requestId: requestIdOf(actor),
           whitelist: STATUS_FIELDS, sensitiveFields: [],
           changeSummary: { changed: [
             { field: 'status', before: approval.status, after: result.status },

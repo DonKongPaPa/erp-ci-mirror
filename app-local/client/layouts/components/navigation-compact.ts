@@ -103,6 +103,8 @@ function readChoice(): StoredChoice | undefined {
 
 /**
  * 手动展开或收起的组记在本机；没有手动选择时跟随当前页。
+ * 紧凑态仍放不下时只是不自动展开当前组 —— 用户手动点开的组必须照常展开，否则点组只写偏好、
+ * 子项永远不渲染，1280×720 下任何子页面都进不去。
  * 「恢复默认」删掉手动选择，重新跟随当前页。
  */
 export function useCompactNavigation({
@@ -112,7 +114,7 @@ export function useCompactNavigation({
   selectedKey,
 }: {
   readonly compact: boolean;
-  /** 紧凑态仍放不下时，连当前组也不自动展开。 */
+  /** 紧凑态仍放不下时，默认不自动展开当前组；手动选择仍然优先。 */
   readonly collapsedAll?: boolean;
   readonly items: readonly RouteNavigationItem[];
   readonly selectedKey: string | undefined;
@@ -138,12 +140,13 @@ export function useCompactNavigation({
     }
   };
 
-  const expandedKey =
-    compact && !collapsedAll
-      ? choice
-        ? choice.expandedKey
+  const expandedKey = compact
+    ? choice
+      ? choice.expandedKey
+      : collapsedAll
+        ? null
         : currentGroupKey(items, selectedKey) ?? null
-      : null;
+    : null;
 
   return { compact, expandedKey, setExpanded, reset };
 }

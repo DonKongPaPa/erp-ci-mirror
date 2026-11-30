@@ -325,10 +325,34 @@ function financeQuery(filters: Readonly<Record<string, FilterValue>>) {
     if (decisions.some((allowed) => !allowed)) throw new ReportRuleError('report-forbidden');
   }
 
+  /**
+   * R-096：名称在 businessEntities、id 在两张档案表上。报表的 partner 引用没有类型，
+   * 两张表都查，客户档案在前（双档案单位名称相同）；解析不到仍显示「—」。
+   */
+  async function partnerNames(
+    knex: Knex,
+    ids: readonly string[],
+  ): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    const rows = await knex('customers as p')
+      .join('business_entities as e', 'e.id', 'p.entity_id')
+      .select('p.id as id', 'e.name as name')
+      .whereIn('p.id', ids) as { id: string; name: string | null }[];
+    for (const row of rows) names.set(String(row.id), String(row.name ?? ''));
+    const missing = ids.filter((id) => !names.has(id));
+    if (missing.length > 0) {
+      const suppliers = await knex('suppliers as p')
+        .join('business_entities as e', 'e.id', 'p.entity_id')
+        .select('p.id as id', 'e.name as name')
+        .whereIn('p.id', missing) as { id: string; name: string | null }[];
+      for (const row of suppliers) names.set(String(row.id), String(row.name ?? ''));
+    }
+    return names;
+  }
+
   const REF_LOOKUP: Readonly<Record<string, { table: string; key: string; name: string }>> = {
     item: { table: 'items', key: 'id', name: 'name' },
     itemCategory: { table: 'item_categories', key: 'id', name: 'name' },
-    partner: { table: 'partners', key: 'id', name: 'name' },
     warehouse: { table: 'warehouses', key: 'id', name: 'name' },
     user: { table: 'user', key: 'id', name: 'name' },
   };
@@ -356,6 +380,8 @@ function financeQuery(filters: Readonly<Record<string, FilterValue>>) {
           .select('code', 'name').where({ dict_type: dictType }).whereIn('code', ids) as
           | { code: string; name: string }[];
         names = new Map(found.map((row) => [String(row.code), String(row.name)]));
+      } else if (ids.length > 0 && ref.type === 'partner') {
+        names = await partnerNames(knex, ids);
       } else if (ids.length > 0) {
         const lookup = REF_LOOKUP[ref.type];
         if (lookup !== undefined) {

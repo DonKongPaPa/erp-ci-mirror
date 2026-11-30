@@ -199,6 +199,91 @@ test('R-019 加片二 验收9: craft / purchase 只读，planning / staff 可写
   expectStatus(await staffA.session.fetch(`/material-shortages/${String(mine.id)}`, get()), 200);
 }, TIMEOUT);
 
+test('发起范围收窄：staff 能记缺料、看自己的缺料，但不能把缺料转请购', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await fixture(admin);
+  const { session } = await makeUser(admin, testApp, 'staff', connection);
+  const created = await expectStatus(await session.fetch('/material-shortages', write({
+    queryDate: AS_OF, products: [{ productId: f.productId, sets: 2 }],
+  })), 201);
+  const queryId = String(created.id);
+  expectStatus(await session.fetch(`/material-shortages/${queryId}`, get()), 200);
+
+  const before = await connection.query.selectFrom('purchaseRequests').select('id').execute();
+  // departmentId 故意非法：授权先于内容，403 而不是业务校验错。
+  const denied = await session.fetch(`/material-shortages/${queryId}/convert`,
+    write({ departmentId: 'NO-DEPT' }));
+  expect(denied.status, 'staff 不能把缺料转请购').toBe(403);
+  expect(((await bodyOf(denied)).error as Row | undefined)?.reason)
+    .not.toBe('SHORTAGE_DEPARTMENT_INVALID');
+  const after = await connection.query.selectFrom('purchaseRequests').select('id').execute();
+  expect(after.length, '没有生成请购单').toBe(before.length);
+  const stored = await connection.query
+    .selectFrom('materialShortageQueries').select('status')
+    .where('id', '=', queryId).executeTakeFirst();
+  expect(stored?.status, '缺料单状态不变').toBe('draft');
+}, TIMEOUT);
+
+test('发起范围裁决：purchase 与 planning 能把缺料转请购，staff 仍 403', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await fixture(admin);
+  const departmentTag = unique('DEPT');
+  const createdDepartment = await expectStatus(
+    await admin.fetch('/departments', write({
+      title: `转请购部${departmentTag}`, code: departmentTag, kind: 'department',
+    })),
+    201,
+  );
+  const departmentId = String(
+    ((createdDepartment.data as Row | undefined)?.id ?? createdDepartment.id) as string,
+  );
+  await connection.query.updateTable('departments').set({ active: true })
+    .where('id', '=', departmentId).execute();
+
+  const staff = await makeUser(admin, testApp, 'staff', connection);
+  const buyer = await makeUser(admin, testApp, 'purchase', connection);
+  const planner = await makeUser(admin, testApp, 'planning', connection);
+
+  const makeQuery = async (): Promise<string> => {
+    const row = await expectStatus(await admin.fetch('/material-shortages', write({
+      queryDate: AS_OF, products: [{ productId: f.productId, sets: 2 }],
+    })), 201);
+    return String(row.id);
+  };
+
+  const blockedId = await makeQuery();
+  const before = await connection.query.selectFrom('purchaseRequests').select('id').execute();
+  expect((await staff.session.fetch(`/material-shortages/${blockedId}/convert`,
+    write({ departmentId }))).status).toBe(403);
+  expect((await connection.query.selectFrom('purchaseRequests').select('id').execute()).length)
+    .toBe(before.length);
+  expect((await connection.query.selectFrom('materialShortageQueries').select('status')
+    .where('id', '=', blockedId).executeTakeFirst())?.status).toBe('draft');
+
+  for (const role of ['purchase', 'planning'] as const) {
+    const session = role === 'purchase' ? buyer.session : planner.session;
+    const queryId = await makeQuery();
+    // convert 端点既有契约是 200 + purchaseRequestIds（不是 201），只验成功与落库。
+    const converted = await expectStatus(
+      await session.fetch(`/material-shortages/${queryId}/convert`, write({ departmentId })),
+      200,
+    );
+    const ids = (converted.purchaseRequestIds as string[]) ?? [];
+    expect(ids.length, `${role} 转请购生成了请购单`).toBeGreaterThan(0);
+    for (const id of ids) {
+      const row = await connection.query.selectFrom('purchaseRequests').select('id')
+        .where('id', '=', id).executeTakeFirst();
+      expect(row, `${role} 生成的请购单落库`).toBeDefined();
+    }
+    expect((await connection.query.selectFrom('materialShortageQueries').select('status')
+      .where('id', '=', queryId).executeTakeFirst())?.status).toBe('converted');
+  }
+}, TIMEOUT);
+
 test('R-019 加片二 验收10: item 恰好五列，无基准价、建单人、联系方式、部门与仓库地址', async ({
   testApp,
 }) => {
@@ -240,16 +325,17 @@ test('R-019 加片二 资源声明: 三张表无删除动作，动作清单与�
   const grantsOf = async (key: string): Promise<readonly Row[]> =>
     JSON.parse(JSON.stringify((await authz.permissionSets.get(key))?.grants ?? [])) as Row[];
   const actionsFor = async (key: string): Promise<readonly string[]> => {
-    const grant = (await grantsOf(key)).find(
+    const grants = (await grantsOf(key)).filter(
       (entry) => (entry.resource as Row).id === 'materialShortages',
     );
-    expect(grant, `${key} 缺缺料授权`).toBeDefined();
-    return (grant?.actions as Row[]).map((action) => String(action.action)).sort();
+    expect(grants.length, `${key} 缺缺料授权`).toBeGreaterThan(0);
+    return grants.flatMap((grant) => (grant.actions as Row[]).map((action) => String(action.action)))
+      .sort();
   };
   expect(await actionsFor('planning')).toEqual(['convert', 'create', 'update', 'view', 'void']);
-  expect(await actionsFor('staff')).toEqual(['convert', 'create', 'update', 'view', 'void']);
+  expect(await actionsFor('staff')).toEqual(['create', 'update', 'view', 'void']);
   expect(await actionsFor('craft')).toEqual(['view']);
-  expect(await actionsFor('purchase')).toEqual(['view']);
+  expect(await actionsFor('purchase')).toEqual(['convert', 'view']);
   for (const key of ['warehouse', 'quality_inspector', 'finance', 'sales', 'quality_manager']) {
     expect(
       (await grantsOf(key)).some((entry) => (entry.resource as Row).id === 'materialShortages'),

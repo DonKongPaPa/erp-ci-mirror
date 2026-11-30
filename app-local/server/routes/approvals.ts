@@ -12,7 +12,11 @@ import {
   type AuthorizationDecision,
   type CompositeResourceConditions,
 } from '@nocobase/authorization/core';
-import { databaseManagerToken, type RepositoryPolicy } from '@nocobase/db';
+import {
+  databaseManagerToken,
+  type DatabaseManager,
+  type RepositoryPolicy,
+} from '@nocobase/db';
 import {
   ApiError,
   apiErrorResponse,
@@ -185,6 +189,51 @@ function asBody(value: unknown): Record<string, unknown> {
     : {};
 }
 
+/**
+ * SIMU-F11：任务列表的申请单列要按单号找待办，回包补一个窄字段 docNo ——
+ * 按单据类型把审批单的 dataKey 解析成业务单号；类型不认识或单据已删时回 null，
+ * 页面回落「类型名 + 短 id」。只补单号这一列，不带任何其它业务明细。
+ */
+const DOC_NO_COLLECTIONS = [
+  'purchaseRequests',
+  'financeRequestDocs',
+  'documentCorrections',
+] as const;
+
+async function docNoByApprovalId(
+  database: DatabaseManager,
+  approvals: readonly ApprovalRow[],
+): Promise<ReadonlyMap<string, string | null>> {
+  const keysByCollection = new Map<string, readonly string[]>();
+  for (const row of approvals) {
+    const keys = keysByCollection.get(row.collectionName) ?? [];
+    if (!keys.includes(row.dataKey))
+      keysByCollection.set(row.collectionName, [...keys, row.dataKey]);
+  }
+  const docNoByDataKey = new Map<string, Map<string, string | null>>();
+  for (const collection of DOC_NO_COLLECTIONS) {
+    const keys = keysByCollection.get(collection);
+    if (keys === undefined) continue;
+    const rows = await database
+      .connection()
+      .repository<{ id: string; docNo: string | null }>(collection)
+      .findMany({
+        filter: (filter) =>
+          filter.or(keys.map((id) => filter.string('id').eq(id))),
+      });
+    docNoByDataKey.set(
+      collection,
+      new Map(rows.map((row) => [String(row.id), row.docNo ?? null])),
+    );
+  }
+  return new Map(
+    approvals.map((row) => [
+      String(row.id),
+      docNoByDataKey.get(row.collectionName)?.get(row.dataKey) ?? null,
+    ]),
+  );
+}
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((app) => {
   const router = new Hono<AuthEnv & AuthorizationEnv>();
   const auth = app.container.resolve(authenticationToken);
@@ -207,6 +256,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         ...errorResponses,
       },
     }),
+    async (context, next) => {
+      await authorizeApproval(context, 'submit');
+      await next();
+    },
     apiValidator('query', MineQuery),
     async (context) => {
       const decision = await authorizeApproval(context, 'submit');
@@ -263,6 +316,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       operationId: 'listApprovalTasks',
       responses: { '200': listResponse(z.unknown()), ...errorResponses },
     }),
+    async (context, next) => {
+      await authorizeApproval(context, 'review');
+      await next();
+    },
     apiValidator('query', TasksQuery),
     async (context) => {
       const decision = await authorizeApproval(context, 'review');
@@ -317,15 +374,25 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         const round = roundById.get(String(row.roundId ?? ''));
         return round !== undefined && inProgress.has(String(round.approvalId ?? ''));
       });
+      const docNos = await docNoByApprovalId(database, approvals);
+      const approvalById = new Map(
+        approvals.map((approval) => [String(approval.id), approval]),
+      );
       return context.json({
-        data: visible.map((row) => ({
-          id: row.id,
-          approvalId: roundById.get(String(row.roundId ?? ''))?.approvalId ?? '',
-          nodeKey: row.nodeKey,
-          status: row.status,
-          seq: row.seq,
-          dueAt: row.dueAt ?? null,
-        })),
+        data: visible.map((row) => {
+          const approvalId =
+            roundById.get(String(row.roundId ?? ''))?.approvalId ?? '';
+          return {
+            id: row.id,
+            approvalId,
+            nodeKey: row.nodeKey,
+            status: row.status,
+            seq: row.seq,
+            dueAt: row.dueAt ?? null,
+            collectionName: approvalById.get(approvalId)?.collectionName ?? '',
+            docNo: docNos.get(approvalId) ?? null,
+          };
+        }),
         meta: { page: query.page, pageSize: query.pageSize, total: visible.length },
       });
     },
@@ -340,6 +407,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       responses: { '200': listResponse(z.unknown()), ...errorResponses },
     }),
     apiValidator('param', TaskIdParam),
+    async (context, next) => {
+      await authorizeApproval(context, 'review');
+      await next();
+    },
     apiValidator('query', CandidatesQuery),
     async (context) => {
       const decision = await authorizeApproval(context, 'review');
@@ -480,6 +551,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       operationId: 'createApproval',
       responses: { '201': dataResponse(z.unknown()), ...errorResponses },
     }),
+    async (context, next) => {
+      await authorizeApproval(context, 'submit');
+      await next();
+    },
     apiValidator('json', CreateApprovalBody),
     async (context) => {
       const decision = await authorizeApproval(context, 'submit');
@@ -520,6 +595,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       responses: { '200': dataResponse(z.unknown()), ...errorResponses },
     }),
     apiValidator('param', ApprovalIdParam),
+    async (context, next) => {
+      await authorizeApproval(context, 'submit');
+      await next();
+    },
     apiValidator('json', UpdateApprovalBody),
     async (context) => {
       const decision = await authorizeApproval(context, 'submit');
@@ -552,6 +631,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         responses: { '200': dataResponse(z.unknown()), ...errorResponses },
       }),
       apiValidator('param', ApprovalIdParam),
+      async (context, next) => {
+        await authorizeApproval(context, 'submit');
+        await next();
+      },
       apiValidator('json', VoidReasonBody),
       async (context) => {
         const decision = await authorizeApproval(context, 'submit');
@@ -567,7 +650,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         if (!found) throw notFoundError('APPROVAL');
         const reason = context.req.valid('json').reason;
         const changed = action === 'withdraw'
-          ? await service.withdraw(found, actor, reason)
+          ? await service.withdraw(found, actor, { reason })
           : await service.abort(found, actor, reason);
         return context.json({ data: viewOf(changed) });
       },
@@ -619,6 +702,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         responses: { '200': dataResponse(z.unknown()), ...errorResponses },
       }),
       apiValidator('param', TaskIdParam),
+      async (context, next) => {
+        await authorizeApproval(context, 'review');
+        await next();
+      },
       apiValidator('json', entry.schema),
       async (context) => {
         const decision = await authorizeApproval(context, 'review');
@@ -677,6 +764,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         responses: { '200': dataResponse(z.unknown()), ...errorResponses },
       }),
       apiValidator('param', TaskIdParam),
+      async (context, next) => {
+        await authorizeApproval(context, 'review');
+        await next();
+      },
       apiValidator('json', entry.schema),
       async (context) => {
         const decision = await authorizeApproval(context, 'review');

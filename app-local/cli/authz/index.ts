@@ -6,6 +6,10 @@ import AuthzUpgradeR002 from './upgrade-r002.js';
 import AuthzUpgradeR003 from './upgrade-r003.js';
 import AuthzUpgradeR014 from './upgrade-r014.js';
 import AuthzUpgradeR014Page from './upgrade-r014-page.js';
+import AuthzUpgradeR096 from './upgrade-r096.js';
+import AuthzUpgradeR096CustomerPage from './upgrade-r096-customer-page.js';
+import AuthzUpgradeR096SupplierPage from './upgrade-r096-supplier-page.js';
+import AuthzUpgradeR096PartnersPageRevocation from './upgrade-r096-partners-page-revocation.js';
 import AuthzUpgradeR019Page from './upgrade-r019-page.js';
 import AuthzUpgradeR019Price from './upgrade-r019-price.js';
 import AuthzUpgradeR019Bom from './upgrade-r019-bom.js';
@@ -33,6 +37,7 @@ import AuthzUpgradeR025 from './upgrade-r025.js';
 import AuthzUpgradeR076 from './upgrade-r076.js';
 import AuthzUpgradeR079OperationLog from './upgrade-r079-operation-log.js';
 import AuthzUpgradeR017Assign from './upgrade-r017-assign.js';
+import AuthzUpgradeR017InitiatorScope from './upgrade-r017-initiator-scope.js';
 import AuthzUpgradeR070Iqc from './upgrade-r070-iqc.js';
 import AuthzUpgradeR078Reports from './upgrade-r078-reports.js';
 import AuthzUpgradeR078Pages from './upgrade-r078-pages.js';
@@ -45,7 +50,9 @@ import AuthzUpgradeR092ProductUnits from './upgrade-r092-product-units.js';
 import AuthzUpgradeR020WorkOrderMaterials from './upgrade-r020-work-order-materials.js';
 import AuthzUpgradeR070IpqcFqc from './upgrade-r070-ipqc-fqc.js';
 import AuthzUpgradeR091Dashboard from './upgrade-r091-dashboard.js';
+import AuthzUpgradeR080Correction from './upgrade-r080-correction.js';
 import AuthzUpgradeR077PlanningGap from './upgrade-r077-planning-gap.js';
+import AuthzUpgradeR077PlanningReview from './upgrade-r077-planning-review.js';
 import AuthzUpgradeR077ItemView from './upgrade-r077-item-view.js';
 
 /**
@@ -70,6 +77,13 @@ const authzCli = defineCliPlugin({
     'upgrade-r014': AuthzUpgradeR014,
     // R-014 页面片：给已有环境的销售/采购补客户与供应商页的页面授权（先补业务授权）。可单独跑、可重跑。
     'upgrade-r014-page': AuthzUpgradeR014Page,
+    'upgrade-r096': AuthzUpgradeR096,
+    // R-096 第三片：只给销售补客户页的页面授权，可单独跑、可重跑；已执行的 upgrade-r096 不改。
+    'upgrade-r096-customer-page': AuthzUpgradeR096CustomerPage,
+    // R-096 第四片：只给采购补供应商页的页面授权，可单独跑、可重跑；已执行的命令不改。
+    'upgrade-r096-supplier-page': AuthzUpgradeR096SupplierPage,
+    // R-096 第五片之二：撤掉旧往来单位页的授权，可单独跑、可重跑；旧命令不改。
+    'upgrade-r096-partners-page-revocation': AuthzUpgradeR096PartnersPageRevocation,
     // R-019 页面片：给已有环境的销售/采购补物料页的页面授权（先补订单授权与 items.view）。可单独跑、可重跑。
     'upgrade-r019-page': AuthzUpgradeR019Page,
     // R-019 加片：给已有环境的 purchase / sales 各补一个价格只读动作。可单独跑、可重跑。
@@ -123,6 +137,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r079-operation-log': AuthzUpgradeR079OperationLog,
     // R-017 指派片：给已有环境的 root 补 approval.assign，可单独跑、可重跑。
     'upgrade-r017-assign': AuthzUpgradeR017Assign,
+    // 发起范围收窄：只撤 staff 的请购写授权、缺料转请购与请购单页面授权，可重跑。
+    'upgrade-r017-initiator-scope': AuthzUpgradeR017InitiatorScope,
     // R-070：给四个现成角色补检验单动作，可单独跑、可重跑。
     'upgrade-r070-iqc': AuthzUpgradeR070Iqc,
     // R-078：给五个岗位补报表入口动作并补齐第一批定义，可单独跑、可重跑。
@@ -147,8 +163,12 @@ const authzCli = defineCliPlugin({
     'upgrade-r070-ipqc-fqc': AuthzUpgradeR070IpqcFqc,
     // R-091：给七个岗位补看板只读动作，可单独跑、可重跑。
     'upgrade-r091-dashboard': AuthzUpgradeR091Dashboard,
+    // R-080 一期第二片：给业务角色补更正申请 request / view（仅本人），staff 另补 review。
+    'upgrade-r080-correction': AuthzUpgradeR080Correction,
     // R-077 P-3：给 planning 补采购订单台账窄读与盘点只读，可单独跑、可重跑。
     'upgrade-r077-planning-gap': AuthzUpgradeR077PlanningGap,
+    // R-077 P-4：给 planning 补 salesOrders.view（打开详情与评审页签），可单独跑、可重跑。
+    'upgrade-r077-planning-review': AuthzUpgradeR077PlanningReview,
     // 给仓管与车间补 items.view（只读一项），可单独跑、可重跑。
     'upgrade-r077-item-view': AuthzUpgradeR077ItemView,
   },

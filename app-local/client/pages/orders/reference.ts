@@ -22,7 +22,7 @@ export interface PartnerOption {
   readonly id: string;
   readonly code: string;
   readonly name: string;
-  readonly status: 'active' | 'inactive';
+  readonly status?: 'active' | 'inactive';
 }
 
 export interface WarehouseOption {

@@ -543,9 +543,38 @@ export class DatabaseImportToolService implements ImportToolService {
     };
     if (value.contactPhone !== '' && !/^[0-9+\-() ]{6,20}$/u.test(value.contactPhone)) invalid('contactPhone');
     if (value.contactEmail !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value.contactEmail)) invalid('contactEmail');
-    const existing = (key === ''
-      ? undefined
-      : await knex('partners').where({ code: key }).first()) as { id: string } | undefined;
+    const isCustomer = value.partnerType === 'customer';
+    if (!contactOnly && value.partnerType !== 'customer' && value.partnerType !== 'supplier') {
+      invalid('partnerType');
+    }
+    // R-096：编码在两张档案表上。非联系人行只按 partnerType 查对应档案；编码命中另一侧时
+    // 报出原因（否则 skip 模式会静默丢行、update 模式会把分组写到别人的档案上）。
+    // 联系人行没有自己的档案，才回退另一侧。
+    const lookup = async (
+      table: 'customers' | 'suppliers',
+    ): Promise<{ id: string } | undefined> =>
+      key === ''
+        ? undefined
+        : (await knex(table).select('id').where({ code: key }).first()) as
+          { id: string } | undefined;
+    const otherTable = isCustomer ? 'suppliers' : 'customers';
+    let existing: { id: string } | undefined;
+    if (contactOnly) {
+      const preferred = value.partnerType === 'customer' || value.partnerType === 'supplier'
+        ? (isCustomer ? 'customers' : 'suppliers')
+        : undefined;
+      existing = preferred === undefined
+        ? (await lookup('customers') ?? await lookup('suppliers'))
+        : (await lookup(preferred) ?? await lookup(preferred === 'customers' ? 'suppliers' : 'customers'));
+    } else {
+      existing = await lookup(isCustomer ? 'customers' : 'suppliers');
+      if (existing === undefined && (await lookup(otherTable)) !== undefined) {
+        invalid(
+          `code ${key} belongs to the ${otherTable === 'customers' ? 'customer' : 'supplier'} `
+          + `profile; partnerType is ${value.partnerType}`,
+        );
+      }
+    }
     const knownId = existing?.id ?? partnerIds.get(key ?? '');
     if (contactOnly) {
       if (knownId === undefined) invalid('联系人行没有对应单位');
@@ -556,16 +585,14 @@ export class DatabaseImportToolService implements ImportToolService {
         email: value.contactEmail || null,
       };
       actions.push(async (tx) => {
-        const duplicate = await tx.repository('partnerContacts').findOne({
-          filter: { partnerId, name: contact.name, phone: contact.phone ?? '' },
+        const duplicate = await tx.repository('contacts').findOne({
+          filter: { ownerId: partnerId, name: contact.name, phone: contact.phone ?? '' },
         });
         if (duplicate === undefined) await this.partnerMutations.createContact(partnerId, contact, tx);
       });
       skipped();
       return;
     }
-    const isCustomer = value.partnerType === 'customer';
-    if (value.partnerType !== 'customer' && value.partnerType !== 'supplier') invalid('partnerType');
     const groupType = isCustomer ? 'customer_group' : 'supplier_group';
     if (value.groupCode !== '') {
       try {
@@ -600,14 +627,14 @@ export class DatabaseImportToolService implements ImportToolService {
         }, sides, actorId, tx);
         // CSV 的 code 是旧系统已有的系统码：在同一事务里保留它，后续按码幂等。
         if (value.code !== '') {
-          await tx.repository('partners').updateOne({
+          await tx.repository(isCustomer ? 'customers' : 'suppliers').updateOne({
             filter: { id: created.id }, values: { code: value.code },
           });
         }
         partnerIds.set(key ?? '', created.id);
         if (contact !== null) {
-          const duplicate = await tx.repository('partnerContacts').findOne({
-            filter: { partnerId: created.id, name: contact.name, phone: contact.phone ?? '' },
+          const duplicate = await tx.repository('contacts').findOne({
+            filter: { ownerId: created.id, name: contact.name, phone: contact.phone ?? '' },
           });
           if (duplicate === undefined) await this.partnerMutations.createContact(created.id, contact, tx);
         }

@@ -8,5 +8,7 @@ export default {
     developmentOnly: '仅开发环境',
     current: '当前账户',
     failed: '切换到「{{name}}」失败。',
+    returnTo: '切回 {{name}}',
+    returnFailed: '切回原账户失败。',
   },
 };
