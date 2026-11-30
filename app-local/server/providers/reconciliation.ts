@@ -178,6 +178,7 @@ export interface DocRecord {
   readonly invoiceTypeLabel: string | null;
   readonly fundAccountCode: string | null;
   readonly fundAccountLabel: string | null;
+  readonly currencyCode: string | null;
   readonly handler: PersonRef | null;
   readonly projectCode: string | null;
   readonly projectLabel: string | null;
@@ -278,6 +279,10 @@ export interface PageQuery {
   readonly from?: string;
   readonly to?: string;
   readonly q?: string;
+  readonly projectCode?: string;
+  readonly fundAccountCode?: string;
+  readonly handlerUserId?: string;
+  readonly currencyCode?: string;
 }
 
 export interface DocLineInput {
@@ -411,7 +416,7 @@ interface DocHeaderRow {
   id: string; doc_no: string; status: string;
   income_date?: string | Date; invoice_date?: string | Date;
   income_type_code?: string | null; invoice_type_code?: string | null;
-  fund_account_code?: string | null;
+  fund_account_code?: string | null; currency_code?: string | null;
   payer_name?: string | null; invoice_to_name?: string | null; invoice_no?: string | null;
   customer_id: string | null; bind_mode: string;
   handler_user_id: string | null; project_code: string | null; remark: string;
@@ -466,6 +471,10 @@ export class DatabaseReconciliationReader {
       if (query.customerId !== undefined) void builder.where('customer_id', query.customerId);
       if (query.bindMode !== undefined) void builder.where('bind_mode', query.bindMode);
       if (query.typeCode !== undefined) void builder.where(config.typeColumn, query.typeCode);
+      if (query.projectCode !== undefined) void builder.where('project_code', query.projectCode);
+      if (query.fundAccountCode !== undefined && kind === 'income') void builder.where('fund_account_code', query.fundAccountCode);
+      if (query.handlerUserId !== undefined) void builder.where('handler_user_id', query.handlerUserId);
+      if (query.currencyCode !== undefined) void builder.where('currency_code', query.currencyCode);
       if (query.from !== undefined) void builder.where(config.date, '>=', query.from);
       if (query.to !== undefined) void builder.where(config.date, '<=', query.to);
       if (query.q !== undefined && query.q !== '') {
@@ -549,6 +558,7 @@ export class DatabaseReconciliationReader {
       invoiceTypeLabel: row.invoice_type_code === null ? null : labels.get(`invoice_type|${row.invoice_type_code}`) ?? null,
       fundAccountCode: row.fund_account_code ?? null,
       fundAccountLabel: row.fund_account_code === null ? null : labels.get(`fund_account|${row.fund_account_code}`) ?? null,
+      currencyCode: row.currency_code ?? null,
       handler: await personOf(knex, row.handler_user_id),
       projectCode: row.project_code,
       projectLabel: row.project_code === null ? null : labels.get(`project|${row.project_code}`) ?? null,

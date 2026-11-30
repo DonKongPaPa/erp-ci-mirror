@@ -10,6 +10,9 @@ import {
   FormGrid,
   ReadonlyField,
 } from '#components/erp/form-dialog';
+import { DateField } from '#components/erp/date-field';
+import { PersonSelect } from '#components/erp/person-select';
+import { archiveSelectLabels } from '#components/erp/select-labels';
 import { FormRoute } from '#components/erp/form-route';
 import { NumberField } from '#components/erp/number-field';
 import { useOptionPage } from '#components/erp/options';
@@ -60,6 +63,11 @@ interface OperationRow {
 }
 
 interface WorkOrderFormValues {
+  readonly name: string;
+  readonly plannedStartAt: string;
+  readonly plannedEndAt: string;
+  readonly ownerUserId: string;
+  readonly priority: string;
   readonly mode: 'sales' | 'manual';
   readonly salesOrderId: string;
   readonly productId: string;
@@ -68,7 +76,16 @@ interface WorkOrderFormValues {
   readonly operationQtys: Readonly<Record<string, string>>;
 }
 
+const dayText = (date: Date): string => date.toISOString().slice(0, 10);
+const defaultStart = dayText(new Date());
+const defaultEnd = dayText(new Date(Date.now() + 24 * 60 * 60 * 1000));
+
 const EMPTY: WorkOrderFormValues = {
+  name: '',
+  plannedStartAt: defaultStart,
+  plannedEndAt: defaultEnd,
+  ownerUserId: '',
+  priority: 'normal',
   mode: 'sales',
   salesOrderId: '',
   productId: '',
@@ -178,6 +195,11 @@ export default function WorkOrderNewPage(): ReactElement {
           const body: CreateWorkOrderInput = {
             productId: values.productId,
             planQty: Number(values.planQty),
+            name: values.name === '' ? null : values.name,
+            plannedStartAt: values.plannedStartAt === '' ? null : new Date(`${values.plannedStartAt}T00:00:00.000Z`).toISOString(),
+            plannedEndAt: values.plannedEndAt === '' ? null : new Date(`${values.plannedEndAt}T00:00:00.000Z`).toISOString(),
+            ownerUserId: values.ownerUserId === '' ? null : values.ownerUserId,
+            priority: values.priority,
           };
           if (values.mode === 'sales' && values.salesOrderId)
             body.salesOrderId = values.salesOrderId;
@@ -354,6 +376,84 @@ export default function WorkOrderNewPage(): ReactElement {
                       precision={4}
                       required
                     />
+                  )}
+                </FormField>
+                <FormField
+                  name='name'
+                  label={t('workOrders.fields.name')}
+                >
+                  {(id) => (
+                    <Input
+                      id={id}
+                      aria-label={t('workOrders.fields.name')}
+                      value={values.name}
+                      onChange={(event) => set('name', event.target.value)}
+                    />
+                  )}
+                </FormField>
+                <FormField
+                  name='plannedStartAt'
+                  label={t('workOrders.fields.plannedStartAt')}
+                >
+                  {(id) => (
+                    <DateField
+                      id={id}
+                      value={values.plannedStartAt}
+                      onChange={(value) => set('plannedStartAt', value)}
+                      ariaLabel={t('workOrders.fields.plannedStartAt')}
+                    />
+                  )}
+                </FormField>
+                <FormField
+                  name='plannedEndAt'
+                  label={t('workOrders.fields.plannedEndAt')}
+                >
+                  {(id) => (
+                    <DateField
+                      id={id}
+                      value={values.plannedEndAt}
+                      onChange={(value) => set('plannedEndAt', value)}
+                      ariaLabel={t('workOrders.fields.plannedEndAt')}
+                    />
+                  )}
+                </FormField>
+                <FormField
+                  name='ownerUserId'
+                  label={t('workOrders.fields.owner')}
+                >
+                  {(id) => (
+                    <PersonSelect
+                      id={id}
+                      value={values.ownerUserId}
+                      onChange={(value) => set('ownerUserId', value)}
+                      labels={archiveSelectLabels(t, t('workOrders.fields.owner'))}
+                    />
+                  )}
+                </FormField>
+                <FormField
+                  name='priority'
+                  label={t('workOrders.fields.priority')}
+                >
+                  {(id) => (
+                    <Select
+                      value={values.priority}
+                      onValueChange={(next) => set('priority', String(next))}
+                    >
+                      <SelectTrigger id={id} aria-label={t('workOrders.fields.priority')}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value='normal'>
+                          {t('workOrders.priority.normal')}
+                        </SelectItem>
+                        <SelectItem value='urgent'>
+                          {t('workOrders.priority.urgent')}
+                        </SelectItem>
+                        <SelectItem value='top'>
+                          {t('workOrders.priority.top')}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
                   )}
                 </FormField>
                 <FormField

@@ -10,6 +10,8 @@ import {
   signIn,
   type TestSession,
 } from '@nocobase/app-plugin-authentication/testing';
+import { authorizationToken } from '@nocobase/app-plugin-authorization';
+import type { PermissionGrant } from '@nocobase/authorization/core';
 import { databaseManagerToken, type DatabaseConnection } from '@nocobase/db';
 import type { Knex } from 'knex';
 import { expect } from 'vitest';
@@ -41,6 +43,27 @@ const test = createAppTest({
 const UNKNOWN = `item-${randomUUID()}`;
 const allowAll: ActionChecker = async () => true;
 const noItemRead: ActionChecker = async (spec) => spec !== 'items.view';
+
+/** 只够跑报表、没有 items.view 的岗位：403 必须来自筛选读权限，不能是入口或基表动作没给。 */
+const REPORT_READER_GRANTS: readonly PermissionGrant[] = [
+  {
+    resource: { type: 'composite', id: 'reports' },
+    actions: [{ action: 'view' }, { action: 'run' }],
+  },
+  {
+    resource: { type: 'composite', id: 'salesOrders' },
+    actions: [{ action: 'ledgerView' }],
+  },
+];
+
+async function makeReportReaderWithoutItemView(
+  admin: TestSession, app: Parameters<typeof signIn>[0],
+): Promise<TestSession> {
+  const key = `r078f${randomUUID().replaceAll('-', '').slice(0, 8)}`;
+  const authz = app.application.container.resolve(authorizationToken);
+  await authz.permissionSets.create({ key, grants: REPORT_READER_GRANTS });
+  return await makeUser(admin, app, key);
+}
 
 async function makeUser(
   admin: TestSession, app: Parameters<typeof signIn>[0], role: string,
@@ -110,8 +133,11 @@ test('matchFilter：每种 filter 一条匹配规则', async () => {
 
 test('档案筛选沿用读权限：没有 items.view 按物料筛 403 且不带内容', async ({ testApp, app }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
-  const planning = await makeUser(admin, testApp, 'planning');
-  const response = await planning.fetch('/reports/sales_delivery/run', write({
+  // planning 已由 #584 的 006 种子补上 items.view；finance 虽没有 items.view，但也进不了报表
+  // （缺 salesOrders.ledgerView），拿它的 403 守不住这条断言。用一个有 reports 入口与销16 基表
+  // 只读、独独没有 items.view / customers.view 的岗位，403 才确实来自筛选读权限。
+  const reader = await makeReportReaderWithoutItemView(admin, testApp);
+  const response = await reader.fetch('/reports/sales_delivery/run', write({
     filters: { item: UNKNOWN }, dimensions: ['item'], measures: ['baseQty'],
   }));
   expect(response.status).toBe(403);
@@ -121,7 +147,7 @@ test('档案筛选沿用读权限：没有 items.view 按物料筛 403 且不带
   expect(body.items).toBeUndefined();
 
   // 往来单位按 R-014 的 customers.view / suppliers.view 判，不是 partners.view。
-  const customerDenied = await planning.fetch('/reports/sales_tracking/run', write({
+  const customerDenied = await reader.fetch('/reports/sales_tracking/run', write({
     filters: { customer: UNKNOWN }, dimensions: [], measures: ['shippedQty'],
   }));
   expect(customerDenied.status).toBe(403);

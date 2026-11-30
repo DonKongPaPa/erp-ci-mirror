@@ -44,6 +44,7 @@ export interface FinanceRecord {
   readonly expenseTypeLabel?: string | null;
   readonly fundAccountCode?: string | null;
   readonly fundAccountLabel?: string | null;
+  readonly currencyCode: string | null;
   readonly invoiceTypeCode?: string | null;
   readonly invoiceTypeLabel?: string | null;
   readonly issuerName?: string | null;
@@ -85,6 +86,10 @@ export interface FinanceListQuery {
   readonly status?: string;
   readonly supplierId?: string;
   readonly typeCode?: string;
+  readonly fundAccountCode?: string;
+  readonly handlerUserId?: string;
+  readonly projectCode?: string;
+  readonly currencyCode?: string;
   readonly from?: string;
   readonly to?: string;
   readonly q?: string;
@@ -141,6 +146,10 @@ export class FinanceClient {
     for (const [key, value] of Object.entries({
       status: query.status,
       supplierId: query.supplierId,
+      fundAccountCode: query.fundAccountCode,
+      handlerUserId: query.handlerUserId,
+      projectCode: query.projectCode,
+      currencyCode: query.currencyCode,
       [typeKey]: query.typeCode,
       from: query.from,
       to: query.to,

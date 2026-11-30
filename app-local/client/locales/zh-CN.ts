@@ -282,6 +282,7 @@ const zhCN: AppResource = {
       unset: '不指派',
       saved: '派单规则已保存',
       failed: '派单规则读取失败。',
+      unavailable: '无权查看派单规则。',
       departmentColumn: '责任部门',
     },
     candidates: {
@@ -363,6 +364,7 @@ const zhCN: AppResource = {
     },
     // R-002：「代填效果」卡片，数据来自 GET /quality/drafting/stats。
     drafting: {
+      unavailable: '无权查看代填效果。',
       title: '代填效果',
       description: '近一年的草稿与人工确认对照。',
       total: '草稿总数',
@@ -815,6 +817,7 @@ const zhCN: AppResource = {
     expenseDocNo: '支出单号',
     invoiceDocNo: '到票编号',
     fundAccount: '资金账户',
+    currency: '币种',
     payeeName: '收款方',
     payeeAccountNo: '收款账户',
     payeeBankName: '开户行',
@@ -1320,6 +1323,7 @@ const zhCN: AppResource = {
       spec: '规格型号',
       category: '分类',
       unit: '基本单位',
+      currentStock: '当前库存',
       legacyCode: '旧系统编码',
       englishName: '英文名称',
       stockMin: '库存下限',
@@ -1335,7 +1339,18 @@ const zhCN: AppResource = {
       decimals: '小数位',
       parent: '上级分类',
     },
-    filters: { itemType: '类型', category: '分类' },
+    filters: {
+      itemType: '类型',
+      category: '分类',
+      stockStatus: '库存状况',
+      stockStatusValue: {
+        belowMin: '低于下限',
+        aboveMax: '高于上限',
+        normal: '正常',
+      },
+      displayStatus: '展示状态',
+      displayStatusValue: { active: '显示', inactive: '隐藏' },
+    },
     withCode: '{{name}}（{{code}}）',
     form: {
       newTitle: '新建物料',
@@ -1685,6 +1700,10 @@ const zhCN: AppResource = {
       samplingQtyLine: '第 {{n}} 行抽检数量',
       samplingQualifiedQty: '抽检合格数量',
       samplingQualifiedQtyLine: '第 {{n}} 行抽检合格数量',
+      lossQty: '检验损耗数量',
+      lossQtyLine: '第 {{n}} 行检验损耗数量',
+      retainedQty: '检验留样数量',
+      retainedQtyLine: '第 {{n}} 行检验留样数量',
       noteLine: '第 {{n}} 行备注',
       lines: '检验明细',
       totalReleasable: '可入库合计',
@@ -2363,7 +2382,7 @@ const zhCN: AppResource = {
     },
   },
   // R-013：FQC 的资源与动作，以及两把部门范围键。
-  // R-072：业务字典维护页（九个类型一页，按会话动作显隐写操作）。
+  // R-072：业务字典维护页（多个类型一页，按会话动作显隐写操作）。
   bizDict: {
     title: '业务字典',
     description: '维护单据里选择的各项取值。',
@@ -3430,6 +3449,7 @@ const zhCN: AppResource = {
     },
     columns: {
       docNo: '盘点单号',
+      itemSummary: '物品摘要',
       warehouse: '仓库',
       docDate: '盘点日期',
       createdAt: '创建时间',
@@ -3456,6 +3476,9 @@ const zhCN: AppResource = {
       remark: '备注',
       item: '物品',
       unit: '单位',
+      spec: '规格型号',
+      category: '类目',
+      barcode: '条码',
       systemQty: '系统数量',
       actualQty: '实盘数量',
       deltaQty: '盈亏数量',
@@ -3521,6 +3544,7 @@ const zhCN: AppResource = {
     },
     columns: {
       docNo: '调拨单号',
+      itemSummary: '物品摘要',
       warehouseIn: '调入仓库',
       warehouseOut: '调出仓库',
       docDate: '调拨日期',
@@ -3549,6 +3573,9 @@ const zhCN: AppResource = {
       remark: '备注',
       item: '物品',
       unit: '单位',
+      spec: '规格型号',
+      category: '类目',
+      barcode: '条码',
       qty: '申请数量',
       transferQty: '实调数量',
       note: '备注',
@@ -4260,6 +4287,9 @@ const zhCN: AppResource = {
       shift: '班次',
       employee: '员工',
       employeeReadOnly: '报工人',
+      workCenter: '工作中心',
+      equipment: '设备',
+      inspectionStatus: '质检状态',
       goodQty: '良品数',
       badQty: '不良数',
       defectItem: '不良品项',
@@ -4284,6 +4314,7 @@ const zhCN: AppResource = {
       confirmPost: '确认过账',
     },
     status: { draft: '草稿', posted: '已过账' },
+    inspectionStatus: { notInspected: '未质检', inspected: '已质检' },
     employee: {
       selfHint: '只能为自己报工，不能代别人报工。',
       unlinked: '未关联员工',
@@ -4354,6 +4385,7 @@ const zhCN: AppResource = {
       completed: '完成',
       closed: '关闭',
     },
+    priority: { normal: '一般', urgent: '紧急', top: '特急' },
     operation: {
       status: { issued: '下达', online: '上线', completed: '加工完' },
       fields: {
@@ -4383,6 +4415,14 @@ const zhCN: AppResource = {
     },
     fields: {
       docNo: '工单号',
+      name: '工单名称',
+      plannedStartAt: '计划开始时间',
+      plannedEndAt: '计划结束时间',
+      owner: '负责人',
+      goodQty: '良品数',
+      badQty: '不良数',
+      goodRate: '良品率',
+      goodProgress: '良品进度',
       productUnitCount: '已生成 {{count}} 个单台码',
       salesOrder: '销售订单',
       salesOrderDate: '订单日期',

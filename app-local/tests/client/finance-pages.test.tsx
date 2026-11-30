@@ -588,3 +588,41 @@ describe('支出与到票的供应商选择器占位文字', () => {
     expect(within(supplier).queryByText(enUS.orderDocs.form.choose)).toBeNull();
   });
 });
+
+/** 复刻补齐第 2 条：列表四列与四个筛选项。数据一律编造。 */
+describe('复刻补齐：财务列表的资金账户/经办人/项目/币种', () => {
+  const replicaRecord = () => record({
+    fundAccountCode: 'BANK-A', fundAccountLabel: 'Bank A',
+    projectCode: 'PRJ-1', projectLabel: 'Project One',
+    handler: { userId: 'u1', name: 'Sam Finance' },
+    currencyCode: 'USD',
+  });
+
+  it('支出列表显示四列，展开筛选后出现四个筛选项', async () => {
+    answer = (call) => {
+      if (call.path.startsWith('expenses?')) return pageOf([replicaRecord()]);
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses', finance());
+    for (const name of ['Fund account', 'Handler', 'Project', 'Currency']) {
+      expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
+    }
+    await user.click(await screen.findByRole('button', { name: enUS.erp.list.filters }, WAIT));
+    for (const name of ['Fund account', 'Handler', 'Project']) {
+      expect(await screen.findByRole('combobox', { name }, WAIT)).toBeVisible();
+    }
+    expect(await screen.findByRole('textbox', { name: 'Currency' }, WAIT)).toBeVisible();
+  });
+
+  it('到票列表也显示经办人、项目与币种列', async () => {
+    answer = (call) => {
+      if (call.path.startsWith('invoice-receipts?')) return pageOf([replicaRecord()]);
+      return lookups(call);
+    };
+    await renderAt('/invoice-receipts', finance());
+    for (const name of ['Handler', 'Project', 'Currency']) {
+      expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
+    }
+  });
+});

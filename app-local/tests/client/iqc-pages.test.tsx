@@ -314,6 +314,48 @@ describe('R-070 来料检验页面', () => {
     );
   });
 
+  it('检验损耗与留样数量：明细可录、默认 0，提交带值且三个算列不受影响', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST inspections': (call) => {
+        stored.created = call.json;
+        return rawInspection({ id: 'ins9', docNo: 'JY-20261128-0002', lines: [] });
+      },
+      'GET inspections/ins9': () => rawInspection({ id: 'ins9', docNo: 'JY-20261128-0002', lines: [] }),
+    };
+    await renderAt('/inspections/new', inspector);
+    await user.click(await screen.findByRole('button', { name: L.actions.pickOrder }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: L.pickOrder.replace('{{orderNo}}', ORDER.orderNo) }, WAIT),
+    );
+
+    const lossName = L.fields.lossQtyLine.replace('{{n}}', '1');
+    const retainedName = L.fields.retainedQtyLine.replace('{{n}}', '1');
+    const loss = () => screen.findByRole('textbox', { name: lossName }, WAIT);
+    const retained = () => screen.findByRole('textbox', { name: retainedName }, WAIT);
+    expect(await loss()).toHaveValue('0');
+    expect(await retained()).toHaveValue('0');
+    expect(await screen.findByRole('columnheader', { name: L.fields.lossQty }, WAIT)).toBeVisible();
+    expect(await screen.findByRole('columnheader', { name: L.fields.retainedQty }, WAIT)).toBeVisible();
+
+    fireEvent.change(await loss(), { target: { value: '1.25' } });
+    fireEvent.change(await retained(), { target: { value: '0.5' } });
+    // 损耗与留样只记录，不参与三个算列（数量只少算）。
+    expect(await screen.findByTestId('unqualified-0', {}, WAIT)).toHaveTextContent('0');
+    expect(await screen.findByTestId('releasable-0', {}, WAIT)).toHaveTextContent('8');
+    expect(await screen.findByTestId('return-0', {}, WAIT)).toHaveTextContent('0');
+
+    fireEvent.change(screen.getByRole('textbox', { name: L.fields.inspectionDate }), {
+      target: { value: '2026-11-28' },
+    });
+    await user.click(await screen.findByRole('button', { name: L.actions.save }, WAIT));
+    await waitFor(() => expect(stored.created).toBeDefined(), WAIT);
+    expect(stored.created.lines[0]).toMatchObject({ lossQty: 1.25, retainedQty: 0.5 });
+    expect(stored.created.lines[0]).not.toHaveProperty('unqualifiedQty');
+  });
+
   it('数量框带物料单位与步长，负号被拦、超小数位出红字且提交值仍是数字', async () => {
     const user = userEvent.setup();
     const stored: Raw = {};

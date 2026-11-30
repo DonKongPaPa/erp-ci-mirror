@@ -57,7 +57,7 @@ import {
   type WarehouseOption,
 } from '../orders/reference.js';
 import { today } from '../orders/model.js';
-import { CellField, PageField, SelectField } from './fields.js';
+import { CellField, Dash, PageField, SelectField } from './fields.js';
 import {
   emptyTransferForm,
   newTransferLine,
@@ -473,7 +473,7 @@ function TransferForm({
                           value={line.itemId || null}
                           onValueChange={(value) => {
                             const chosen = items?.find((item) => item.id === value);
-                            setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '' });
+                            setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '', spec: chosen?.spec ?? null, categoryCode: chosen?.categoryCode ?? null, barcode: chosen?.barcode ?? null });
                           }}
                           disabled={busy}
                         >
@@ -495,6 +495,21 @@ function TransferForm({
                       </CellField>
                     );
                   },
+                },
+                {
+                  id: 'spec',
+                  header: t('transfer.fields.spec'),
+                  cell: ({ row }) => row.original.spec || <Dash />,
+                },
+                {
+                  id: 'category',
+                  header: t('transfer.fields.category'),
+                  cell: ({ row }) => row.original.categoryCode || <Dash />,
+                },
+                {
+                  id: 'barcode',
+                  header: t('transfer.fields.barcode'),
+                  cell: ({ row }) => row.original.barcode || <Dash />,
                 },
                 {
                   id: 'qty',

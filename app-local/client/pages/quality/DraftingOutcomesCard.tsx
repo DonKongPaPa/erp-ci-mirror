@@ -30,10 +30,13 @@ import type { QualityDraftingStats } from './client.js';
 export function DraftingOutcomesCard({
   stats,
   error,
+  permissionDenied,
   onRetry,
 }: {
   readonly stats?: QualityDraftingStats;
   readonly error?: string;
+  /** 读不到是授权收窄造成的：如实说无权，重试也不会变好。 */
+  readonly permissionDenied?: boolean;
   readonly onRetry: () => void;
 }): ReactElement {
   const { t } = useTranslation();
@@ -85,10 +88,16 @@ export function DraftingOutcomesCard({
         {stats && error ? (
           <div className='flex items-center gap-2 text-xs text-(--status-warning)'>
             <AlertTriangle className='size-4 shrink-0' />
-            <p className='flex-1'>{t('quality.drafting.stale')}</p>
-            <Button variant='outline' size='sm' onClick={onRetry}>
-              {t('quality.drafting.retry')}
-            </Button>
+            <p className='flex-1'>
+              {permissionDenied
+                ? t('quality.drafting.unavailable')
+                : t('quality.drafting.stale')}
+            </p>
+            {permissionDenied ? null : (
+              <Button variant='outline' size='sm' onClick={onRetry}>
+                {t('quality.drafting.retry')}
+              </Button>
+            )}
           </div>
         ) : null}
         {values ? (
@@ -103,10 +112,16 @@ export function DraftingOutcomesCard({
           ))
         ) : error ? (
           <div className='flex items-center gap-2 text-sm text-muted-foreground'>
-            <p className='flex-1'>{t('quality.page.loadFailed')}</p>
-            <Button variant='outline' size='sm' onClick={onRetry}>
-              {t('quality.drafting.retry')}
-            </Button>
+            <p className='flex-1' role={permissionDenied ? 'status' : undefined}>
+              {permissionDenied
+                ? t('quality.drafting.unavailable')
+                : t('quality.page.loadFailed')}
+            </p>
+            {permissionDenied ? null : (
+              <Button variant='outline' size='sm' onClick={onRetry}>
+                {t('quality.drafting.retry')}
+              </Button>
+            )}
           </div>
         ) : (
           // 骨架行渲染真实的行标签，只有数字的位置放骨架；`h-3` 小于文本行盒，

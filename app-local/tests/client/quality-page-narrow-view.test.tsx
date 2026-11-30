@@ -17,6 +17,8 @@ const T = 15_000;
 const WAIT = { timeout: T };
 const MESSAGES_DENIED = 'You cannot view customer messages.';
 const SCREENINGS_DENIED = 'You cannot view screening details.';
+const DRAFTING_DENIED = 'You cannot view drafting outcomes.';
+const ROUTING_DENIED = 'You cannot view routing rules.';
 
 const ticketOnlyGrant: PermissionGrant = {
   resource: { type: 'composite', id: 'fqc' },
@@ -66,4 +68,9 @@ it('a viewer scoped to tickets only still sees tickets and an honest no-access n
   expect(screen.queryByText('You do not have permission for this action.')).not.toBeInTheDocument();
   expect(await screen.findByText(MESSAGES_DENIED, {}, WAIT)).toBeVisible();
   expect(await screen.findByText(SCREENINGS_DENIED, {}, WAIT)).toBeVisible();
+  // 同一口径：代填效果与派单规则读不到也说「无权查看」，不说「读取失败」。
+  expect(await screen.findByText(DRAFTING_DENIED, {}, WAIT)).toBeVisible();
+  expect(await screen.findByText(ROUTING_DENIED, {}, WAIT)).toBeVisible();
+  expect(screen.queryByText('Load failed')).not.toBeInTheDocument();
+  expect(screen.queryByText('Could not load the routing rules.')).not.toBeInTheDocument();
 }, 60_000);

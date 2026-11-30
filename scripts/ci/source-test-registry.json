@@ -98,7 +98,7 @@
     },
     {
       "id": "confirmationsList",
-      "sources": ["HANDOFF/tasks/confirmations.json"],
+      "sources": ["app-local/server/dev-tools/confirmations-validation.mjs"],
       "tests": ["tests/project/confirmations-list-valid.test.ts"]
     }
   ]

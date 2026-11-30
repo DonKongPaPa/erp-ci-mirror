@@ -318,10 +318,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       '/biz-dict/types',
       describeRoute({
         tags: ['Business dictionary'],
-        summary: 'List the nine business dictionary types',
+        summary: 'List the business dictionary types',
         operationId: 'listBizDictTypes',
         responses: {
-          '200': objectResponse(TypesSchema, 'The nine types'),
+          '200': objectResponse(TypesSchema, 'The dictionary types'),
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '500': apiErrorResponse(500),

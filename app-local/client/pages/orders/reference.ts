@@ -13,6 +13,7 @@ export interface Item {
   readonly spec: string | null;
   readonly itemType: 'material' | 'product';
   readonly categoryCode: string | null;
+  readonly barcode?: string | null;
   readonly unitCode: string;
   readonly status: 'active' | 'inactive';
 }

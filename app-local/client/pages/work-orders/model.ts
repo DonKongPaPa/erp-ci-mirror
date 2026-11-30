@@ -33,6 +33,23 @@ export interface WorkOrderOperation {
 export interface WorkOrder {
   readonly id: string;
   readonly docNo: string;
+  /** 复刻补齐 第 5 条：名称、计划起止、负责人、良品汇总与逐工序进度（读时算）。 */
+  readonly name?: string | null;
+  readonly plannedStartAt?: string | null;
+  readonly plannedEndAt?: string | null;
+  readonly owner?: { readonly userId: string; readonly name: string } | null;
+  readonly sourceKey?: string | null;
+  readonly goodQty?: number;
+  readonly badQty?: number;
+  readonly goodRate?: number;
+  readonly goodProgress?: readonly {
+    readonly operationId: string;
+    readonly stepNo: number;
+    readonly name: string | null;
+    readonly goodQty: number;
+    readonly planQty: number;
+    readonly percent: number | null;
+  }[];
   readonly salesOrderId: string | null;
   readonly salesOrder: SummaryRef | null;
   readonly internalProductionOrderId: string | null;
@@ -64,6 +81,11 @@ export interface WorkOrderListQuery {
 export interface CreateWorkOrderInput {
   productId: string;
   planQty: number;
+  name?: string | null;
+  plannedStartAt?: string | null;
+  plannedEndAt?: string | null;
+  ownerUserId?: string | null;
+  sourceKey?: string | null;
   demandDate?: string | null;
   salesOrderId?: string | null;
   priority?: string | null;

@@ -1,7 +1,7 @@
 import type { ApiClient } from '@nocobase/app-client';
 import type { EntityPage } from '#components/erp/list-state';
 
-/** R-072 首批九个类型；标签文字由 `/biz-dict/types` 给，这里只用来校验地址栏里的类型。 */
+/** R-072 字典类型白名单（含复刻补齐的 13 类）；标签由 `/biz-dict/types` 给，这里只校验地址栏里的类型。 */
 export const DICT_TYPES = [
   'project',
   'settlement',
@@ -12,6 +12,19 @@ export const DICT_TYPES = [
   'invoice_type',
   'tax_rate',
   'fund_account',
+  'bom_group',
+  'customer_source',
+  'company_scale',
+  'customer_tag',
+  'social_media_type',
+  'decision_role',
+  'contact_method',
+  'drawing_type',
+  'document_type',
+  'payment_method',
+  'purchase_payer',
+  'sales_party',
+  'delivery_address',
 ] as const;
 
 export type EntryStatus = 'active' | 'inactive';

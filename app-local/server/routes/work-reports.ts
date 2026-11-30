@@ -169,6 +169,9 @@ export const WorkReportListQuery = z.object({
 });
 /** 数量在这里只解形成数字，正负由服务层判 422 REPORT_QTY_INVALID。 */
 export const CreateWorkReportBody = z.object({
+  // 质检状态不接受手工写入：即使带了也由服务层忽略。
+  workCenterId: z.string().max(64).nullable().optional(),
+  equipment: z.string().max(64).nullable().optional(),
   workOrderOperationId: z.string().min(1).max(64),
   shiftId: z.string().min(1).max(32),
   employeeUserId: z.string().min(1).max(64).optional(),

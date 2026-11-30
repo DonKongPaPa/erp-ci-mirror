@@ -117,6 +117,53 @@ export default function WorkOrdersPage(): ReactElement {
         ),
       },
       {
+        id: 'goodProgress',
+        header: t('workOrders.fields.goodProgress'),
+        cell: ({ row }) => {
+          const blocks = row.original.goodProgress ?? [];
+          if (blocks.length === 0) return DASH;
+          return (
+            <span className='flex min-w-0 flex-wrap gap-1'>
+              {blocks.map((block) => (
+                <span
+                  key={block.operationId}
+                  className='rounded border border-border px-1 text-xs tabular-nums'
+                >
+                  {block.percent === null
+                    ? DASH
+                    : `${Math.round(block.percent * 100)}%`}
+                </span>
+              ))}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'goodQty',
+        header: t('workOrders.fields.goodQty'),
+        cell: ({ row }) =>
+          row.original.goodQty === undefined
+            ? DASH
+            : formatNumber(row.original.goodQty, locale),
+      },
+      {
+        id: 'badQty',
+        header: t('workOrders.fields.badQty'),
+        cell: ({ row }) =>
+          row.original.badQty === undefined
+            ? DASH
+            : formatNumber(row.original.badQty, locale),
+      },
+      {
+        id: 'goodRate',
+        header: t('workOrders.fields.goodRate'),
+        cell: ({ row }) =>
+          row.original.goodRate === undefined ||
+          (row.original.goodQty === 0 && row.original.badQty === 0)
+            ? DASH
+            : `${Math.round(row.original.goodRate * 100)}%`,
+      },
+      {
         id: 'demandDate',
         header: t('workOrders.fields.demandDate'),
         cell: ({ row }) => row.original.demandDate?.slice(0, 10) ?? DASH,

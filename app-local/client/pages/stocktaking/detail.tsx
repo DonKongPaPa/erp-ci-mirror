@@ -176,6 +176,21 @@ export default function StocktakingDetailPage(): ReactElement {
         cell: ({ row }) => row.original.item.unitCode || <Dash />,
       },
       {
+        id: 'spec',
+        header: t('stocktaking.fields.spec'),
+        cell: ({ row }) => row.original.item.spec || <Dash />,
+      },
+      {
+        id: 'category',
+        header: t('stocktaking.fields.category'),
+        cell: ({ row }) => row.original.item.categoryCode || <Dash />,
+      },
+      {
+        id: 'barcode',
+        header: t('stocktaking.fields.barcode'),
+        cell: ({ row }) => row.original.item.barcode || <Dash />,
+      },
+      {
         id: 'systemQty',
         header: t('stocktaking.fields.systemQty'),
         cell: ({ row }) => qty(row.original.systemQty, locale),

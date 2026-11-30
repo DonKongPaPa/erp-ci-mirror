@@ -27,7 +27,12 @@ import { useStatusChange } from './status-change.js';
 
 const DASH = <span className='text-muted-foreground'>—</span>;
 /** 展开行里的两个筛选，都记在地址栏上。 */
-const ITEM_FILTER_KEYS = ['itemType', 'categoryCode'] as const;
+const ITEM_FILTER_KEYS = [
+  'itemType',
+  'categoryCode',
+  'stockStatus',
+  'displayStatus',
+] as const;
 const detailLink = (item: Item, search = '') =>
   `/items/${encodeURIComponent(item.id)}${search}`;
 const editLink = (item: Item, search = '') =>
@@ -54,6 +59,11 @@ export function ItemList({
     resource: ITEMS_RESOURCE,
     action: 'viewSalesPrice',
   });
+  // 当前库存列走仓管的库存读动作；没有这个动作的人整列不画。
+  const stockView = useCan({
+    resource: { type: 'composite', id: 'inventory' },
+    action: 'stockView',
+  });
   const dictionaries = useItemDictionaries(canView, pending);
   const list = useEntityList<Item>({
     path: 'items',
@@ -71,7 +81,12 @@ export function ItemList({
   });
   // 带着筛选进来（地址栏里有类型或分类）时展开行先打开，让人看得见当前值。
   const [expanded, setExpanded] = useState(() =>
-    Boolean(list.filters.itemType || list.filters.categoryCode),
+    Boolean(
+      list.filters.itemType ||
+        list.filters.categoryCode ||
+        list.filters.stockStatus ||
+        list.filters.displayStatus,
+    ),
   );
 
   const columns = useMemo<ColumnDef<Item>[]>(() => {
@@ -149,6 +164,16 @@ export function ItemList({
         header: t('items.columns.unit'),
         cell: ({ row }) => unitName(dictionaries.data, row.original.unitCode),
       },
+      ...(stockView.can
+        ? [
+            {
+              id: 'currentStock',
+              header: t('items.columns.currentStock'),
+              cell: ({ row }: CellContext<Item, unknown>) =>
+                row.original.currentStock ?? DASH,
+            },
+          ]
+        : []),
       {
         id: 'englishName',
         header: t('items.columns.englishName'),
@@ -236,6 +261,7 @@ export function ItemList({
     activate,
     purchasePrice.can,
     salesPrice.can,
+    stockView.can,
   ]);
 
   const typeOptions: readonly FilterOption[] = [
@@ -256,9 +282,21 @@ export function ItemList({
       options.push({ value: categoryFilter, label: categoryFilter });
     return options;
   }, [dictionaries.data, categoryFilter]);
-  const applied = [list.filters.itemType, list.filters.categoryCode].filter(
-    Boolean,
-  ).length;
+  const applied = [
+    list.filters.itemType,
+    list.filters.categoryCode,
+    list.filters.stockStatus,
+    list.filters.displayStatus,
+  ].filter(Boolean).length;
+  const stockOptions: readonly FilterOption[] = [
+    { value: 'belowMin', label: t('items.filters.stockStatusValue.belowMin') },
+    { value: 'aboveMax', label: t('items.filters.stockStatusValue.aboveMax') },
+    { value: 'normal', label: t('items.filters.stockStatusValue.normal') },
+  ];
+  const displayOptions: readonly FilterOption[] = [
+    { value: 'active', label: t('items.filters.displayStatusValue.active') },
+    { value: 'inactive', label: t('items.filters.displayStatusValue.inactive') },
+  ];
 
   return (
     <>
@@ -302,6 +340,18 @@ export function ItemList({
                 value={categoryFilter}
                 options={categoryOptions}
                 onChange={(value) => list.setFilter('categoryCode', value)}
+              />
+              <SelectFilter
+                label={t('items.filters.stockStatus')}
+                value={list.filters.stockStatus ?? ''}
+                options={stockOptions}
+                onChange={(value) => list.setFilter('stockStatus', value)}
+              />
+              <SelectFilter
+                label={t('items.filters.displayStatus')}
+                value={list.filters.displayStatus ?? ''}
+                options={displayOptions}
+                onChange={(value) => list.setFilter('displayStatus', value)}
               />
             </FilterRow>
           ) : undefined

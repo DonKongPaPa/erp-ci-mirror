@@ -165,6 +165,21 @@ export default function TransferDetailPage(): ReactElement {
         cell: ({ row }) => row.original.item.unitCode || <Dash />,
       },
       {
+        id: 'spec',
+        header: t('transfer.fields.spec'),
+        cell: ({ row }) => row.original.item.spec || <Dash />,
+      },
+      {
+        id: 'category',
+        header: t('transfer.fields.category'),
+        cell: ({ row }) => row.original.item.categoryCode || <Dash />,
+      },
+      {
+        id: 'barcode',
+        header: t('transfer.fields.barcode'),
+        cell: ({ row }) => row.original.item.barcode || <Dash />,
+      },
+      {
         id: 'qty',
         header: t('transfer.fields.qty'),
         cell: ({ row }) => qty(row.original.qty, locale),

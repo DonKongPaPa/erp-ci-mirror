@@ -134,6 +134,9 @@ export interface FinancePageQuery {
   readonly typeCode?: string;
   readonly invoiceNo?: string;
   readonly projectCode?: string;
+  readonly fundAccountCode?: string;
+  readonly handlerUserId?: string;
+  readonly currencyCode?: string;
   readonly from?: string;
   readonly to?: string;
   readonly q?: string;
@@ -302,6 +305,7 @@ interface HeaderRow {
   bind_mode: string;
   handler_user_id: string | null;
   project_code: string | null;
+  currency_code?: string | null;
   remark: string;
   total_amount: string | number;
   created_by_id: string;
@@ -439,6 +443,9 @@ export class DatabaseFinanceReader implements FinanceReader {
         void builder.where(kind === 'expense' ? 'expense_type_code' : 'invoice_type_code', query.typeCode);
       }
       if (query.projectCode !== undefined) void builder.where('project_code', query.projectCode);
+      if (query.fundAccountCode !== undefined) void builder.where('fund_account_code', query.fundAccountCode);
+      if (query.handlerUserId !== undefined) void builder.where('handler_user_id', query.handlerUserId);
+      if (query.currencyCode !== undefined) void builder.where('currency_code', query.currencyCode);
       if (query.invoiceNo !== undefined) void builder.whereILike('invoice_no', `%${query.invoiceNo}%`);
       if (query.from !== undefined) void builder.where(config.date, '>=', query.from);
       if (query.to !== undefined) void builder.where(config.date, '<=', query.to);
@@ -504,6 +511,7 @@ export class DatabaseFinanceReader implements FinanceReader {
       handler: await personOf(knex, row.handler_user_id),
       projectCode: row.project_code,
       projectLabel: row.project_code === null ? null : labels.get(`project|${row.project_code}`) ?? null,
+      currencyCode: row.currency_code ?? null,
       remark: row.remark,
       totalAmount: num(row.total_amount),
       confirmedAt: iso(row.confirmed_at),

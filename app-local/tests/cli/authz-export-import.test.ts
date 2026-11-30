@@ -76,6 +76,7 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r003',
     // 2026-11-30 界面审计：质量员派单规则窄读。
     'upgrade-r003-quality-inspector-routing-rules',
+    'upgrade-r003-quality-manager-routing-rules',
     'upgrade-r014',
     'upgrade-r014-page',
     'upgrade-r017-assign',

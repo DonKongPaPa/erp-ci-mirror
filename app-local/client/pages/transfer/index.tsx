@@ -141,6 +141,15 @@ export function TransferListPage(): ReactElement {
         ),
       },
       {
+        id: 'itemSummary',
+        header: t('transfer.columns.itemSummary'),
+        cell: ({ row }) => {
+          const item = row.original.itemSummary;
+          if (!item) return <DashCell />;
+          return [item.code, item.name, item.spec, item.barcode].filter(Boolean).join(' ');
+        },
+      },
+      {
         id: 'warehouseOut',
         header: t('transfer.columns.warehouseOut'),
         cell: ({ row }) => row.original.warehouseOut?.name ?? <DashCell />,

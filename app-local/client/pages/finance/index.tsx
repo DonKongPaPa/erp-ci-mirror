@@ -21,7 +21,8 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
-import { dictChoices, useDictEntries } from '#components/erp/options';
+import { dictChoices, personChoices, useDictEntries, usePersonOptions } from '#components/erp/options';
+import { Input } from '#components/ui/input';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
@@ -53,6 +54,9 @@ export function FinanceListPage({
     action: 'view',
   });
   const types = useDictEntries(kind.typeDict, dictView.can);
+  const funds = useDictEntries('fund_account', dictView.can);
+  const projects = useDictEntries('project', dictView.can);
+  const people = usePersonOptions(dictView.can);
   const [suppliers, setSuppliers] = useState<readonly SupplierOption[]>([]);
 
   useEffect(() => {
@@ -69,7 +73,7 @@ export function FinanceListPage({
 
   const list = useEntityList<FinanceRecord>({
     path: kind.api,
-    filterKeys: ['status', 'supplierId', 'type', 'from', 'to'],
+    filterKeys: ['status', 'supplierId', 'type', 'fundAccountCode', 'handlerUserId', 'projectCode', 'currencyCode', 'from', 'to'],
     enabled: view.can,
     pending: view.isPending,
   });
@@ -78,6 +82,10 @@ export function FinanceListPage({
     list.filters.status,
     list.filters.supplierId,
     list.filters.type,
+    list.filters.fundAccountCode,
+    list.filters.handlerUserId,
+    list.filters.projectCode,
+    list.filters.currencyCode,
     list.filters.from,
     list.filters.to,
   ].filter(Boolean).length;
@@ -113,6 +121,26 @@ export function FinanceListPage({
         header: t(kind.id === 'expense' ? 'finance.expenseType' : 'finance.invoiceType'),
         cell: ({ row }) =>
           row.original.expenseTypeLabel ?? row.original.invoiceTypeLabel ?? <Dash />,
+      },
+      ...(kind.id === 'expense' ? [{
+        id: 'fundAccount',
+        header: t('finance.fundAccount'),
+        cell: ({ row }: { row: { original: FinanceRecord } }) => row.original.fundAccountLabel ?? <Dash />,
+      }] as ColumnDef<FinanceRecord>[] : []),
+      {
+        id: 'handler',
+        header: t('finance.handler'),
+        cell: ({ row }) => row.original.handler?.name ?? <Dash />,
+      },
+      {
+        id: 'project',
+        header: t('finance.project'),
+        cell: ({ row }) => row.original.projectLabel ?? <Dash />,
+      },
+      {
+        id: 'currency',
+        header: t('finance.currency'),
+        cell: ({ row }) => row.original.currencyCode ?? <Dash />,
       },
       {
         id: 'totalAmount',
@@ -221,6 +249,34 @@ export function FinanceListPage({
                 options={dictChoices(types.items)}
                 onChange={(value) => list.setFilter('type', value)}
               />
+              {kind.id === 'expense' ? (
+                <SelectFilter
+                  label={t('finance.fundAccount')}
+                  value={list.filters.fundAccountCode ?? ''}
+                  options={dictChoices(funds.items)}
+                  onChange={(value) => list.setFilter('fundAccountCode', value)}
+                />
+              ) : null}
+              <SelectFilter
+                label={t('finance.handler')}
+                value={list.filters.handlerUserId ?? ''}
+                options={personChoices(people.items)}
+                onChange={(value) => list.setFilter('handlerUserId', value)}
+              />
+              <SelectFilter
+                label={t('finance.project')}
+                value={list.filters.projectCode ?? ''}
+                options={dictChoices(projects.items)}
+                onChange={(value) => list.setFilter('projectCode', value)}
+              />
+              <div className='flex w-48 flex-col gap-1.5'>
+                <span className='text-sm font-medium'>{t('finance.currency')}</span>
+                <Input
+                  aria-label={t('finance.currency')}
+                  value={list.filters.currencyCode ?? ''}
+                  onChange={(event) => list.setFilter('currencyCode', event.target.value)}
+                />
+              </div>
               <DateFilter
                 label={t('finance.dateFrom')}
                 value={list.filters.from ?? ''}

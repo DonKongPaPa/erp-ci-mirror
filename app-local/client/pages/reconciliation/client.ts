@@ -40,6 +40,7 @@ export interface DocRecord {
   readonly invoiceTypeLabel: string | null;
   readonly fundAccountCode: string | null;
   readonly fundAccountLabel: string | null;
+  readonly currencyCode: string | null;
   readonly handler: PersonRef | null;
   readonly projectCode: string | null;
   readonly projectLabel: string | null;
@@ -136,6 +137,10 @@ export interface ListQuery {
   readonly status?: string;
   readonly partnerId?: string;
   readonly typeCode?: string;
+  readonly fundAccountCode?: string;
+  readonly handlerUserId?: string;
+  readonly projectCode?: string;
+  readonly currencyCode?: string;
   readonly bindMode?: string;
   readonly from?: string;
   readonly to?: string;

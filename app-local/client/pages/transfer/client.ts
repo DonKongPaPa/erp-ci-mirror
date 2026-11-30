@@ -25,6 +25,8 @@ export interface ItemSummary {
   readonly name: string;
   readonly spec: string | null;
   readonly unitCode: string;
+  readonly barcode: string | null;
+  readonly categoryCode: string | null;
 }
 
 export interface DocFile {
@@ -46,6 +48,7 @@ export interface TransferLine {
 }
 
 export interface Transfer {
+  readonly itemSummary?: ItemSummary | null;
   readonly id: string;
   readonly docNo: string;
   readonly docDate: string | null;

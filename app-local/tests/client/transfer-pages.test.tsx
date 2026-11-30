@@ -88,6 +88,10 @@ function rawTransfer(overrides: Raw = {}): Raw {
     ...overrides,
   };
 }
+const listRow = (overrides: Raw = {}): Raw => {
+  const { lines: _lines, files: _files, ...rest } = rawTransfer(overrides);
+  return rest;
+};
 
 const grant = (id: string, actions: string[]) => ({
   resource: { type: 'composite', id },
@@ -169,11 +173,63 @@ beforeEach(() => {
     'GET items': () => page(ITEM),
     'GET warehouses': () => page(WAREHOUSE_IN, WAREHOUSE_OUT),
     'GET person-options': () => page(HANDLER),
+    'GET transfers': () => page(listRow({ status: posted ? 'posted' : 'draft' })),
     'GET transfers/t1': () => rawTransfer({ status: posted ? 'posted' : 'draft' }),
   };
 });
 
 describe('R-020 调拨单页面', () => {
+  it('列表的物品摘要列显示编码、名称、规格与条码', async () => {
+    handlers = {
+      ...handlers,
+      'GET transfers': () => page(listRow({
+        itemSummary: {
+          id: ITEM.id, code: ITEM.code, name: ITEM.name,
+          spec: 'SPEC-A', unitCode: ITEM.unitCode,
+          barcode: 'BC-0001', categoryCode: 'CAT-01',
+        },
+      })),
+    };
+    await renderAt('/transfers', warehouse);
+    expect(
+      await screen.findByRole('columnheader', { name: L.columns.itemSummary }, WAIT),
+    ).toBeVisible();
+    const summary = await screen.findByText(
+      `${ITEM.code} ${ITEM.name} SPEC-A BC-0001`,
+      {},
+      WAIT,
+    );
+    expect(summary).toBeVisible();
+    // 摘要在列表行里，与单号同处一行。
+    const row = summary.closest('tr');
+    expect(row).not.toBeNull();
+    expect(within(row!).getByText('DB-20261127-0001')).toBeVisible();
+  });
+
+  it('明细列出规格、单位、类目与条码四列，值来自物料主档', async () => {
+    handlers = {
+      ...handlers,
+      'GET transfers/t1': () => rawTransfer({
+        lines: [{
+          id: 'l1', itemId: ITEM.id, qty: 10, transferQty: 8, note: null,
+          item: {
+            id: ITEM.id, code: ITEM.code, name: ITEM.name,
+            spec: '0.5mm', unitCode: ITEM.unitCode,
+            barcode: 'BC-0001', categoryCode: 'CAT-01',
+          },
+        }],
+      }),
+    };
+    await renderAt('/transfers/t1', warehouse);
+    for (const name of [L.fields.spec, L.fields.unit, L.fields.category, L.fields.barcode]) {
+      expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
+    }
+    // 规格在物品摘要与新列里各出现一次，两处都来自同一条物料主档。
+    expect((await screen.findAllByText('0.5mm', {}, WAIT)).length).toBeGreaterThan(0);
+    expect(await screen.findByText('CAT-01', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('BC-0001', {}, WAIT)).toBeVisible();
+  });
+
   it('调入仓与调出仓同组相邻，没有现成默认仓就不预填', async () => {
     await renderAt('/transfers/new', warehouse);
     const into = await screen.findByRole('combobox', { name: L.fields.warehouseIn }, WAIT);
@@ -192,6 +248,7 @@ describe('R-020 调拨单页面', () => {
     const user = userEvent.setup();
     handlers = {
       ...handlers,
+      'GET items': () => page({ ...ITEM, spec: 'SPEC-A', categoryCode: 'CAT-01', barcode: 'BC-0001' }),
       'POST transfers': (call) => {
         storedCreated = call.json as Raw;
         return rawTransfer({ id: 't9', docNo: 'DB-20261127-0002' });
@@ -205,6 +262,10 @@ describe('R-020 调拨单页面', () => {
     await choose(user, L.fields.warehouseIn, WAREHOUSE_IN.name);
     await choose(user, L.fields.warehouseOut, WAREHOUSE_OUT.name);
     await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM.code} ${ITEM.name}`);
+    // 选物料后带出规格 / 类目 / 条码只读摘要，提交体里不带这四个属性。
+    expect(await screen.findByText('SPEC-A', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('CAT-01', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('BC-0001', {}, WAIT)).toBeVisible();
     fireEvent.change(
       await screen.findByRole('textbox', { name: L.fields.qtyLine.replace('{{n}}', '1') }, WAIT),
       { target: { value: '10' } },

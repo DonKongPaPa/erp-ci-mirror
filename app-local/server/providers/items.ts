@@ -92,6 +92,9 @@ export interface ItemRecord {
   readonly purchaseLeadDays: number | null;
   /** R-070：来料必检开关，默认关；只记录，不拦没有检验单的入库。 */
   readonly inspectionRequired: boolean;
+  // 复刻补齐 第 1 条：读时按 stockBalances 汇总，不在库里存；由端点按 stockView 裁。
+  readonly currentStock?: number;
+  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal';
 }
 
 export interface UnitRecord {
@@ -130,6 +133,27 @@ export interface ItemQuery extends DictionaryQuery {
   readonly categoryCode?: string;
   readonly brand?: string;
   readonly includeSubcategories?: boolean;
+  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal';
+  /** 既有 status 参数的别名，两种写法并存。 */
+  readonly displayStatus?: string;
+}
+
+type StockStatus = 'belowMin' | 'aboveMax' | 'normal';
+
+function derivedStatus(row: ItemRecord, qty: number): StockStatus {
+  const min = row.stockMin === null || row.stockMin === undefined ? null : Number(row.stockMin);
+  const max = row.stockMax === null || row.stockMax === undefined ? null : Number(row.stockMax);
+  if (min !== null && qty < min) return 'belowMin';
+  if (max !== null && qty > max) return 'aboveMax';
+  return 'normal';
+}
+
+function withStock(
+  row: ItemRecord,
+  qtyByItem: ReadonlyMap<string, number>,
+): ItemRecord {
+  const currentStock = qtyByItem.get(row.id) ?? 0;
+  return { ...row, currentStock, stockStatus: derivedStatus(row, currentStock) };
 }
 
 /** 选项端点的窄行：标识、编码、名称、规格与已解析的单位名，不含价格等任何其它列。 */
@@ -290,6 +314,9 @@ function viewItem(row: ItemRecord): ItemRecord {
     unitRatio: numberOrNull(row.unitRatio),
     purchaseLeadDays: numberOrNull(row.purchaseLeadDays),
     inspectionRequired: Boolean(row.inspectionRequired),
+    ...(row.currentStock === undefined
+      ? {}
+      : { currentStock: row.currentStock, stockStatus: row.stockStatus ?? 'normal' }),
   };
 }
 
@@ -475,27 +502,42 @@ export class DatabaseItemsReader implements ItemsReader {
   public constructor(private readonly database: DatabaseManager) {}
 
   public async list(query: ItemQuery): Promise<Page<ItemRecord>> {
-    const rows = await this.database.repository<ItemRecord>('items').findMany();
+    const [rows, balances] = await Promise.all([
+      this.database.repository<ItemRecord>('items').findMany(),
+      this.database.repository<{ itemId: string; qty: number | string }>(
+        'stockBalances',
+      ).findMany(),
+    ]);
+    const qtyByItem = new Map<string, number>();
+    for (const balance of balances) {
+      qtyByItem.set(
+        balance.itemId,
+        (qtyByItem.get(balance.itemId) ?? 0) + Number(balance.qty ?? 0),
+      );
+    }
     // includeSubcategories=1 时先把根类目的子孙码展开；不传时仍精确匹配。
     let categoryCodes: readonly string[] | undefined;
     if (query.categoryCode !== undefined && query.includeSubcategories === true) {
       categoryCodes = await this.subtreeCodes(query.categoryCode);
     }
+    const effectiveStatus = query.displayStatus ?? query.status;
     const selected = rows.filter(
       (row) =>
-        (query.status === undefined || row.status === query.status) &&
+        (effectiveStatus === undefined || row.status === effectiveStatus) &&
         (query.itemType === undefined || row.itemType === query.itemType) &&
         (query.categoryCode === undefined ||
           (categoryCodes === undefined
             ? row.categoryCode === query.categoryCode
             : categoryCodes.includes(row.categoryCode ?? ''))) &&
         (query.brand === undefined || row.brand === query.brand) &&
+        (query.stockStatus === undefined ||
+          derivedStatus(row, qtyByItem.get(row.id) ?? 0) === query.stockStatus) &&
         matches(row as unknown as Record<string, unknown>, query.q),
     );
     selected.sort((left, right) =>
       left.code < right.code ? -1 : left.code > right.code ? 1 : 0,
     );
-    const result = pageOf(selected, query);
+    const result = pageOf(selected.map((row) => withStock(row, qtyByItem)), query);
     return { ...result, items: result.items.map(viewItem) };
   }
 
@@ -530,10 +572,15 @@ export class DatabaseItemsReader implements ItemsReader {
   }
 
   public async detail(id: string): Promise<ItemRecord | undefined> {
-    const row = await this.database
-      .repository<ItemRecord>('items')
-      .findOne({ filter: { id } });
-    return row === undefined ? undefined : viewItem(row);
+    const [row, balances] = await Promise.all([
+      this.database.repository<ItemRecord>('items').findOne({ filter: { id } }),
+      this.database
+        .repository<{ itemId: string; qty: number | string }>('stockBalances')
+        .findMany({ filter: { itemId: id } }),
+    ]);
+    if (row === undefined) return undefined;
+    const qty = balances.reduce((sum, balance) => sum + Number(balance.qty ?? 0), 0);
+    return viewItem(withStock(row, new Map([[id, qty]])));
   }
 
   public async listUnits(query: DictionaryQuery): Promise<Page<UnitRecord>> {

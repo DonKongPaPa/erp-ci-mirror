@@ -22,6 +22,10 @@ import deptManagerSeed, {
   grantDeptManagerRequests,
   persistDeptManagerRequestGrants,
 } from '../../database/main/seeds/202611300005_seed_dept_manager_request_grants.js';
+import {
+  deptManagerFullGrant,
+  followupItemViewGrant,
+} from '../../database/main/seeds/202611300006_seed_followup_grants.js';
 import { purchaseRequestPageGrant } from '../../database/main/seeds/202611280012_seed_purchase_request_page_grants.js';
 import { staffPurchaseRequestGrant } from '../../database/main/seeds/202611280007_seed_purchase_request_grants.js';
 import { staffShortageGrant } from '../../database/main/seeds/202611280033_seed_material_shortage_grants.js';
@@ -80,6 +84,13 @@ const grantsFor = async (authz: AppAuthorization, key: string): Promise<Permissi
   const set = await authz.permissionSets.get(key);
   return set ? grantsOf(set.grants) : [];
 };
+
+// #584 的 006 种子把 005 的四动作整条换成五动作，并给部门主管补了 items.view；
+// 钉住的是当前种子装配后的真实形状，005 自己的旧形状由上面那条种子测试单独钉。
+const CURRENT_DEPT_MANAGER_GRANTS: readonly PermissionGrant[] = [
+  deptManagerFullGrant,
+  followupItemViewGrant,
+];
 
 async function makeUser(
   admin: TestSession,
@@ -143,7 +154,10 @@ async function makeOld(
     .set({ grants: JSON.stringify(withoutConvert) }).where('key', '=', 'purchase').execute();
 
   const withoutNew = (await grantsFor(authz, DEPT_MANAGER_TARGET)).filter(
-    (grant) => !DEPT_MANAGER_GRANTS.some((candidate) => has([grant], candidate)),
+    (grant) =>
+      ![...DEPT_MANAGER_GRANTS, deptManagerFullGrant].some((candidate) =>
+        has([grant], candidate),
+      ),
   );
   await connection.query.updateTable('authorizationPermissionSets')
     .set({ grants: JSON.stringify(withoutNew) })
@@ -202,7 +216,7 @@ test('R017-07: 升级命令补齐两条后重跑不写，别的角色一行不�
     (await authz.permissionSets.list()).map((set) => [set.key, canonical(set.grants)]),
   );
   const fromSeed = await grantsFor(authz, DEPT_MANAGER_TARGET);
-  expect(DEPT_MANAGER_GRANTS.every((grant) => has(fromSeed, grant))).toBe(true);
+  expect(CURRENT_DEPT_MANAGER_GRANTS.every((grant) => has(fromSeed, grant))).toBe(true);
 
   const first = await upgradeR017DeptManagerRequests(servicesOf(host), { info: () => undefined });
   expect(first).toEqual({ changed: [], unchanged: ['dept_manager'], missing: [] });

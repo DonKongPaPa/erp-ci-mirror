@@ -34,6 +34,19 @@ export const BIZ_DICT_TYPES = [
   'invoice_type',
   'tax_rate',
   'fund_account',
+  'bom_group',
+  'customer_source',
+  'company_scale',
+  'customer_tag',
+  'social_media_type',
+  'decision_role',
+  'contact_method',
+  'drawing_type',
+  'document_type',
+  'payment_method',
+  'purchase_payer',
+  'sales_party',
+  'delivery_address',
 ] as const;
 
 export type BizDictType = (typeof BIZ_DICT_TYPES)[number];

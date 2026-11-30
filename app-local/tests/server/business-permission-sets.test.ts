@@ -185,6 +185,11 @@ import financeSalesReturnsRevocationSeed, {
   revokeFinanceSalesReturnsPageGrant,
   salesReturnsPageGrant,
 } from '../../database/main/seeds/202611300009_seed_finance_sales_returns_page_revocation.js';
+import managerRulesViewSeed, {
+  MANAGER_ROUTING_RULES_VIEW_SCOPES,
+  managerRoutingRulesViewGrant,
+  QUALITY_MANAGER_TARGET,
+} from '../../database/main/seeds/202611300011_seed_quality_manager_routing_rules_view.js';
 import stocktakingTransferSeed, {
   financeStocktakingGrant,
   persistStocktakingTransferGrants,
@@ -918,6 +923,10 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202611300009_seed_finance_sales_returns_page_revocation': {},
   // R017-07 撤回：010 只撤 staff 的 items.view，期望形状由上面的收窄处理。
   '202611300010_seed_staff_item_view_revocation': {},
+  // 2026-11-30 夜间复核：质量主管补一条 fqc.view(fqcRoutingRules) 窄读。
+  '202611300011_seed_quality_manager_routing_rules_view': {
+    [QUALITY_MANAGER_TARGET]: [managerRoutingRulesViewGrant],
+  },
 };
 
 /** 基础种子里已有的角色取 expectedRoles；craft 由 022 建、planning 由 003 建、production 由 031 建。 */
@@ -3567,6 +3576,14 @@ test('审计补片: the two new seeds declare only the narrow reads, on the expe
     actions: [{ action: 'access' }],
   });
   expect(revokeFinanceSalesReturnsPageGrant([salesReturnsPageGrant]).changed).toBe(true);
+  expect(managerRulesViewSeed.name).toBe(
+    '202611300011_seed_quality_manager_routing_rules_view',
+  );
+  expect(MANAGER_ROUTING_RULES_VIEW_SCOPES).toEqual({
+    fqcRoutingRules: 'allRecords',
+    fqcScreeningReviews: 'allRecords',
+  });
+  expect(managerRoutingRulesViewGrant.actions.map((entry) => entry.action)).toEqual(['view']);
 });
 
 /** R017-07 后续：新种子只补四处缺的授权，价格动作与页面 access 一行不碰。 */

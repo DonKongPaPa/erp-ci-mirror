@@ -281,3 +281,40 @@ describe('补充说明请求与说明', () => {
     ]);
   });
 });
+
+/**
+ * 2026-11-30 回归：用户请求补充说明后，再答复别的题，「等补充」清零、刷新后回到待确认 ——
+ * 写答复与处理结果的两个函数原来只重组 answers / processed，把 clarifications 丢了。
+ */
+describe('答复与处理不丢补充说明的请求', () => {
+  it('请求补充说明后答复别的题：这道题仍在「等补充」，计数不变', () => {
+    const asked = appendClarification(FIXTURE_STATE, 'QA-01', '想看个例子', 't1');
+    expect(isAwaitingClarification(asked, 'QA-01')).toBe(true);
+    const answered = appendAnswer(asked, 'QA-02', '其他', '', 't2');
+    expect(isAwaitingClarification(answered, 'QA-01')).toBe(true);
+    expect(latestClarification(answered, 'QA-01')?.note).toBe('想看个例子');
+    expect(groupFor(FIXTURE_QUESTIONS[0] ?? { id: '' }, answered)).toBe('awaiting');
+  });
+
+  it('处理别的题也不丢请求', () => {
+    const asked = appendClarification(FIXTURE_STATE, 'QA-01', '', 't1');
+    const processed = markProcessed(asked, 'QA-03', 'landed', '#1', '一句话', 't2');
+    expect(isAwaitingClarification(processed, 'QA-01')).toBe(true);
+    expect(processed.processed['QA-03']?.status).toBe('landed');
+  });
+
+  it('状态文件读写一轮后请求还在', () => {
+    const asked = appendClarification(FIXTURE_STATE, 'QA-01', '', 't1');
+    const round = parseStateFile(JSON.stringify(asked));
+    expect(isAwaitingClarification(round, 'QA-01')).toBe(true);
+  });
+
+  it('写了备注的请求读写一轮后也在；超长的坏条目才丢', () => {
+    const asked = appendClarification(FIXTURE_STATE, 'QA-01', '想看个例子', 't1');
+    expect(latestClarification(parseStateFile(JSON.stringify(asked)), 'QA-01')?.note).toBe(
+      '想看个例子',
+    );
+    const tooLong = appendClarification(FIXTURE_STATE, 'QA-01', 'x'.repeat(2001), 't1');
+    expect(isAwaitingClarification(parseStateFile(JSON.stringify(tooLong)), 'QA-01')).toBe(false);
+  });
+});

@@ -49,6 +49,7 @@ import AuthzUpgradeR023Mes from './upgrade-r023-mes.js';
 import AuthzUpgradeR067ProcessDocs from './upgrade-r067-process-docs.js';
 import AuthzUpgradeR067ProcessDocChangesItemView from './upgrade-r067-process-doc-changes-item-view.js';
 import AuthzUpgradeR003QualityInspectorRoutingRules from './upgrade-r003-quality-inspector-routing-rules.js';
+import AuthzUpgradeR003QualityManagerRoutingRules from './upgrade-r003-quality-manager-routing-rules.js';
 import AuthzUpgradeR020FinanceSalesReturnsPageRevocation from './upgrade-r020-finance-sales-returns-page-revocation.js';
 import AuthzUpgradeR094Outsourcing from './upgrade-r094-outsourcing.js';
 import AuthzUpgradeR023WorkOrders from './upgrade-r023-work-orders.js';
@@ -187,6 +188,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r067-process-doc-changes-item-view': AuthzUpgradeR067ProcessDocChangesItemView,
     // 2026-11-30 界面审计：给质量员补派单规则表的 fqc.view 窄读，可单独跑、可重跑。
     'upgrade-r003-quality-inspector-routing-rules': AuthzUpgradeR003QualityInspectorRoutingRules,
+    // 2026-11-30 夜间复核：质量主管存量查看授权缺派单规则范围，补一条窄读。
+    'upgrade-r003-quality-manager-routing-rules': AuthzUpgradeR003QualityManagerRoutingRules,
     // 2026-11-30 界面审计：撤掉财务的销售退货页面入口，保留 financeView 窄读。
     'upgrade-r020-finance-sales-returns-page-revocation': AuthzUpgradeR020FinanceSalesReturnsPageRevocation,
   },

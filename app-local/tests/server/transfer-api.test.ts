@@ -130,10 +130,26 @@ test('调拨正向：过账生成一出一入两张单，两仓一减一增、�
   expect(Number(body.lines![0]!.qty)).toBe(10);
   expect(Number(body.lines![0]!.transferQty)).toBe(10);
   expect(Object.keys(body.lines![0]!.item as Row).sort()).toEqual(
-    ['code', 'id', 'name', 'spec', 'unitCode'],
+    ['barcode', 'categoryCode', 'code', 'id', 'name', 'spec', 'unitCode'],
   );
   for (const key of FORBIDDEN_KEYS) expect(Object.keys(body)).not.toContain(key);
   expect(Object.keys(body.warehouseIn as Row).sort()).toEqual(['id', 'name']);
+  const listed = await jsonOf(await keeper.fetch('/transfers', get()));
+  const listedRow = (listed.items as Row[]).find((row) => row.id === id)!;
+  expect(Object.keys(listedRow.itemSummary as Row).sort()).toEqual(
+    ['barcode', 'categoryCode', 'code', 'id', 'name', 'spec', 'unitCode'],
+  );
+  // 摘要不是只回键：取值就是物料主档当前行。
+  const itemRow = await connection.repository<Row>('items').findOne({ filter: { id: itemId } });
+  expect(listedRow.itemSummary).toEqual({
+    id: itemId,
+    code: itemRow!.code,
+    name: itemRow!.name,
+    spec: null,
+    unitCode: itemRow!.unitCode,
+    barcode: null,
+    categoryCode: null,
+  });
   expect(Object.keys(body.warehouseOut as Row).sort()).toEqual(['id', 'name']);
   // 仓管默认没有员工档案：缺省经办人为空，不再写一个后面过不了校验的标识。
   expect(body.handler, '非员工建单的经办人应为空').toBeNull();
@@ -384,3 +400,78 @@ test('经办人缺省：root 建调拨单留空，一出一入单据经办人随
     });
   }
 });
+
+test('明细与列表的物品摘要跟随物料主档：改 spec 后旧单据都读回新值', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const keeper = await makeKeeper(admin, testApp);
+  const outWarehouse = await createWarehouse(admin);
+  const inWarehouse = await createWarehouse(admin);
+  const itemId = await createItem(connection);
+  await connection.query.updateTable('items').set({ spec: 'SPEC-A' })
+    .where('id', '=', itemId).execute();
+
+  const created = await keeper.fetch('/transfers', write({
+    transferInWarehouseId: inWarehouse,
+    transferOutWarehouseId: outWarehouse,
+    lines: [{ itemId, qty: 2 }],
+  }));
+  expect(created.status, `建调拨单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  const detailOf = async (): Promise<JsonBody> =>
+    await jsonOf(await keeper.fetch(`/transfers/${id}`, get()));
+  const listRowOf = async (): Promise<Row | undefined> => {
+    const listed = await jsonOf(await keeper.fetch('/transfers', get()));
+    return (listed.items as Row[]).find((row) => row.id === id);
+  };
+
+  expect((await detailOf()).lines![0]!.item).toMatchObject({ spec: 'SPEC-A' });
+  expect((await listRowOf())!.itemSummary).toMatchObject({ spec: 'SPEC-A' });
+
+  await connection.query.updateTable('items').set({ spec: 'SPEC-B' })
+    .where('id', '=', itemId).execute();
+  expect((await detailOf()).lines![0]!.item).toMatchObject({ spec: 'SPEC-B' });
+  expect((await listRowOf())!.itemSummary).toMatchObject({ spec: 'SPEC-B' });
+}, 30_000);
+
+test('多行单：列表的物品摘要与详情的第一条明细取同一条', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const keeper = await makeKeeper(admin, testApp);
+  const outWarehouse = await createWarehouse(admin);
+  const inWarehouse = await createWarehouse(admin);
+  const itemA = await createItem(connection);
+  const itemB = await createItem(connection);
+
+  const created = await keeper.fetch('/transfers', write({
+    transferInWarehouseId: inWarehouse,
+    transferOutWarehouseId: outWarehouse,
+    lines: [{ itemId: itemA, qty: 1 }, { itemId: itemB, qty: 2 }],
+  }));
+  expect(created.status, `建调拨单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+
+  // 明细主键是随机 UUID。把两行主键改成「先插入的那行 id 更大」，
+  // 让「不排序的列表查询」与详情（按 id 升序）必然取到不同的行。
+  const lines = await connection.repository<Row>('transferDocLines')
+    .findMany({ filter: { docId: id } });
+  expect(lines).toHaveLength(2);
+  const firstInserted = lines.find((line) => line.itemId === itemA)!;
+  const secondInserted = lines.find((line) => line.itemId === itemB)!;
+  const firstId = String(firstInserted.id);
+  const secondId = String(secondInserted.id);
+  await connection.query.updateTable('transfer_doc_lines')
+    .set({ id: `zzz-${firstId}` }).where('id', '=', firstId).execute();
+  await connection.query.updateTable('transfer_doc_lines')
+    .set({ id: `aaa-${secondId}` }).where('id', '=', secondId).execute();
+
+  const detail = await jsonOf(await keeper.fetch(`/transfers/${id}`, get()));
+  const listed = await jsonOf(await keeper.fetch('/transfers', get()));
+  const listedRow = (listed.items as Row[]).find((row) => row.id === id)!;
+  expect(detail.lines).toHaveLength(2);
+  // 改过主键后按 id 升序的第一条是后插入的 itemB。
+  expect(detail.lines![0]!.itemId).toBe(itemB);
+  expect(listedRow.itemSummary).toMatchObject({ id: itemB });
+}, 30_000);

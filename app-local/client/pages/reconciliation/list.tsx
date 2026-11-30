@@ -9,7 +9,9 @@ import {
   FilterRow, FilterToggle, ListPage, ListSearch, NewButton, ResultCount, SelectFilter,
 } from '#components/erp/list-page';
 import { SKELETON_ROW_COUNT, skeletonColumns, skeletonRows } from '#components/erp/list-skeleton';
+import { dictChoices, personChoices, useDictEntries, usePersonOptions } from '#components/erp/options';
 import { useEntityList } from '#components/erp/list-state';
+import { Input } from '#components/ui/input';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 
@@ -27,6 +29,10 @@ interface ListRow {
   readonly customer?: PartnerRef | null;
   readonly supplier?: PartnerRef | null;
   readonly typeLabel?: string | null;
+  readonly fundAccountLabel?: string | null;
+  readonly projectLabel?: string | null;
+  readonly currencyCode?: string | null;
+  readonly handler?: { readonly userId: string; readonly name: string } | null;
   readonly reconStatus?: 'unsettled' | 'partial' | 'settled';
   readonly totalAmount?: number;
   readonly periodAmount?: number;
@@ -50,15 +56,21 @@ export function ReconciliationListPage({ kind }: {
   const create = useCan({ resource: kind.resource, action: 'create' });
   const update = useCan({ resource: kind.resource, action: 'update' });
   const voiding = useCan({ resource: kind.resource, action: 'void' });
+  const dictView = useCan({ resource: { type: 'composite', id: 'bizDict' }, action: 'view' });
+  const optionsView = useCan({ resource: { type: 'composite', id: 'bizOptions' }, action: 'view' });
+  const funds = useDictEntries('fund_account', dictView.can);
+  const projects = useDictEntries('project', dictView.can);
+  const people = usePersonOptions(optionsView.can);
   const list = useEntityList<ListRow>({
     path: kind.api,
-    filterKeys: ['status', 'partnerId', 'type', 'from', 'to'],
+    filterKeys: ['status', 'partnerId', 'type', 'fundAccountCode', 'handlerUserId', 'projectCode', 'currencyCode', 'from', 'to'],
     enabled: view.can,
     pending: view.isPending,
   });
   const [expanded, setExpanded] = useFilterExpanded(list);
   const applied = [list.filters.status, list.filters.partnerId, list.filters.type,
-    list.filters.from, list.filters.to].filter(Boolean).length;
+    list.filters.fundAccountCode, list.filters.handlerUserId, list.filters.projectCode,
+    list.filters.currencyCode, list.filters.from, list.filters.to].filter(Boolean).length;
   const showFilters = expanded || applied > 0;
   const writable = update.can || voiding.can;
 
@@ -98,6 +110,24 @@ export function ReconciliationListPage({ kind }: {
           );
         },
       },
+      ...(kind.group === 'doc' && kind.id === 'income' ? [{
+        id: 'fundAccount', header: t('finance.fundAccount'),
+        cell: ({ row }: { row: { original: ListRow } }) => row.original.fundAccountLabel ?? <Dash />,
+      }] as ColumnDef<ListRow>[] : []),
+      ...(kind.group === 'doc' ? [
+        {
+          id: 'handler', header: t('finance.handler'),
+          cell: ({ row }: { row: { original: ListRow } }) => row.original.handler?.name ?? <Dash />,
+        },
+        {
+          id: 'project', header: t('finance.project'),
+          cell: ({ row }: { row: { original: ListRow } }) => row.original.projectLabel ?? <Dash />,
+        },
+        {
+          id: 'currency', header: t('finance.currency'),
+          cell: ({ row }: { row: { original: ListRow } }) => row.original.currencyCode ?? <Dash />,
+        },
+      ] as ColumnDef<ListRow>[] : []),
       {
         id: 'status', header: t('erp.fields.status'),
         cell: ({ row }) => <DocStatusBadge status={row.original.status} />,
@@ -155,6 +185,10 @@ export function ReconciliationListPage({ kind }: {
     partner: t(kind.group === 'recon' && kind.id === 'receivable'
       ? 'reconciliation.customer' : kind.group === 'recon' ? 'reconciliation.supplier' : 'reconciliation.customer'),
     amount: t(kind.group === 'recon' ? 'reconciliation.periodAmount' : 'reconciliation.totalAmount'),
+    fundAccount: t('finance.fundAccount'),
+    handler: t('finance.handler'),
+    project: t('finance.project'),
+    currency: t('finance.currency'),
     status: t('erp.fields.status'),
     reconStatus: t('reconciliation.reconStatus'),
   };
@@ -221,6 +255,26 @@ export function ReconciliationListPage({ kind }: {
               ]}
               onChange={(value) => list.setFilter('type', value)}
             />
+            {kind.group === 'doc' && kind.id === 'income' ? (
+              <SelectFilter label={t('finance.fundAccount')} value={list.filters.fundAccountCode ?? ''}
+                options={dictChoices(funds.items)}
+                onChange={(value) => list.setFilter('fundAccountCode', value)} />
+            ) : null}
+            {kind.group === 'doc' ? (
+              <>
+                <SelectFilter label={t('finance.handler')} value={list.filters.handlerUserId ?? ''}
+                  options={personChoices(people.items)}
+                  onChange={(value) => list.setFilter('handlerUserId', value)} />
+                <SelectFilter label={t('finance.project')} value={list.filters.projectCode ?? ''}
+                  options={dictChoices(projects.items)}
+                  onChange={(value) => list.setFilter('projectCode', value)} />
+                <div className='flex w-48 flex-col gap-1.5'>
+                  <span className='text-sm font-medium'>{t('finance.currency')}</span>
+                  <Input aria-label={t('finance.currency')} value={list.filters.currencyCode ?? ''}
+                    onChange={(event) => list.setFilter('currencyCode', event.target.value)} />
+                </div>
+              </>
+            ) : null}
             <DateFilter label={t('reconciliation.dateFrom')} value={list.filters.from ?? ''}
               onChange={(iso) => list.setFilter('from', iso)} />
             <DateFilter label={t('reconciliation.dateTo')} value={list.filters.to ?? ''} end

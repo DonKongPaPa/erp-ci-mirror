@@ -524,7 +524,7 @@ function StockForm({
                           value={line.itemId || null}
                           onValueChange={(value) => {
                             const chosen = items?.find((item) => item.id === value);
-                            setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '' });
+                            setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '', spec: chosen?.spec ?? null, categoryCode: chosen?.categoryCode ?? null, barcode: chosen?.barcode ?? null });
                           }}
                           disabled={busy}
                         >
@@ -546,6 +546,21 @@ function StockForm({
                       </CellField>
                     );
                   },
+                },
+                {
+                  id: 'spec',
+                  header: t('stocktaking.fields.spec'),
+                  cell: ({ row }) => row.original.spec || <Dash />,
+                },
+                {
+                  id: 'category',
+                  header: t('stocktaking.fields.category'),
+                  cell: ({ row }) => row.original.categoryCode || <Dash />,
+                },
+                {
+                  id: 'barcode',
+                  header: t('stocktaking.fields.barcode'),
+                  cell: ({ row }) => row.original.barcode || <Dash />,
                 },
                 {
                   id: 'systemQty',

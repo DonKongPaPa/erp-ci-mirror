@@ -53,6 +53,7 @@ const RULE_STATUS: Readonly<
   'not-editable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'operation-not-in-route': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'invalid-input': { status: 'INVALID_ARGUMENT' },
+  'owner-inactive': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 const RULE_REASON: Readonly<Record<ProductionRuleCode, string>> = {
   'not-found': 'WO_NOT_FOUND',
@@ -61,6 +62,7 @@ const RULE_REASON: Readonly<Record<ProductionRuleCode, string>> = {
   'not-editable': 'WO_NOT_EDITABLE',
   'operation-not-in-route': 'WO_OPERATION_NOT_IN_ROUTE',
   'invalid-input': 'WO_INVALID_INPUT',
+  'owner-inactive': 'WO_INVALID_INPUT',
 };
 
 function apiError(
@@ -170,6 +172,11 @@ export const UpdateInternalBody = CreateInternalBody.partial().passthrough();
 export const CreateWorkOrderBody = z.object({
   productId: z.string().min(1).max(64),
   planQty: z.number(),
+  name: z.string().trim().max(128).nullable().optional(),
+  plannedStartAt: z.string().datetime({ offset: true }).nullable().optional(),
+  plannedEndAt: z.string().datetime({ offset: true }).nullable().optional(),
+  ownerUserId: z.string().max(64).nullable().optional(),
+  sourceKey: z.string().max(64).nullable().optional(),
   demandDate: date.nullable().optional(),
   salesOrderId: optionalId.nullable(),
   priority: z.string().max(32).nullable().optional(),

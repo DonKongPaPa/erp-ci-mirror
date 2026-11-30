@@ -22,7 +22,7 @@ import {
   type RoutingRuleInput,
 } from './client.js';
 import { CATEGORIES } from './model.js';
-import { ticketErrorText } from './ticket-errors.js';
+import { isTicketPermissionDenied, ticketErrorText } from './ticket-errors.js';
 import {
   departmentsUnavailable,
   useTicketDepartments,
@@ -65,7 +65,12 @@ export function RoutingRulesCard({
         setError(undefined);
       },
       (next: unknown) => {
-        if (active) setError(ticketErrorText(next, t));
+        if (active)
+          setError(
+            isTicketPermissionDenied(next)
+              ? t('quality.routingRules.unavailable')
+              : ticketErrorText(next, t),
+          );
       },
     );
     return () => {
@@ -95,7 +100,7 @@ export function RoutingRulesCard({
       <CardContent className='flex flex-col gap-2'>
         {error && rules === undefined ? (
           <p role='alert' className='text-sm text-muted-foreground'>
-            {t('quality.routingRules.failed')}
+            {error}
           </p>
         ) : rules === undefined ? (
           CATEGORIES.map((category) => (

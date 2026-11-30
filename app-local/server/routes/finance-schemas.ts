@@ -68,6 +68,8 @@ const commonList = {
   status: status.optional(),
   supplierId: id.optional(),
   projectCode: code.optional(),
+  handlerUserId: id.optional(),
+  currencyCode: code.optional(),
   from: day.optional(),
   to: day.optional(),
   q: z.string().min(1).max(128).optional(),

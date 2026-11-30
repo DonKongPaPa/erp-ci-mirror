@@ -139,6 +139,15 @@ export function StocktakingListPage(): ReactElement {
         ),
       },
       {
+        id: 'itemSummary',
+        header: t('stocktaking.columns.itemSummary'),
+        cell: ({ row }) => {
+          const item = row.original.itemSummary;
+          if (!item) return <span className='text-muted-foreground'>—</span>;
+          return [item.code, item.name, item.spec, item.barcode].filter(Boolean).join(' ');
+        },
+      },
+      {
         id: 'warehouse',
         header: t('stocktaking.columns.warehouse'),
         cell: ({ row }) => row.original.warehouse.name,

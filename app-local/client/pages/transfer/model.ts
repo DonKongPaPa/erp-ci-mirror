@@ -18,6 +18,9 @@ export interface LineDraft {
   readonly itemId: string;
   /** 物料单位，给数量框做单位后缀；选物料时写入，拿不到就是空串。 */
   readonly unitCode: string;
+  readonly spec: string | null;
+  readonly categoryCode: string | null;
+  readonly barcode: string | null;
   readonly qty: string;
   readonly transferQty: string;
   readonly note: string;
@@ -41,6 +44,9 @@ export function newTransferLine(): LineDraft {
     key: `line-${Date.now()}-${lineSeed}`,
     itemId: '',
     unitCode: '',
+    spec: null,
+    categoryCode: null,
+    barcode: null,
     qty: '',
     transferQty: '',
     note: '',
@@ -72,6 +78,9 @@ export function transferFormOf(record: Transfer): TransferFormValues {
       key: `line-${index}-${line.id}`,
       itemId: line.itemId,
       unitCode: line.item.unitCode ?? '',
+      spec: line.item.spec ?? null,
+      categoryCode: line.item.categoryCode ?? null,
+      barcode: line.item.barcode ?? null,
       qty: String(line.qty),
       transferQty: line.transferQty === null ? '' : String(line.transferQty),
       note: line.note ?? '',

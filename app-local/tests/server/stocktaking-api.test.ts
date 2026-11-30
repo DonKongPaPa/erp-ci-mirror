@@ -142,11 +142,15 @@ test('盘点正向：快照不冻结库存，财务监盘结束后盘盈盘亏�
     expect(Number(line.systemQty)).toBe(10);
     expect(line.actualQty).toBeNull();
     expect(Object.keys(line.item as Row).sort()).toEqual(
-      ['barcode', 'code', 'id', 'name', 'spec', 'unitCode'],
+      ['barcode', 'categoryCode', 'code', 'id', 'name', 'spec', 'unitCode'],
     );
   }
   for (const key of FORBIDDEN_KEYS) expect(Object.keys(body)).not.toContain(key);
   expect(Object.keys(body.warehouse as Row).sort()).toEqual(['id', 'name']);
+  const listed = await jsonOf(await keeper.session.fetch('/stocktakings', get()));
+  expect(Object.keys((listed.items as Row[])[0]!.itemSummary as Row).sort()).toEqual(
+    ['barcode', 'categoryCode', 'code', 'id', 'name', 'spec', 'unitCode'],
+  );
   // 仓管默认没有员工档案：缺省经办人为空，不再写一个后面过不了校验的标识。
   expect(body.handler, '非员工建单的经办人应为空').toBeNull();
 
@@ -449,3 +453,67 @@ test('字段校验修复: 实盘数量填 0 被服务端接受', async ({ testAp
   const line = (await jsonOf(staged)).lines?.[0];
   expect(Number(line?.actualQty)).toBe(0);
 });
+
+
+test('明细的物品属性跟随物料主档：改 spec 后旧单据详情与列表读回新值', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const keeper = await makeRoleUser(admin, testApp, 'stkspec', ['warehouse']);
+  const warehouseId = await createWarehouse(admin);
+  const itemId = await createItem(connection);
+  await connection.query.updateTable('items').set({ spec: 'SPEC-A' })
+    .where('id', '=', itemId).execute();
+  const created = await keeper.session.fetch('/stocktakings', write({
+    warehouseId, lines: [{ itemId }],
+  }));
+  expect(created.status).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  const before = await jsonOf(await keeper.session.fetch(`/stocktakings/${id}`, get()));
+  expect(before.lines![0]!.item).toMatchObject({ spec: 'SPEC-A' });
+
+  await connection.query.updateTable('items').set({ spec: 'SPEC-B' })
+    .where('id', '=', itemId).execute();
+  const after = await jsonOf(await keeper.session.fetch(`/stocktakings/${id}`, get()));
+  expect(after.lines![0]!.item).toMatchObject({ spec: 'SPEC-B' });
+  const listed = await jsonOf(await keeper.session.fetch('/stocktakings', get()));
+  expect((listed.items as Row[])[0]!.itemSummary).toMatchObject({ spec: 'SPEC-B' });
+}, 30_000);
+
+test('多行单：列表的物品摘要与详情的第一条明细取同一条', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const keeper = await makeRoleUser(admin, testApp, 'stkmulti', ['warehouse']);
+  const warehouseId = await createWarehouse(admin);
+  const itemA = await createItem(connection);
+  const itemB = await createItem(connection);
+
+  const created = await keeper.session.fetch('/stocktakings', write({
+    warehouseId, lines: [{ itemId: itemA }, { itemId: itemB }],
+  }));
+  expect(created.status, `建盘点单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+
+  // 明细主键是随机 UUID。把两行主键改成「先插入的那行 id 更大」，
+  // 让「不排序的列表查询」与详情（按 id 升序）必然取到不同的行。
+  const lines = await connection.repository<Row>('stocktakingDocLines')
+    .findMany({ filter: { docId: id } });
+  expect(lines).toHaveLength(2);
+  const firstInserted = lines.find((line) => line.itemId === itemA)!;
+  const secondInserted = lines.find((line) => line.itemId === itemB)!;
+  const firstId = String(firstInserted.id);
+  const secondId = String(secondInserted.id);
+  await connection.query.updateTable('stocktaking_doc_lines')
+    .set({ id: `zzz-${firstId}` }).where('id', '=', firstId).execute();
+  await connection.query.updateTable('stocktaking_doc_lines')
+    .set({ id: `aaa-${secondId}` }).where('id', '=', secondId).execute();
+
+  const detail = await jsonOf(await keeper.session.fetch(`/stocktakings/${id}`, get()));
+  const listed = await jsonOf(await keeper.session.fetch('/stocktakings', get()));
+  const listedRow = (listed.items as Row[]).find((row) => row.id === id)!;
+  expect(detail.lines).toHaveLength(2);
+  // 改过主键后按 id 升序的第一条是后插入的 itemB。
+  expect(detail.lines![0]!.itemId).toBe(itemB);
+  expect(listedRow.itemSummary).toMatchObject({ id: itemB });
+}, 30_000);

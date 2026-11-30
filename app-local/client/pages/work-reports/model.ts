@@ -12,6 +12,15 @@ export function statusText(t: Translate, status: string): string {
     : t('workReports.status.draft');
 }
 
+export function inspectionStatusText(
+  t: Translate,
+  status: 'notInspected' | 'inspected' | null | undefined,
+): string {
+  return status === 'inspected'
+    ? t('workReports.inspectionStatus.inspected')
+    : t('workReports.inspectionStatus.notInspected');
+}
+
 export function operationOptionText(
   t: Translate,
   option: {

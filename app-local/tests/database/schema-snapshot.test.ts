@@ -68,6 +68,9 @@ const BUSINESS_TABLES = [
   'staffBaselineLedger',
   // R017-07 撤回：迁移 202611300010_grant_revocation_ledger 新建的撤销账本。
   'grantRevocationLedger',
+  // R-068 工具片二 A：迁移 202611300014_legacy_migration_schema 新建的五张迁移档案表。
+  'legacyCodeMappings', 'legacyValueMaps', 'legacyDocLinks',
+  'legacyImportBatches', 'legacyImportIssues',
 ].sort();
 
 const physicalName = (collection: string): string =>

@@ -43,7 +43,8 @@ export type ProductionRuleCode =
   | 'bom-not-effective'
   | 'not-editable'
   | 'operation-not-in-route'
-  | 'invalid-input';
+  | 'invalid-input'
+  | 'owner-inactive';
 
 export class ProductionRuleError extends Error {
   public constructor(
@@ -87,6 +88,12 @@ export interface WorkOrderOperationInput {
 export interface CreateWorkOrderInput {
   readonly productId: string;
   readonly planQty: number;
+  // 复刻补齐 第 5 条：旧系统工单名称、计划起止、负责人与导入来源键。
+  readonly name?: string | null;
+  readonly plannedStartAt?: string | null;
+  readonly plannedEndAt?: string | null;
+  readonly ownerUserId?: string | null;
+  readonly sourceKey?: string | null;
   readonly demandDate?: string | null;
   readonly salesOrderId?: string | null;
   readonly priority?: string | null;
@@ -271,6 +278,51 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
     };
   }
 
+  /** 负责人只回标识与姓名，不带邮箱、手机、工号或部门。 */
+  private async ownerSummary(userId: string): Promise<Row> {
+    const user = await this.database.repository<Row>('user').findOne({
+      filter: { id: userId } as never,
+    });
+    return { userId, name: stringOrNull(user?.name) ?? userId };
+  }
+
+  /**
+   * 良品进度读时算：良品数 / 不良数为各工序之和；良品率分母为 0 回 0；
+   * 单道工序百分比 = min(良品 / 计划, 1)，计划为 0 时该块回 null（页面显示 —）。
+   */
+  private async progressOf(workOrderId: string): Promise<Row> {
+    const operations = await this.operationViews(workOrderId) as {
+      readonly operationId: string;
+      readonly stepNo: number;
+      readonly planQty: unknown;
+      readonly goodQty: unknown;
+      readonly badQty: unknown;
+      readonly operation: { readonly name?: unknown } | null;
+    }[];
+    const goodOf = (op: (typeof operations)[number]) => decimal(op.goodQty);
+    const planOf = (op: (typeof operations)[number]) => Number(op.planQty);
+    const goodQty = operations.reduce((sum, op) => sum + goodOf(op), 0);
+    const badQty = operations.reduce((sum, op) => sum + decimal(op.badQty), 0);
+    const denominator = goodQty + badQty;
+    return {
+      goodQty,
+      badQty,
+      goodRate: denominator === 0 ? 0 : goodQty / denominator,
+      goodProgress: operations.map((op) => ({
+        operationId: op.operationId,
+        stepNo: op.stepNo,
+        name: typeof op.operation?.name === 'string' ? op.operation.name : null,
+        goodQty: goodOf(op),
+        planQty: planOf(op),
+        // 没有人报工（良品与不良都为 0）显示 —；有过报工即使良品为 0 也显示百分比。
+        percent:
+          goodOf(op) + decimal(op.badQty) === 0 || planOf(op) <= 0
+            ? null
+            : Math.min(goodOf(op) / planOf(op), 1),
+      })),
+    };
+  }
+
   private async workOrderView(row: Row): Promise<Row> {
     const salesOrder = row.salesOrderId === null || row.salesOrderId === undefined
       ? null
@@ -280,6 +332,14 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
     return {
       id: row.id,
       docNo: row.docNo,
+      name: row.name ?? null,
+      plannedStartAt: iso(row.plannedStartAt),
+      plannedEndAt: iso(row.plannedEndAt),
+      owner: row.ownerUserId === null || row.ownerUserId === undefined
+        ? null
+        : await this.ownerSummary(asText(row.ownerUserId) ?? ''),
+      sourceKey: row.sourceKey ?? null,
+      ...(await this.progressOf(String(row.id))),
       salesOrderId: row.salesOrderId ?? null,
       salesOrder: salesOrder === undefined || salesOrder === null ? null : {
         id: salesOrder.id,
@@ -683,6 +743,9 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
   ): Promise<Row> {
     if (!asText(input.productId)) fail('invalid-input', 'productId');
     if (!(Number.isFinite(input.planQty) && input.planQty > 0)) fail('invalid-input', 'planQty');
+    if (input.ownerUserId !== null && input.ownerUserId !== undefined && input.ownerUserId !== '') {
+      if (!(await this.employees.isActive(input.ownerUserId))) fail('owner-inactive', 'ownerUserId');
+    }
     await this.assertSalesOrder(input.salesOrderId);
     // 已下达工单不允许改锁版快照：create 不接受 lockedBomId，显式传值由路由剥掉。
     const asOf = iso(input.demandDate) ?? today();
@@ -694,6 +757,11 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
         values: {
           id: randomUUID(),
           docNo,
+          name: asText(input.name) === '' ? null : input.name ?? null,
+          plannedStartAt: iso(input.plannedStartAt),
+          plannedEndAt: iso(input.plannedEndAt),
+          ownerUserId: asText(input.ownerUserId) === '' ? null : input.ownerUserId ?? null,
+          sourceKey: asText(input.sourceKey) === '' ? null : input.sourceKey ?? null,
           salesOrderId: input.salesOrderId ?? null,
           internalProductionOrderId: null,
           productId: input.productId,
@@ -717,6 +785,8 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
           docType: 'workOrders', docId: String(record.id), docNo,
           action: 'create',
           changeSummary: { changed: [
+            ...(input.name === undefined ? [] : [{ field: 'name', after: input.name }]),
+            ...(input.ownerUserId === undefined ? [] : [{ field: 'ownerUserId', after: input.ownerUserId }]),
             { field: 'planQty', after: input.planQty },
             ...(input.demandDate === undefined ? [] : [{ field: 'demandDate', after: iso(input.demandDate) }]),
             { field: 'status', after: 'issued' },
@@ -724,7 +794,7 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
             ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
           ] },
           requestId: log.requestId,
-          whitelist: OPLOG_FIELDS,
+          whitelist: [...OPLOG_FIELDS, 'name', 'ownerUserId', 'plannedStartAt', 'plannedEndAt'],
           sensitiveFields: [],
         });
       }

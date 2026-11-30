@@ -459,3 +459,31 @@ test('R-023 W3-4: 详情回包补四个窄摘要，形状逐项钉住且不带�
   expect(text).not.toContain('email');
   expect(text).not.toContain('phone');
 });
+
+test('R-023 复刻补齐: POST 忽略请求体里的 inspectionStatus；无授权者 403 且回包无 items', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await fixture(admin, testApp, connection, 100);
+  const created = await f.shop.fetch('/work-reports', write(
+    reportBody(f, 5, 0, { inspectionStatus: 'inspected' }),
+  ));
+  expect(created.status, `建报工失败：${await created.clone().text()}`).toBe(201);
+  const row = await jsonOf(created);
+  // schema 不收这个键：普通报工不能自称「已质检」。
+  expect(row.inspectionStatus ?? null).toBe(null);
+
+  const username = unique('r023outsider');
+  const made = await admin.fetch('/users', write({
+    name: '编造的局外人',
+    username,
+    email: `${username.toLowerCase()}@example.test`,
+    password: PASSWORD,
+    roleScopes: { app: [] },
+  }));
+  expect(made.status).toBe(201);
+  const outsider = await signIn(testApp, { username, password: PASSWORD });
+  const denied = await outsider.fetch('/work-reports', get());
+  expect(denied.status).toBe(403);
+  expect(await jsonOf(denied)).not.toHaveProperty('items');
+});

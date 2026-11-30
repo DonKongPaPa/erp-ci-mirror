@@ -68,6 +68,9 @@ export interface ReportActor {
   readonly mayReportForOthers: boolean;
 }
 export interface WorkReportInput {
+  // 复刻补齐 第 6 条：工作中心与设备随报工记录写入；质检状态不由此端点收。
+  readonly workCenterId?: string | null;
+  readonly equipment?: string | null;
   readonly workOrderOperationId: string;
   readonly shiftId: string;
   readonly employeeUserId?: string | null;
@@ -143,6 +146,18 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
     return requested;
   }
 
+  /** 工作中心只回编号与名称，不带负责人与人员联系方式。 */
+  private async workCenterSummary(value: unknown): Promise<Row | null> {
+    const id = asText(value);
+    if (id === '') return null;
+    const center = await this.database.repository<Row>('workCenters').findOne({
+      filter: { id } as never,
+    });
+    return center === undefined
+      ? { id, code: null, name: null }
+      : { id: center.id, code: asText(center.code) || null, name: asText(center.name) || null };
+  }
+
   private async view(row: Row): Promise<Row> {
     const good = decimal(row.goodQty);
     const bad = decimal(row.badQty);
@@ -154,6 +169,9 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
       workOrderOperationId: row.workOrderOperationId,
       shiftId: row.shiftId,
       employee: await this.person(String(row.employeeUserId)),
+      workCenter: await this.workCenterSummary(row.workCenterId),
+      equipment: asText(row.equipment) === '' ? null : row.equipment ?? null,
+      inspectionStatus: asText(row.inspectionStatus) === '' ? null : row.inspectionStatus ?? null,
       goodQty: good,
       badQty: bad,
       goodRate: sum === 0 ? 0 : round4(good / sum),
@@ -384,6 +402,8 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
           workOrderOperationId: operation.id,
           shiftId: input.shiftId,
           employeeUserId,
+          workCenterId: asText(input.workCenterId) === '' ? null : input.workCenterId ?? null,
+          equipment: asText(input.equipment) === '' ? null : input.equipment ?? null,
           goodQty: input.goodQty,
           badQty: input.badQty,
           defectItemId: input.badQty > 0 ? input.defectItemId ?? null : null,
@@ -408,10 +428,11 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
             { field: 'reportedAt', after: iso(input.reportedAt) ?? now },
             { field: 'status', after: postNow ? 'posted' : 'draft' },
             { field: 'shiftId', after: input.shiftId },
+            ...(input.equipment === undefined ? [] : [{ field: 'equipment', after: input.equipment }]),
             { field: 'employeeUserId', changed: true },
           ] },
           requestId: log.requestId,
-          whitelist: OPLOG_FIELDS,
+          whitelist: [...OPLOG_FIELDS, 'workCenterId', 'equipment'],
           sensitiveFields: OPLOG_SENSITIVE,
         });
       }

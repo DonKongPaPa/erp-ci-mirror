@@ -28,6 +28,7 @@ export interface ItemSummary {
   readonly spec: string | null;
   readonly unitCode: string;
   readonly barcode: string | null;
+  readonly categoryCode: string | null;
 }
 
 export interface DocFile {
@@ -50,6 +51,7 @@ export interface StocktakingLine {
 }
 
 export interface Stocktaking {
+  readonly itemSummary?: ItemSummary | null;
   readonly id: string;
   readonly docNo: string;
   readonly docDate: string;

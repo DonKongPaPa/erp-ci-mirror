@@ -923,7 +923,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     path: '/order-ledger',
   },
   {
-    // R-072 业务字典：九个类型一页，标签记在地址栏的 type 上。页面授权 `bizDict` 只给 root
+    // R-072 业务字典：多个类型一页，标签记在地址栏的 type 上。页面授权 `bizDict` 只给 root
     // （维护入口）；采购、销售、仓管持 bizDict.view 在单据里用下拉选值，默认不进这一页。
     auth: 'required',
     authz: {

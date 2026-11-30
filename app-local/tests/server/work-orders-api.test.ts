@@ -360,3 +360,45 @@ test('非法计划数量 400，响应里的 message 是中文规则说明而非�
   expect(message).toContain('计划数量');
   expect(message).not.toContain('Production rule violated');
 });
+
+test('R-023 复刻补齐: POST /work-orders 收名称/计划起止/负责人/优先级，停用负责人 422', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const planner = await makeUser(admin, testApp, 'r023fields', 'planning');
+  const productId = randomUUID();
+  await seedBom(connection, productId, '1.0', '2026-01-01');
+
+  const activeUserId = randomUUID();
+  await createEmployee(connection, activeUserId);
+  const leftUserId = randomUUID();
+  await createEmployee(connection, leftUserId, 'left');
+
+  const created = await planner.fetch('/work-orders', write({
+    productId,
+    planQty: 100,
+    name: '编造的工单名称',
+    plannedStartAt: '2026-11-30T00:00:00.000Z',
+    plannedEndAt: '2026-12-01T00:00:00.000Z',
+    ownerUserId: activeUserId,
+    priority: 'urgent',
+  }));
+  expect(created.status, `建单失败：${await created.clone().text()}`).toBe(201);
+  const row = await jsonOf(created);
+  expect(row).toMatchObject({
+    name: '编造的工单名称',
+    plannedStartAt: '2026-11-30T00:00:00.000Z',
+    plannedEndAt: '2026-12-01T00:00:00.000Z',
+    priority: 'urgent',
+  });
+  expect(row.owner).toEqual({ userId: activeUserId, name: activeUserId });
+  expect(Object.keys(row.owner as Row).sort()).toEqual(['name', 'userId']);
+
+  const rejected = await planner.fetch('/work-orders', write({
+    productId,
+    planQty: 100,
+    ownerUserId: leftUserId,
+  }));
+  expect(rejected.status, `停用负责人应 422：${await rejected.clone().text()}`).toBe(422);
+  expect((await jsonOf(rejected)).error?.reason).toBe('WO_INVALID_INPUT');
+});

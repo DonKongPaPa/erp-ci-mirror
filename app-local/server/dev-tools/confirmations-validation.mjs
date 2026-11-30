@@ -329,12 +329,17 @@ function asProcessed(value) {
   };
 }
 
+const MAX_CLARIFICATION_NOTE_LENGTH = 2000;
+
 function asClarification(value) {
   if (typeof value !== 'object' || value === null) return undefined;
   const item = value;
+  // 备注可以是空串（页面允许只点「请补充说明」不写想看什么）；2026-11-30 之前这里要求非空，
+  // 空备注的请求下一次读状态文件时就被丢掉 —— 题目刷新后回到「待确认」。
   if (
     !nonEmptyString(item.id) ||
-    !nonEmptyString(item.note) ||
+    typeof item.note !== 'string' ||
+    item.note.length > MAX_CLARIFICATION_NOTE_LENGTH ||
     !nonEmptyString(item.at)
   ) {
     return undefined;

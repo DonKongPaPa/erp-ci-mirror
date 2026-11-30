@@ -523,6 +523,50 @@ function InspectionForm({
         },
       },
       {
+        id: 'lossQty',
+        header: t('inspections.fields.lossQty'),
+        cell: ({ row }) => {
+          const line = row.original;
+          const suffix = `lossQty-${line.key}`;
+          return (
+            <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
+              <NumberField
+                id={`${formId}-loss-${line.key}`}
+                label={t('inspections.fields.lossQtyLine', { n: row.index + 1 })}
+                value={line.lossQty}
+                onChange={(value) => setLine(line.key, { lossQty: value })}
+                min={0}
+                step={1}
+                unit={line.unitCode || undefined}
+                disabled={busy}
+              />
+            </CellField>
+          );
+        },
+      },
+      {
+        id: 'retainedQty',
+        header: t('inspections.fields.retainedQty'),
+        cell: ({ row }) => {
+          const line = row.original;
+          const suffix = `retainedQty-${line.key}`;
+          return (
+            <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
+              <NumberField
+                id={`${formId}-retained-${line.key}`}
+                label={t('inspections.fields.retainedQtyLine', { n: row.index + 1 })}
+                value={line.retainedQty}
+                onChange={(value) => setLine(line.key, { retainedQty: value })}
+                min={0}
+                step={1}
+                unit={line.unitCode || undefined}
+                disabled={busy}
+              />
+            </CellField>
+          );
+        },
+      },
+      {
         id: 'unqualifiedQty',
         header: t('inspections.fields.unqualifiedQty'),
         cell: ({ row }) => (

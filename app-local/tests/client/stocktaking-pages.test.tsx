@@ -202,6 +202,7 @@ describe('R-020 盘点单页面', () => {
     const stored: Raw = {};
     handlers = {
       ...handlers,
+      'GET items': () => page({ ...ITEM, spec: 'SPEC-A', categoryCode: 'CAT-01', barcode: 'BC-0001' }),
       'POST stocktakings': (call) => {
         stored.created = call.json;
         return rawStocktaking({ id: 'r9', docNo: 'PD-20261127-0002', ...(call.json as Raw) });
@@ -213,6 +214,10 @@ describe('R-020 盘点单页面', () => {
     await choose(user, L.fields.warehouse, WAREHOUSE.name);
     await user.click(await screen.findByRole('button', { name: L.actions.addLine }, WAIT));
     await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM.code} ${ITEM.name}`);
+    // 选物料后带出规格 / 类目 / 条码只读摘要，提交体里不带这四个属性。
+    expect(await screen.findByText('SPEC-A', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('CAT-01', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('BC-0001', {}, WAIT)).toBeVisible();
     fireEvent.change(
       await screen.findByRole('textbox', { name: L.fields.actualQtyLine.replace('{{n}}', '1') }, WAIT),
       { target: { value: '12' } },
@@ -299,6 +304,58 @@ describe('R-020 盘点单页面', () => {
       WAIT,
     );
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('列表的物品摘要列显示编码、名称、规格与条码', async () => {
+    handlers = {
+      ...handlers,
+      'GET stocktakings': () => page(listRow({
+        itemSummary: {
+          id: ITEM.id, code: ITEM.code, name: ITEM.name,
+          spec: 'SPEC-A', unitCode: ITEM.unitCode,
+          barcode: 'BC-0001', categoryCode: 'CAT-01',
+        },
+      })),
+    };
+    await renderAt('/stocktakings', warehouse);
+    expect(
+      await screen.findByRole('columnheader', { name: L.columns.itemSummary }, WAIT),
+    ).toBeVisible();
+    const summary = await screen.findByText(
+      `${ITEM.code} ${ITEM.name} SPEC-A BC-0001`,
+      {},
+      WAIT,
+    );
+    expect(summary).toBeVisible();
+    // 摘要在列表行里，与单号同处一行。
+    const row = summary.closest('tr');
+    expect(row).not.toBeNull();
+    expect(within(row!).getByText('PD-20261127-0001')).toBeVisible();
+  });
+
+  it('明细列出规格、单位、类目与条码四列，值来自物料主档', async () => {
+    handlers = {
+      ...handlers,
+      'GET stocktakings/r1': () => rawStocktaking({
+        lines: [{
+          id: 'l1', itemId: ITEM.id, systemQty: 10, actualQty: 10,
+          deltaQty: 0, result: 'balanced', note: null,
+          item: {
+            id: ITEM.id, code: ITEM.code, name: ITEM.name,
+            spec: '0.5mm', unitCode: ITEM.unitCode,
+            barcode: 'BC-0001', categoryCode: 'CAT-01',
+          },
+        }],
+      }),
+    };
+    await renderAt('/stocktakings/r1', warehouse);
+    for (const name of [L.fields.spec, L.fields.unit, L.fields.category, L.fields.barcode]) {
+      expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
+    }
+    // 规格在物品摘要与新列里各出现一次，两处都来自同一条物料主档。
+    expect((await screen.findAllByText('0.5mm', {}, WAIT)).length).toBeGreaterThan(0);
+    expect(await screen.findByText('CAT-01', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('BC-0001', {}, WAIT)).toBeVisible();
   });
 
   it('结束按钮按会话实际持有的 finish 动作显隐：仓管看不到，财务看得到', async () => {

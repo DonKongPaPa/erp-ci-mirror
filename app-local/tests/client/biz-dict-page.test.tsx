@@ -19,6 +19,7 @@ import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
+import { BIZ_DICT_TYPES } from '../../server/providers/biz-dict.js';
 import BizDictEditPage from '../../client/pages/biz-dict/edit.js';
 import BizDictPage from '../../client/pages/biz-dict/index.js';
 import BizDictNewPage from '../../client/pages/biz-dict/new.js';
@@ -46,17 +47,8 @@ const readOnly: AuthorizationSnapshot = {
 /** 页面文案就用应用自己的语言包；夹具只替换 HTTP，不另造一份译文。 */
 const copy = { bizDict: enUS.bizDict };
 
-const types = [
-  'project',
-  'settlement',
-  'supplier_group',
-  'customer_group',
-  'income_type',
-  'expense_type',
-  'invoice_type',
-  'tax_rate',
-  'fund_account',
-].map((dictType) => ({ dictType, label: `Sample ${dictType}` }));
+/** 类型清单取服务端的真实白名单，页面改几个页签就会红。 */
+const types = BIZ_DICT_TYPES.map((dictType) => ({ dictType, label: `Sample ${dictType}` }));
 
 function entry(overrides: Record<string, unknown> = {}) {
   return {
@@ -145,10 +137,10 @@ beforeEach(() => {
 });
 
 describe('R-072 业务字典页', () => {
-  it('renders nine types and the active entries of the selected type', async () => {
+  it('renders every registered type and the active entries of the selected type', async () => {
     await listFixture();
 
-    expect(await screen.findAllByRole('tab', {}, WAIT)).toHaveLength(9);
+    expect(await screen.findAllByRole('tab', {}, WAIT)).toHaveLength(BIZ_DICT_TYPES.length);
     expect(
       await screen.findByRole('tab', { name: 'Sample tax_rate' }, WAIT),
     ).toHaveAttribute('aria-selected', 'true');

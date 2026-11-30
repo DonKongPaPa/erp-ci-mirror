@@ -1966,6 +1966,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "currency_code": {
+        "character_maximum_length": 8,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "doc_no": {
         "character_maximum_length": 32,
         "column_default": null,
@@ -2062,6 +2070,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "status": {
         "character_maximum_length": 16,
         "column_default": "'draft'::character varying",
@@ -2107,6 +2131,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_expense_records_date ON expense_records USING btree (expense_date)",
         "indexname": "ix_expense_records_date",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_expense_records_source_key ON expense_records USING btree (source_key)",
+        "indexname": "ix_expense_records_source_key",
       },
       {
         "indexdef": "CREATE INDEX ix_expense_records_supplier ON expense_records USING btree (supplier_id)",
@@ -2228,6 +2256,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "status": {
         "character_maximum_length": 16,
         "column_default": "'draft'::character varying",
@@ -2253,6 +2297,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_finance_request_docs_date ON finance_request_docs USING btree (doc_type, request_date)",
         "indexname": "ix_finance_request_docs_date",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_finance_request_docs_source_key ON finance_request_docs USING btree (source_key)",
+        "indexname": "ix_finance_request_docs_source_key",
       },
       {
         "indexdef": "CREATE UNIQUE INDEX pk_finance_request_docs ON finance_request_docs USING btree (id)",
@@ -3296,6 +3344,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "currency_code": {
+        "character_maximum_length": 8,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "customer_id": {
         "character_maximum_length": 64,
         "column_default": null,
@@ -3376,6 +3432,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "status": {
         "character_maximum_length": 16,
         "column_default": "'draft'::character varying",
@@ -3417,6 +3489,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_income_records_date ON income_records USING btree (income_date)",
         "indexname": "ix_income_records_date",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_income_records_source_key ON income_records USING btree (source_key)",
+        "indexname": "ix_income_records_source_key",
       },
       {
         "indexdef": "CREATE UNIQUE INDEX pk_income_records ON income_records USING btree (id)",
@@ -4024,6 +4100,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "currency_code": {
+        "character_maximum_length": 8,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "doc_no": {
         "character_maximum_length": 32,
         "column_default": null,
@@ -4096,6 +4180,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "status": {
         "character_maximum_length": 16,
         "column_default": "'draft'::character varying",
@@ -4141,6 +4241,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_invoice_receipt_records_date ON invoice_receipt_records USING btree (invoice_date)",
         "indexname": "ix_invoice_receipt_records_date",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_invoice_receipt_records_source_key ON invoice_receipt_records USING btree (source_key)",
+        "indexname": "ix_invoice_receipt_records_source_key",
       },
       {
         "indexdef": "CREATE INDEX ix_invoice_receipt_records_supplier ON invoice_receipt_records USING btree (supplier_id)",
@@ -4523,6 +4627,356 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE UNIQUE INDEX pk_job_grades ON job_grades USING btree (id)",
         "indexname": "pk_job_grades",
+      },
+    ],
+  },
+  "legacyCodeMappings": {
+    "columns": {
+      "domain": {
+        "character_maximum_length": 32,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "legacy_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "new_code": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "new_id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "new_table": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "note": {
+        "character_maximum_length": 500,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+    },
+    "indexes": [
+      {
+        "indexdef": "CREATE UNIQUE INDEX pk_legacy_code_mappings ON legacy_code_mappings USING btree (id)",
+        "indexname": "pk_legacy_code_mappings",
+      },
+      {
+        "indexdef": "CREATE UNIQUE INDEX uq_legacy_code_mappings_domain_key ON legacy_code_mappings USING btree (domain, legacy_key)",
+        "indexname": "uq_legacy_code_mappings_domain_key",
+      },
+    ],
+  },
+  "legacyDocLinks": {
+    "columns": {
+      "from_domain": {
+        "character_maximum_length": 32,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "from_source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "relation": {
+        "character_maximum_length": 32,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "to_domain": {
+        "character_maximum_length": 32,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "to_source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+    },
+    "indexes": [
+      {
+        "indexdef": "CREATE INDEX ix_legacy_doc_links_from ON legacy_doc_links USING btree (from_domain, from_source_key)",
+        "indexname": "ix_legacy_doc_links_from",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_legacy_doc_links_to ON legacy_doc_links USING btree (to_domain, to_source_key)",
+        "indexname": "ix_legacy_doc_links_to",
+      },
+      {
+        "indexdef": "CREATE UNIQUE INDEX pk_legacy_doc_links ON legacy_doc_links USING btree (id)",
+        "indexname": "pk_legacy_doc_links",
+      },
+      {
+        "indexdef": "CREATE UNIQUE INDEX uq_legacy_doc_links_edge ON legacy_doc_links USING btree (from_domain, from_source_key, to_domain, to_source_key, relation)",
+        "indexname": "uq_legacy_doc_links_edge",
+      },
+    ],
+  },
+  "legacyImportBatches": {
+    "columns": {
+      "checkpoint": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "json",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "counts": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "json",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "dir": {
+        "character_maximum_length": 512,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "finished_at": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "timestamp with time zone",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "idem_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "manifest_sha256": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "phase": {
+        "character_maximum_length": 32,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "started_at": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "timestamp with time zone",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+    },
+    "indexes": [
+      {
+        "indexdef": "CREATE UNIQUE INDEX pk_legacy_import_batches ON legacy_import_batches USING btree (id)",
+        "indexname": "pk_legacy_import_batches",
+      },
+      {
+        "indexdef": "CREATE UNIQUE INDEX uq_legacy_import_batches_idem ON legacy_import_batches USING btree (idem_key)",
+        "indexname": "uq_legacy_import_batches_idem",
+      },
+    ],
+  },
+  "legacyImportIssues": {
+    "columns": {
+      "batch_id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "field": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "legacy_value": {
+        "character_maximum_length": 256,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "reason": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "status": {
+        "character_maximum_length": 32,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+    },
+    "indexes": [
+      {
+        "indexdef": "CREATE UNIQUE INDEX pk_legacy_import_issues ON legacy_import_issues USING btree (id)",
+        "indexname": "pk_legacy_import_issues",
+      },
+      {
+        "indexdef": "CREATE UNIQUE INDEX uq_legacy_import_issues_row ON legacy_import_issues USING btree (batch_id, source_key, field, legacy_value)",
+        "indexname": "uq_legacy_import_issues_row",
+      },
+    ],
+  },
+  "legacyValueMaps": {
+    "columns": {
+      "id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "legacy_value": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "map_type": {
+        "character_maximum_length": 32,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "new_value": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "note": {
+        "character_maximum_length": 500,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+    },
+    "indexes": [
+      {
+        "indexdef": "CREATE UNIQUE INDEX pk_legacy_value_maps ON legacy_value_maps USING btree (id)",
+        "indexname": "pk_legacy_value_maps",
+      },
+      {
+        "indexdef": "CREATE UNIQUE INDEX uq_legacy_value_maps_type_value ON legacy_value_maps USING btree (map_type, legacy_value)",
+        "indexname": "uq_legacy_value_maps_type_value",
       },
     ],
   },
@@ -6482,6 +6936,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "status": {
         "character_maximum_length": 16,
         "column_default": "'draft'::character varying",
@@ -6519,6 +6989,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_payable_recons_date ON payable_recons USING btree (recon_date)",
         "indexname": "ix_payable_recons_date",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_payable_recons_source_key ON payable_recons USING btree (source_key)",
+        "indexname": "ix_payable_recons_source_key",
       },
       {
         "indexdef": "CREATE INDEX ix_payable_recons_supplier ON payable_recons USING btree (supplier_id)",
@@ -7518,6 +7992,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "status": {
         "character_maximum_length": 32,
         "column_default": "'draft'::character varying",
@@ -7607,6 +8097,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_purchase_orders_request ON purchase_orders USING btree (purchase_request_id)",
         "indexname": "ix_purchase_orders_request",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_purchase_orders_source_key ON purchase_orders USING btree (source_key)",
+        "indexname": "ix_purchase_orders_source_key",
       },
       {
         "indexdef": "CREATE INDEX ix_purchase_orders_status_order_date ON purchase_orders USING btree (status, order_date)",
@@ -8332,6 +8826,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "status": {
         "character_maximum_length": 16,
         "column_default": "'draft'::character varying",
@@ -8365,6 +8875,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_receivable_recons_date ON receivable_recons USING btree (recon_date)",
         "indexname": "ix_receivable_recons_date",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_receivable_recons_source_key ON receivable_recons USING btree (source_key)",
+        "indexname": "ix_receivable_recons_source_key",
       },
       {
         "indexdef": "CREATE UNIQUE INDEX pk_receivable_recons ON receivable_recons USING btree (id)",
@@ -8962,6 +9476,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "source_type": {
         "character_maximum_length": 16,
         "column_default": null,
@@ -8991,6 +9521,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_return_docs_source ON return_docs USING btree (source_type, source_id)",
         "indexname": "ix_return_docs_source",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_return_docs_source_key ON return_docs USING btree (source_key)",
+        "indexname": "ix_return_docs_source_key",
       },
       {
         "indexdef": "CREATE INDEX ix_return_docs_type_status_created ON return_docs USING btree (doc_type, status, created_at)",
@@ -9118,6 +9652,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "currency_code": {
+        "character_maximum_length": 8,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "customer_id": {
         "character_maximum_length": 64,
         "column_default": null,
@@ -9198,6 +9740,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "status": {
         "character_maximum_length": 16,
         "column_default": "'draft'::character varying",
@@ -9239,6 +9797,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_sale_invoice_records_date ON sale_invoice_records USING btree (invoice_date)",
         "indexname": "ix_sale_invoice_records_date",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_sale_invoice_records_source_key ON sale_invoice_records USING btree (source_key)",
+        "indexname": "ix_sale_invoice_records_source_key",
       },
       {
         "indexdef": "CREATE UNIQUE INDEX pk_sale_invoice_records ON sale_invoice_records USING btree (id)",
@@ -9530,6 +10092,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "status": {
         "character_maximum_length": 32,
         "column_default": "'draft'::character varying",
@@ -9615,6 +10193,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_sales_orders_quotation ON sales_orders USING btree (quotation_id)",
         "indexname": "ix_sales_orders_quotation",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_sales_orders_source_key ON sales_orders USING btree (source_key)",
+        "indexname": "ix_sales_orders_source_key",
       },
       {
         "indexdef": "CREATE INDEX ix_sales_orders_status_order_date ON sales_orders USING btree (status, order_date)",
@@ -9773,6 +10355,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "column_default": null,
         "data_type": "character varying",
         "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "opening_cost": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "numeric",
+        "is_nullable": "YES",
+        "numeric_precision": 18,
+        "numeric_scale": 4,
+      },
+      "opening_cost_currency": {
+        "character_maximum_length": 16,
+        "column_default": "'CNY'::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
         "numeric_precision": null,
         "numeric_scale": null,
       },
@@ -10176,6 +10774,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "source_key": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_system": {
+        "character_maximum_length": 32,
+        "column_default": "''::character varying",
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "source_type": {
         "character_maximum_length": 32,
         "column_default": null,
@@ -10289,6 +10903,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_stock_docs_source ON stock_docs USING btree (source_type, source_id)",
         "indexname": "ix_stock_docs_source",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_stock_docs_source_key ON stock_docs USING btree (source_key)",
+        "indexname": "ix_stock_docs_source_key",
       },
       {
         "indexdef": "CREATE INDEX ix_stock_docs_type_status_created ON stock_docs USING btree (doc_type, status, created_at)",
@@ -11282,6 +11900,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "name": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "owner_user_id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "plan_qty": {
         "character_maximum_length": null,
         "column_default": null,
@@ -11289,6 +11923,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "is_nullable": "NO",
         "numeric_precision": 18,
         "numeric_scale": 4,
+      },
+      "planned_end_at": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "timestamp with time zone",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "planned_start_at": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "timestamp with time zone",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
       },
       "priority": {
         "character_maximum_length": 32,
@@ -11315,6 +11965,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_scale": null,
       },
       "sales_order_id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "source_key": {
         "character_maximum_length": 64,
         "column_default": null,
         "data_type": "character varying",
@@ -11355,6 +12013,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE UNIQUE INDEX uq_work_orders_doc_no ON work_orders USING btree (doc_no)",
         "indexname": "uq_work_orders_doc_no",
+      },
+      {
+        "indexdef": "CREATE UNIQUE INDEX uq_work_orders_source ON work_orders USING btree (source_key)",
+        "indexname": "uq_work_orders_source",
       },
     ],
   },
@@ -11408,6 +12070,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "equipment": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "good_qty": {
         "character_maximum_length": null,
         "column_default": null,
@@ -11421,6 +12091,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "column_default": null,
         "data_type": "character varying",
         "is_nullable": "NO",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "inspection_status": {
+        "character_maximum_length": 16,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
         "numeric_precision": null,
         "numeric_scale": null,
       },
@@ -11472,6 +12150,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "work_center_id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "work_order_id": {
         "character_maximum_length": 64,
         "column_default": null,
@@ -11497,6 +12183,10 @@ exports[`业务表结构与入库快照一致 1`] = `
       {
         "indexdef": "CREATE INDEX ix_work_reports_wo_op ON work_reports USING btree (work_order_operation_id, reported_at)",
         "indexname": "ix_work_reports_wo_op",
+      },
+      {
+        "indexdef": "CREATE INDEX ix_work_reports_work_center ON work_reports USING btree (work_center_id)",
+        "indexname": "ix_work_reports_work_center",
       },
       {
         "indexdef": "CREATE UNIQUE INDEX pk_work_reports ON work_reports USING btree (id)",

@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FeedbackPage from '../../client/extensions/dev-feedback/index.js';
 import FeedbackPanel from '../../client/extensions/dev-feedback/panel.js';
@@ -169,6 +173,27 @@ describe('截图附件走真实应用端点', () => {
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
     'base64',
   );
+
+  // 服务端按 FEEDBACK_REPO_ROOT 找仓库根；镜像不带 HANDOFF/，靠向上找真实登记表会 500。
+  // 与 tests/server/dev-feedback.test.ts 一样给临时夹具根，不依赖检出里有没有 HANDOFF/。
+  // 变量名不叫 repoRoot：那不是检出根，ci-mirror 的白名单扫描只把 repoRoot/appRoot 当检出根。
+  let repo = '';
+  let previousRepo: string | undefined;
+  beforeAll(() => {
+    repo = mkdtempSync(path.join(tmpdir(), 'hs-feedback-attachment-'));
+    mkdirSync(path.join(repo, 'HANDOFF', 'tasks'), { recursive: true });
+    writeFileSync(
+      path.join(repo, 'HANDOFF', 'tasks', 'feature-registry.json'),
+      `${JSON.stringify(FIXTURE_REGISTRY, null, 2)}\n`,
+    );
+    previousRepo = process.env.FEEDBACK_REPO_ROOT;
+    process.env.FEEDBACK_REPO_ROOT = repo;
+  });
+  afterAll(() => {
+    if (previousRepo === undefined) delete process.env.FEEDBACK_REPO_ROOT;
+    else process.env.FEEDBACK_REPO_ROOT = previousRepo;
+    rmSync(repo, { recursive: true, force: true });
+  });
 
   it('图片地址带应用挂载路径，请求回 200 与图片类型', async () => {
     let attachmentId = '';

@@ -70,6 +70,7 @@ export default function QualityPage(): ReactElement {
   // （派单也是确认的一种），页面不再自留一份本会话的副本。
   const [draftStats, setDraftStats] = useState<QualityDraftingStats>();
   const [statsError, setStatsError] = useState<string>();
+  const [statsDenied, setStatsDenied] = useState(false);
   const [statsReloadToken, setStatsReloadToken] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
@@ -144,12 +145,14 @@ export default function QualityPage(): ReactElement {
         if (!active) return;
         setDraftStats(next);
         setStatsError(undefined);
+        setStatsDenied(false);
       },
       (next: unknown) => {
         if (!active) return;
         // 有上一轮的数字就继续显示它们，但失败要亮在卡片上（stale 提示），
         // 不能让旧数字悄悄装成当前值；一个数字都没有才显示整卡的读取失败。
         setStatsError(ticketErrorText(next, t));
+        setStatsDenied(isTicketPermissionDenied(next));
       },
     );
     return () => {
@@ -247,6 +250,7 @@ export default function QualityPage(): ReactElement {
           <DraftingOutcomesCard
             stats={draftStats}
             error={statsError}
+            permissionDenied={statsDenied}
             onRetry={retryStats}
           />
         </div>

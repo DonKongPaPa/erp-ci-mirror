@@ -300,7 +300,10 @@ export function appendAnswer(
   attachments?: readonly AnswerAttachment[],
   links?: readonly AnswerLink[],
 ): ConfirmationState {
+  // 整份状态都要带上：clarifications、processed 不能在某一次写答复时被丢掉
+  //（2026-11-30 用户请求补充说明后一答复别的题，「等补充」就清零了）。
   return {
+    ...state,
     answers: [
       ...state.answers,
       {
@@ -329,7 +332,9 @@ export function markProcessed(
   }
   if (ref.trim().length === 0) throw new InvalidConfirmationProcess('MISSING_REF');
   if (note.trim().length === 0) throw new InvalidConfirmationProcess('MISSING_NOTE');
+  // 同上：整份状态都带上，处理一道题不能把补充说明的请求丢掉。
   return {
+    ...state,
     answers: state.answers,
     processed: {
       ...state.processed,

@@ -55,7 +55,9 @@ export const UpdateSaleInvoiceBody = z.object({
 export const DocListQuery = z.object({
   status: status.optional(), customerId: id.optional(), bindMode: bindMode.optional(),
   typeCode: code.optional(), from: day.optional(), to: day.optional(),
-  projectCode: code.optional(), q: z.string().min(1).max(128).optional(),
+  projectCode: code.optional(), fundAccountCode: code.optional(),
+  handlerUserId: id.optional(), currencyCode: code.optional(),
+  q: z.string().min(1).max(128).optional(),
   page, pageSize,
 });
 

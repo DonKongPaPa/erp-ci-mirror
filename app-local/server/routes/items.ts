@@ -174,13 +174,32 @@ export function visibleItem(
   row: ItemRecord,
   canPurchase: boolean,
   canSales: boolean,
+  canStock = false,
 ): Record<string, unknown> {
-  const { basePurchasePrice: _purchase, baseSalesPrice: _sales, ...rest } = row;
+  const {
+    basePurchasePrice: _purchase,
+    baseSalesPrice: _sales,
+    currentStock: _stock,
+    stockStatus: _stockStatus,
+    ...rest
+  } = row;
   return {
     ...rest,
     ...(canPurchase ? { basePurchasePrice: row.basePurchasePrice } : {}),
     ...(canSales ? { baseSalesPrice: row.baseSalesPrice } : {}),
+    ...(canStock
+      ? { currentStock: row.currentStock ?? 0, stockStatus: row.stockStatus ?? 'normal' }
+      : {}),
   };
+}
+
+/** 库存列归 inventory:stockView；没有只读返回 false，不抛、不影响 items.view。 */
+export async function hasStockView(context: ItemsContext): Promise<boolean> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: 'inventory' },
+    action: 'stockView',
+  });
+  return decision.effect !== 'deny';
 }
 
 /** 四个读写端点共用：先取两个价格动作的判定，再裁列。 */
@@ -285,11 +304,16 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeItems(context, 'view');
         const query = context.req.valid('query');
-        const result = await reader.list(query);
         const visible = await priceVisibility(context);
+        const canStock = await hasStockView(context);
+        // 库存状况是 currentStock 的派生值，列按 stockView 裁掉了，筛选也不能当探针：
+        // 没有库存读授权时剥掉 stockStatus，返回与不带筛选一致的结果。
+        const result = await reader.list(
+          canStock ? query : { ...query, stockStatus: undefined },
+        );
         return context.json({
           items: result.items.map((row) =>
-            visibleItem(row, visible.canPurchase, visible.canSales),
+            visibleItem(row, visible.canPurchase, visible.canSales, canStock),
           ),
           total: result.total,
           page: query.page,
@@ -350,7 +374,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const row = await reader.detail(context.req.param('id'));
         if (row === undefined) throw missingItem(context, 'item-not-found');
         const visible = await priceVisibility(context);
-        return context.json(visibleItem(row, visible.canPurchase, visible.canSales));
+        const canStock = await hasStockView(context);
+        return context.json(
+          visibleItem(row, visible.canPurchase, visible.canSales, canStock),
+        );
       },
     );
 
@@ -430,7 +457,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           mutations.update(context.req.param('id'), body, undefined, operationOf(context)),
         );
         const visible = await priceVisibility(context);
-        return context.json(visibleItem(row, visible.canPurchase, visible.canSales));
+        const canStock = await hasStockView(context);
+        return context.json(
+          visibleItem(row, visible.canPurchase, visible.canSales, canStock),
+        );
       },
     );
 

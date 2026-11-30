@@ -124,6 +124,8 @@ export interface ItemRef {
   readonly name: string;
   readonly spec: string | null;
   readonly unitCode: string;
+  readonly barcode: string | null;
+  readonly categoryCode: string | null;
 }
 
 export interface TransferLineRecord {
@@ -146,6 +148,7 @@ export interface TransferSummary {
   readonly remark: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly itemSummary: ItemRef | null;
 }
 
 export interface TransferRecord extends TransferSummary {
@@ -250,6 +253,8 @@ interface ItemRow {
   name: string;
   spec: string | null;
   unit_code: string;
+  barcode: string | null;
+  category_code: string | null;
 }
 
 const num = (value: string | number): number => Number(value);
@@ -318,10 +323,32 @@ function validateLines(lines: readonly TransferLineInput[]): void {
   }
 }
 
+/** 列表行的物品摘要：取该单第一条明细的物料七键，不落快照、不回价格。 */
+async function itemSummariesOf(
+  knex: Knex,
+  docIds: readonly string[],
+): Promise<Map<string, ItemRef>> {
+  if (docIds.length === 0) return new Map();
+  // 与详情取「第一条明细」的次序一致：详情按 id 升序，列表也必须按 id 升序。
+  const rows = await knex<{ doc_id: string; item_id: string }>('transfer_doc_lines')
+    .select('doc_id', 'item_id').whereIn('doc_id', docIds as string[]).orderBy('id', 'asc');
+  const items = await knex<ItemRow>('items')
+    .select('id', 'code', 'name', 'spec', 'unit_code', 'barcode', 'category_code')
+    .whereIn('id', rows.map((row) => row.item_id));
+  const itemMap = new Map(items.map((item) => [item.id, itemView(item)]));
+  const result = new Map<string, ItemRef>();
+  for (const row of rows) {
+    const item = itemMap.get(row.item_id);
+    if (item !== undefined && !result.has(row.doc_id)) result.set(row.doc_id, item);
+  }
+  return result;
+}
+
 function summaryOf(
   row: HeaderRow,
   warehouses: Map<string, WarehouseRef>,
   people: Map<string, PersonRef>,
+  itemSummary: ItemRef | null,
 ): TransferSummary {
   const fallback = (id: string): WarehouseRef => ({ id, name: id });
   return {
@@ -337,6 +364,7 @@ function summaryOf(
     remark: row.remark,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
+    itemSummary,
   };
 }
 
@@ -344,11 +372,12 @@ function itemView(row: ItemRow): ItemRef {
   return {
     id: row.id, code: row.code, name: row.name,
     spec: row.spec ?? null, unitCode: row.unit_code,
+    barcode: row.barcode ?? null, categoryCode: row.category_code ?? null,
   };
 }
 
 function lineView(row: LineRow, items: Map<string, ItemRef>): TransferLineRecord {
-  const fallback: ItemRef = { id: row.item_id, code: row.item_id, name: row.item_id, spec: null, unitCode: '' };
+  const fallback: ItemRef = { id: row.item_id, code: row.item_id, name: row.item_id, spec: null, unitCode: '', barcode: null, categoryCode: null };
   return {
     id: row.id,
     itemId: row.item_id,
@@ -370,11 +399,11 @@ async function readDetail(
     .where({ doc_id: id }).orderBy('id', 'asc');
   const refs = await refsOf(knex, [row]);
   const itemRows = await knex<ItemRow>('items')
-    .select('id', 'code', 'name', 'spec', 'unit_code')
+    .select('id', 'code', 'name', 'spec', 'unit_code', 'barcode', 'category_code')
     .whereIn('id', lineRows.map((line) => line.item_id));
   const items = new Map(itemRows.map((item) => [item.id, itemView(item)]));
   return {
-    ...summaryOf(row, refs.warehouses, refs.people),
+    ...summaryOf(row, refs.warehouses, refs.people, items.get(lineRows[0]?.item_id ?? '') ?? null),
     lines: lineRows.map((line) => lineView(line, items)),
     files: await docFiles.filesOf(knex, 'transfer', id),
   };
@@ -437,8 +466,9 @@ export class DatabaseTransferReader implements TransferReader {
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize)) as HeaderRow[];
     const refs = await refsOf(knex, rows);
+    const summaries = await itemSummariesOf(knex, rows.map((row) => row.id));
     return {
-      items: rows.map((row) => summaryOf(row, refs.warehouses, refs.people)),
+      items: rows.map((row) => summaryOf(row, refs.warehouses, refs.people, summaries.get(row.id) ?? null)),
       total,
     };
   }

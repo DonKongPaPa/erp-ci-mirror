@@ -32,9 +32,10 @@ import {
   type WorkOrderRow,
   type WorkReportRow,
 } from './client.js';
-import { goodRateText, statusText } from './model.js';
+import { goodRateText, inspectionStatusText, statusText } from './model.js';
 import { WORK_REPORT_ENDPOINTS, WORK_REPORTS_RESOURCE } from './page-id.js';
 
+const DASH = <span className='text-muted-foreground'>—</span>;
 const FILTER_KEYS = [
   'workOrderId',
   'shiftId',
@@ -111,6 +112,21 @@ export default function WorkReportsPage(): ReactElement {
         id: 'employee',
         header: t('workReports.fields.employeeReadOnly'),
         cell: ({ row }) => row.original.employee.name || row.original.employee.userId,
+      },
+      {
+        id: 'workCenter',
+        header: t('workReports.fields.workCenter'),
+        cell: ({ row }) => row.original.workCenter?.name ?? row.original.workCenter?.code ?? DASH,
+      },
+      {
+        id: 'equipment',
+        header: t('workReports.fields.equipment'),
+        cell: ({ row }) => row.original.equipment ?? DASH,
+      },
+      {
+        id: 'inspectionStatus',
+        header: t('workReports.fields.inspectionStatus'),
+        cell: ({ row }) => inspectionStatusText(t, row.original.inspectionStatus),
       },
       {
         id: 'goodQty',
