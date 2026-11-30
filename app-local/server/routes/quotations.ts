@@ -193,6 +193,7 @@ interface QuotationBody {
   projectCode?: string | null;
   settlementCode?: string | null;
   customerOrderNo?: string | null;
+  remark?: string | null;
   handlerUserId?: string | null;
   discountAmount?: number;
   fileIds?: string[];
@@ -243,6 +244,9 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
           ...(query.status === undefined ? {} : { status: query.status }),
           validFrom: query.validFrom,
           validTo: query.validTo,
+          ...(query.handlerUserId === undefined ? {} : { handlerUserId: query.handlerUserId }),
+          ...(query.settlementCode === undefined ? {} : { settlementCode: query.settlementCode }),
+          ...(query.itemId === undefined ? {} : { itemId: query.itemId }),
           q: query.q,
           page: query.page,
           pageSize: query.pageSize,
@@ -318,6 +322,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
             projectCode: body.projectCode,
             settlementCode: body.settlementCode,
             customerOrderNo: body.customerOrderNo,
+            remark: body.remark,
             handlerUserId: body.handlerUserId,
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,
@@ -365,6 +370,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
             projectCode: body.projectCode,
             settlementCode: body.settlementCode,
             customerOrderNo: body.customerOrderNo,
+            remark: body.remark,
             handlerUserId: body.handlerUserId,
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,

@@ -1107,6 +1107,7 @@ const enUS = {
       nextContactFrom: 'Next contact date from',
       nextContactTo: 'Next contact date to',
     },
+    attachments: 'Customer attachments',
     contacts: 'Contacts',
     contact: {
       socialMediaType: 'Social media',
@@ -2069,6 +2070,8 @@ const enUS = {
       taxExcludedTotal: 'Tax-excluded total (yuan)',
       taxTotal: 'Total tax (yuan)',
       payableTotal: 'Payable total (yuan)',
+      itemSummary: 'Items',
+      remark: 'Remark',
       item: 'Item',
       unit: 'Unit',
       qty: 'Quantity',
@@ -2101,6 +2104,9 @@ const enUS = {
       project: 'Project',
       validFrom: 'Valid from',
       validTo: 'Valid to',
+      handler: 'Salesperson',
+      item: 'Item',
+      settlement: 'Settlement method',
     },
     form: {
       header: 'Header',

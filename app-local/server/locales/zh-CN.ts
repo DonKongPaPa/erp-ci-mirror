@@ -28,6 +28,7 @@ const zhCN: AppServerResource = {
       addressNotFound: '这个客户下没有这条交货地址。',
       dictCodeInvalid: '客户分组的码不是字典里在用的取值：{{reason}}。',
       customFieldsTooMany: '自定义字段最多 10 组。',
+      fileInvalid: '附件不合法（{{reason}}）。',
       personInvalid: '销售员不是在职员工：{{reason}}。',
       entityArgsConflict: '指定已有实体时不能再带实体信息：{{reason}}。',
     },

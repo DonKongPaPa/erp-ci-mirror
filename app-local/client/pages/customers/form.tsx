@@ -13,6 +13,7 @@ import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
+import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { FormSelect } from '../items/form-parts.js';
 import { useDesktopAutofocus } from '../../hooks/use-desktop-autofocus.js';
 import type { CustomerDictionaries } from './dictionaries.js';
@@ -362,6 +363,14 @@ export function CustomerFields({
             </Button>
           </div>
         ))}
+        <div className='flex flex-col gap-2'>
+          <span className='text-sm font-medium'>{t('customers.attachments')}</span>
+          <DocFilesPanel
+            files={customer?.files ?? []}
+            ids={values.fileIds}
+            onChange={(ids) => form.set('fileIds', [...ids])}
+          />
+        </div>
       </section>
 
       <section aria-label={t('customers.contacts')} className='flex flex-col gap-2'>

@@ -51,6 +51,7 @@ import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { FieldGroup } from '#components/ui/field';
 import { Input } from '#components/ui/input';
+import { Textarea } from '#components/ui/textarea';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
@@ -550,6 +551,16 @@ function QuotationForm({
                   disabled={busy}
                   value={values.customerOrderNo}
                   onChange={(event) => set('customerOrderNo', event.target.value)}
+                />
+              </PageField>
+              <PageField id={`${formId}-remark`} label={t('quotations.fields.remark')}>
+                <Textarea
+                  id={`${formId}-remark`}
+                  rows={2}
+                  maxLength={1000}
+                  disabled={busy}
+                  value={values.remark}
+                  onChange={(event) => set('remark', event.target.value)}
                 />
               </PageField>
               <PageField id={`${formId}-contactName`} label={t('quotations.fields.contactName')}>

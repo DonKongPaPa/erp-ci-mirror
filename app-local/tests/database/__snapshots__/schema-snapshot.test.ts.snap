@@ -8984,6 +8984,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "remark": {
+        "character_maximum_length": 1000,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "settlement_code": {
         "character_maximum_length": 32,
         "column_default": null,

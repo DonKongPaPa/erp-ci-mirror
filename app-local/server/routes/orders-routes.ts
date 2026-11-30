@@ -23,6 +23,7 @@ import {
   type ApiErrorStatus,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
+import { databaseManagerToken } from '@nocobase/db';
 import {
   getRequestLocale,
   getRequestTranslator,
@@ -30,6 +31,7 @@ import {
 } from '@nocobase/i18n/server';
 import { Hono, type Context } from 'hono';
 
+import { assertLegacyDocumentWritable } from '../legacy-doc-readonly.js';
 import { DocFileRuleError } from '../providers/doc-files.js';
 import { toLineFieldViolations } from '../providers/line-violations.js';
 import { StockRuleError } from '../providers/inventory.js';
@@ -313,6 +315,7 @@ export function createOrderApiRoutes(
     const authz = app.container.resolve(authorizationToken);
     const reader = app.container.resolve(orderReaderToken);
     const mutations = app.container.resolve(orderMutationsToken);
+    const database = app.container.resolve(databaseManagerToken);
 
     for (const route of [base, `${base}/*`]) {
       router.use(route, auth.required(), authz.middleware());
@@ -499,6 +502,7 @@ export function createOrderApiRoutes(
       apiValidator('json', updateBody),
       async (context) => {
         await authorizeOrder(context, resourceId, 'update');
+        await assertLegacyDocumentWritable(database, purchase ? 'purchase_orders' : 'sales_orders', context.req.param('id'));
         const body = context.req.valid('json') as OrderBody;
         const row = await withMappedErrors(context, async () =>
           mutations.update(kind, context.req.param('id'), {
@@ -541,6 +545,7 @@ export function createOrderApiRoutes(
       }),
       async (context) => {
         await authorizeOrder(context, resourceId, 'submit');
+        await assertLegacyDocumentWritable(database, purchase ? 'purchase_orders' : 'sales_orders', context.req.param('id'));
         const row = await withMappedErrors(context, async () =>
           mutations.submit(kind, context.req.param('id'), actorOf(context), requestIdOf(context)),
         );
@@ -572,6 +577,7 @@ export function createOrderApiRoutes(
       apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeOrder(context, resourceId, 'cancel');
+        await assertLegacyDocumentWritable(database, purchase ? 'purchase_orders' : 'sales_orders', context.req.param('id'));
         const row = await withMappedErrors(context, async () =>
           mutations.cancel(
             kind, context.req.param('id'), actorOf(context), requestIdOf(context),

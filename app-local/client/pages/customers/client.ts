@@ -1,4 +1,5 @@
 import type { ApiClient } from '@nocobase/app-client';
+import type { DocFile } from '#components/erp/doc-files';
 import type { EntityPage } from '#components/erp/list-state';
 
 /** 服务端的窄人员选项：只有标识与姓名，没有邮箱、手机号。 */
@@ -85,6 +86,7 @@ export interface CustomerDetail {
   readonly followUpStatusCode: string | null;
   readonly customFields: readonly CustomField[] | null;
   readonly lastContactAt: string | null;
+  readonly files: readonly DocFile[];
   readonly contacts: readonly Contact[];
   readonly addresses: readonly Address[];
   readonly createdAt: string;
@@ -123,6 +125,7 @@ export interface CreateCustomerInput {
   readonly legalPerson?: string | null;
   readonly followUpStatusCode?: string | null;
   readonly customFields?: readonly CustomField[] | null;
+  readonly fileIds?: readonly string[];
 }
 
 export interface UpdateCustomerInput {
@@ -144,6 +147,7 @@ export interface UpdateCustomerInput {
   readonly legalPerson?: string | null;
   readonly followUpStatusCode?: string | null;
   readonly customFields?: readonly CustomField[] | null;
+  readonly fileIds?: readonly string[];
 }
 
 export interface ContactInput {

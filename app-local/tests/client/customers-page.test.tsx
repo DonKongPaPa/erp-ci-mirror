@@ -72,6 +72,9 @@ const detail = (overrides: Record<string, unknown> = {}) => ({
   group: null,
   salesperson: null,
   note: null,
+  files: [{
+    id: 'f1', name: '客户附件.pdf', contentType: 'application/pdf', size: 128,
+  }],
   contacts: [
     {
       id: 'ct1',
@@ -249,6 +252,8 @@ describe('R-096 第三片 客户页', () => {
       'Basic information', 'Classification', 'Domestic attributes',
       'Follow-up', 'Delivery addresses', 'Other information',
     ]);
+    // 第 4 条：客户附件复用通用附件区，出现在「其他信息」里。
+    expect(await within(dialog).findByText('Customer attachments', {}, WAIT)).toBeVisible();
     // 销售员在「跟进信息」里，不是无标题的一格。
     const followUp = within(dialog).getByRole('region', { name: 'Follow-up' });
     expect(within(followUp).getByText('Salesperson')).toBeVisible();
@@ -452,6 +457,10 @@ describe('R-096 第三片 客户页', () => {
     expect(await within(drawer).findByText('Sample Contact Person', {}, WAIT)).toBeVisible();
     expect(within(drawer).getByText('Sample Street 1')).toBeVisible();
     expect(within(drawer).getByText('Operation log')).toBeVisible();
+    expect(within(drawer).getByText('Customer attachments')).toBeVisible();
+    const fileLink = within(drawer).getByText('客户附件.pdf').closest('a');
+    expect(fileLink).toHaveAttribute('href', expect.stringContaining('/api/doc-files/f1/content'));
+    expect(fileLink).toHaveAttribute('download', '客户附件.pdf');
     expect(within(drawer).queryByText('Related orders')).toBeNull();
   });
 

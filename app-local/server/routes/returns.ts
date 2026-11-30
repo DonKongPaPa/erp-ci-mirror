@@ -23,6 +23,7 @@ import {
   type ApiErrorStatus,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
+import { databaseManagerToken } from '@nocobase/db';
 import {
   getRequestLocale,
   getRequestTranslator,
@@ -43,6 +44,7 @@ import {
   VoidReturnBody,
   PostResultSchema,
 } from './returns-schemas.js';
+import { assertLegacyDocumentWritable } from '../legacy-doc-readonly.js';
 import { DocFileRuleError } from '../providers/doc-files.js';
 import { StockRuleError } from '../providers/inventory.js';
 import {
@@ -222,6 +224,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   const authz = app.container.resolve(authorizationToken);
   const reader = app.container.resolve(returnsReaderToken);
   const mutations = app.container.resolve(returnsMutationsToken);
+  const database = app.container.resolve(databaseManagerToken);
 
   for (const base of ['/purchase-returns', '/purchase-returns/*', '/sales-returns', '/sales-returns/*']) {
     router.use(base, auth.required(), authz.middleware());
@@ -343,8 +346,16 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       apiValidator('json', CreateReturnBody),
       async (context) => {
         await authorizeReturns(context, kind, 'create');
+        const body = context.req.valid('json');
+        if (body.sourceType === 'order') {
+          await assertLegacyDocumentWritable(
+            database,
+            kind === 'purchase' ? 'purchase_orders' : 'sales_orders',
+            body.sourceId,
+          );
+        }
         const row = await withMappedErrors(context, async () =>
-          await mutations.create(kind, context.req.valid('json'), actorOf(context), operationOf(context)));
+          await mutations.create(kind, body, actorOf(context), operationOf(context)));
         return context.json(row, 201);
       },
     );

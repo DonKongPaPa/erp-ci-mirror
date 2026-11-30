@@ -18,9 +18,11 @@ import {
   type ApiErrorStatus,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
+import { databaseManagerToken } from '@nocobase/db';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
+import { assertLegacyDocumentWritable } from '../legacy-doc-readonly.js';
 import { redactChangeSummary } from '../operation-log-redaction.js';
 import { OPERATION_LOG_DOC_TYPES } from '../operation-logs-resources.js';
 import {
@@ -200,6 +202,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   const auth = app.container.resolve(authenticationToken);
   const authz = app.container.resolve(authorizationToken);
   const service = app.container.resolve(documentCorrectionsServiceToken);
+  const database = app.container.resolve(databaseManagerToken);
 
   for (const base of ['/document-corrections', '/document-corrections/*']) {
     router.use(base, auth.required(), authz.middleware());
@@ -226,6 +229,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const actor = actorOf(context);
       const body = context.req.valid('json');
       const config = OPERATION_LOG_DOC_TYPES[body.docType];
+      if (config !== undefined) {
+        await assertLegacyDocumentWritable(database, config.table, body.docId);
+      }
       try {
         const created = await service.create(body, actor, async () => {
           if (config === undefined) return;

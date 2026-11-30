@@ -81,6 +81,7 @@ import {
   IdCard,
   Inbox,
   ListChecks,
+  MessageSquareText,
   MessageSquareWarning,
   MonitorSmartphone,
   Network,
@@ -98,6 +99,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   Store,
+  Table2,
   TableProperties,
   Undo2,
   Users,
@@ -249,7 +251,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     breadcrumb: { title: 'navigation.contactRecords' },
     componentLoader: () => import('./pages/contact-records/index.js'),
     name: 'contactRecords',
-    navigation: { title: 'navigation.contactRecords', icon: ClipboardList },
+    navigation: { title: 'navigation.contactRecords', icon: MessageSquareText },
     path: '/contact-records',
   },
   {
@@ -275,7 +277,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     breadcrumb: { title: 'navigation.contactRecordReports' },
     componentLoader: () => import('./pages/contact-records/report.js'),
     name: 'contactRecordReports',
-    navigation: { title: 'navigation.contactRecordReports', icon: ChartColumn },
+    navigation: { title: 'navigation.contactRecordReports', icon: Table2 },
     path: '/contact-record-reports',
   },
   {

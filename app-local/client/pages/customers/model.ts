@@ -69,6 +69,7 @@ export interface CustomerFormValues {
   readonly legalPerson: string;
   readonly followUpStatusCode: string;
   readonly customFields: readonly CustomFieldRow[];
+  readonly fileIds: readonly string[];
   readonly contacts: readonly ContactRow[];
   readonly addresses: readonly AddressRow[];
 }
@@ -129,6 +130,7 @@ export const emptyCustomerForm = (): CustomerFormValues => ({
   legalPerson: '',
   followUpStatusCode: '',
   customFields: [],
+  fileIds: [],
   contacts: [],
   addresses: [],
 });
@@ -154,6 +156,7 @@ export const customerFormOf = (detail: CustomerDetail): CustomerFormValues => ({
   legalPerson: detail.legalPerson ?? '',
   followUpStatusCode: detail.followUpStatusCode ?? '',
   customFields: (detail.customFields ?? []).map((field) => customFieldRowOf(field)),
+  fileIds: (detail.files ?? []).map((file) => file.id),
   contacts: detail.contacts.map((contact) => contactRowOf(contact)),
   addresses: detail.addresses.map((address) => addressRowOf(address)),
 });
@@ -210,6 +213,7 @@ export function createInputOf(values: CustomerFormValues): CreateCustomerInput {
     customFields: values.customFields.length > 0
       ? values.customFields.map((row) => ({ name: row.name.trim(), value: row.value }))
       : null,
+    fileIds: [...values.fileIds],
   };
 }
 
@@ -240,6 +244,8 @@ export function updateInputOf(
     result.customFields = values.customFields.length > 0
       ? values.customFields.map((row) => ({ name: row.name.trim(), value: row.value }))
       : null;
+  // 附件整组提交：表单里保留的 id 与上传得到的 id 一起发；空数组表示清空。
+  result.fileIds = [...values.fileIds];
   return result;
 }
 

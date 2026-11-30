@@ -180,6 +180,10 @@ export const CustomerDetailSchema = z.object({
   customFields: z.array(customField).nullable(),
   lastContactAt: z.string().nullable(),
   nextContactDate: z.string().nullable(),
+  // R-071 第 4 条：客户附件只有这四列，不回存储键与上传人。
+  files: z.array(z.object({
+    id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
+  })),
   contacts: z.array(partyContact),
   addresses: z.array(partyAddress),
   createdAt: z.string(),
@@ -220,6 +224,8 @@ export const CreateCustomerBody = z.object({
   ...createPartyBody,
   ...customerReplicaBody,
   salespersonUserId: nullableText(64),
+  // R-071 第 4 条：整组附件 id，最多 10 个；上传走通用 /doc-files。
+  fileIds: z.array(z.string().min(1).max(64)).optional(),
 });
 export type CreateCustomerInput = z.infer<typeof CreateCustomerBody>;
 
@@ -227,6 +233,7 @@ export const UpdateCustomerBody = z.object({
   ...updatePartyBody,
   ...customerReplicaBody,
   salespersonUserId: nullableText(64),
+  fileIds: z.array(z.string().min(1).max(64)).optional(),
 });
 export type UpdateCustomerInput = z.infer<typeof UpdateCustomerBody>;
 

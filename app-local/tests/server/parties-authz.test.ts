@@ -212,3 +212,32 @@ test('R-096: 只有客户权限的人读客户详情：不出现供应商侧列�
   expect((await sales.fetch('/suppliers', writeWithKey({ name: uniqueName('越界') }))).status)
     .toBe(403);
 }, TIMEOUT);
+
+test('R-071 第 4 条：客户附件内容按 customers.view 放行，采购 / 仓库 403；上传不放宽', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const sales = await makeUser(admin, testApp, 'r071files', ['sales']);
+  const purchase = await makeUser(admin, testApp, 'r071filebuy', ['purchase']);
+  const warehouse = await makeUser(admin, testApp, 'r071filestk', ['warehouse']);
+
+  const form = new FormData();
+  form.append('file', new File(
+    [Buffer.from('%PDF-1.4\n客户附件')], '客户附件.pdf', { type: 'application/pdf' },
+  ));
+  const uploaded = await sales.fetch('/doc-files', {
+    method: 'POST', headers: { origin: ORIGIN }, body: form,
+  });
+  expect(uploaded.status).toBe(201);
+  const file = await jsonOf(uploaded);
+
+  const created = await sales.fetch('/customers', writeWithKey({
+    name: uniqueName('附件授权客户'), fileIds: [String(file.id)],
+  }));
+  expect(created.status).toBe(201);
+
+  expect((await sales.fetch(`/doc-files/${String(file.id)}/content`, get())).status).toBe(200);
+  expect((await purchase.fetch(`/doc-files/${String(file.id)}/content`, get())).status).toBe(403);
+  expect((await warehouse.fetch(`/doc-files/${String(file.id)}/content`, get())).status).toBe(403);
+
+}, TIMEOUT);

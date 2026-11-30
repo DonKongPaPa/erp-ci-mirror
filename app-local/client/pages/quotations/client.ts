@@ -57,6 +57,13 @@ export interface Quotation {
   readonly settlementCode: string | null;
   readonly settlementLabel: string | null;
   readonly customerOrderNo: string | null;
+  readonly remark: string | null;
+  readonly itemSummary: readonly {
+    readonly code: string;
+    readonly name: string;
+    readonly spec: string | null;
+    readonly unitCode: string;
+  }[];
   readonly handler: { readonly userId: string; readonly name: string } | null;
   readonly discountAmount: number;
   readonly totalQty: number | null;
@@ -95,6 +102,7 @@ export interface QuotationWriteFields {
   readonly settlementCode?: string | null;
   readonly projectCode?: string | null;
   readonly customerOrderNo?: string | null;
+  readonly remark?: string | null;
   readonly handlerUserId?: string | null;
   readonly discountAmount?: number;
   readonly fileIds?: readonly string[];
@@ -129,6 +137,7 @@ function writeFields(input: QuotationWriteFields): Record<string, unknown> {
       settlementCode: input.settlementCode,
       projectCode: input.projectCode,
       customerOrderNo: input.customerOrderNo,
+      remark: input.remark,
       handlerUserId: input.handlerUserId,
       discountAmount: input.discountAmount,
       fileIds: input.fileIds === undefined ? undefined : [...input.fileIds],

@@ -98,9 +98,13 @@ test('maintains the department tree through the page in the running application'
   await createMember(page, memberName, memberUsername);
 
   await page.goto(`${application}/settings/departments`);
+  // 这是整轮的第一条：开发服务器上的页面模块是按需编译的，慢 runner 上应用要先把
+  // 会话与授权取回来才渲染路由，页面模块才会被请求（2026-11-30 beta 的 trace：
+  // 导航后约 10.4s 才请求 index.tsx，此前页面上只有 status「Loading page」的应用壳，
+  // 网络无错误）。5s 的默认断言超时在冷启动时量不到标题，给冷启动留足余量。
   await expect(
     page.getByRole('heading', { name: 'Departments' }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30_000 });
 
   // 1) 建根部门与子部门。
   await createDepartment(page, rootTitle, `ROOT${suffix}`);

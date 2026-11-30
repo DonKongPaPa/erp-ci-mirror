@@ -817,6 +817,67 @@ test('复刻补齐第 1 条：客户与联系人新字段建改回显一致；�
   expect(Object.keys(options.items[0]).sort()).toEqual(['code', 'id', 'name']);
 }, TIMEOUT);
 
+test('复刻补齐第 4 条：客户附件复用 docFiles，建/改整组绑定，详情回四列', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const upload = async (name: string): Promise<Row> => {
+    const form = new FormData();
+    form.append('file', new File(
+      [Buffer.from('%PDF-1.4\n客户附件内容')], name, { type: 'application/pdf' },
+    ));
+    const response = await admin.fetch('/doc-files', {
+      method: 'POST', headers: { origin: ORIGIN }, body: form,
+    });
+    expect(response.status).toBe(201);
+    return await jsonOf(response);
+  };
+  const fileA = await upload('客户附件一.pdf');
+  const fileB = await upload('客户附件二.pdf');
+
+  const created = await create(admin, {
+    name: uniqueName('附件客户'), fileIds: [String(fileA.id)],
+  });
+  expect(created.files).toEqual([{
+    id: fileA.id, name: '客户附件一.pdf', contentType: 'application/pdf',
+    size: Number(fileA.size),
+  }]);
+  // 内容按 customers.view 放行（管理员全通）。
+  expect((await admin.fetch(`/doc-files/${String(fileA.id)}/content`, get())).status).toBe(200);
+
+  // PATCH 不带 fileIds：保留原组；带整组：替换；空数组：清空。
+  const kept = await jsonOf(await admin.fetch(
+    `/customers/${String(created.id)}`, patch({ note: '只改备注' }),
+  ));
+  expect((kept.files as Row[]).map((file) => file.id)).toEqual([String(fileA.id)]);
+  const replaced = await jsonOf(await admin.fetch(
+    `/customers/${String(created.id)}`, patch({ fileIds: [String(fileB.id)] }),
+  ));
+  expect((replaced.files as Row[]).map((file) => file.id)).toEqual([String(fileB.id)]);
+  const cleared = await jsonOf(await admin.fetch(
+    `/customers/${String(created.id)}`, patch({ fileIds: [] }),
+  ));
+  expect(cleared.files).toEqual([]);
+
+  // 先挂回一组，再验证超限失败时这一组原样保留。
+  await admin.fetch(`/customers/${String(created.id)}`, patch({ fileIds: [String(fileB.id)] }));
+  // 超过 10 个：用 11 个本人上传的有效文件，确认是长度护栏在拦，且原组不被改动。
+  const extras: string[] = [];
+  for (let index = 0; index < 11; index += 1) {
+    const extra = await upload(`批量附件 ${index + 1}.pdf`);
+    extras.push(String(extra.id));
+  }
+  const tooMany = await admin.fetch(`/customers/${String(created.id)}`, patch({
+    fileIds: extras,
+  }));
+  expect(tooMany.status).toBe(422);
+  expect((await jsonOf(tooMany)).error?.reason).toBe('CUSTOMER_FILE_INVALID');
+  const afterTooMany = await jsonOf(await admin.fetch(
+    `/customers/${String(created.id)}`, get(),
+  ));
+  expect((afterTooMany.files as Row[]).map((file) => file.id)).toEqual([String(fileB.id)]);
+}, TIMEOUT);
+
 test('复刻补齐第 2 条：来源 / 级别 / 跟进状态 / 联系日期按参数过滤，回包带字典名称与 lastContactAt', async ({
   testApp,
   connection,

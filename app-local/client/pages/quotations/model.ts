@@ -33,6 +33,7 @@ export interface QuotationFormValues {
   readonly settlementCode: string;
   readonly projectCode: string;
   readonly customerOrderNo: string;
+  readonly remark: string;
   readonly handlerUserId: string;
   readonly discountAmount: string;
   readonly fileIds: readonly string[];
@@ -52,6 +53,7 @@ export const emptyQuotationForm = (handlerId = ''): QuotationFormValues => ({
   settlementCode: '',
   projectCode: '',
   customerOrderNo: '',
+  remark: '',
   handlerUserId: handlerId,
   discountAmount: '',
   fileIds: [],
@@ -71,6 +73,7 @@ export const quotationFormOf = (quotation: Quotation): QuotationFormValues => ({
   settlementCode: quotation.settlementCode ?? '',
   projectCode: quotation.projectCode ?? '',
   customerOrderNo: quotation.customerOrderNo ?? '',
+  remark: quotation.remark ?? '',
   handlerUserId: quotation.handler?.userId ?? '',
   discountAmount: String(quotation.discountAmount ?? 0),
   fileIds: (quotation.files ?? []).map((file) => file.id),
@@ -93,6 +96,7 @@ export const quotationFormOf = (quotation: Quotation): QuotationFormValues => ({
     quotation.contactName !== undefined ||
     quotation.settlementCode !== undefined ||
     quotation.projectCode !== undefined ||
+    quotation.remark !== undefined ||
     quotation.lines.some((line) => line.taxRate !== undefined),
 });
 
@@ -184,6 +188,7 @@ export function quotationInputOf(values: QuotationFormValues): CreateQuotationIn
     settlementCode: text(values.settlementCode ?? '', clear),
     projectCode: text(values.projectCode ?? '', clear),
     customerOrderNo: text(values.customerOrderNo ?? '', clear),
+    remark: text(values.remark ?? '', clear),
     handlerUserId: text(values.handlerUserId ?? '', clear),
     ...((values.discountAmount ?? '').trim()
       ? { discountAmount: Number(values.discountAmount) }

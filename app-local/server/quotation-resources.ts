@@ -28,7 +28,7 @@ const ACTIONS = ['view', 'create', 'update', 'confirm', 'convert', 'void'] as co
 const HEADER_READ = [
   'id', 'docNo', 'quoteDate', 'validUntil', 'warehouseId', 'customerId',
   'contactName', 'contactPhone', 'deliveryAddress', 'projectCode', 'settlementCode',
-  'customerOrderNo', 'handlerUserId', 'discountAmount', 'totalQty',
+  'customerOrderNo', 'remark', 'handlerUserId', 'discountAmount', 'totalQty',
   'taxIncludedTotal', 'taxExcludedTotal', 'taxTotal', 'payableTotal',
   'status', 'convertedOrderId', 'createdAt', 'updatedAt',
 ] as const;
@@ -36,7 +36,7 @@ const HEADER_CREATE = [...HEADER_READ, 'createdById'] as const;
 const HEADER_UPDATE = [
   'quoteDate', 'validUntil', 'warehouseId', 'customerId', 'contactName',
   'contactPhone', 'deliveryAddress', 'projectCode', 'settlementCode',
-  'customerOrderNo', 'handlerUserId', 'discountAmount', 'status',
+  'customerOrderNo', 'remark', 'handlerUserId', 'discountAmount', 'status',
   'convertedOrderId', 'updatedAt',
 ] as const;
 const LINE_READ = [

@@ -279,6 +279,25 @@ describe('R-022 波 2 报价单页面', () => {
         expect(calls('GET', 'quotations').at(-1)?.query?.projectCode).toBe(PROJECT.code),
       WAIT,
     );
+    await choose(user, L.filters.handler, PERSON.name);
+    await waitFor(
+      () => expect(calls('GET', 'quotations').at(-1)?.query?.handlerUserId).toBe(PERSON.userId),
+      WAIT,
+    );
+    await choose(user, L.filters.item, `${ITEM.code} ${ITEM.name}`);
+    await waitFor(
+      () => expect(calls('GET', 'quotations').at(-1)?.query?.itemId).toBe(ITEM.id),
+      WAIT,
+    );
+    await choose(user, L.filters.settlement, SETTLEMENT.name);
+    await waitFor(
+      () => expect(calls('GET', 'quotations').at(-1)?.query?.settlementCode).toBe(SETTLEMENT.code),
+      WAIT,
+    );
+    for (const header of [
+      L.fields.itemSummary, L.fields.taxIncludedTotal, L.fields.payableTotal, L.fields.remark,
+    ])
+      expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument();
     const from = await screen.findByLabelText(L.filters.validFrom, {}, WAIT);
     fireEvent.change(from, { target: { value: '2026-11-01' } });
     await waitFor(
@@ -336,6 +355,10 @@ describe('R-022 波 2 报价单页面', () => {
       'CO-2',
     );
     await user.type(
+      await screen.findByRole('textbox', { name: L.fields.remark }, WAIT),
+      'Sample remark',
+    );
+    await user.type(
       await screen.findByRole('textbox', { name: L.fields.contactName }, WAIT),
       'Sample Contact',
     );
@@ -386,6 +409,7 @@ describe('R-022 波 2 报价单页面', () => {
       settlementCode: SETTLEMENT.code,
       projectCode: PROJECT.code,
       customerOrderNo: 'CO-2',
+      remark: 'Sample remark',
       handlerUserId: PERSON.userId,
       discountAmount: 0.1235,
       fileIds: [],

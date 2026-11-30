@@ -1,0 +1,525 @@
+// @vitest-environment node
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  DEFAULT_ADMIN_CREDENTIALS,
+  signIn,
+} from '@nocobase/app-plugin-authentication/testing';
+import type { Knex } from 'knex';
+import { expect, test } from 'vitest';
+
+import {
+  loadLegacyDocExport,
+  runLegacyDocImport,
+  type DocImportReport,
+} from '../../server/legacy-doc-import.js';
+import { createStandaloneServer } from '../../server/standalone.js';
+import { createAppTest } from '../helpers/test-app.js';
+
+/**
+ * R-068 工具片二第三片：四类单据头 + 明细行在真 Postgres 上的导入验收。
+ * 导出件按 trial-02 的实际形态自造：列表域 + 明细域（index.jsonl + raw/*.json，
+ * 行表在 data.prodList）；行身份按父单 + 行序，入库两个父单共享行 id 不误判。
+ */
+const TIMEOUT = 180_000;
+const ACTOR = 'legacy-doc-test-actor';
+const MS = Date.parse('2026-06-01T02:00:00.000Z');
+
+const test = createAppTest({
+  createServer: createStandaloneServer,
+  scope: 'test',
+  config: {
+    app: { publicOrigin: 'http://localhost' },
+    auth: { secret: 'test-auth-secret-at-least-32-characters' },
+  },
+});
+
+type Row = Record<string, unknown>;
+
+function localDate(ms: number): string {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function dbDate(value: unknown): string {
+  if (value instanceof Date) return localDate(value.getTime());
+  return String(value).slice(0, 10);
+}
+
+function sha256(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+const DOC_TABLES = [
+  'purchase_orders',
+  'purchase_order_lines',
+  'sales_orders',
+  'sales_order_lines',
+  'stock_docs',
+  'stock_doc_lines',
+] as const;
+const ARCHIVE_TABLES = [
+  'legacy_code_mappings',
+  'legacy_import_batches',
+  'legacy_import_issues',
+] as const;
+
+async function seedReferences(db: Knex): Promise<void> {
+  const now = new Date('2026-01-01T00:00:00.000Z');
+  await db('units').insert({
+    code: 'PCS', name: '件', decimals: 3, status: 'active', created_at: now, updated_at: now,
+  }).onConflict('code').ignore();
+  await db('warehouses').insert({
+    id: 'wh-doc', code: 'WH1', name: '主仓', status: 'active', note: '', created_at: now, updated_at: now,
+  }).onConflict('code').ignore();
+  for (const [code, name] of [['I1', '测试物料一'], ['I2', '测试物料二']] as const) {
+    await db('items').insert({
+      id: `item-${code}`, code, name, item_type: 'material', unit_code: 'PCS',
+      status: 'active', created_by_id: ACTOR, created_at: now, updated_at: now,
+    }).onConflict('code').ignore();
+  }
+  await db('business_entities').insert({
+    id: 'entity-s1', name: '测试供应商', entity_type: 'company', created_at: now, updated_at: now,
+  }).onConflict('id').ignore();
+  await db('suppliers').insert({
+    id: 'sup-s1', entity_id: 'entity-s1', code: 'S1', status: 'active',
+    created_at: now, updated_at: now,
+  }).onConflict('code').ignore();
+  await db('business_entities').insert({
+    id: 'entity-c1', name: '测试客户', entity_type: 'company', created_at: now, updated_at: now,
+  }).onConflict('id').ignore();
+  await db('customers').insert({
+    id: 'cus-c1', entity_id: 'entity-c1', code: 'C1', created_at: now, updated_at: now,
+  }).onConflict('code').ignore();
+}
+
+async function writeList(
+  root: string,
+  slug: string,
+  rows: readonly Row[],
+): Promise<void> {
+  const dir = path.join(root, slug);
+  await mkdir(dir, { recursive: true });
+  const text = `${JSON.stringify({ list: rows })}\n`;
+  await writeFile(path.join(dir, 'page-0001.json'), text, 'utf8');
+  await writeFile(path.join(dir, 'manifest.json'), `${JSON.stringify({
+    domain: slug,
+    rowCount: rows.length,
+    startedAt: '2026-12-01T00:00:00.000Z',
+    pages: [{ page: 1, file: 'page-0001.json', rows: rows.length, sha256: sha256(text) }],
+    response: { listKey: 'list' },
+  }, null, 2)}\n`, 'utf8');
+}
+
+async function writeDetails(
+  root: string,
+  slug: string,
+  details: readonly (readonly Row[] | null)[],
+): Promise<void> {
+  const dir = path.join(root, slug);
+  await mkdir(path.join(dir, 'raw'), { recursive: true });
+  const index: string[] = [];
+  details.forEach((lines, parentIndex) => {
+    if (lines === null) return;
+    const keyHash = `p${parentIndex}`;
+    index.push(JSON.stringify({ parentIndex, keyHash, status: 'ok', lines: lines.length }));
+  });
+  for (const [parentIndex, lines] of details.entries()) {
+    if (lines === null) continue;
+    const keyHash = `p${parentIndex}`;
+    await writeFile(path.join(dir, 'raw', `${keyHash}.json`), `${JSON.stringify({ data: { prodList: lines } })}\n`, 'utf8');
+  }
+  await writeFile(path.join(dir, 'index.jsonl'), `${index.join('\n')}\n`, 'utf8');
+  await writeFile(path.join(dir, 'manifest.json'), `${JSON.stringify({
+    domain: slug,
+    parentDomain: slug.replace(/明细$/u, ''),
+    fetched: details.filter((lines) => lines !== null).length,
+    errors: 0,
+    skipped: 0,
+    startedAt: '2026-12-01T00:00:00.000Z',
+  }, null, 2)}\n`, 'utf8');
+}
+
+interface Fixture {
+  readonly root: string;
+}
+
+async function writeFixture(options: {
+  readonly missingDetail?: boolean;
+  readonly badItem?: boolean;
+  readonly badLink?: boolean;
+} = {}): Promise<Fixture> {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'r068-docs-'));
+  const purchaseRows: Row[] = [
+    {
+      key: 'PO-1', billNo: 'PO-1', supplierCode: 'S1', purchaseOrderDate: MS, state: 1,
+      warehouseName: 'WH1', aggregateAmount: 100, taxAllAmount: 13, discountAmount: 0,
+      payAmount: 50, invoiceAmount: 40, prodAbstract: '采购单', approvedTime: MS, updatedTime: MS,
+    },
+    {
+      key: 'PO-2', billNo: 'PO-2', supplierCode: 'S1', purchaseOrderDate: MS, state: 0,
+      warehouseName: 'WH1', aggregateAmount: 200, taxAllAmount: 26, discountAmount: 0,
+      payAmount: 0, invoiceAmount: 0, prodAbstract: '采购单二', approvedTime: MS, updatedTime: MS,
+    },
+  ];
+  const purchaseLine = (id: string, quantity: number, delivered: number, note = '行备注'): Row => ({
+    id, productCode: options.badItem === true ? 'NOPE' : 'I1', quantity,
+    orderPrice: 20, amount: 100, taxRate: 13, tax: 11.5, untaxedAmount: 88.5, untaxedPrice: 17.7,
+    quantityDelivered: delivered, recQuantity: delivered, deliveryDeadlineDate: MS, remarks: note,
+  });
+  const salesRows: Row[] = [
+    {
+      key: 'SO-1', billNo: 'SO-1', customerNo: 'C1', saleOrderDate: MS, state: 1,
+      warehouseName: 'WH1', aggregateAmount: 40, taxAllAmount: 5.2, discountAmount: 0,
+      payAmount: 40, invoiceAmount: 40, prodAbstract: '销售单', approvedTime: MS, updatedTime: MS,
+    },
+    {
+      key: 'SO-2', billNo: 'SO-2', customerNo: 'C1', saleOrderDate: MS, state: 0,
+      warehouseName: 'WH1', aggregateAmount: 80, taxAllAmount: 10.4, discountAmount: 0,
+      payAmount: 0, invoiceAmount: 0, prodAbstract: '销售单二', approvedTime: MS, updatedTime: MS,
+    },
+  ];
+  const salesLines = (out: number): Row[] => [{
+    id: 'L-S1', productCode: 'I1', quantity: out === 2 ? 2 : 4, unitPrice: 20, amount: 40,
+    taxRate: 13, tax: 4.6, untaxedAmount: 35.4, untaxedPrice: 17.7, actualNum: out, outNum: out,
+    recQuantity: out, deliveryDeadlineDate: MS, remarks: '行备注',
+  }];
+  const inRows: Row[] = [
+    {
+      key: 'IN-1', billNo: 'IN-1', supplierCode: 'S1', fkPurchaseOrderBillNo: 'PO-1',
+      enterDate: MS, warehouseName: 'WH1', aggregateAmount: 20, taxAllAmount: 2.3, discountAmount: 0,
+      prodAbstract: '入库一', approvedTime: MS, updatedTime: MS,
+    },
+    {
+      key: 'IN-2', billNo: 'IN-2', supplierCode: 'S1', enterDate: MS, warehouseName: 'WH1',
+      aggregateAmount: 20, taxAllAmount: 2.3, discountAmount: 0, prodAbstract: '入库二',
+      approvedTime: MS, updatedTime: MS,
+      ...(options.badLink === true ? { fkPurchaseOrderBillNo: 'PO-MISSING' } : {}),
+    },
+  ];
+  const stockLine = (id: string, extra: Row = {}): Row => ({
+    id, prodNo: 'I1', quantity: 1, unitPrice: 20, amount: 20, taxRate: 13, tax: 2.3,
+    untaxedAmount: 17.7, untaxedPrice: 17.7, recQuantity: 1, remarks: '行备注', ...extra,
+  });
+  const outRows: Row[] = [{
+    key: 'OUT-1', billNo: 'OUT-1', fkCustomerNo: 'C1', fkSaleOrderBillNo: 'SO-1', outDate: MS,
+    warehouseName: 'WH1', aggregateAmount: 20, taxAllAmount: 2.3, discountAmount: 0,
+    prodAbstract: '出库一', approvedTime: MS, updatedTime: MS,
+  }];
+  await writeList(root, '采购订单', purchaseRows);
+  await writeList(root, '销售订单', salesRows);
+  await writeList(root, '入库单', inRows);
+  await writeList(root, '出库单', outRows);
+  await writeDetails(root, '采购订单明细', [
+    [purchaseLine('L-P1', 5, 7, '行备注'.repeat(200))],
+    options.missingDetail === true
+      ? null
+      : [purchaseLine('L-P2A', 5, 5), purchaseLine('L-P2B', 5, 0)],
+  ]);
+  await writeDetails(root, '销售订单明细', [salesLines(2), salesLines(1)]);
+  // 入库两个父单共享同一个旧行 id，必须按父单 + 行序各落一行。
+  await writeDetails(root, '入库单明细', [
+    [stockLine('SHARED-LINE')],
+    [stockLine('SHARED-LINE')],
+  ]);
+  await writeDetails(root, '出库单明细', [[stockLine('OUT-LINE', { productCode: 'I1', prodNo: undefined })]]);
+  return { root };
+}
+
+async function removeFixture(fixture: Fixture): Promise<void> {
+  await rm(fixture.root, { recursive: true, force: true });
+}
+
+async function run(
+  db: Knex | null,
+  fixture: Fixture,
+  mode: 'plan' | 'dry-run' | 'apply',
+  domains?: readonly string[],
+): Promise<DocImportReport> {
+  const data = loadLegacyDocExport({ dir: fixture.root, domains });
+  return await runLegacyDocImport(db, data, { mode, actorId: ACTOR });
+}
+
+async function counts(db: Knex, tables: readonly string[]): Promise<Record<string, number>> {
+  const result: Record<string, number> = {};
+  for (const table of tables) {
+    const row = await db(table).count<{ count: string }>('* as count').first();
+    result[table] = Number(row?.count ?? 0);
+  }
+  return result;
+}
+
+test('plan 与 dry-run 不写任何单据表', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture();
+  try {
+    const before = await counts(db, [...DOC_TABLES, ...ARCHIVE_TABLES]);
+    const plan = await run(null, fixture, 'plan');
+    expect(plan.domains).toHaveLength(4);
+    expect(plan.domains.find((domain) => domain.domain === 'purchase_order')?.readDocs).toBe(2);
+    expect(await counts(db, [...DOC_TABLES, ...ARCHIVE_TABLES])).toEqual(before);
+    const dry = await run(db, fixture, 'dry-run');
+    expect(dry.domains.find((domain) => domain.domain === 'stock_in')?.lineCount).toBe(2);
+    expect(await counts(db, [...DOC_TABLES, ...ARCHIVE_TABLES])).toEqual(before);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('apply：四类单据头 + 明细、旧号、来源列、状态与 doc 对照表', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture();
+  try {
+    const before = await counts(db, [...DOC_TABLES, ...ARCHIVE_TABLES]);
+    const report = await run(db, fixture, 'apply');
+    const after = await counts(db, [...DOC_TABLES, ...ARCHIVE_TABLES]);
+    expect(after.purchase_orders).toBe(before.purchase_orders + 2);
+    expect(after.purchase_order_lines).toBe(before.purchase_order_lines + 3);
+    expect(after.sales_orders).toBe(before.sales_orders + 2);
+    expect(after.sales_order_lines).toBe(before.sales_order_lines + 2);
+    expect(after.stock_docs).toBe(before.stock_docs + 3);
+    expect(after.stock_doc_lines).toBe(before.stock_doc_lines + 3);
+
+    const purchases = await db('purchase_orders').select<{ order_no: string; status: string; source_system: string; source_key: string }[]>(
+      'order_no', 'status', 'source_system', 'source_key',
+    );
+    expect(purchases.sort((a, b) => a.order_no.localeCompare(b.order_no))).toEqual([
+      { order_no: 'PO-1', status: 'received', source_system: 'legacy', source_key: 'PO-1' },
+      { order_no: 'PO-2', status: 'partially_received', source_system: 'legacy', source_key: 'PO-2' },
+    ]);
+    const purchase = await db('purchase_orders')
+      .where({ order_no: 'PO-1' })
+      .first<{
+        order_date: string;
+        supplier_id: string;
+        warehouse_id: string;
+        tax_included_total: string;
+        tax_total: string;
+        tax_excluded_total: string;
+        discount_amount: string;
+        paid_amount: string;
+        invoiced_amount: string;
+      }>('order_date', 'supplier_id', 'warehouse_id', 'tax_included_total', 'tax_total',
+        'tax_excluded_total', 'discount_amount', 'paid_amount', 'invoiced_amount');
+    expect(dbDate(purchase?.order_date)).toBe(localDate(MS));
+    expect(purchase).toEqual(expect.objectContaining({
+      order_date: expect.anything(),
+      supplier_id: 'sup-s1',
+      warehouse_id: 'wh-doc',
+      tax_included_total: '100.0000',
+      tax_total: '13.0000',
+      tax_excluded_total: '87.0000',
+      discount_amount: '0.0000',
+      paid_amount: '50.00',
+      invoiced_amount: '40.00',
+    }));
+    const purchaseLine = await db('purchase_order_lines')
+      .where({ order_id: (await db('purchase_orders').where({ order_no: 'PO-1' }).first<{ id: string }>('id'))!.id })
+      .first<{
+        price: string; tax_rate: string; tax_excluded_price: string; tax_excluded_amount: string;
+        tax_amount: string; tax_included_amount: string; received_qty: string; note: string;
+      }>('price', 'tax_rate', 'tax_excluded_price', 'tax_excluded_amount', 'tax_amount',
+        'tax_included_amount', 'received_qty', 'note');
+    expect(purchaseLine).toEqual(expect.objectContaining({
+      price: '20.0000',
+      tax_rate: '13.00',
+      tax_excluded_price: '17.7000',
+      tax_excluded_amount: '88.5000',
+      tax_amount: '11.5000',
+      tax_included_amount: '100.0000',
+      received_qty: '7.0000',
+      note: expect.stringMatching(/^行备注/u),
+    }));
+    expect((purchaseLine?.note ?? '').length).toBe(500);
+
+    const sales = await db('sales_orders').select<{ order_no: string; status: string; tax_included_total: string; tax_total: string; tax_excluded_total: string }[]>(
+      'order_no', 'status', 'tax_included_total', 'tax_total', 'tax_excluded_total',
+    );
+    expect(sales.sort((a, b) => a.order_no.localeCompare(b.order_no))).toEqual([
+      { order_no: 'SO-1', status: 'shipped', tax_included_total: '40.0000', tax_total: '5.2000', tax_excluded_total: '34.8000' },
+      { order_no: 'SO-2', status: 'partially_shipped', tax_included_total: '80.0000', tax_total: '10.4000', tax_excluded_total: '69.6000' },
+    ]);
+    const docs = await db('stock_docs').select<{ doc_no: string; doc_type: string; reason: string; status: string; source_key: string; partner_id: string | null; doc_date: string }[]>(
+      'doc_no', 'doc_type', 'reason', 'status', 'source_key', 'partner_id', 'doc_date',
+    );
+    expect(docs.sort((a, b) => a.doc_no.localeCompare(b.doc_no))).toEqual([
+      { doc_no: 'IN-1', doc_type: 'in', reason: 'purchase_receipt', status: 'posted', source_key: 'IN-1', partner_id: 'sup-s1', doc_date: expect.anything() },
+      { doc_no: 'IN-2', doc_type: 'in', reason: 'other_in', status: 'posted', source_key: 'IN-2', partner_id: 'sup-s1', doc_date: expect.anything() },
+      { doc_no: 'OUT-1', doc_type: 'out', reason: 'sales_issue', status: 'posted', source_key: 'OUT-1', partner_id: 'cus-c1', doc_date: expect.anything() },
+    ]);
+    const lineWarehouses = await db('stock_doc_lines').select<{ warehouse_id: string }[]>('warehouse_id');
+    expect(new Set(lineWarehouses.map((line) => line.warehouse_id))).toEqual(new Set(['wh-doc']));
+
+    for (const doc of docs) expect(dbDate(doc.doc_date)).toBe(localDate(MS));
+
+    // 入库两个父单共享旧行 id：两行都要在，按父单 + 行序。
+    const inDocs = await db('stock_docs').where({ doc_type: 'in' }).select<{ id: string }[]>('id');
+    const inLines = await db('stock_doc_lines').whereIn('doc_id', inDocs.map((doc) => doc.id));
+    expect(inLines).toHaveLength(2);
+    expect(new Set(inLines.map((line) => (line as { item_id: string }).item_id)).size).toBe(1);
+
+    const mappings = await db('legacy_code_mappings').where({ domain: 'doc' }).select<{ legacy_key: string; new_code: string }[]>(
+      'legacy_key', 'new_code',
+    );
+    expect(mappings).toHaveLength(7);
+    expect(mappings.map((row) => row.legacy_key).sort()).toEqual([
+      'purchase_order:PO-1', 'purchase_order:PO-2',
+      'sales_order:SO-1', 'sales_order:SO-2',
+      'stock_in:IN-1', 'stock_in:IN-2', 'stock_out:OUT-1',
+    ]);
+    expect(report.domains.every((domain) => domain.errorCount === 0)).toBe(true);
+    const warnings = await db('legacy_import_issues')
+      .whereIn('reason', ['LEGACY_QTY_OVERFLOW', 'LEGACY_VALUE_TRUNCATED'])
+      .select<{ reason: string }[]>('reason');
+    expect(warnings.map((row) => row.reason).sort()).toEqual(['LEGACY_QTY_OVERFLOW', 'LEGACY_VALUE_TRUNCATED']);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('apply 两遍：第二遍不新增单据与行', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture();
+  try {
+    await run(db, fixture, 'apply');
+    const afterFirst = await counts(db, [...DOC_TABLES, ...ARCHIVE_TABLES]);
+    const linksFirst = await db('legacy_doc_links').count<{ count: string }>('* as count').first();
+    const second = await run(db, fixture, 'apply');
+    expect(await counts(db, [...DOC_TABLES, ...ARCHIVE_TABLES])).toEqual(afterFirst);
+    const linksSecond = await db('legacy_doc_links').count<{ count: string }>('* as count').first();
+    expect(linksSecond).toEqual(linksFirst);
+    expect(Number(linksFirst?.count ?? 0)).toBe(2);
+    expect(second.domains.every((domain) => domain.wouldCreate === 0)).toBe(true);
+    expect(second.domains.every((domain) => domain.errorCount === 0)).toBe(true);
+    const phases = await db('legacy_import_batches').select<{ phase: string }[]>('phase');
+    expect(phases.every((batch) => batch.phase === 'completed')).toBe(true);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('明细未导出：单据头照迁、行进 issues；再导带明细的批时补行、头不重建', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const firstFixture = await writeFixture({ missingDetail: true });
+  const secondFixture = await writeFixture();
+  try {
+    const first = await run(db, firstFixture, 'apply', ['purchase_order']);
+    const orders = await db('purchase_orders').select<{ id: string; order_no: string }[]>('id', 'order_no');
+    expect(orders.map((order) => order.order_no).sort()).toEqual(['PO-1', 'PO-2']);
+    expect(await db('purchase_order_lines').count<{ count: string }>('* as count').first()).toEqual({ count: '1' });
+    const issues = await db('legacy_import_issues').where({ reason: 'LEGACY_DOC_LINES_MISSING' }).select<{ source_key: string }[]>('source_key');
+    expect(issues).toHaveLength(1);
+    expect(first.domains[0]?.errorCount).toBe(0);
+    const headId = orders.find((order) => order.order_no === 'PO-2')!.id;
+
+    const second = await run(db, secondFixture, 'apply', ['purchase_order']);
+    const afterOrders = await db('purchase_orders').select<{ id: string; order_no: string }[]>('id', 'order_no');
+    expect(afterOrders).toHaveLength(2);
+    expect(afterOrders.find((order) => order.order_no === 'PO-2')!.id).toBe(headId);
+    expect(await db('purchase_order_lines').count<{ count: string }>('* as count').first()).toEqual({ count: '3' });
+    const remaining = await db('legacy_import_issues').where({ reason: 'LEGACY_DOC_LINES_MISSING' }).select('id');
+    expect(remaining).toHaveLength(0);
+    expect(second.domains[0]?.errorCount).toBe(0);
+  } finally {
+    await removeFixture(firstFixture);
+    await removeFixture(secondFixture);
+  }
+}, TIMEOUT);
+
+test('物料引用对不上：该单据域整批回滚，issues 有旧键与原因码', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({ badItem: true });
+  try {
+    const before = await counts(db, DOC_TABLES);
+    const report = await run(db, fixture, 'apply', ['purchase_order']);
+    expect(await counts(db, DOC_TABLES)).toEqual(before);
+    const mappings = await db('legacy_code_mappings').where({ domain: 'doc' }).count<{ count: string }>('* as count').first();
+    expect(Number(mappings?.count ?? 0)).toBe(0);
+    expect(report.domains[0]?.errorCount).toBeGreaterThan(0);
+    const issues = await db('legacy_import_issues').where({ reason: 'LEGACY_REF_NOT_FOUND' }).select<{ source_key: string }[]>('source_key');
+    expect(issues.length).toBeGreaterThan(0);
+    const failed = await db('legacy_import_batches').where({ phase: 'failed' }).first('id');
+    expect(failed).toBeDefined();
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('关联边：采购→入库、销售→出库按旧关联字段落 legacy_doc_links', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture();
+  try {
+    const report = await run(db, fixture, 'apply');
+    expect(report.linkEdges).toBe(2);
+    const links = await db('legacy_doc_links')
+      .select<{ from_domain: string; from_source_key: string; to_domain: string; to_source_key: string; relation: string }[]>(
+        'from_domain', 'from_source_key', 'to_domain', 'to_source_key', 'relation',
+      );
+    expect(links.sort((a, b) => a.to_source_key.localeCompare(b.to_source_key))).toEqual([
+      { from_domain: 'purchase_order', from_source_key: 'PO-1', to_domain: 'stock_in', to_source_key: 'IN-1', relation: 'order_to_inbound' },
+      { from_domain: 'sales_order', from_source_key: 'SO-1', to_domain: 'stock_out', to_source_key: 'OUT-1', relation: 'order_to_outbound' },
+    ]);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('关联边一端找不到：边不落库、进 issues，单据照迁', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({ badLink: true });
+  try {
+    const report = await run(db, fixture, 'apply');
+    expect(report.linkEdges).toBe(2);
+    const links = await db('legacy_doc_links').select('id');
+    expect(links).toHaveLength(2);
+    const issues = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_LINK_ENDPOINT_MISSING' })
+      .select<{ source_key: string; field: string }[]>('source_key', 'field');
+    expect(issues).toEqual([{ source_key: 'stock_in:IN-2', field: 'fkPurchaseOrderBillNo' }]);
+    const docs = await db('stock_docs').count<{ count: string }>('* as count').first();
+    expect(Number(docs?.count ?? 0)).toBe(3);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('旧单号可搜：采购列表与出入库列表的 q 命中旧号', async ({ connection, testApp }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture();
+  try {
+    await run(db, fixture, 'apply');
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const purchases = await admin.fetch('/purchase-orders?q=PO-1&page=1&pageSize=20', { method: 'GET' });
+    expect(purchases.status).toBe(200);
+    const purchaseBody = await purchases.json() as { items: { orderNo: string }[] };
+    expect(purchaseBody.items.some((row) => row.orderNo === 'PO-1')).toBe(true);
+
+    const sales = await admin.fetch('/sales-orders?q=SO-1&page=1&pageSize=20', { method: 'GET' });
+    expect(sales.status).toBe(200);
+    const salesBody = await sales.json() as { items: { orderNo: string }[] };
+    expect(salesBody.items.some((row) => row.orderNo === 'SO-1')).toBe(true);
+
+    const stocks = await admin.fetch('/stock-docs?q=IN-1&page=1&pageSize=20', { method: 'GET' });
+    expect(stocks.status).toBe(200);
+    const stockBody = await stocks.json() as { items: { docNo: string }[] };
+    expect(stockBody.items.some((row) => row.docNo === 'IN-1')).toBe(true);
+
+    const outs = await admin.fetch('/stock-docs?q=OUT-1&page=1&pageSize=20', { method: 'GET' });
+    expect(outs.status).toBe(200);
+    const outBody = await outs.json() as { items: { docNo: string }[] };
+    expect(outBody.items.some((row) => row.docNo === 'OUT-1')).toBe(true);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);

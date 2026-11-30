@@ -132,6 +132,7 @@ export interface QuotationView {
   readonly settlementCode: string | null;
   readonly settlementLabel: string | null;
   readonly customerOrderNo: string | null;
+  readonly remark: string | null;
   readonly handler: PersonRef | null;
   readonly discountAmount: number;
   readonly totalQty: number | null;
@@ -147,8 +148,16 @@ export interface QuotationRecord extends QuotationView {
   readonly lines: readonly QuotationLineView[];
   readonly files: readonly DocFileView[];
 }
-/** 列表行不带明细与附件。 */
-export type QuotationSummary = QuotationView;
+/** 列表行不带完整明细与附件，只带物品概要（去重后的物品引用）。 */
+export interface QuotationItemSummary {
+  readonly code: string;
+  readonly name: string;
+  readonly spec: string | null;
+  readonly unitCode: string;
+}
+export type QuotationSummary = QuotationView & {
+  readonly itemSummary: readonly QuotationItemSummary[];
+};
 
 export interface Page<T> {
   readonly items: readonly T[];
@@ -160,6 +169,9 @@ export interface QuotationListQuery {
   readonly status?: QuotationStatus;
   readonly validFrom?: string;
   readonly validTo?: string;
+  readonly handlerUserId?: string;
+  readonly settlementCode?: string;
+  readonly itemId?: string;
   readonly q?: string;
   readonly page: number;
   readonly pageSize: number;
@@ -184,6 +196,7 @@ interface HeaderInput {
   readonly projectCode?: string | null;
   readonly settlementCode?: string | null;
   readonly customerOrderNo?: string | null;
+  readonly remark?: string | null;
   readonly handlerUserId?: string | null;
   readonly discountAmount?: number;
   readonly fileIds?: readonly string[];
@@ -212,6 +225,7 @@ interface HeaderRow {
   project_code: string | null;
   settlement_code: string | null;
   customer_order_no: string | null;
+  remark: string | null;
   handler_user_id: string | null;
   discount_amount: string | number;
   total_qty: string | number | null;
@@ -440,6 +454,40 @@ function lineView(row: LineRow, item: ItemSummary | undefined): QuotationLineVie
   };
 }
 
+/** 列表的「物品概要」：每张报价单的明细物品去重，按编码排序。 */
+async function itemSummariesOf(
+  knex: Knex,
+  quotationIds: readonly string[],
+): Promise<Map<string, readonly QuotationItemSummary[]>> {
+  if (quotationIds.length === 0) return new Map();
+  const rows = (await knex('quotation_lines as l')
+    .join('items as i', 'i.id', 'l.item_id')
+    .select(
+      'l.quotation_id as quotation_id',
+      'i.code as code',
+      'i.name as name',
+      'i.spec as spec',
+      'i.unit_code as unit_code',
+    )
+    .whereIn('l.quotation_id', [...quotationIds])
+    .orderBy('i.code', 'asc')) as {
+    readonly quotation_id: string;
+    readonly code: string;
+    readonly name: string;
+    readonly spec: string | null;
+    readonly unit_code: string;
+  }[];
+  const map = new Map<string, QuotationItemSummary[]>();
+  for (const row of rows) {
+    const list = map.get(row.quotation_id) ?? [];
+    if (!list.some((item) => item.code === row.code)) {
+      list.push({ code: row.code, name: row.name, spec: row.spec, unitCode: row.unit_code });
+    }
+    map.set(row.quotation_id, list);
+  }
+  return map;
+}
+
 function headerView(
   row: HeaderRow,
   partner: PartnerRow | undefined,
@@ -469,6 +517,7 @@ function headerView(
     settlementLabel: row.settlement_code === null
       ? null : labels.get(`settlement:${row.settlement_code}`) ?? null,
     customerOrderNo: row.customer_order_no ?? null,
+    remark: row.remark ?? null,
     handler,
     discountAmount: num(row.discount_amount ?? 0),
     totalQty: row.total_qty === null || row.total_qty === undefined ? null : num(row.total_qty),
@@ -513,6 +562,18 @@ export class DatabaseQuotationReader implements QuotationReader {
       if (query.status !== undefined) void builder.where('status', query.status);
       if (query.validFrom !== undefined) void builder.where('valid_until', '>=', query.validFrom);
       if (query.validTo !== undefined) void builder.where('valid_until', '<=', query.validTo);
+      if (query.handlerUserId !== undefined) {
+        void builder.where('handler_user_id', query.handlerUserId);
+      }
+      if (query.settlementCode !== undefined) {
+        void builder.where('settlement_code', query.settlementCode);
+      }
+      if (query.itemId !== undefined) {
+        void builder.whereIn(
+          'id',
+          knex('quotation_lines').select('quotation_id').where('item_id', query.itemId),
+        );
+      }
       if (query.q !== undefined && query.q !== '') {
         void builder.where((inner) => {
           inner.whereILike('doc_no', `%${query.q}%`).orWhereILike('customer_order_no', `%${query.q}%`);
@@ -535,14 +596,18 @@ export class DatabaseQuotationReader implements QuotationReader {
         .select('id', 'name').whereIn('id', warehouseIds)).map((row) => [row.id, row]));
     const handlers = await handlersOf(knex, rows.map((row) => row.handler_user_id));
     const labels = await dictLabels(knex, rows);
+    const summaries = await itemSummariesOf(knex, rows.map((row) => row.id));
     return {
-      items: rows.map((row) => headerView(
-        row,
-        row.customer_id === null ? undefined : customers.get(row.customer_id),
-        row.warehouse_id === null ? undefined : warehouses.get(row.warehouse_id),
-        handlers.get(row.handler_user_id ?? '') ?? null,
-        labels,
-      )),
+      items: rows.map((row) => ({
+        ...headerView(
+          row,
+          row.customer_id === null ? undefined : customers.get(row.customer_id),
+          row.warehouse_id === null ? undefined : warehouses.get(row.warehouse_id),
+          handlers.get(row.handler_user_id ?? '') ?? null,
+          labels,
+        ),
+        itemSummary: summaries.get(row.id) ?? [],
+      })),
       total,
     };
   }
@@ -694,6 +759,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         project_code: input.projectCode ?? null,
         settlement_code: input.settlementCode ?? null,
         customer_order_no: input.customerOrderNo ?? null,
+        remark: input.remark ?? null,
         handler_user_id: handlerUserId,
         discount_amount: totals.discountAmount,
         total_qty: totals.totalQty,
@@ -748,6 +814,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         input.contactName === undefined && input.contactPhone === undefined &&
         input.deliveryAddress === undefined && input.projectCode === undefined &&
         input.settlementCode === undefined && input.customerOrderNo === undefined &&
+        input.remark === undefined &&
         input.handlerUserId === undefined && input.discountAmount === undefined &&
         input.fileIds === undefined && input.lines === undefined
       ) {
@@ -783,6 +850,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         ...(input.projectCode === undefined ? {} : { project_code: input.projectCode }),
         ...(input.settlementCode === undefined ? {} : { settlement_code: input.settlementCode }),
         ...(input.customerOrderNo === undefined ? {} : { customer_order_no: input.customerOrderNo }),
+        ...(input.remark === undefined ? {} : { remark: input.remark }),
         ...(input.handlerUserId === undefined ? {} : { handler_user_id: input.handlerUserId }),
         updated_at: new Date(),
       };

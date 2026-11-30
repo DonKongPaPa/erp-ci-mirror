@@ -18,6 +18,7 @@ import { recordOperation, type OperationLogInput } from '../helpers/record-opera
 
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
 import { codeServiceToken, CODE_PREFIXES, type CodeService } from './codes.js';
+import { docFilesToken, DocFileRuleError, type DocFiles, type DocFileView } from './doc-files.js';
 import { employeeServiceToken, type EmployeeService } from './employee-service.js';
 
 /**
@@ -47,6 +48,7 @@ export type PartyRuleCode =
   | 'dict-code-invalid'
   | 'person-invalid'
   | 'custom-fields-too-many'
+  | 'file-invalid'
   | 'entity-args-conflict';
 
 export class PartyRuleError extends Error {
@@ -147,6 +149,7 @@ export interface CustomerDetailView {
   readonly followUpStatusCode: string | null;
   readonly customFields: readonly { readonly name: string; readonly value: string }[] | null;
   readonly lastContactAt: string | null;
+  readonly files: readonly DocFileView[];
   readonly contacts: readonly PartyContactRecord[];
   readonly addresses: readonly PartyAddressRecord[];
   readonly createdAt: string;
@@ -273,10 +276,12 @@ export interface CreatePartyInput {
 
 export interface CreateCustomerInput extends CreatePartyInput {
   readonly salespersonUserId?: string | null;
+  readonly fileIds?: readonly string[];
 }
 
 export interface UpdateCustomerInput {
   readonly name?: string;
+  readonly fileIds?: readonly string[];
   readonly taxId?: string | null;
   readonly address?: string | null;
   readonly phone?: string | null;
@@ -739,6 +744,7 @@ class CustomerService {
     private readonly database: DatabaseManager,
     private readonly codes: CodeService,
     private readonly employees: EmployeeService,
+    private readonly docFiles: DocFiles,
   ) {}
 
   private async knex(): Promise<Knex> {
@@ -918,17 +924,37 @@ class CustomerService {
     });
   }
 
+  /** 与档案保存同一事务整组绑定；文件非法按 R-008 的规则码收口成 422。 */
+  private async bindFiles(
+    connection: DatabaseConnection,
+    id: string,
+    fileIds: readonly string[] | undefined,
+    uploaderId: string,
+  ): Promise<void> {
+    if (fileIds === undefined) return;
+    try {
+      await this.docFiles.bind(
+        await connection.client<Knex>(), 'customer', id, fileIds, uploaderId,
+      );
+    } catch (error) {
+      if (error instanceof DocFileRuleError) return fail('file-invalid', error.code);
+      throw error;
+    }
+  }
+
   private async render(
     connection: DatabaseConnection,
     id: string,
   ): Promise<CustomerDetailView> {
     const row = await this.load(connection, id);
     if (row === undefined) return fail('not-found');
-    const [contacts, addresses, names, alsoSupplier] = await Promise.all([
+    const knex = await connection.client<Knex>();
+    const [contacts, addresses, names, alsoSupplier, files] = await Promise.all([
       this.contactsOf(connection, id),
       this.addressesOf(connection, id),
       namesOf(this.employees, [row.customer.salespersonUserId]),
       hasArchive(connection, 'suppliers', row.entity.id),
+      this.docFiles.filesOf(knex, 'customer', id),
     ]);
     return {
       id: row.customer.id,
@@ -960,6 +986,7 @@ class CustomerService {
         row.customer.nextContactDate === undefined
         ? null
         : iso(row.customer.nextContactDate),
+      files,
       contacts: contacts.map(contactRecord),
       addresses: addresses.map(addressRecord),
       createdAt: iso(row.customer.createdAt),
@@ -1071,6 +1098,9 @@ class CustomerService {
         if (isUniqueConstraintViolation(error)) return fail('entity-conflict', entityId);
         throw error;
       }
+      await this.bindFiles(
+        tx, id, input.fileIds, actorId ?? op?.actor.actorId ?? '',
+      );
       await logOperation(
         tx,
         op,
@@ -1194,6 +1224,7 @@ class CustomerService {
           values: { ...archiveValues, updatedAt: now },
         });
       }
+      await this.bindFiles(tx, id, input.fileIds, op?.actor.actorId ?? '');
       await logOperation(
         tx,
         op,
@@ -2089,7 +2120,8 @@ export default class PartyProfilesProvider extends ServiceProvider<Application> 
       const database = this.app.container.resolve(databaseManagerToken);
       const codes = this.app.container.resolve(codeServiceToken);
       const employees = this.app.container.resolve(employeeServiceToken);
-      return new CustomerService(database, codes, employees);
+      const docFiles = this.app.container.resolve(docFilesToken);
+      return new CustomerService(database, codes, employees, docFiles);
     });
     this.app.container.singleton(supplierServiceToken, () => {
       const database = this.app.container.resolve(databaseManagerToken);

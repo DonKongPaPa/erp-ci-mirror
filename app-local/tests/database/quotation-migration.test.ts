@@ -156,6 +156,23 @@ describe('R-022 复刻波 1：报价单的迁移', () => {
   });
 });
 
+describe('R-022 复刻补齐第 6 条：报价单备注', () => {
+  describeMigration('202611300024_quotation_remark', {
+    sources,
+    before: async ({ expectCollection }) => {
+      await expectCollection('quotations').not.toHaveField('remark');
+    },
+    up: async ({ expectCollection }) => {
+      await expectCollection('quotations').toHaveField('remark', {
+        type: 'string', length: 1000, nullable: true,
+      });
+    },
+    down: async ({ expectCollection }) => {
+      await expectCollection('quotations').not.toHaveField('remark');
+    },
+  });
+});
+
 function randomId(): string {
   return Math.random().toString(36).slice(2, 10);
 }

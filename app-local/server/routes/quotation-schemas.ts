@@ -34,6 +34,8 @@ const headerInput = {
   projectCode: id.nullable().optional(),
   settlementCode: id.nullable().optional(),
   customerOrderNo: z.string().max(64).nullable().optional(),
+  // R-022 复刻补齐第 6 条：报价单备注，表单与列表共用。
+  remark: z.string().max(1000).nullable().optional(),
   handlerUserId: id.nullable().optional(),
   discountAmount: z.number().optional(),
   fileIds: FileIdsSchema,
@@ -43,6 +45,9 @@ export const QuotationListQuery = z.object({
   customerId: id.optional(),
   projectCode: id.optional(),
   status: status.optional(),
+  handlerUserId: id.optional(),
+  itemId: id.optional(),
+  settlementCode: id.optional(),
   validFrom: day.optional(),
   validTo: day.optional(),
   q: z.string().min(1).max(128).optional(),
@@ -100,6 +105,7 @@ const quotation = z.object({
   settlementCode: z.string().nullable(),
   settlementLabel: z.string().nullable(),
   customerOrderNo: z.string().nullable(),
+  remark: z.string().nullable(),
   handler: person.nullable(),
   discountAmount: z.number(),
   totalQty: z.number().nullable(),
@@ -117,7 +123,8 @@ export const QuotationSchemaOut = quotation.extend({
   files: z.array(file),
 });
 export const QuotationListSchema = z.object({
-  items: z.array(quotation),
+  // 列表行额外带物品概要；详情不带这个键。
+  items: z.array(quotation.extend({ itemSummary: z.array(itemSummary) })),
   total: z.number(),
   page: z.number(),
   pageSize: z.number(),

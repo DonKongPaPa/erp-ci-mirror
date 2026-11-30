@@ -10,6 +10,7 @@ import {
   DetailSection,
   RecordDrawer,
 } from '#components/erp/detail';
+import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { OperationLogPanel } from '#components/erp/operation-log-panel';
 import { RecordRoute } from '#components/erp/form-route';
 import { useRecord } from '#components/erp/record';
@@ -249,6 +250,14 @@ function CustomerDrawer({
           showSelectedCount={false}
           sortableColumns={[]}
           emptyMessage={t('customers.address.empty')}
+        />
+      </DetailSection>
+      <DetailSection title={t('customers.attachments')}>
+        <DocFilesPanel
+          files={detail.files ?? []}
+          ids={(detail.files ?? []).map((file) => file.id)}
+          disabled
+          onChange={() => undefined}
         />
       </DetailSection>
       {canViewOrders ? (

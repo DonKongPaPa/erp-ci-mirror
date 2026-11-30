@@ -299,24 +299,68 @@ test('拒绝路径：有效期、优惠、只给未税单价、空明细确定�
   expect((await jsonOf(missing)).error?.reason).toBe('QUOTATION_NOT_FOUND');
 }, TIMEOUT);
 
-test('有效期已过不拦，只回 expired；列表按状态/客户/项目/有效期/q 过滤', async ({ testApp, connection }) => {
-  const { seller, customer, warehouse, items } = await fixtures(testApp, connection);
+test('有效期已过不拦，只回 expired；列表按状态/客户/项目/有效期/q/销售员/物品/结算方式过滤', async ({ testApp, connection }) => {
+  const { seller, sellerId, customer, warehouse, items, settlementCode } =
+    await fixtures(testApp, connection);
   await createDictEntry(connection, 'project', 'Q-FILTER');
   const expired = await seller.fetch(PATH, write({
     customerId: customer.id, quoteDate: '2026-01-01', validUntil: '2026-01-02',
-    warehouseId: warehouse.id, projectCode: 'Q-FILTER',
+    warehouseId: warehouse.id, projectCode: 'Q-FILTER', settlementCode,
+    handlerUserId: sellerId, remark: '列表备注',
     customerOrderNo: 'Q-UNIQUE-42', lines: twoLines(items),
   }));
   expect(expired.status, `过期报价单应当可建：${await expired.clone().text()}`).toBe(201);
   const quote = await jsonOf(expired);
   expect(quote.expired).toBe(true);
+  // 第二张只含另一个物品，用来证明 itemId 筛选真的在收窄。
+  const other = await jsonOf(await seller.fetch(PATH, write({
+    customerId: customer.id, warehouseId: warehouse.id,
+    lines: [{ itemId: items[1], qty: 1, price: 226, taxRate: 13 }],
+  })));
+  const byFirst = await jsonOf(await seller.fetch(`${PATH}?itemId=${items[0]}&page=1&pageSize=50`, get()));
+  expect(byFirst.items?.map((row) => String(row.id))).toContain(String(quote.id));
+  expect(byFirst.items?.map((row) => String(row.id))).not.toContain(String(other.id));
+  const bySecond = await jsonOf(await seller.fetch(`${PATH}?itemId=${items[1]}&page=1&pageSize=50`, get()));
+  // 第一张同时含两个物品，按第二个物品筛时它也在；只证明第二张能按物品命中。
+  expect(bySecond.items?.map((row) => String(row.id))).toContain(String(other.id));
 
+  expect(quote.remark).toBe('列表备注');
   const list = await jsonOf(await seller.fetch(
     `${PATH}?status=draft&customerId=${String(customer.id)}&projectCode=Q-FILTER`
-    + '&validFrom=2026-01-01&validTo=2026-01-02&q=Q-UNIQUE-42&page=1&pageSize=5', get(),
+    + '&validFrom=2026-01-01&validTo=2026-01-02&q=Q-UNIQUE-42'
+    + `&handlerUserId=${sellerId}&itemId=${items[0]}&settlementCode=${settlementCode}`
+    + '&page=1&pageSize=5', get(),
   ));
   expect(list.items?.map((row) => String(row.id))).toContain(String(quote.id));
   expect(list).toMatchObject({ page: 1, pageSize: 5 });
+  const listed = (list.items as Row[]).find((row) => String(row.id) === String(quote.id))!;
+  expect(listed).toMatchObject({
+    remark: '列表备注',
+    handler: { userId: sellerId },
+  });
+  // 物品概要必须恰好是本单的两件物品：跨单泄漏或返回全部物品都会红。
+  const allItems = await connection.repository<{ readonly id: string; readonly code: string }>(
+    'items',
+  ).findMany();
+  const codeOf = new Map(allItems.map((item) => [item.id, item.code]));
+  const otherItem = await createItem(connection);
+  const otherCode = String((await connection.repository<{ readonly id: string; readonly code: string }>(
+    'items',
+  ).findOne({ filter: { id: otherItem } }))!.code);
+  const otherQuote = await seller.fetch(PATH, write({
+    customerId: customer.id, warehouseId: warehouse.id,
+    lines: [{ itemId: otherItem, qty: 1, price: 226, taxRate: 13 }],
+  }));
+  expect(otherQuote.status).toBe(201);
+  expect((listed.itemSummary as Row[]).map((item) => item.code).sort())
+    .toEqual([codeOf.get(items[0]), codeOf.get(items[1])].sort());
+  expect((listed.itemSummary as Row[]).map((item) => item.code)).not.toContain(otherCode);
+  expect(listed.taxIncludedTotal).toEqual(expect.any(Number));
+  expect(listed.payableTotal).toEqual(expect.any(Number));
+  // 备注清空回 null 不是空串；详情与列表读同一列。
+  const cleared = await jsonOf(await seller.fetch(`${PATH}/${String(quote.id)}`,
+    write({ remark: null }, 'PATCH')));
+  expect(cleared.remark).toBeNull();
   const none = await jsonOf(await seller.fetch(`${PATH}?status=converted`, get()));
   expect(none.items?.some((row) => String(row.id) === String(quote.id))).toBe(false);
 }, TIMEOUT);

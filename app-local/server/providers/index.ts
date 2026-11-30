@@ -7,6 +7,7 @@ import AuthorizationResourcesProvider from './authorization-resources.js';
 import BizDictProvider from './biz-dict.js';
 import CodesProvider from './codes.js';
 import ContactRecordsProvider from './contact-records.js';
+import DocFileCleanupProvider from './doc-file-cleanup.js';
 import DocFilesProvider from './doc-files.js';
 import DocPrintProvider from './doc-print.js';
 import DepartmentMutationsProvider from './department-mutations.js';
@@ -77,6 +78,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   DocumentCorrectionsProvider,
   // R-021 加片：单据附件的盘存储与绑定服务；无调用方时也能被容器解析。
   DocFilesProvider,
+  // R-008 追加：doc_files 未绑定文件的每日清理。
+  DocFileCleanupProvider,
   // R-076：打印数据与痕迹的只读/追加服务；无调用方时也能被容器解析。
   DocPrintProvider,
   // R-026：七天提醒，进程内每天一次的扫单任务。

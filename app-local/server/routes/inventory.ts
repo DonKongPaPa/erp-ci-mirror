@@ -23,6 +23,7 @@ import {
   type ApiErrorStatus,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
+import { databaseManagerToken } from '@nocobase/db';
 import {
   getRequestLocale,
   getRequestTranslator,
@@ -30,6 +31,7 @@ import {
 } from '@nocobase/i18n/server';
 import { Hono, type Context } from 'hono';
 
+import { assertLegacyDocumentWritable } from '../legacy-doc-readonly.js';
 import {
   BalanceListQuery,
   BalanceListSchema,
@@ -349,6 +351,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const authz = app.container.resolve(authorizationToken);
     const reader = app.container.resolve(stockReaderToken);
     const mutations = app.container.resolve(stockMutationsToken);
+    const database = app.container.resolve(databaseManagerToken);
     const stockDetail = app.container.resolve(stockDetailToken);
 
     for (const base of [
@@ -677,6 +680,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       apiValidator('json', UpdateStockDocBody),
       async (context) => {
         await authorizeInventory(context, 'stockWrite');
+        await assertLegacyDocumentWritable(database, 'stock_docs', context.req.param('id'));
         const row = await withMappedErrors(context, async () =>
           mutations.updateDoc(context.req.param('id'), context.req.valid('json'), actorOf(context), undefined, operationOf(context)),
         );
@@ -703,6 +707,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       }),
       async (context) => {
         await authorizeInventory(context, 'stockPost');
+        await assertLegacyDocumentWritable(database, 'stock_docs', context.req.param('id'));
         const row = await withMappedErrors(context, async () =>
           mutations.post(context.req.param('id'), actorOf(context), undefined, operationOf(context)),
         );
@@ -734,6 +739,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       apiValidator('json', VoidReasonBody),
       async (context) => {
         await authorizeInventory(context, 'stockVoid');
+        await assertLegacyDocumentWritable(database, 'stock_docs', context.req.param('id'));
         const row = await withMappedErrors(context, async () =>
           mutations.void(context.req.param('id'), actorOf(context), undefined, operationOf(context), context.req.valid('json').reason),
         );

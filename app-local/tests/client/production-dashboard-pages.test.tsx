@@ -224,6 +224,8 @@ const MES_PAGES = [
   'mesDefectItems',
   'mesReportRules',
   'mesOperationPrices',
+  // R-023 复刻补齐：工作时间在工价之后、工单之前（与 company-navigation 钉住的既有次序一致）。
+  'mesWorkTimes',
 ] as const;
 
 const routes = resolveAppClientContributions([

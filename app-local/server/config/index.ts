@@ -29,6 +29,7 @@ import knowledge from './knowledge.js';
 import foundation from './foundation.js';
 import quality from './quality.js';
 import feedbackFiles from './feedback-files.js';
+import docFiles from './doc-files.js';
 
 const defaultConfigs: AppConfigFactory<{
   mailers: ReturnType<typeof mailers>;
@@ -58,6 +59,7 @@ const defaultConfigs: AppConfigFactory<{
   foundation: ReturnType<typeof foundation>;
   quality: ReturnType<typeof quality>;
   feedbackFiles: ReturnType<typeof feedbackFiles>;
+  docFiles: ReturnType<typeof docFiles>;
 }> = defaultAppConfigs({
   mailers,
   auth,
@@ -86,6 +88,7 @@ const defaultConfigs: AppConfigFactory<{
   foundation,
   quality,
   feedbackFiles,
+  docFiles,
 });
 
 export default defaultConfigs;

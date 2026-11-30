@@ -54,12 +54,14 @@ export async function syncOrderProgress(
   const kind = KINDS[sourceType];
 
   // 锁单据头：两张关联单据同时过账时，回写串行，状态不会互相覆盖。
-  const locked = await knex.raw<{ rows?: readonly { status: string }[] }>(
-    `select status from ${kind.header} where id = ? for update`,
+  const locked = await knex.raw<{ rows?: readonly { status: string; source_system: string | null }[] }>(
+    `select status, source_system from ${kind.header} where id = ? for update`,
     [sourceId],
   );
   const header = locked.rows?.[0];
   if (header === undefined || header.status === 'cancelled') return;
+  // 完结的迁移档案不参与回写：退货 / 下游单据不能把迁入单的状态和累计改掉。
+  if (header.source_system === 'legacy' && header.status === kind.complete) return;
 
   // R-020 波 2：退货生成的单据带 returnDocId，按物料求和时取负号冲减；作废的退货不算。
   // 仍是重算而不是拿退货数量去减当前值，重复回写不会漂。

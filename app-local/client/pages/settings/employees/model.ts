@@ -6,8 +6,15 @@ import type { EmployeeChange, EmployeeRow } from './client.js';
  */
 export const EMPLOYEE_GRID_COLS = 'grid-cols-[repeat(7,minmax(0,1fr))_--spacing(26)_--spacing(28)]';
 
-/** 骨架行与数据行共用同一个行类：替换时高度差为 0（R-011 稳定性）。 */
-export const EMPLOYEE_ROW_CLASS = `grid min-h-11 ${EMPLOYEE_GRID_COLS} items-center gap-2 border-b px-3 py-1.5 text-sm`;
+/**
+ * 骨架行与数据行共用同一个行类：替换时高度差为 0（R-011 稳定性）。
+ *
+ * 行高钉在 min-h-11 上，它随密度换算（compact 的 --spacing 是 0.225rem，即 39.6px）。
+ * 行内操作是桌面 32px 的固定点按目标，不随 --spacing 缩放，所以纵向内边距要让它装得进
+ * min-h-11：py-1.5 时 32px 按钮 + 2×5.4px + 1px 边框 = 43.8px，数据行比骨架行高 4.2px
+ * （2026-11-30 beta 闸门 R-059 实测）；py-0.5 时内容 36.6px < 39.6px，三种行都停在行高上。
+ */
+export const EMPLOYEE_ROW_CLASS = `grid min-h-11 ${EMPLOYEE_GRID_COLS} items-center gap-2 border-b px-3 py-0.5 text-sm`;
 
 /** 数据单元格溢出省略，完整值挂 title；窄列不挡读，也不会压进相邻单元格。 */
 export const EMPLOYEE_CELL_CLASS = 'min-w-0 truncate';

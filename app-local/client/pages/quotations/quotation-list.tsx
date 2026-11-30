@@ -20,7 +20,7 @@ import {
   skeletonColumns,
   skeletonRows,
 } from '#components/erp/list-skeleton';
-import { dictChoices, useDictEntries } from '#components/erp/options';
+import { dictChoices, useDictEntries, useOptionPage } from '#components/erp/options';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
@@ -53,7 +53,10 @@ export default function QuotationListPage(): ReactElement {
   });
   const list = useEntityList<Quotation>({
     path: 'quotations',
-    filterKeys: ['customerId', 'projectCode', 'status', 'validFrom', 'validTo'],
+    filterKeys: [
+      'customerId', 'projectCode', 'status', 'validFrom', 'validTo',
+      'handlerUserId', 'itemId', 'settlementCode',
+    ],
     enabled: view.can,
     pending: view.isPending,
   });
@@ -62,6 +65,13 @@ export default function QuotationListPage(): ReactElement {
     customerView.can,
   );
   const projects = useDictEntries('project', dictView.can);
+  const settlements = useDictEntries('settlement', dictView.can);
+  const people = useOptionPage<{ readonly userId: string; readonly name: string | null }>(
+    'person-options', view.can, 20,
+  );
+  const items = useOptionPage<{
+    readonly id: string; readonly code?: string; readonly name?: string;
+  }>('items', view.can);
   const [expanded, setExpanded] = useState(false);
   const applied = [
     list.filters.status,
@@ -69,6 +79,9 @@ export default function QuotationListPage(): ReactElement {
     list.filters.projectCode,
     list.filters.validFrom,
     list.filters.validTo,
+    list.filters.handlerUserId,
+    list.filters.itemId,
+    list.filters.settlementCode,
   ].filter(Boolean).length;
   const showFilters = expanded || applied > 0;
 
@@ -100,6 +113,17 @@ export default function QuotationListPage(): ReactElement {
           ) : null,
       },
       {
+        id: 'itemSummary',
+        header: t('quotations.fields.itemSummary'),
+        cell: ({ row }) => {
+          const items = row.original.itemSummary ?? [];
+          if (items.length === 0) return <span className='text-muted-foreground'>—</span>;
+          const shown = items.slice(0, 2).map((item) => item.name).join('、');
+          const extra = items.length > 2 ? ` +${items.length - 2}` : '';
+          return <span className='wrap-anywhere'>{shown}{extra}</span>;
+        },
+      },
+      {
         id: 'quoteDate',
         header: t('quotations.fields.quoteDate'),
         cell: ({ row }) => <span className='tabular-nums'>{row.original.quoteDate}</span>,
@@ -115,6 +139,18 @@ export default function QuotationListPage(): ReactElement {
         ),
       },
       {
+        id: 'taxIncludedTotal',
+        header: t('quotations.fields.taxIncludedTotal'),
+        cell: ({ row }) =>
+          row.original.taxIncludedTotal === null ? null : (
+            <span className='tabular-nums'>
+              {t('quotations.money', {
+                amount: formatAmount(row.original.taxIncludedTotal, locale),
+              })}
+            </span>
+          ),
+      },
+      {
         id: 'payableTotal',
         header: t('quotations.fields.payableTotal'),
         cell: ({ row }) =>
@@ -125,6 +161,11 @@ export default function QuotationListPage(): ReactElement {
               })}
             </span>
           ),
+      },
+      {
+        id: 'remark',
+        header: t('quotations.fields.remark'),
+        cell: ({ row }) => row.original.remark ?? <span className='text-muted-foreground'>—</span>,
       },
       {
         id: 'status',
@@ -222,6 +263,32 @@ export default function QuotationListPage(): ReactElement {
                 }))}
                 onChange={(value) => list.setFilter('status', value)}
               />
+              <SelectFilter
+                label={t('quotations.filters.handler')}
+                value={list.filters.handlerUserId ?? ''}
+                options={(people.items ?? []).map((person) => ({
+                  value: person.userId,
+                  label: person.name ?? person.userId,
+                }))}
+                onChange={(value) => list.setFilter('handlerUserId', value)}
+              />
+              <SelectFilter
+                label={t('quotations.filters.item')}
+                value={list.filters.itemId ?? ''}
+                options={(items.items ?? []).map((item) => ({
+                  value: item.id,
+                  label: item.code ? `${item.code} ${item.name ?? ''}` : item.name ?? item.id,
+                }))}
+                onChange={(value) => list.setFilter('itemId', value)}
+              />
+              {dictView.can ? (
+                <SelectFilter
+                  label={t('quotations.filters.settlement')}
+                  value={list.filters.settlementCode ?? ''}
+                  options={dictChoices(settlements.items)}
+                  onChange={(value) => list.setFilter('settlementCode', value)}
+                />
+              ) : null}
               {customerView.can ? (
                 <PartnerFilter
                   kind='customer'

@@ -237,7 +237,8 @@ describe('R-020 工单领料 / 退料页面：路由与入口', () => {
     const group = BUSINESS_GROUPS.find((entry) => entry.name === 'businessProduction');
     expect(group?.pages).toEqual([
       'mesWorkCenters', 'mesOperations', 'mesProcessRoutes', 'mesDefectItems',
-      'mesReportRules', 'processDocChanges', 'mesOperationPrices', 'workOrders', 'workReports',
+      'mesReportRules', 'processDocChanges', 'mesOperationPrices', 'mesWorkTimes',
+      'workOrders', 'workReports',
       'productionBoard', 'productionStats', 'outsourcingOrders',
       'productionIssueDocs', 'materialReturnDocs', 'productUnits',
     ]);

@@ -1035,6 +1035,7 @@ const zhCN: AppResource = {
       nextContactFrom: '下次联系日期起',
       nextContactTo: '下次联系日期止',
     },
+    attachments: '客户附件',
     contacts: '联系人',
     contact: {
       socialMediaType: '社媒类型',
@@ -2212,6 +2213,8 @@ const zhCN: AppResource = {
       taxExcludedTotal: '未税总金额',
       taxTotal: '总税额',
       payableTotal: '优惠后金额（元）',
+      itemSummary: '物品概要',
+      remark: '备注',
       item: '物料',
       unit: '单位',
       qty: '数量',
@@ -2242,6 +2245,9 @@ const zhCN: AppResource = {
       project: '项目',
       validFrom: '有效期起',
       validTo: '有效期止',
+      handler: '销售员',
+      item: '物品',
+      settlement: '结算方式',
     },
     form: {
       header: '表头',

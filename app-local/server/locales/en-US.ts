@@ -32,6 +32,7 @@ const enUS = {
       addressNotFound: 'That delivery address does not exist on this customer.',
       dictCodeInvalid: 'That customer group code is not an active dictionary entry: {{reason}}.',
       customFieldsTooMany: 'At most 10 custom fields.',
+      fileInvalid: 'The attachment is not valid ({{reason}}).',
       personInvalid: 'That salesperson is not an active employee: {{reason}}.',
       entityArgsConflict: 'Do not send entity fields together with entityId: {{reason}}.',
     },
