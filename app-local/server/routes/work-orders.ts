@@ -54,6 +54,8 @@ const RULE_STATUS: Readonly<
   'operation-not-in-route': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'invalid-input': { status: 'INVALID_ARGUMENT' },
   'owner-inactive': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'not-copyable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'internal-not-completed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 const RULE_REASON: Readonly<Record<ProductionRuleCode, string>> = {
   'not-found': 'WO_NOT_FOUND',
@@ -63,6 +65,8 @@ const RULE_REASON: Readonly<Record<ProductionRuleCode, string>> = {
   'operation-not-in-route': 'WO_OPERATION_NOT_IN_ROUTE',
   'invalid-input': 'WO_INVALID_INPUT',
   'owner-inactive': 'WO_INVALID_INPUT',
+  'not-copyable': 'WORK_ORDER_NOT_COPYABLE',
+  'internal-not-completed': 'INTERNAL_ORDER_NOT_COMPLETED',
 };
 
 function apiError(
@@ -136,6 +140,11 @@ const page = z.coerce.number().int().min(1).default(1);
 const pageSize = z.coerce.number().int().min(1).max(100).default(20);
 const optionalId = z.string().min(1).max(64).optional();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
+
+/** RS-MFG-012：复制工单的请求体；无 body 或只带 demandDate。 */
+export const CopyWorkOrderBody = z.object({
+  demandDate: date.optional(),
+});
 
 export const InternalListQuery = z.object({
   status: z.string().max(16).optional(),
@@ -336,6 +345,28 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     },
   );
 
+  router.post(
+    '/internal-production-orders/:id/complete',
+    describeRoute({
+      tags: ['MES internal production orders'],
+      summary: 'Mark an issued internal production order as production completed',
+      description:
+        'Requires internalProductionOrders.complete. Only an issued order can complete; every work order under it must already be completed, otherwise 422 INTERNAL_ORDER_NOT_COMPLETED.',
+      operationId: 'completeInternalProductionOrder',
+      responses: {
+        '200': objectResponse(z.object({ id: z.string() }).passthrough(), 'The completed order'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    async (context) => {
+      await authorize(context, 'internalProductionOrders', 'complete');
+      const row = await withMappedErrors(context, () =>
+        orders.completeInternal(context.req.param('id'), actorOf(context), requestIdOf(context)));
+      return context.json(row);
+    },
+  );
+
   router.get(
     '/work-orders',
     describeRoute({
@@ -463,6 +494,44 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       },
     }),
     operate('close'),
+  );
+
+  // RS-MFG-012：复制工单。要 create 与 view 两个动作；无 body 或只带 demandDate，
+  // 所以请求体不进 apiValidator（空 body 合法），授权之后按 quality.ts 的写法宽松读取。
+  router.post(
+    '/work-orders/:id/copy',
+    describeRoute({
+      tags: ['MES work orders'],
+      summary: 'Copy a work order into a new issued one without reports',
+      description:
+        'Requires workOrders.create and workOrders.view. The new order carries a new docNo, status issued, the copied plan/demand/priority/owner, the locked BOM and operation rows; reports and good counts stay at zero. A closed source returns 422 WORK_ORDER_NOT_COPYABLE.',
+      operationId: 'copyWorkOrder',
+      responses: {
+        '201': objectResponse(z.object({ id: z.string() }).passthrough(), 'The new work order'),
+        '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+        '403': apiErrorResponse(403), '404': apiErrorResponse(404),
+        '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    async (context) => {
+      await authorize(context, 'workOrders', 'create');
+      await authorize(context, 'workOrders', 'view');
+      const raw: unknown = await context.req.json().catch(() => undefined);
+      const parsed = CopyWorkOrderBody.safeParse(raw ?? {});
+      if (!parsed.success) {
+        // 空 body 合法所以不走 apiValidator；形状不对时按框架同款 INVALID_INPUT 回 400。
+        throw new ApiError({
+          status: 'INVALID_ARGUMENT',
+          reason: 'INVALID_INPUT',
+          domain: 'app',
+          message: 'The copy body accepts only demandDate (YYYY-MM-DD).',
+        });
+      }
+      const row = await withMappedErrors(context, () =>
+        orders.copyWorkOrder(
+          context.req.param('id'), parsed.data, actorOf(context), operationLogCallOf(context)));
+      return context.json(row, 201);
+    },
   );
 
   router.post(

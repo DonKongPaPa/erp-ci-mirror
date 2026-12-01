@@ -76,6 +76,9 @@ const detail = (overrides: Record<string, unknown> = {}) => ({
   payeeBankCode: null,
   note: null,
   status: 'active',
+  legalPerson: null,
+  customFields: null,
+  files: [],
   contacts: [
     {
       id: 'ct1',
@@ -365,4 +368,125 @@ describe('R-096 第四片 供应商页', () => {
     await waitFor(() => expect(within(drawer).queryByRole('status')).toBeNull(), WAIT);
     expect(within(drawer).queryByText('Operation log')).toBeNull();
   });
+
+  it('R-015 第三批: 表单出现法人姓名与自定义区；保存把法人、每组名称值与附件 id 发全', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'suppliers') {
+        created = call.json;
+        return detail({ id: 's9' });
+      }
+      if (call.method === 'GET' && call.path === 'suppliers/s9') return detail({ id: 's9' });
+      return notFound();
+    };
+    viewport(1024);
+    await renderAt('/suppliers/new', purchase);
+    const dialog = await liveDialog('Name');
+
+    // 法人姓名与「自定义」区都在表单上；附件区跟着自定义区（共用一条上传口）。
+    const legalPerson = await within(dialog).findByRole('textbox', { name: 'Legal person' }, WAIT);
+    await userEvent.type(legalPerson, 'Sample Legal Person');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add field' }));
+    await userEvent.type(
+      await within(dialog).findByRole('textbox', { name: 'Field name 1' }, WAIT),
+      'Tax rate',
+    );
+    await userEvent.type(
+      await within(dialog).findByRole('textbox', { name: 'Field value 1' }, WAIT),
+      '13%',
+    );
+    expect(await within(dialog).findByText('Supplier attachments', {}, WAIT)).toBeVisible();
+
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Sample Replica Supplier');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    // 请求体的键逐个断言：法人姓名、自定义字段整组、附件 id（空组发 null 清掉旧值）。
+    expect(created).toMatchObject({
+      legalPerson: 'Sample Legal Person',
+      customFields: [{ name: 'Tax rate', value: '13%' }],
+      fileIds: [],
+    });
+  }, 30_000);
+
+  it('R-015 第三批: 详情逐组显示自定义字段与附件；无 expenses.create 不画付款', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'suppliers/s1'
+        ? detail({
+            legalPerson: 'Sample Legal Person',
+            customFields: [{ name: 'Tax rate', value: '13%' }],
+            files: [{ id: 'f1', name: 'supplier.pdf', contentType: 'application/pdf', size: 21 }],
+          })
+        : notFound();
+    await renderAt('/suppliers/s1', purchaseViewer);
+    const drawer = await screen.findByRole('dialog', { name: /Sample Supplier Co\./ }, WAIT);
+    // 法人与每组「名称 → 值」都在详情上。
+    expect(await within(drawer).findByText('Sample Legal Person', {}, WAIT)).toBeVisible();
+    expect(within(drawer).getByText('Tax rate')).toBeVisible();
+    expect(within(drawer).getByText('13%')).toBeVisible();
+    expect(within(drawer).getByText('supplier.pdf')).toBeVisible();
+    // 采购只有 suppliers.view：没有 expenses.create，付款按钮不画。
+    expect(within(drawer).queryByTestId('supplier-pay-button')).toBeNull();
+  }, 30_000);
+
+  it('R-015 第三批: 有 expenses.create 才有付款；点了带着 supplierId 进支出新建页', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'suppliers/s1' ? detail() : notFound();
+    const withPay: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        { resource: { type: 'composite', id: 'suppliers' }, actions: ['view'] },
+        { resource: { type: 'composite', id: 'expenses' }, actions: ['create'] },
+      ],
+    };
+    await renderAt('/suppliers/s1', withPay);
+    const drawer = await screen.findByRole('dialog', { name: /Sample Supplier Co\./ }, WAIT);
+    const pay = await within(drawer).findByTestId('supplier-pay-button', {}, WAIT);
+    expect(pay).toHaveTextContent('Pay');
+    await userEvent.click(pay);
+    await waitFor(() => {
+      expect(screen.getByTestId('location-pathname')).toHaveTextContent('/expenses/new');
+      expect(screen.getByTestId('location-search')).toHaveTextContent('supplierId=s1');
+    }, WAIT);
+  }, 30_000);
+
+  it('R-015 第三批: 列表筛选面板出现展示状态与自定义字段，写入 URL 与取数', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'suppliers' ? page(row()) : notFound();
+    await renderAt('/suppliers', purchaseViewer);
+    expect(await screen.findByText('Sample Supplier Co.', {}, WAIT)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+
+    const panel = document.querySelector<HTMLElement>(
+      '[data-slot="data-table-filter-panel"]',
+    )!;
+    for (const label of ['Display status', 'Custom field name', 'Custom field value'])
+      expect(await within(panel).findByText(label, {}, WAIT)).toBeVisible();
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Display status' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Deactivated' }, WAIT));
+    await waitFor(
+      () => expect(screen.getByTestId('location-search')).toHaveTextContent('displayStatus=inactive'),
+      WAIT,
+    );
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Custom field name' }),
+      'Tax rate',
+    );
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Custom field value' }),
+      '13%',
+    );
+    await waitFor(() => {
+      const search = screen.getByTestId('location-search');
+      expect(search).toHaveTextContent('customFieldName=Tax+rate');
+      expect(search).toHaveTextContent('customFieldValue=13%25');
+    }, WAIT);
+    const last = listGets().at(-1);
+    expect(last?.query).toMatchObject({
+      displayStatus: 'inactive',
+      customFieldName: 'Tax rate',
+      customFieldValue: '13%',
+    });
+  }, 30_000);
 });

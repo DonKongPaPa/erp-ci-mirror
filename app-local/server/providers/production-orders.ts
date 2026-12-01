@@ -44,7 +44,11 @@ export type ProductionRuleCode =
   | 'not-editable'
   | 'operation-not-in-route'
   | 'invalid-input'
-  | 'owner-inactive';
+  | 'owner-inactive'
+  /** RS-MFG-012：已关闭的工单不能复制。 */
+  | 'not-copyable'
+  /** RS-MFG-015：内部生产单下还有未完成工单。 */
+  | 'internal-not-completed';
 
 export class ProductionRuleError extends Error {
   public constructor(
@@ -120,6 +124,11 @@ export interface WorkOrderQuery {
 }
 export type WorkOrderAction = 'online' | 'complete' | 'close';
 
+/** RS-MFG-012：复制时的可选覆盖；不给就沿用源工单的需求日期。 */
+export interface CopyWorkOrderInput {
+  readonly demandDate?: string | null;
+}
+
 /** R-079 接入批次①：字段口径与登记表逐行一致；部门与人员标识只记「改过」。 */
 const INTERNAL_WHITELIST = ['demandDate', 'remark', 'plannedQty', 'note', 'status'] as const;
 const SENSITIVE_FIELDS = ['productionDepartmentId', 'productionUserId'] as const;
@@ -145,6 +154,10 @@ export interface ProductionOrdersReader {
   listWorkOrders(query: WorkOrderQuery): Promise<{ items: readonly Row[]; total: number }>;
   detailWorkOrder(id: string): Promise<Row>;
   createWorkOrder(input: CreateWorkOrderInput, actorId: string, log?: OperationLogCall): Promise<Row>;
+  /** RS-MFG-012：复制工单；新单不带报工与良品数，已关闭的源回 not-copyable。 */
+  copyWorkOrder(id: string, input: CopyWorkOrderInput, actorId: string, log?: OperationLogCall): Promise<Row>;
+  /** RS-MFG-015：内部生产单生产完成；只允许 issued，且其下工单必须全部 completed。 */
+  completeInternal(id: string, actorId: string, requestId: string): Promise<Row>;
   operateWorkOrder(id: string, action: WorkOrderAction, log?: OperationLogCall): Promise<Row>;
   reopenOperation(id: string, operationId: string, log?: OperationLogCall): Promise<Row>;
   /** 报工服务只用它取工序摘要，不做跨模块写。 */
@@ -801,6 +814,131 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
       return String(record.id);
     });
     return await this.detailWorkOrder(id);
+  }
+
+  /**
+   * RS-MFG-012：复制工单。新单号、status=issued；按设计只复制 planQty、demandDate、
+   * priority、ownerUserId 与锁版 BOM、工序行；报工与良品数不复制（新单从零开始），
+   * 销售订单与内部生产单的关联、名称与计划起止也不带走。
+   */
+  public async copyWorkOrder(
+    id: string, input: CopyWorkOrderInput, actorId: string, log?: OperationLogCall,
+  ): Promise<Row> {
+    const source = await this.database.repository<Row>('workOrders').findOne({
+      filter: { id } as never,
+    });
+    if (source === undefined) fail('not-found', id);
+    if (String(source.status) === 'closed') fail('not-copyable', stringOrNull(source.docNo) ?? id);
+    const newId = await this.database.transaction(async (tx) => {
+      const now = new Date().toISOString();
+      const docNo = await this.codes.nextCode(tx, CODE_PREFIXES.workOrder);
+      const demandDate = input.demandDate !== undefined ? iso(input.demandDate) : iso(source.demandDate);
+      const { record } = await tx.repository<Row>('workOrders').createOne({
+        values: {
+          id: randomUUID(),
+          docNo,
+          salesOrderId: null,
+          internalProductionOrderId: null,
+          productId: source.productId,
+          demandDate,
+          planQty: decimal(source.planQty),
+          lockedBomId: source.lockedBomId,
+          lockedBomVersion: source.lockedBomVersion,
+          priority: source.priority ?? null,
+          ownerUserId: source.ownerUserId ?? null,
+          status: 'issued',
+          remark: '',
+          createdById: actorId,
+          createdAt: now,
+          updatedAt: now,
+        } as never,
+      });
+      const createdId = String(record.id);
+      const operations = await tx.repository<Row>('workOrderOperations').findMany({
+        filter: { workOrderId: id } as never,
+      });
+      for (const operation of [...operations].sort(
+        (left, right) => Number(left.stepNo) - Number(right.stepNo),
+      )) {
+        await tx.repository<Row>('workOrderOperations').createOne({
+          values: {
+            id: randomUUID(),
+            workOrderId: createdId,
+            operationId: operation.operationId,
+            stepNo: Number(operation.stepNo),
+            planQty: decimal(operation.planQty),
+            goodQty: 0,
+            badQty: 0,
+            reopenCount: 0,
+            status: 'issued',
+          } as never,
+        });
+      }
+      if (log !== undefined) {
+        await recordOperation(await tx.client<Knex>(), log.actor, {
+          docType: 'workOrders', docId: createdId, docNo,
+          action: 'copy',
+          reason: `复制自工单 ${stringOrNull(source.docNo) ?? id}`,
+          changeSummary: { changed: [
+            { field: 'planQty', after: decimal(source.planQty) },
+            { field: 'demandDate', after: demandDate },
+            { field: 'status', after: 'issued' },
+          ] },
+          requestId: log.requestId,
+          whitelist: [...OPLOG_FIELDS, 'ownerUserId'],
+          sensitiveFields: [],
+        });
+      }
+      return createdId;
+    });
+    // 与 createWorkOrder 同一写法：详情在事务提交之后读，别的事务看不见未提交的行。
+    return await this.detailWorkOrder(newId);
+  }
+
+  /**
+   * RS-MFG-015：内部生产单生产完成。只允许 issued；其下所有工单必须已经 completed，
+   * 否则 422 INTERNAL_ORDER_NOT_COMPLETED。检查与写入在同一个事务里，完成后再有人
+   * 往这张单下开工单也进不来（下达只在 draft 上发生）。
+   */
+  public async completeInternal(id: string, actorId: string, requestId: string): Promise<Row> {
+    return await this.database.transaction(async (tx) => {
+      const order = await tx.repository<Row>('internalProductionOrders').findOne({
+        filter: { id } as never,
+      });
+      if (order === undefined) fail('not-found', id);
+      const status = String(order.status);
+      if (status !== 'issued') fail('state-invalid', status);
+      const workOrders = await tx.repository<Row>('workOrders').findMany({
+        filter: { internalProductionOrderId: id } as never,
+      });
+      const unfinished = workOrders.filter((row) => String(row.status) !== 'completed');
+      if (workOrders.length === 0 || unfinished.length > 0) {
+        fail('internal-not-completed',
+          unfinished.map((row) => stringOrNull(row.docNo) ?? String(row.id)).sort().join('、'));
+      }
+      const { record } = await tx.repository<Row>('internalProductionOrders').updateOne({
+        filter: { id } as never,
+        values: { status: 'completed', updatedAt: new Date().toISOString() } as never,
+      });
+      const knex = await tx.client<Knex>();
+      await recordOperation(knex, await operationActor(knex, actorId), {
+        docType: 'internalProductionOrders',
+        docId: id,
+        docNo: stringOrNull(order.docNo),
+        action: 'complete',
+        reason: `全部 ${workOrders.length} 张工单已完成`,
+        changeSummary: {
+          changed: [
+            { field: 'status', before: status, after: 'completed' },
+            { field: 'workOrderCount', after: workOrders.length },
+          ],
+        },
+        requestId,
+        whitelist: ISSUE_WHITELIST,
+        sensitiveFields: [],
+      });
+      return await this.internalView(record);
+    });
   }
 
   public async operateWorkOrder(

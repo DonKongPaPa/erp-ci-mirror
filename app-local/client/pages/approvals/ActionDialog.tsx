@@ -23,7 +23,7 @@ import {
 import { Textarea } from '#components/ui/textarea';
 
 import type { ApprovalDetail } from './client.js';
-import { snapshotText } from './model.js';
+import { nodeLabel, snapshotText } from './model.js';
 
 export type SimpleAction = 'approve' | 'reject' | 'return' | 'withdraw' | 'abort' | 'resubmit';
 
@@ -111,7 +111,7 @@ export function ActionDialog({
                 <SelectContent>
                   {nodes.map((node) => (
                     <SelectItem key={node} value={node}>
-                      {node}
+                      {nodeLabel(t, node)}
                     </SelectItem>
                   ))}
                 </SelectContent>

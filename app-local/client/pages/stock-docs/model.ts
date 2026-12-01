@@ -82,6 +82,9 @@ export interface DocFormValues {
   readonly workOrderId: string;
   /** R-092：完工入库录到的单台码，一台一码；只有非空才写进请求体。 */
   readonly productUnitCodes: readonly string[];
+  // RS-INV-002：默认勾选用系统编号；不勾选时 docNo 才可填、才发请求体。
+  readonly useSystemNumber: boolean;
+  readonly docNo: string;
   /** 端点回过加片的键才在编辑时送 null 清空；老单据不夹带新键。 */
   readonly hasAddons: boolean;
 }
@@ -131,6 +134,8 @@ const blank = {
   fqcInspectionId: '',
   workOrderId: '',
   productUnitCodes: [],
+  useSystemNumber: true,
+  docNo: '',
   hasAddons: false,
 } as const;
 
@@ -199,6 +204,9 @@ export const formOf = (doc: StockDoc): DocFormValues => ({
   fqcInspectionId: doc.fqcInspectionId ?? '',
   workOrderId: doc.workOrderId ?? '',
   productUnitCodes: doc.productUnitCodes ?? [],
+  // RS-INV-002：编辑不提供改号入口，等价于勾选系统编号；PATCH 因此不带新键，原号不动。
+  useSystemNumber: true,
+  docNo: '',
   hasAddons:
     doc.docDate !== undefined ||
     doc.partnerId !== undefined ||
@@ -243,6 +251,9 @@ export interface DocInput {
   readonly workOrderId?: string;
   /** R-092：只有录了码才出现，空数组不带这个键。 */
   readonly productUnitCodes?: readonly string[];
+  // RS-INV-002：勾选系统编号（或缺省）时不带这两个键，请求体与加片前逐字节一致。
+  readonly useSystemNumber?: boolean;
+  readonly docNo?: string;
   readonly docDate?: string | null;
   readonly partnerId?: string | null;
   readonly contactName?: string | null;
@@ -306,6 +317,10 @@ export function inputOf(values: DocFormValues, selectable?: SelectableRefs): Doc
       : {}),
     ...(values.productUnitCodes.length > 0
       ? { productUnitCodes: [...values.productUnitCodes] }
+      : {}),
+    // RS-INV-002：取消勾选才手工发号，请求体带这两个键；勾选时不带，服务端照旧发号。
+    ...(values.useSystemNumber === false
+      ? { useSystemNumber: false, docNo: values.docNo.trim() }
       : {}),
     docDate: text(values.docDate, clear),
     partnerId: text(values.partnerId, clear),
@@ -389,6 +404,9 @@ export function validateDocForm(values: DocFormValues, t: Translate): FieldError
   if ([...values.remark.trim()].length > MAX.remark)
     errors.remark = t('stockDocs.errors.remarkTooLong');
   if (values.lines.length === 0) errors.lines = t('stockDocs.errors.requiredLine');
+  // RS-INV-002：取消勾选后手工单号必填；输入框本身已限 64 字符。
+  if (!values.useSystemNumber && values.docNo.trim() === '')
+    errors.docNo = required;
   if (values.reason === 'internal_use') {
     if (!values.takerDepartmentId)
       errors.takerDepartmentId = required;

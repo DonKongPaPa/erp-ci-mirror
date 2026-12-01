@@ -854,7 +854,8 @@ const enUS = {
     editTitle: 'Edit expense record',
     editDescription: '{{docNo}} · Only a draft can be changed.',
     detailTitle: 'Expense record details',
-    searchLabel: 'Search by document number, payee or note',
+    // The full hint is clipped at 375px; the short one still names all three fields.
+    searchLabel: 'No./payee/note',
     empty: 'No expense records yet',
     createdToast: 'Created expense record "{{docNo}}"',
     savedToast: 'Saved expense record "{{docNo}}"',
@@ -1057,6 +1058,11 @@ const enUS = {
     profile: { title: 'Customer profile' },
     relatedOrders: 'Related orders',
     relatedOrdersCount: 'Related orders ({{count}})',
+    // RS-CUS-008：列表行末的联系记录入口。
+    actions: {
+      addContactRecord: 'Add contact record',
+      addContactRecordDescription: 'Add a contact record for this customer.',
+    },
     // R-096 第二批：客户详情的页签、往来页签与收款动作。
     ledger: {
       tab: { info: 'Details', quotations: 'Quotations', stock: 'Outbound records', invoices: 'Invoices', incomes: 'Receipts' },
@@ -1222,6 +1228,22 @@ const enUS = {
       payeeAccountNo: 'Payee account',
       payeeBankName: 'Payee bank',
       payeeBankCode: 'Bank code',
+      legalPerson: 'Legal person',
+    },
+    // R-015 batch 3: the form's custom-fields section, attachments, list filters and the pay action.
+    custom: {
+      title: 'Custom fields',
+      add: 'Add field',
+      remove: 'Remove field',
+      name: 'Field name',
+      value: 'Field value',
+    },
+    attachments: 'Supplier attachments',
+    pay: 'Pay',
+    filters: {
+      displayStatus: 'Display status',
+      customFieldName: 'Custom field name',
+      customFieldValue: 'Custom field value',
     },
     contacts: 'Contacts',
     contact: {
@@ -1241,6 +1263,10 @@ const enUS = {
     sharedEditToast: 'The customer side was updated with the same name',
     errors: {
       contactRows: 'Every contact row needs a name.',
+      customFieldRows: 'Every custom field needs a name.',
+      customFieldsTooMany: 'At most 10 custom fields.',
+      customFieldInvalid: 'Every custom field needs a name and a value.',
+      fileInvalid: 'Attachments could not be saved: {{reason}}.',
       partialSave: 'Saved the supplier, but these rows were not saved: {{rows}}. Stay here and retry.',
     },
   },
@@ -1335,6 +1361,10 @@ const enUS = {
       invalidPair: 'Enter both the auxiliary unit and its ratio, or neither.',
       invalidRatio: 'The unit ratio must be greater than zero.',
       invalidLimits: 'The minimum stock cannot exceed the maximum stock.',
+      // RS-INV-005 / R-022 batch 3: the two scan-lookup rule codes.
+      lookupNotFound: 'No item matches this barcode or code.',
+      lookupAmbiguous:
+        'This barcode or code matches several items; the item is ambiguous.',
     },
     units: {
       newTitle: 'New unit of measure',
@@ -1416,6 +1446,7 @@ const enUS = {
       taxAmount: 'Tax amount',
       taxIncludedAmount: 'Tax-included amount',
       deliveryDate: 'Delivery date',
+      fillDeliveryDate: 'Fill the delivery date for every line',
       customerOrderNo: 'Customer order number',
       taxExcludedPriceInLine: 'Tax-excluded price, line {{row}}',
       taxRateInLine: 'Tax rate, line {{row}}',
@@ -1429,6 +1460,13 @@ const enUS = {
       saveDraft: 'Save draft',
       generate: 'Generate',
     },
+    // R-021 条目 8：采购从销售订单选择。
+    pickSalesOrderAction: 'Select from sales orders',
+    pickSalesOrderTitle: 'Select a sales order',
+    pickSalesOrderHint:
+      'Only submitted sales orders are listed. The response has no customer, price or contact details; unit prices are left for purchasing to fill.',
+    pickSalesOrder: 'Select sales order {{orderNo}}',
+    noSalesOrdersToPick: 'No sales orders to select',
     filters: {
       status: 'Status',
       createdFrom: 'Created from',
@@ -2461,6 +2499,8 @@ const enUS = {
       category: 'Category',
       from: 'From',
       to: 'To',
+      // RS-INV-028: the exact batch-number filter.
+      batchNo: 'Batch number',
     },
     columns: {
       time: 'Time',
@@ -2496,6 +2536,11 @@ const enUS = {
     docType: { in: 'Inbound order', out: 'Outbound order' },
     lookupDenied:
       'Item and warehouse names cannot be shown because your role cannot read their lists; identifiers are shown instead.',
+  },
+  // RS-INV-020: the column-config common piece. A shared group is extended by spreading the system one first.
+  dataTable: {
+    ...systemEnUS.dataTable,
+    columnConfig: 'Field settings',
   },
   // R-020 入库单、出库单（《基座ERP前端设计》2.4、3.3）：同一个骨架，in / out 两组是各自的那几句话。
   legacyDocs: {
@@ -2589,6 +2634,14 @@ const enUS = {
       takerDepartment: 'Department taking the goods',
       taker: 'Taken by',
       continuousCreate: 'Create another after saving',
+      // RS-INV-002: the system-number checkbox and the hand-filled number.
+      useSystemNumber: 'Use system number',
+      docNo: 'Document number (hand-filled)',
+    },
+    scan: {
+      label: 'Scan items in',
+      placeholder: 'Scan or type an item barcode / code, press Enter to add',
+      action: 'Add',
     },
     header: 'Header',
     lines: 'Lines',
@@ -3118,6 +3171,7 @@ const enUS = {
         viewPrice: 'View prices and amounts',
         ledgerView: 'View the sales order progress ledger',
         ship: 'Ship from sales orders',
+        purchaseOptions: 'Select purchase lines from sales orders',
       },
     },
     // R-064: the order review resource; ledgerView is an action of salesOrders above.
@@ -3265,6 +3319,9 @@ const enUS = {
       docReasonInvalid: 'The reason does not match the document type.',
       docNotFound: 'The document does not exist.',
       docNotDraft: 'Only a draft document can be changed.',
+      // RS-INV-002: the two hand-filled document number rule codes.
+      docNoRequired: 'The hand-filled document number cannot be empty.',
+      docNoTaken: 'That document number is already used by another stock document.',
       insufficient: 'Insufficient stock; the whole document was rolled back.',
       emptyUpdate: 'At least one field is required.',
     },
@@ -3809,6 +3866,35 @@ const enUS = {
       seq: 'Order',
       dueAt: 'Due',
     },
+    node: {
+      manager: 'Manager review',
+      finance: 'Finance review',
+    },
+    // Labels for generic submitted-snapshot keys; fall back to the raw key when absent.
+    snapshot: {
+      id: 'ID',
+      docType: 'Document type',
+      docNo: 'Document no.',
+      requestDate: 'Request date',
+      expenseTypeCode: 'Expense type code',
+      expenseTypeLabel: 'Expense type',
+      amount: 'Amount',
+      reason: 'Reason',
+      handler: 'Handler',
+      projectCode: 'Project code',
+      projectLabel: 'Project',
+      files: 'Files',
+      approvers: 'Approvers',
+      department: 'Department',
+      requester: 'Requester',
+      customText1: 'Custom text 1',
+      customText2: 'Custom text 2',
+      description: 'Description',
+      totalQty: 'Total quantity',
+      estimatedTotal: 'Estimated total',
+      lines: 'Lines',
+      demoKey: 'Demo marker',
+    },
     searchLabel: 'Search workflow, document or record key',
     status: {
       draft: 'Draft',
@@ -4015,6 +4101,8 @@ const enUS = {
       stage: 'Stage',
       finish: 'Finish stocktaking',
       void: 'Void',
+      // RS-INV-021: the detail page follows the legacy wording; cancelling is voiding a staged stocktaking.
+      cancel: 'Cancel',
       addLine: 'Add line',
       removeLine: 'Remove',
     },
@@ -4314,29 +4402,33 @@ const enUS = {
 
   reporting: {
     titles: {
-      purchase_detail: 'C1 Purchase detail',
-      purchase_tracking: 'C2 Purchase order tracking',
-      purchase_summary_by_supplier: 'C4 Purchase summary by supplier',
-      purchase_return_stats: 'C5 Purchase and returns statistics',
-      inspection_records: 'C8 Inspection records',
-      purchase_reconciliation: 'C9 Purchase reconciliation',
-      sales_detail: 'S1 Sales detail',
-      sales_tracking: 'S2 Sales order tracking',
-      sales_summary_by_customer: 'S4 Sales summary by customer',
-      sales_return_stats: 'S9 Sales and returns statistics',
-      quotation_detail: 'S10 Quotation detail',
-      sales_reconciliation: 'S12 Sales reconciliation',
-      sales_income_expense: 'S15 Sales income and expense',
-      sales_delivery: 'S16 Sales delivery',
-      stock_movement_detail: 'I1 Stock movement detail',
-      sales_issue_detail: 'I2 Sales issue detail',
-      purchase_receipt_detail: 'I3 Purchase receipt detail',
-      stock_summary: 'I4 Stock summary',
-      income_expense_detail: 'F1 Income and expense detail',
-      invoice_receipt_detail: 'F2 Invoice receipt detail',
-      sale_invoice_detail: 'F3 Sale invoice detail',
-      income_record_detail: 'F4 Income record detail',
-      expense_record_detail: 'F5 Expense record detail',
+      purchase_detail: 'Purchase detail',
+      purchase_tracking: 'Purchase order tracking',
+      purchase_summary_by_item: 'Purchase summary by item',
+      purchase_summary_by_supplier: 'Purchase summary by supplier',
+      purchase_price_trend: 'Purchase price trend',
+      purchase_return_stats: 'Purchase and returns statistics',
+      inspection_records: 'Inspection records',
+      purchase_reconciliation: 'Purchase reconciliation',
+      sales_detail: 'Sales detail',
+      sales_tracking: 'Sales order tracking',
+      sales_summary_by_customer: 'Sales summary by customer',
+      sales_summary_by_item: 'Sales summary by item',
+      sales_summary_by_salesperson: 'Sales summary by salesperson',
+      sales_return_stats: 'Sales and returns statistics',
+      quotation_detail: 'Quotation detail',
+      sales_reconciliation: 'Sales reconciliation',
+      sales_income_expense: 'Sales income and expense',
+      sales_delivery: 'Sales delivery',
+      stock_movement_detail: 'Stock movement detail',
+      sales_issue_detail: 'Sales issue detail',
+      purchase_receipt_detail: 'Purchase receipt detail',
+      stock_summary: 'Stock summary',
+      income_expense_detail: 'Income and expense detail',
+      invoice_receipt_detail: 'Invoice receipt detail',
+      sale_invoice_detail: 'Sale invoice detail',
+      income_record_detail: 'Income record detail',
+      expense_record_detail: 'Expense record detail',
     },
     columns: {
       date: 'date',
@@ -4421,6 +4513,14 @@ const enUS = {
       invoiceAmount: 'invoiceAmount',
       totalIncomeAmount: 'totalIncomeAmount',
       totalExpenseAmount: 'totalExpenseAmount',
+      itemSpec: 'specification',
+      itemBrand: 'brand',
+      itemCode: 'item code',
+      itemUnit: 'unit',
+      itemManufacturerModel: 'manufacturer model',
+      orderNo: 'document no',
+      department: 'department',
+      salesOrderNo: 'Sales order no.',
     },
     filterOptions: {
       received: 'Received', partial: 'Partial', none: 'None', paid: 'Paid',
@@ -4439,6 +4539,9 @@ const enUS = {
     title: 'Report center',
     description:
       'Choose a report, set filters and dimensions, then generate the result.',
+    search: 'Search reports',
+    noMatch: 'No reports match your search.',
+    untitledReport: 'Untitled report',
     groups: {
       title: 'Report groups',
       purchase: 'Purchase',
@@ -4857,6 +4960,35 @@ const enUS = {
       stepNoLine: 'Step number {{n}}',
       noteLine: 'Note of step {{n}}',
     },
+    filters: {
+      workCenter: 'Work center',
+      displayStatus: 'Display status',
+    },
+    bulk: {
+      action: 'Bulk configure',
+      title: 'Bulk configure',
+      description:
+        'Only the selected {{count}} operations change; empty fields keep their current values.',
+      keep: 'Keep current',
+      hint: 'Only selected operations change',
+      save: 'Save',
+      selectAll: 'Select all operations on this page',
+      selectRow: 'Select operation {{name}}',
+      selected: '{{count}} operation(s) selected',
+      saved: 'Updated {{count}} operation(s)',
+      failed: 'Bulk configuration failed. Check the values and try again.',
+    },
+    reorder: {
+      action: 'Reorder',
+      title: 'Save order',
+      description:
+        'Drag the operation rows to change the order; after saving the list shows the new order.',
+      rowLabel: 'Row {{index}}: {{name}}; drag it to a new position',
+      hint: 'Drag rows to change the order',
+      save: 'Save order',
+      saved: 'Order saved',
+      failed: 'Saving the order failed. Try again.',
+    },
     errors: {
       inUse:
         'This operation is still used by a process route. Remove it from the route before deactivating it.',
@@ -5001,6 +5133,9 @@ const enUS = {
       reopenConfirm: 'Confirm reopen',
       // R-092: both unit-code entries on the detail page need the generate action.
       viewProductUnits: 'View unit codes',
+      // RS-MFG-012: copy into a new work order without reports or good quantities.
+      copy: 'Copy',
+      copyConfirm: 'Confirm copy',
     },
     status: {
       issued: 'Issued',
@@ -5074,6 +5209,7 @@ const enUS = {
       complete: 'Complete work order {{docNo}}?',
       close: 'Close work order {{docNo}}?',
       reopen: 'Reopen this operation of {{docNo}}?',
+      copy: 'Copy work order {{docNo}}?',
       description: 'This takes effect immediately and cannot be undone.',
     },
     toasts: {
@@ -5082,6 +5218,7 @@ const enUS = {
       complete: 'Work order completed',
       close: 'Work order closed',
       reopen: 'Operation reopened',
+      copy: 'Copied work order {{docNo}}',
     },
     rules: {
       WO_NOT_FOUND: 'The work order does not exist or was removed',
@@ -5090,6 +5227,9 @@ const enUS = {
       WO_NOT_EDITABLE: 'An issued work order cannot change its locked BOM',
       WO_OPERATION_NOT_IN_ROUTE: 'The operation is not in the selected route',
       WO_INVALID_INPUT: 'Check the values you entered',
+      WORK_ORDER_NOT_COPYABLE: 'A closed work order cannot be copied',
+      INTERNAL_ORDER_NOT_COMPLETED:
+        'Some work orders under this internal production order are not completed',
     },
     errors: {
       generic: 'The action was rejected. Check your input and try again.',

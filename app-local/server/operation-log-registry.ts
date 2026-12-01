@@ -271,6 +271,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/inspections/:id/complete'],
   ['POST', '/api/inspections/:id/void'],
   ['POST', '/api/internal-production-orders'],
+  ['POST', '/api/internal-production-orders/:id/complete'],
   ['POST', '/api/internal-production-orders/:id/issue'],
   ['POST', '/api/invoice-receipts'],
   ['POST', '/api/invoice-receipts/:id/confirm'],
@@ -323,6 +324,8 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/notifications/templates/:templateId/preview'],
   ['POST', '/api/operation-prices'],
   ['POST', '/api/operations'],
+  ['POST', '/api/operations/bulk-update'],
+  ['POST', '/api/operations/reorder'],
   ['POST', '/api/order-reviews'],
   ['POST', '/api/order-reviews/:id/confirm'],
   ['POST', '/api/order-reviews/:id/submit'],
@@ -417,6 +420,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/work-orders'],
   ['POST', '/api/work-orders/:id/close'],
   ['POST', '/api/work-orders/:id/complete'],
+  ['POST', '/api/work-orders/:id/copy'],
   ['POST', '/api/work-orders/:id/online'],
   ['POST', '/api/work-orders/:id/operations/:operationId/reopen'],
   ['POST', '/api/work-orders/:id/product-units'],
@@ -559,6 +563,8 @@ const ORDERS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['PATCH /api/internal-production-orders/:id', wiredRow('internalProductionOrders', 'update', INTERNAL_WHITELIST, INTERNAL_SENSITIVE_FIELDS)],
   ['POST /api/internal-production-orders', wiredRow('internalProductionOrders', 'create', INTERNAL_WHITELIST, INTERNAL_SENSITIVE_FIELDS)],
   ['POST /api/internal-production-orders/:id/issue', wiredRow('internalProductionOrders', 'issue', ['status', 'workOrderCount'], [])],
+  // R-023 复刻补齐第三批：生产完成的动作码独立于下达。
+  ['POST /api/internal-production-orders/:id/complete', wiredRow('internalProductionOrders', 'complete', ['status', 'workOrderCount'], [])],
 ]);
 
 
@@ -643,6 +649,8 @@ const MASTER_WIRED: ReadonlyMap<string, WiredRow> = new Map([
 /** 接入批次⑥b（生产单据）：21 行。其他批次各建各的表，不要往这张里加。 */
 const PRODUCTION_DOCS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['POST /api/work-orders', wiredRow('workOrders', 'create', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
+  // R-023 复刻补齐第三批：复制的摘要只记数量、日期与状态；来源写在 reason 里。
+  ['POST /api/work-orders/:id/copy', wiredRow('workOrders', 'copy', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
   ['POST /api/work-orders/:id/online', wiredRow('workOrders', 'online', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
   ['POST /api/work-orders/:id/complete', wiredRow('workOrders', 'complete', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
   ['POST /api/work-orders/:id/close', wiredRow('workOrders', 'close', ['planQty', 'demandDate', 'status', 'priority', 'remark'], [])],
@@ -912,6 +920,9 @@ const QUALITY_MES_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['POST /api/inspections/:id/void', wiredRow('inspectionOrders', 'void', ['status'], [])],
   ['POST /api/operation-prices', wiredRow('operationPrices', 'upsert', ['itemId', 'operationId', 'note'], ['unitPrice'])],
   ['POST /api/operations', wiredRow('operations', 'create', MES_OPERATION_WHITE, ['unitHourlyCapacity'])],
+  // R-023 复刻补齐第三批：统一配置与保存排序的批量写；口径与单行 update 相同。
+  ['POST /api/operations/bulk-update', wiredRow('operations', 'bulkUpdate', MES_OPERATION_UPDATE_WHITE, ['unitHourlyCapacity'])],
+  ['POST /api/operations/reorder', wiredRow('operations', 'reorder', ['sortOrder'], [])],
   ['POST /api/process-documents', wiredRow('processDocuments', 'create', ['itemId', 'docKey', 'category', 'name', 'version', 'description'], [])],
   ['POST /api/process-documents/:id/changes', wiredRow('processDocuments', 'append', ['reason', 'fromVersion', 'toVersion'], [])],
   ['POST /api/process-documents/:id/disable', wiredRow('processDocuments', 'disable', ['status'], [])],

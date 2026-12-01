@@ -49,7 +49,10 @@ export type ItemRuleCode =
   | 'limit-invalid'
   | 'aux-unit-invalid'
   | 'number-invalid'
-  | 'category-too-deep';
+  | 'category-too-deep'
+  // RS-INV-005（扫码窄读，与 R-022 第三批共用）：按条码/编码精确查一个，查不到或多条命中。
+  | 'lookup-not-found'
+  | 'lookup-ambiguous';
 
 export class ItemRuleError extends Error {
   public constructor(
@@ -291,6 +294,11 @@ export interface ItemsReader {
   list(query: ItemQuery): Promise<Page<ItemRecord>>;
   /** 搜索下拉专用：q 只匹配编码与名称，unit 是单位名（取不到时退回编码）。 */
   options(query: ItemOptionsQuery): Promise<Page<ItemOption>>;
+  /**
+   * RS-INV-005 / R-022 第三批的扫码窄读：按条码或编码**精确**匹配一个物品；
+   * 查不到回 undefined（端点转 404），多条命中抛 lookup-ambiguous（端点转 422）。
+   */
+  lookup(code: string): Promise<ItemRecord | undefined>;
   detail(id: string): Promise<ItemRecord | undefined>;
   relations(
     id: string,
@@ -643,6 +651,14 @@ export class DatabaseItemsReader implements ItemsReader {
     if (row === undefined) return undefined;
     const qty = balances.reduce((sum, balance) => sum + Number(balance.qty ?? 0), 0);
     return viewItem(withStock(row, new Map([[id, qty]])));
+  }
+
+  public async lookup(code: string): Promise<ItemRecord | undefined> {
+    // 精确匹配，不做模糊搜索；同一个码同时是两个物品的编码/条码就是 422，不挑第一个。
+    const rows = await this.database.repository<ItemRecord>('items').findMany();
+    const hits = rows.filter((row) => row.code === code || row.barcode === code);
+    if (hits.length > 1) fail('lookup-ambiguous', code);
+    return hits[0];
   }
 
   public async relations(

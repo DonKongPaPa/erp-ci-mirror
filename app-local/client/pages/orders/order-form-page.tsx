@@ -53,11 +53,12 @@ import { Textarea } from '#components/ui/textarea';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
-import { OrdersClient, type Order } from './client.js';
+import { OrdersClient, type Order, type PurchaseOption } from './client.js';
 import { useOrder } from './record.js';
 import { PageField, SelectField } from './fields.js';
-import { ORDER_LIST_KEYS, type OrderKindDef } from './kinds.js';
+import { ORDER_LIST_KEYS, SALES, type OrderKindDef } from './kinds.js';
 import { LinesEditor } from './lines-editor.js';
+import { PurchaseFromSalesDialog } from './purchase-from-sales-picker.js';
 import {
   emptyOrderForm,
   newLine,
@@ -285,6 +286,15 @@ function OrderForm({
   const [saved, setSaved] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string>();
+  // R-021 条目 8：采购新建页「从销售订单选择」。
+  const [pickingFromSales, setPickingFromSales] = useState(false);
+  // 动作在销售订单资源上；只有采购新建页显隐，按最窄范围。
+  const salesPurchaseOptions = useCan({
+    resource: SALES.resource,
+    action: 'purchaseOptions',
+  });
+  const canPickFromSales =
+    def.id === 'purchase' && order === undefined && salesPurchaseOptions.can;
   // 提交校验没过时把光标落到第一项；带一个时间戳，连着提交两次也会再落一次。
   const [focus, setFocus] = useState<{
     readonly key: string;
@@ -383,6 +393,22 @@ function OrderForm({
         Object.entries(old).filter(([name]) => !name.endsWith(`-${key}`)),
       ),
     );
+  };
+  /** R-021 条目 8：选一张销售订单，把它的明细带进来；单价留空由采购补。 */
+  const pickFromSales = (option: PurchaseOption): void => {
+    setTouched(true);
+    setErrors((old) => ({ ...old, lines: undefined }));
+    setValues((old) => ({
+      ...old,
+      lines: option.lines.map((line) => ({
+        ...newLine(defaultTaxRate),
+        itemId: line.itemId,
+        qty: String(line.qty),
+        price: '',
+        taxExcludedPrice: '',
+        taxRate: '',
+      })),
+    }));
   };
 
   useEffect(() => {
@@ -680,6 +706,19 @@ function OrderForm({
               </PageField>
             </FieldGroup>
           </DetailSection>
+          {canPickFromSales ? (
+            <div className='flex justify-end'>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                disabled={busy}
+                onClick={() => setPickingFromSales(true)}
+              >
+                {t('orderDocs.pickSalesOrderAction')}
+              </Button>
+            </div>
+          ) : null}
           <LinesEditor
             formId={formId}
             lines={values.lines}
@@ -690,6 +729,13 @@ function OrderForm({
             onChange={setLine}
             onRemove={removeLine}
           />
+          {canPickFromSales ? (
+            <PurchaseFromSalesDialog
+              open={pickingFromSales}
+              onOpenChange={setPickingFromSales}
+              onPick={pickFromSales}
+            />
+          ) : null}
           <DetailSection title={t('erp.docFiles.title')}>
             <DocFilesPanel
               files={order?.files ?? []}

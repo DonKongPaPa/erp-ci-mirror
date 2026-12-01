@@ -7,6 +7,7 @@ import type {
   Contact,
   ContactInput,
   CreateSupplierInput,
+  CustomField,
   SupplierDetail,
   UpdateSupplierInput,
 } from './client.js';
@@ -28,6 +29,13 @@ export interface ContactRow {
   readonly isPrimary: boolean;
 }
 
+/** 自定义字段只存名称值对（R071-03 不做通用引擎，至多 10 组）。 */
+export interface CustomFieldRow {
+  readonly key: string;
+  readonly name: string;
+  readonly value: string;
+}
+
 export interface SupplierFormValues {
   readonly name: string;
   readonly entityType: 'company' | 'person';
@@ -42,6 +50,10 @@ export interface SupplierFormValues {
   readonly payeeBankCode: string;
   readonly note: string;
   readonly status: 'active' | 'inactive';
+  // 复刻补齐（第三批，R-015）：法人姓名、自定义字段与附件整组 id。
+  readonly legalPerson: string;
+  readonly customFields: readonly CustomFieldRow[];
+  readonly fileIds: readonly string[];
   readonly contacts: readonly ContactRow[];
 }
 
@@ -61,6 +73,12 @@ export const contactRowOf = (
   isPrimary: contact?.isPrimary ?? false,
 });
 
+export const customFieldRowOf = (field?: CustomField): CustomFieldRow => ({
+  key: nextRowKey(),
+  name: field?.name ?? '',
+  value: field?.value ?? '',
+});
+
 export const emptySupplierForm = (): SupplierFormValues => ({
   name: '',
   entityType: 'company',
@@ -75,6 +93,9 @@ export const emptySupplierForm = (): SupplierFormValues => ({
   payeeBankCode: '',
   note: '',
   status: 'active',
+  legalPerson: '',
+  customFields: [],
+  fileIds: [],
   contacts: [],
 });
 
@@ -92,6 +113,9 @@ export const supplierFormOf = (detail: SupplierDetail): SupplierFormValues => ({
   payeeBankCode: detail.payeeBankCode ?? '',
   note: detail.note ?? '',
   status: detail.status,
+  legalPerson: detail.legalPerson ?? '',
+  customFields: (detail.customFields ?? []).map((field) => customFieldRowOf(field)),
+  fileIds: (detail.files ?? []).map((file) => file.id),
   contacts: detail.contacts.map((contact) => contactRowOf(contact)),
 });
 
@@ -102,6 +126,14 @@ export function validateSupplier(
 ): FieldErrors {
   const errors: Record<string, string | undefined> = {};
   if (!values.name.trim()) errors.name = t('erp.form.required');
+  if (values.customFields.length > 10)
+    errors.customFields = t('suppliers.errors.customFieldsTooMany');
+  const custom: Record<string, string> = {};
+  for (const row of values.customFields) {
+    if (!row.name.trim()) custom[row.key] = t('erp.form.required');
+  }
+  if (Object.keys(custom).length > 0)
+    errors.customFields = t('suppliers.errors.customFieldRows');
   const contacts: Record<string, string> = {};
   for (const row of values.contacts) {
     if (!row.name.trim()) contacts[row.key] = t('erp.form.required');
@@ -125,6 +157,11 @@ export function createInputOf(values: SupplierFormValues): CreateSupplierInput {
     payeeAccountNo: optional(values.payeeAccountNo),
     payeeBankName: optional(values.payeeBankName),
     payeeBankCode: optional(values.payeeBankCode),
+    legalPerson: optional(values.legalPerson),
+    customFields: values.customFields.length > 0
+      ? values.customFields.map((row) => ({ name: row.name.trim(), value: row.value }))
+      : null,
+    fileIds: [...values.fileIds],
   };
 }
 
@@ -151,6 +188,13 @@ export function updateInputOf(
   text('payeeAccountNo', values.payeeAccountNo, original.payeeAccountNo);
   text('payeeBankName', values.payeeBankName, original.payeeBankName);
   text('payeeBankCode', values.payeeBankCode, original.payeeBankCode);
+  text('legalPerson', values.legalPerson, original.legalPerson);
+  if (values.customFields.length > 0 || (original.customFields?.length ?? 0) > 0)
+    result.customFields = values.customFields.length > 0
+      ? values.customFields.map((row) => ({ name: row.name.trim(), value: row.value }))
+      : null;
+  // 附件整组提交：表单里保留的 id 与上传得到的 id 一起发；空数组表示清空。
+  result.fileIds = [...values.fileIds];
   return result;
 }
 
@@ -172,6 +216,10 @@ export function supplierFieldErrors(error: unknown): FieldErrors {
       return { group: serverMessage(error) };
     case 'SUPPLIER_PERSON_INVALID':
       return { buyerUserId: serverMessage(error) };
+    case 'SUPPLIER_CUSTOM_FIELDS_TOO_MANY':
+    case 'SUPPLIER_CUSTOM_FIELD_INVALID':
+    case 'SUPPLIER_FILE_INVALID':
+      return { customFields: serverMessage(error) };
     default:
       return {};
   }

@@ -23,6 +23,7 @@ import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { roundAmount } from './doc-amounts.js';
 import { financeMutationsToken, type FinanceMutations } from './finance.js';
+import { financeRequestSnapshot } from './finance-requests-snapshot.mjs';
 
 /**
  * R-066：请款单与报销单的读写服务。
@@ -553,21 +554,8 @@ export class FinanceRequestService {
     approvers: readonly string[],
   ): Promise<Record<string, unknown>> {
     const view = await this.viewOf(connection, row, true);
-    return {
-      id: view.id,
-      docType: view.docType,
-      docNo: view.docNo,
-      requestDate: view.requestDate,
-      expenseTypeCode: view.expenseTypeCode,
-      expenseTypeLabel: view.expenseTypeLabel,
-      amount: view.amount,
-      reason: view.reason,
-      handler: view.handler,
-      projectCode: view.projectCode,
-      projectLabel: view.projectLabel,
-      files: view.files ?? [],
-      approvers: [...approvers],
-    };
+    // 键清单一处维护：演示数据注入脚本调同一个构造函数。
+    return financeRequestSnapshot(view, approvers);
   }
 
   private async viewOf(

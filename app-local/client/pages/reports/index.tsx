@@ -16,7 +16,8 @@ import {
 import {
   SearchSelect, type SearchChoice,
 } from '#components/erp/search-select';
-import { ListPage } from '#components/erp/list-page';
+import { ListPage, ListSearch } from '#components/erp/list-page';
+import { useListLocation } from '#hooks/use-list-location';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import {
@@ -29,6 +30,7 @@ import { Input } from '#components/ui/input';
 
 import {
   formatCell,
+  matchesReportName,
   REPORT_CATEGORIES,
   type ReportBrief,
   type ReportColumn,
@@ -295,6 +297,7 @@ export default function ReportsPage(): ReactElement {
   const toaster = useToaster();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedKey = searchParams.get('key');
+  const { q, setSearch } = useListLocation();
   const view = useCan(entry('view'));
   const run = useCan(entry('run'));
   const exportAllowed = useCan(entry('export'));
@@ -314,6 +317,14 @@ export default function ReportsPage(): ReactElement {
   const [exporting, setExporting] = useState(false);
   const [favoriting, setFavoriting] = useState(false);
   const [resultError, setResultError] = useState<unknown>();
+
+  // 标题取服务端白名单里自带的 titleKey，不用键前缀拼一个可能不存在的词条款。
+  const selectedBrief = items.find((item) => item.key === selectedKey);
+  // 名称搜索只在左侧目录收窄，不改右侧已打开报表的 schema / 结果。
+  const visible = useMemo(
+    () => items.filter((item) => matchesReportName(q, t(item.titleKey))),
+    [items, q, t],
+  );
 
   useEffect(() => {
     if (view.isPending || !view.can) return;
@@ -491,8 +502,14 @@ export default function ReportsPage(): ReactElement {
             aria-label={t('reports.groups.title')}
             className='flex flex-col gap-4 md:w-56 md:shrink-0'
           >
+            <ListSearch
+              value={q}
+              onSearch={setSearch}
+              label={t('reports.search')}
+              focusOnMount
+            />
             {REPORT_CATEGORIES.map((category) => {
-              const group = items.filter((item) => item.category === category);
+              const group = visible.filter((item) => item.category === category);
               if (group.length === 0) return null;
               return (
                 <section key={category} className='flex flex-col gap-1'>
@@ -505,7 +522,14 @@ export default function ReportsPage(): ReactElement {
                       variant={item.key === selectedKey ? 'secondary' : 'ghost'}
                       className='justify-start text-left text-sm'
                       onClick={() =>
-                        setSearchParams({ key: item.key }, { replace: false })
+                        setSearchParams(
+                          (old) => {
+                            const next = new URLSearchParams(old);
+                            next.set('key', item.key);
+                            return next;
+                          },
+                          { replace: false },
+                        )
                       }
                     >
                       <span className='min-w-0 truncate'>{t(item.titleKey)}</span>
@@ -517,6 +541,11 @@ export default function ReportsPage(): ReactElement {
             {!listPending && items.length === 0 ? (
               <p className='text-sm text-muted-foreground'>
                 {t('reports.noReports')}
+              </p>
+            ) : null}
+            {!listPending && items.length > 0 && visible.length === 0 ? (
+              <p className='text-sm text-muted-foreground'>
+                {t('reports.noMatch')}
               </p>
             ) : null}
           </nav>
@@ -542,7 +571,7 @@ export default function ReportsPage(): ReactElement {
                 <Card>
                   <CardHeader className='flex flex-col gap-1'>
                     <CardTitle className='text-base'>
-                      {t(`reporting.titles.${selectedKey}`)}
+                      {t(selectedBrief?.titleKey ?? 'reports.untitledReport')}
                     </CardTitle>
                   </CardHeader>
                   <CardContent className='flex flex-col gap-4'>

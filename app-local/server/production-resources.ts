@@ -101,6 +101,14 @@ export const internalProductionOrders = defineCompositeResource(
           .grant('internalProductionOrders', write('internalProductionOrders', INTERNAL_HEADER_READ, INTERNAL_HEADER_WRITE))
           .grant('workOrders', write('workOrders', ORDER_READ, ORDER_WRITE))
           .grant('workOrderOperations', write('workOrderOperations', ORDER_OP_READ, ORDER_OP_WRITE)),
+      )
+      // R-023 复刻补齐第三批：下达与完成是两个动作；完成只写内部生产单自己的状态，
+      // 读工单只为核对其下是否全部 completed。
+      .action('complete', (action) =>
+        action
+          .title(title('authorization.production.actions.complete'))
+          .grant('internalProductionOrders', write('internalProductionOrders', INTERNAL_HEADER_READ, INTERNAL_HEADER_WRITE))
+          .grant('workOrders', read('workOrders', ORDER_READ)),
       ),
 );
 

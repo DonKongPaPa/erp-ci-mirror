@@ -223,9 +223,11 @@ describe('R-017 审批页面', () => {
   it('我的审批：按 scope=pending 取数，切到已完成时页签写进地址栏', async () => {
     await renderAt('/approvals/tasks?scope=pending', both);
 
+    // 节点列显示中文名，不把内部 key 直接给用户看。
     expect(await screen.findByTestId('task-link', {}, WAIT)).toHaveTextContent(
-      'manager',
+      'Manager review',
     );
+    expect(screen.queryByText('manager')).not.toBeInTheDocument();
     expect(callsTo('approvals/tasks')).toContainEqual(
       expect.objectContaining({
         method: 'GET',
@@ -246,13 +248,35 @@ describe('R-017 审批页面', () => {
     );
   });
 
+  it('未知节点 key 兜底成 key 本身，不给空白', async () => {
+    answer = (call) =>
+      call.path === 'approvals/tasks'
+        ? {
+            data: [{ ...taskRow, nodeKey: 'custom_step' }],
+            meta: { page: 1, pageSize: 20, total: 1 },
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/tasks?scope=pending', both);
+    expect(await screen.findByTestId('task-link', {}, WAIT)).toHaveTextContent(
+      'custom_step',
+    );
+  });
+
+  it('我的审批的节点列在中文下显示中文节点名，不露出内部 key', async () => {
+    await renderAt('/approvals/tasks?scope=pending', both, zhCN);
+    expect(await screen.findByTestId('task-link', {}, WAIT)).toHaveTextContent(
+      '部门主管审批',
+    );
+    expect(screen.queryByText('manager')).not.toBeInTheDocument();
+  });
+
   // SIMU-F11：申请单列显示服务端按单据类型解析出的单号，按单号找得到待办；
   // 裸 UUID 不再出现在列表里。SIMU-F17：单号本身也要能点开审批详情。
   it('我的审批的申请单列显示单号，不显示裸 UUID', async () => {
     await renderAt('/approvals/tasks?scope=pending', both);
 
     expect(await screen.findByTestId('task-link', {}, WAIT)).toHaveTextContent(
-      'manager',
+      'Manager review',
     );
     expect(screen.getByText('QG-20261130-0001')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('42b9c939');
@@ -278,7 +302,7 @@ describe('R-017 审批页面', () => {
     await renderAt('/approvals/tasks?scope=pending', both);
 
     expect(await screen.findByTestId('task-link', {}, WAIT)).toHaveTextContent(
-      'manager',
+      'Manager review',
     );
     expect(
       screen.getByText(
@@ -410,6 +434,9 @@ describe('R-017 审批页面', () => {
     expect(within(second).getByText(enUS.approvals.timeline.added)).toBeInTheDocument();
     expect(within(second).getByText('审批乙')).toBeInTheDocument();
     expect(within(second).getByText('审批丙')).toBeInTheDocument();
+    // 时间线同样显示中文节点名，不能露出裸的内部 key。
+    expect(within(panel).getAllByText('Manager review')).toHaveLength(3);
+    expect(within(panel).queryByText('manager')).not.toBeInTheDocument();
   });
 
   it('转交弹窗只显示姓名，并发出正确的请求体', async () => {
@@ -627,6 +654,83 @@ describe('R-017 审批页面', () => {
       }),
     ).toHaveAttribute('href', '/finance-requests/fr-1');
   });
+
+  it('通用快照的键先过词条映射，已知键显示中文而不是裸英文', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'leaveRequests',
+              rounds: [
+                {
+                  id: 'r1',
+                  approvalId: 'a1',
+                  round: 1,
+                  status: 'processing',
+                  snapshot: {
+                    docType: 'payment_request',
+                    docNo: 'QK-20261130-0010',
+                    requestDate: '2026-11-30',
+                    amount: 50,
+                    reason: '样例事由',
+                    handler: { name: '样例经办人' },
+                    projectCode: 'PJ01',
+                    projectLabel: '样例项目',
+                  },
+                  startedAt: CREATED,
+                  endedAt: null,
+                },
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', both, zhCN);
+
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    const snapshot = await within(panel).findByTestId('approval-snapshot', {}, WAIT);
+    for (const label of ['单据类型', '单据编号', '申请日期', '金额', '事由', '经办人', '项目编码', '项目']) {
+      expect(within(snapshot).getByText(label), `${label} 用中文词条`).toBeInTheDocument();
+    }
+    for (const raw of ['docType', 'docNo', 'requestDate', 'amount', 'reason', 'handler', 'projectCode', 'projectLabel']) {
+      expect(within(snapshot).queryByText(raw), `不显示裸英文键 ${raw}`).not.toBeInTheDocument();
+    }
+  });
+
+  it('残缺业务快照的页签对缺字段显示破折号，不回退成裸英文键', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'financeRequestDocs',
+              dataKey: 'fr-1',
+              rounds: [
+                {
+                  id: 'r1',
+                  approvalId: 'a1',
+                  round: 1,
+                  status: 'processing',
+                  // 复刻开发库里旧演示数据：只有这三个键。
+                  snapshot: { approvers: ['u2'], docNo: 'BX-20261130-0010', demoKey: '样例数据 R074/AT-FIN-01' },
+                  startedAt: CREATED,
+                  endedAt: null,
+                },
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', both);
+
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    // 先等到页签真的渲染出单号，再断言缺字段，避免空断言。
+    expect(await within(panel).findByText('BX-20261130-0010', {}, WAIT)).toBeVisible();
+    const tab = within(panel).getByTestId('approval-finance-request');
+    expect(within(tab).getAllByText('—').length).toBeGreaterThanOrEqual(5);
+    for (const raw of ['docType', 'amount', 'reason', 'handler', 'projectCode', 'projectLabel', 'requestDate']) {
+      expect(within(tab).queryByText(raw), `不显示裸英文键 ${raw}`).not.toBeInTheDocument();
+    }
+  });
 });
 
 
@@ -728,5 +832,177 @@ describe('R-079 审批详情的操作记录页签（D-102）', () => {
       within(panel).queryByRole('tab', { name: enUS.operationLog.tab }),
     ).not.toBeInTheDocument();
     expect(callsTo(oplogPath)[0].query).toMatchObject({ page: '1', pageSize: '1' });
+  });
+});
+
+/** 版式返工：PageContainer + PageHeader、限宽、动作层级、单据字段复用 DetailFields。 */
+describe('审批详情页头与单据版式', () => {
+  const allGrants: AuthorizationSnapshot = {
+    unrestricted: false,
+    permissions: [
+      {
+        resource: { type: 'composite', id: 'approval' },
+        actions: ['submit', 'review', 'assign'],
+      },
+    ],
+  };
+
+  async function ready() {
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'), WAIT);
+    return panel;
+  }
+
+  function headerActions(panel: HTMLElement): HTMLElement {
+    const actions = panel.querySelector('[data-slot="page-header-actions"]');
+    if (!actions) throw new Error('PageHeader actions not found');
+    return actions as HTMLElement;
+  }
+
+  it('整页是限宽的 PageContainer，页头有标题与轮次说明', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1' ? { data: detail() } : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', submitOnly);
+
+    const panel = await ready();
+    expect(panel.tagName).toBe('SECTION');
+    expect(panel).toHaveClass('w-full', 'space-y-4', 'p-4', 'max-w-4xl');
+    const header = panel.querySelector('header') as HTMLElement | null;
+    expect(header).not.toBeNull();
+    if (!header) throw new Error('PageHeader not found');
+    expect(
+      await within(header).findByRole('heading', {
+        level: 1,
+        name: enUS.approvals.detail.title,
+      }, WAIT),
+    ).toBeVisible();
+    expect(
+      await within(header).findByText(
+        enUS.approvals.detail.round.replace('{{round}}', '1'),
+        {},
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(headerActions(panel)).toBeVisible();
+  });
+
+  it('页级操作收进 PageHeader：通过是主操作，其余次要，终止破坏性且排最后', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              available: [
+                'approve',
+                'reject',
+                'return',
+                'delegate',
+                'add-sign',
+                'submit',
+                'withdraw',
+                'abort',
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', allGrants);
+
+    const panel = await ready();
+    const actions = headerActions(panel);
+    const buttons = Array.from(actions.querySelectorAll('button, a'));
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      enUS.approvals.detail.back,
+      enUS.approvals.actions.approve,
+      enUS.approvals.actions.reject,
+      enUS.approvals.actions.return,
+      enUS.approvals.actions.delegate,
+      enUS.approvals.actions.addSign,
+      enUS.approvals.actions.resubmit,
+      enUS.approvals.actions.withdraw,
+      enUS.approvals.actions.assign,
+      enUS.approvals.actions.abort,
+    ]);
+
+    expect(
+      await within(actions).findByRole('button', { name: enUS.approvals.actions.approve }, WAIT),
+    ).toHaveClass('bg-primary');
+    for (const key of ['reject', 'return', 'delegate', 'addSign', 'resubmit', 'withdraw', 'assign'] as const)
+      expect(
+        await within(actions).findByRole('button', { name: enUS.approvals.actions[key] }, WAIT),
+      ).toHaveClass('border-border');
+    expect(
+      await within(actions).findByRole('button', { name: enUS.approvals.detail.back }, WAIT),
+    ).toHaveClass('border-border');
+    expect(
+      await within(actions).findByRole('button', { name: enUS.approvals.actions.abort }, WAIT),
+    ).toHaveClass('text-destructive');
+    for (const key of ['approve', 'reject', 'withdraw', 'abort'] as const)
+      expect(
+        (await within(panel).findByRole('button', { name: enUS.approvals.actions[key] }, WAIT)).closest(
+          '[data-slot="page-header-actions"]',
+        ),
+      ).not.toBeNull();
+  });
+
+  it('通用快照用 DetailFields 的 stack 版式，缺值画破折号', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              rounds: [
+                {
+                  id: 'r1',
+                  approvalId: 'a1',
+                  round: 1,
+                  status: 'processing',
+                  snapshot: { docNo: 'X-1', reason: '' },
+                  startedAt: CREATED,
+                  endedAt: null,
+                },
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', submitOnly);
+
+    const panel = await ready();
+    const snapshot = await within(panel).findByTestId('approval-snapshot', {}, WAIT);
+    const fields = snapshot.querySelector('[data-slot="detail-fields"]');
+    expect(fields).not.toBeNull();
+    expect(fields).toHaveClass('xl:grid-cols-5');
+    expect(within(snapshot).getByText('X-1')).toBeVisible();
+    expect(within(snapshot).getByText('—')).toBeVisible();
+  });
+
+  it('请款审批页签的表头复用 DetailFields，缺值画破折号', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'financeRequestDocs',
+              dataKey: 'fr-1',
+              rounds: [
+                {
+                  id: 'r1',
+                  approvalId: 'a1',
+                  round: 1,
+                  status: 'processing',
+                  snapshot: { docNo: 'QK-1', amount: 50 },
+                  startedAt: CREATED,
+                  endedAt: null,
+                },
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', both);
+
+    const panel = await ready();
+    await userEvent.click(
+      within(panel).getByRole('tab', { name: enUS.financeRequestDocs.approvalTab.title }),
+    );
+    const content = await within(panel).findByTestId('approval-finance-request', {}, WAIT);
+    expect(content.querySelector('[data-slot="detail-fields"]')).not.toBeNull();
+    expect(within(content).getByText('QK-1')).toBeVisible();
+    expect(within(content).getAllByText('—').length).toBeGreaterThan(0);
   });
 });

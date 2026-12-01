@@ -53,6 +53,8 @@ import {
   PurchaseOrderNarrowQuery,
   PurchaseOrderSchemaOut,
   OrderSummarySchema,
+  PurchaseOptionsListSchema,
+  PurchaseOptionsQuery,
   ReceivableOrderListSchema,
   SalesOrderListQuery,
   SalesOrderListSchema,
@@ -72,7 +74,7 @@ type StockReferenceCode =
 type AnyRuleCode = OrderRuleCode | StockReferenceCode;
 type OrderAction =
   | 'view' | 'viewPrice' | 'create' | 'update' | 'submit' | 'cancel'
-  | 'createReceipt' | 'createIssue' | 'receive' | 'ship';
+  | 'createReceipt' | 'createIssue' | 'receive' | 'ship' | 'purchaseOptions';
 type OrderContext = Context<AuthEnv & AuthorizationEnv>;
 type OrderDecision = AuthorizationDecision<CompositeResourceConditions>;
 
@@ -459,6 +461,41 @@ export function createOrderApiRoutes(
         return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },
     );
+
+    // R-021 条目 8：采购从销售订单选料。只在销售资源上注册，先于 /:id；
+    // 没有 salesOrders.purchaseOptions 的会话 403（不回落到 view）。
+    if (!purchase) {
+      router.get(
+        '/sales-orders/purchase-options',
+        describeRoute({
+          tags: ['Sales orders'],
+          summary: 'List sales orders for purchase line selection',
+          operationId: 'listSalesPurchaseOptions',
+          responses: {
+            '200': objectResponse(PurchaseOptionsListSchema, 'One page of narrow purchase options'),
+            '401': apiErrorResponse(401),
+            '403': apiErrorResponse(403),
+            '500': apiErrorResponse(500),
+          },
+        }),
+        async (context, next) => {
+          await authorizeOrder(context, 'salesOrders', 'purchaseOptions');
+          await next();
+        },
+        apiValidator('query', PurchaseOptionsQuery),
+        async (context) => {
+          const query = context.req.valid('query');
+          const result = await reader.purchaseOptions({
+            orderNo: query.orderNo,
+            from: query.from,
+            to: query.to,
+            page: query.page,
+            pageSize: query.pageSize,
+          });
+          return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+        },
+      );
+    }
 
     router.get(
       `${base}/:id`,

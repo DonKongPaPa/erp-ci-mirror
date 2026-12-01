@@ -55,4 +55,16 @@ export class WorkOrdersClient {
       method: 'POST',
     });
   }
+
+  /**
+   * RS-MFG-012：复制成一张新工单。无 body 或只带 demandDate；服务端对空 body 也回 201，
+   * 已关闭的源回 422 WORK_ORDER_NOT_COPYABLE。
+   */
+  copy(id: string, body?: { readonly demandDate?: string }): Promise<WorkOrder> {
+    return this.api.request<WorkOrder>({
+      path: `${WORK_ORDERS_ENDPOINT}/${encodeURIComponent(id)}/copy`,
+      method: 'POST',
+      json: body ?? {},
+    });
+  }
 }

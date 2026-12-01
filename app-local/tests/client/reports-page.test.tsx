@@ -146,7 +146,7 @@ async function renderHome(snapshot: AuthorizationSnapshot, ui: ReactNode) {
 async function openReport() {
   const user = userEvent.setup();
   await user.click(
-    await screen.findByRole('button', { name: 'S2 Sales order tracking' }, WAIT),
+    await screen.findByRole('button', { name: 'Sales order tracking' }, WAIT),
   );
   return user;
 }
@@ -167,11 +167,11 @@ describe('report center page (R-078)', () => {
   it('lists only the reports the server returns, grouped in the four categories', async () => {
     await renderPage(reader);
     expect(
-      await screen.findByRole('button', { name: 'S2 Sales order tracking' }, WAIT),
+      await screen.findByRole('button', { name: 'Sales order tracking' }, WAIT),
     ).toBeVisible();
     for (const group of ['Purchase', 'Sales', 'Stock', 'Finance'])
       expect(screen.getByRole('heading', { name: group })).toBeVisible();
-    expect(screen.queryByText('C2 Purchase order tracking')).not.toBeInTheDocument();
+    expect(screen.queryByText('Purchase order tracking')).not.toBeInTheDocument();
     expect(calls.some((call) => call.path.endsWith('/schema'))).toBe(false);
   });
 

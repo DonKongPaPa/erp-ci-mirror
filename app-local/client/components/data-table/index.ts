@@ -16,5 +16,9 @@ export {
   DataTableViewOptions,
   type DataTableViewOptionsProps,
 } from './view-options.js';
+export {
+  ColumnConfigButton,
+  type ColumnConfigColumn,
+} from './column-config.js';
 export { DataTableSortMenu, type DataTableSortMenuProps } from './sort-menu.js';
 export { DataTableSearch, type DataTableSearchProps } from './search.js';

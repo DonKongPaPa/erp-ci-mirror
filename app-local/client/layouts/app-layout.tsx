@@ -1,6 +1,8 @@
 import { useClientApplication } from '@nocobase/app-client';
 import { useSyncServerLocale } from '@nocobase/app-plugin-i18n/client';
-import { createElement, useMemo, type ReactElement } from 'react';
+import {
+  createElement, useEffect, useMemo, useRef, type ReactElement,
+} from 'react';
 import type { AppClientRegisteredRoute } from '@nocobase/app-client/plugins';
 import { Outlet, useLocation } from 'react-router';
 
@@ -44,11 +46,22 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
   const { t } = useTranslation();
   const { items: menuItems, denied, loading } = useRouteNavigation(routes);
   const access = useMemo(() => ({ denied, loading }), [denied, loading]);
-  const selectedKey = selectedNavigationId(
-    routes,
-    useLocation().pathname,
-    denied,
-  );
+  const pathname = useLocation().pathname;
+  const selectedKey = selectedNavigationId(routes, pathname, denied);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const previousPathRef = useRef(pathname);
+  // 真正滚页面的是下面这层 div，不是 window，也不是 main（它 overflow-hidden）。
+  // 换页时才归零；查询变化与子路由浮层的开关保留用户已经滚到的位置。
+  useEffect(() => {
+    const before = previousPathRef.current;
+    previousPathRef.current = pathname;
+    if (before === pathname) return;
+    const overlay =
+      pathname.startsWith(`${before}/`) ||
+      (before.startsWith(`${pathname}/`) && pathname !== '/');
+    if (overlay) return;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [pathname]);
   const navigationLabel = t('navigation.label', {
     defaultValue: 'Application navigation',
   });
@@ -79,7 +92,7 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
               <BrandWatermark className='-z-10' />
               {/* main only positions; the page scrolls in here, so a child page layer laid over main is neither
             moved by the page's scrolling nor stretched by its height. */}
-              <div className='h-full overflow-y-auto'>
+              <div ref={scrollRef} data-testid='app-main-scroll' className='h-full overflow-y-auto'>
                 <RouteLeaveBoundary hidden={loading}>
                   <Outlet />
                 </RouteLeaveBoundary>

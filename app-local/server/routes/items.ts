@@ -34,6 +34,8 @@ import {
   CreateItemBody,
   ItemListQuery,
   ItemListSchema,
+  ItemLookupQuery,
+  ItemLookupSchema,
   ItemOptionsQuery,
   ItemOptionsSchema,
   ItemRelationsSchema,
@@ -74,6 +76,8 @@ const RULE_STATUS: Readonly<
   'aux-unit-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'number-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'category-too-deep': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'lookup-not-found': { status: 'NOT_FOUND' },
+  'lookup-ambiguous': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 稳定的规则码；前端按 reason 分支，文案在 server/locales。 */
@@ -96,6 +100,8 @@ const REASON: Readonly<Record<ItemRuleCode, string>> = {
   'aux-unit-invalid': 'ITEM_AUX_UNIT_INVALID',
   'number-invalid': 'ITEM_NUMBER_INVALID',
   'category-too-deep': 'CATEGORY_TOO_DEEP',
+  'lookup-not-found': 'ITEM_LOOKUP_NOT_FOUND',
+  'lookup-ambiguous': 'ITEM_LOOKUP_AMBIGUOUS',
 };
 
 const camelOf = (code: ItemRuleCode): string =>
@@ -365,6 +371,50 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           ...result,
           page: query.page,
           pageSize: query.pageSize,
+        });
+      },
+    );
+
+    router.get(
+      '/items/lookup',
+      describeRoute({
+        tags: ['Items'],
+        summary: 'Look up one item by exact barcode or code for scanning',
+        description:
+          'Requires items.view. `code` matches a barcode or a code exactly, never fuzzily. Returns only the seven item keys, no prices, stock, customers or suppliers. No match is 404 ITEM_LOOKUP_NOT_FOUND; one code pointing at several items is 422 ITEM_LOOKUP_AMBIGUOUS.',
+        operationId: 'lookupItem',
+        responses: {
+          '200': objectResponse(ItemLookupSchema, 'The item, seven keys only'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '422': unprocessableResponse,
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeItems(context, 'view');
+        await next();
+      },
+      apiValidator('query', ItemLookupQuery),
+      async (context) => {
+        await authorizeItems(context, 'view');
+        const row = await withItemErrors(context, async () =>
+          reader.lookup(context.req.valid('query').code),
+        );
+        if (row === undefined) throw missingItem(context, 'lookup-not-found');
+        // 只回七键：基准价、库存、往来信息都不出现在扫码窄读里。
+        return context.json({
+          item: {
+            id: row.id,
+            code: row.code,
+            name: row.name,
+            spec: row.spec,
+            unitCode: row.unitCode,
+            barcode: row.barcode,
+            status: row.status,
+          },
         });
       },
     );

@@ -4,7 +4,7 @@ import { type ReactElement } from 'react';
 import { StatusBadge } from '#components/status-badge';
 
 import type { ApprovalDetail, RecordRow } from './client.js';
-import { formatTime, originLabel, recordStatusLabel } from './model.js';
+import { formatTime, nodeLabel, originLabel, recordStatusLabel } from './model.js';
 
 /**
  * 时间线按轮分组：详情端点的记录行带 roundId，按轮的 id 归位；
@@ -93,6 +93,9 @@ function TimelineRow({
           </span>
         ) : null}
         <span>{record.assigneeName ?? t('approvals.timeline.unknownPerson')}</span>
+        <span className='text-xs text-muted-foreground'>
+          {nodeLabel(t, record.nodeKey)}
+        </span>
         <span className='text-xs text-muted-foreground'>
           {formatTime(record.actedAt, locale)}
         </span>

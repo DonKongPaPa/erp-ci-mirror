@@ -244,7 +244,7 @@ describe('R-020 入库单', () => {
     ).toBeInTheDocument();
   });
 
-  it('a viewer sees no create button and no row menu', async () => {
+  it('a viewer sees no create button and a row menu with only View (RS-INV-011)', async () => {
     answer = (call) =>
       call.method === 'GET' && call.path === 'stock-docs'
         ? pageOf([doc()])
@@ -257,10 +257,22 @@ describe('R-020 入库单', () => {
     expect(
       screen.queryByRole('button', { name: 'New inbound order' }),
     ).not.toBeInTheDocument();
+    // RS-INV-011：只持读权限的行末菜单只剩「查看」。
+    await userEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Actions for RK-20261127-0001' },
+        WAIT,
+      ),
+    );
     expect(
-      screen.queryByRole('button', {
-        name: 'Actions for RK-20261127-0001',
-      }),
+      await screen.findByRole('menuitem', { name: 'View' }, WAIT),
+    ).toHaveAttribute('href', '/inbound-orders/d1');
+    expect(
+      screen.queryByRole('menuitem', { name: 'Edit' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Void' }),
     ).not.toBeInTheDocument();
   });
 
@@ -1671,5 +1683,203 @@ describe('R-071 条目 3：出库单物流与销售员、明细辅助单位', ()
     expect(screen.getByRole('columnheader', { name: 'Auxiliary unit' })).toBeVisible();
     expect(screen.getByText('1 carton = 12 bottles')).toBeVisible();
     expect(screen.getByText('carton')).toBeVisible();
+  });
+});
+
+
+describe('R-020 复刻补齐第三批：手填单号、扫码录单与行末菜单', () => {
+  it('RS-INV-002：默认勾选用系统编号，取消勾选后手填 RK-TEST-001 随请求体发出', async () => {
+    answer = (call) =>
+      call.method === 'POST' && call.path === 'stock-docs'
+        ? doc({ id: 'd9', docNo: 'RK-TEST-001' })
+        : lookups(call);
+    const view = await renderAt('/inbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+
+    // 默认勾选：没有手填单号框。
+    const checkbox = await screen.findByRole(
+      'checkbox',
+      { name: 'Use system number' },
+      WAIT,
+    );
+    expect(checkbox).toBeChecked();
+    expect(
+      screen.queryByRole('textbox', { name: 'Document number (hand-filled)' }),
+    ).not.toBeInTheDocument();
+
+    // 取消勾选：输入框出现；空着保存被客户端拦下，不发请求。
+    await userEvent.click(checkbox);
+    const docNo = await screen.findByRole(
+      'textbox',
+      { name: 'Document number (hand-filled)' },
+      WAIT,
+    );
+    // 连续新建也取消：这条用例要落到详情，两个勾选框互不影响。
+    await userEvent.click(
+      await screen.findByRole(
+        'checkbox',
+        { name: 'Create another after saving' },
+        WAIT,
+      ),
+    );
+    await userEvent.click(
+      await screen.findByRole('combobox', { name: 'Item, line 1' }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'M001 Sample Sheet Metal' }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('combobox', { name: 'Warehouse, line 1' }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Sample Warehouse' }, WAIT),
+    );
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+      '2',
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Save draft' }, WAIT),
+    );
+    expect(await screen.findAllByText('Required.', {}, WAIT)).toHaveLength(1);
+    expect(calls('POST', 'stock-docs')).toEqual([]);
+
+    // 手填单号再保存：请求体带 useSystemNumber: false 与这个号，整键逐字段钉住。
+    await userEvent.type(docNo, 'RK-TEST-001');
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Save draft' }, WAIT),
+    );
+    await waitFor(
+      () => expect(calls('POST', 'stock-docs')).toHaveLength(1),
+      WAIT,
+    );
+    expect(calls('POST', 'stock-docs')[0]?.json).toEqual({
+      docType: 'in',
+      reason: 'other_in',
+      remark: '',
+      useSystemNumber: false,
+      docNo: 'RK-TEST-001',
+      lines: [{ itemId: 'i1', warehouseId: 'w1', batchNo: '', qty: 2 }],
+    });
+    expect(view.toasts()).toEqual([
+      expect.objectContaining({ type: 'success', title: 'Saved as a draft' }),
+    ]);
+  });
+
+  it('RS-INV-005：扫码命中加行，再扫同一码数量加一，扫不到只提示不改单据', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'items/lookup') {
+        return call.query?.code === 'B001'
+          ? { item: { ...item } }
+          : rejected(404, 'ITEM_LOOKUP_NOT_FOUND', 'No item matches this barcode or code.');
+      }
+      return lookups(call);
+    };
+    await renderAt('/inbound-orders/new', keeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+
+    const scan = await screen.findByRole('textbox', { name: 'Scan items in' }, WAIT);
+    await userEvent.type(scan, 'B001{Enter}');
+
+    // 扫码窄读按编码精确查：请求真发出，且只带这一个 code。
+    await waitFor(
+      () => {
+        const lookups = calls('GET', 'items/lookup');
+        expect(lookups).toHaveLength(1);
+        expect(lookups[0]?.query).toEqual({ code: 'B001' });
+      },
+      WAIT,
+    );
+
+    // 命中：明细多出该物品一行，数量 1（第一行是新建页自带的空行，扫码追加在其后）。
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole('combobox', { name: 'Item, line 2' }).textContent,
+        ).toContain('M001'),
+      WAIT,
+    );
+    expect(screen.getByRole('textbox', { name: 'Quantity, line 2' })).toHaveValue('1');
+
+    // 再扫同一个码：数量 +1，不新增第三行。
+    await userEvent.type(scan, 'B001{Enter}');
+    await waitFor(
+      () =>
+        expect(screen.getByRole('textbox', { name: 'Quantity, line 2' })).toHaveValue('2'),
+      WAIT,
+    );
+    expect(screen.queryByRole('combobox', { name: 'Item, line 3' })).not.toBeInTheDocument();
+
+    // 扫不到：提示一句，单据不变。
+    await userEvent.type(scan, 'NOPE{Enter}');
+    expect(
+      await screen.findByText('No item matches this barcode or code.', {}, WAIT),
+    ).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Quantity, line 2' })).toHaveValue('2');
+    expect(screen.queryByRole('combobox', { name: 'Item, line 3' })).not.toBeInTheDocument();
+  });
+
+  it('RS-INV-005：没有 items.view 的会话不出现扫码框', async () => {
+    const keeperNoItems: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [permission('inventory', ['stockView', 'stockWrite', 'warehouseView'])],
+    };
+    answer = lookups;
+    await renderAt('/inbound-orders/new', keeperNoItems);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+
+    expect(screen.queryByRole('textbox', { name: 'Scan items in' })).not.toBeInTheDocument();
+  });
+
+  it('RS-INV-011：草稿的行末是查看/修改/作废，已过账只剩查看，任何状态没有删除', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'stock-docs'
+        ? pageOf([
+            doc({ id: 'd1', docNo: 'RK-20261127-0001', status: 'draft' }),
+            doc({ id: 'd2', docNo: 'RK-20261127-0002', status: 'posted' }),
+          ])
+        : notFound();
+    await renderAt('/inbound-orders', keeper);
+
+    // 草稿：查看 / 修改 / 作废，没有删除。
+    await userEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Actions for RK-20261127-0001' },
+        WAIT,
+      ),
+    );
+    expect(
+      await screen.findByRole('menuitem', { name: 'View' }, WAIT),
+    ).toHaveAttribute('href', '/inbound-orders/d1');
+    expect(screen.getByRole('menuitem', { name: 'Edit' })).toHaveAttribute(
+      'href',
+      '/inbound-orders/d1/edit',
+    );
+    expect(screen.getByRole('menuitem', { name: 'Void' })).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: /Delete/i })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+
+    // 已过账：只有查看。
+    await userEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Actions for RK-20261127-0002' },
+        WAIT,
+      ),
+    );
+    const postedMenu = await screen.findByRole('menu', {}, WAIT);
+    expect(
+      within(postedMenu).getByRole('menuitem', { name: 'View' }),
+    ).toHaveAttribute('href', '/inbound-orders/d2');
+    expect(
+      within(postedMenu).queryByRole('menuitem', { name: 'Edit' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(postedMenu).queryByRole('menuitem', { name: 'Void' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(postedMenu).queryByRole('menuitem', { name: /Delete/i }),
+    ).not.toBeInTheDocument();
   });
 });

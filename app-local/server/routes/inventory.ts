@@ -105,6 +105,8 @@ const RULE_STATUS: Readonly<
   'doc-reason-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'doc-not-found': { status: 'NOT_FOUND' },
   'doc-not-draft': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'doc-no-required': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'doc-no-taken': { status: 'ALREADY_EXISTS' },
   insufficient: { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'empty-update': { status: 'INVALID_ARGUMENT' },
   'source-required': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -136,6 +138,8 @@ const RULE_REASON: Readonly<Record<StockRuleCode, string>> = {
   'doc-reason-invalid': 'STOCK_DOC_REASON_INVALID',
   'doc-not-found': 'STOCK_DOC_NOT_FOUND',
   'doc-not-draft': 'STOCK_DOC_NOT_DRAFT',
+  'doc-no-required': 'STOCK_DOC_NO_REQUIRED',
+  'doc-no-taken': 'STOCK_DOC_NO_TAKEN',
   insufficient: 'STOCK_INSUFFICIENT',
   'empty-update': 'EMPTY_UPDATE',
   'source-required': 'STOCK_SOURCE_REQUIRED',
@@ -638,7 +642,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Inventory'],
         summary: 'Create a stock document with lines',
         description:
-          'Requires inventory.stockWrite. The document number is taken from the code generator in the same transaction; the document starts as draft.',
+          'Requires inventory.stockWrite. The document number is taken from the code generator in the same transaction unless useSystemNumber is false, in which case the hand-filled docNo (1-64 characters, unique) is used: empty is 422 STOCK_DOC_NO_REQUIRED and a duplicate is 409 STOCK_DOC_NO_TAKEN. When useSystemNumber is true or omitted any docNo in the body is ignored. The document starts as draft.',
         operationId: 'createStockDoc',
         responses: {
           '201': objectResponse(StockDocSchemaOut, 'The created document with lines'),

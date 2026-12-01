@@ -199,6 +199,33 @@ describe('R-065 finance pages', () => {
     expect(JSON.stringify(created)).not.toContain('handler');
   });
 
+  it('R-015 第三批: 带 supplierId 进支出新建页时预选供应商、绑定方式默认不绑定', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'expenses') {
+        created = call.json;
+        return record({ bindMode: 'none', totalAmount: 88, lines: [] });
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/new?supplierId=s1', finance());
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+
+    // 预选：供应商下拉已是跳转带来的那家；绑定方式已是「不绑定单据」。
+    const supplierBox = await screen.findByRole('combobox', { name: 'Supplier' }, WAIT);
+    // 供应商选项在 effect 里异步取：先等到预填的标识被换成名称，再断言（不是同步查一下就算）。
+    await waitFor(() => expect(supplierBox.textContent).toContain('Sample Vendor'), WAIT);
+    const bindBox = screen.getByRole('combobox', { name: 'Binding mode' });
+    // Radix 挂载后才把值换成词条，等它显示出来再断言。
+    await waitFor(() => expect(bindBox.textContent).toContain('No document'), WAIT);
+
+    await user.type(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT), '88');
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({ bindMode: 'none', supplierId: 's1' });
+  });
+
   it('uses the shared amount field for the finance line amount', async () => {
     await renderAt('/expenses/new', finance());
     await screen.findByRole('heading', { name: 'New expense record' }, WAIT);

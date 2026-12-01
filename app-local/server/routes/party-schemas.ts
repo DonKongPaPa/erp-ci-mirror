@@ -241,14 +241,40 @@ export type UpdateCustomerInput = z.infer<typeof UpdateCustomerBody>;
 /* 供应商                                                                     */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * 复刻补齐（第三批，R-015）：供应商的法人姓名与自定义字段。
+ * customFields 的形状由服务层判（非 {name,value} 数组 422 SUPPLIER_CUSTOM_FIELD_INVALID），
+ * 线上形状放宽，zod 只收口 legalPerson。
+ */
+const supplierReplicaBody = {
+  legalPerson: nullableText(128),
+  customFields: z.unknown().optional(),
+} as const;
+
 export const SupplierListQuery = z.object({
   q: optionalQ,
   group: z.string().min(1).max(32).optional(),
   buyer: z.string().min(1).max(64).optional(),
   status: status.optional(),
+  // 复刻补齐（第三批，R-015）：displayStatus 与 status 同义；自定义字段筛选
+  // 两个同时给才过滤，只给一个在 schema 上 400。
+  displayStatus: status.optional(),
+  customFieldName: z.string().trim().min(1).max(64).optional(),
+  customFieldValue: z.string().min(1).max(255).optional(),
   page,
   pageSize,
-});
+})
+  .superRefine((value, ctx) => {
+    const hasName = value.customFieldName !== undefined;
+    const hasValue = value.customFieldValue !== undefined;
+    if (hasName !== hasValue) {
+      ctx.addIssue({
+        code: 'custom',
+        path: hasName ? ['customFieldValue'] : ['customFieldName'],
+        message: 'customFieldName and customFieldValue must be given together',
+      });
+    }
+  });
 export type SupplierListQueryInput = z.infer<typeof SupplierListQuery>;
 
 export const SupplierOptionsQuery = z.object({ q: optionalQ, page, pageSize });
@@ -282,6 +308,12 @@ export const SupplierDetailSchema = z.object({
   payeeBankCode: z.string().nullable(),
   note: z.string().nullable(),
   status,
+  // 复刻补齐（第三批，R-015）：法人姓名、自定义字段与附件窄视图（只有四列）。
+  legalPerson: z.string().nullable(),
+  customFields: z.array(customField).nullable(),
+  files: z.array(z.object({
+    id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
+  })),
   contacts: z.array(partyContact),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -299,6 +331,9 @@ export const CreateSupplierBody = z.object({
   payeeAccountNo: nullableText(64),
   payeeBankName: nullableText(128),
   payeeBankCode: nullableBankCode,
+  ...supplierReplicaBody,
+  // 整组附件 id，最多 10 个（超出的在服务层 422）；上传走通用 /doc-files。
+  fileIds: z.array(z.string().min(1).max(64)).optional(),
 });
 export type CreateSupplierInput = z.infer<typeof CreateSupplierBody>;
 
@@ -309,6 +344,8 @@ export const UpdateSupplierBody = z.object({
   payeeBankName: nullableText(128),
   payeeBankCode: nullableBankCode,
   status: status.optional(),
+  ...supplierReplicaBody,
+  fileIds: z.array(z.string().min(1).max(64)).optional(),
 });
 export type UpdateSupplierInput = z.infer<typeof UpdateSupplierBody>;
 

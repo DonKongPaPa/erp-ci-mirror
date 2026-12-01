@@ -181,6 +181,9 @@ export interface CreateStockDocInput extends StockWriteFields {
   readonly workOrderId?: string;
   /** R-092：完工入库逐个扫码/手输的码；与工作单一同出现，码数由服务端核对明细合计。 */
   readonly productUnitCodes?: readonly string[];
+  // RS-INV-002：只有取消勾选时才带这两个键；勾选时省略，服务端照旧发号。
+  readonly useSystemNumber?: boolean;
+  readonly docNo?: string;
   readonly lines: readonly StockLineInput[];
 }
 
@@ -192,6 +195,9 @@ export interface UpdateStockDocInput extends StockWriteFields {
   readonly sourceId?: string | null;
   readonly fqcInspectionId?: string;
   readonly workOrderId?: string;
+  // RS-INV-002：只有显式手填时才带；缺省时服务端忽略 docNo，原号不动。
+  readonly useSystemNumber?: boolean;
+  readonly docNo?: string;
   readonly lines: readonly StockLineInput[];
 }
 
@@ -313,6 +319,10 @@ export class StockDocsClient {
         ...(input.productUnitCodes && input.productUnitCodes.length > 0
           ? { productUnitCodes: input.productUnitCodes }
           : {}),
+        // RS-INV-002：取消勾选才带这两个键；勾选时整个请求体与加片前一致。
+        ...(input.useSystemNumber === false
+          ? { useSystemNumber: false, docNo: input.docNo ?? '' }
+          : {}),
         ...writeFields(input),
         lines: input.lines.map(lineFields),
       },
@@ -327,6 +337,9 @@ export class StockDocsClient {
       json: {
         ...(input.reason === undefined ? {} : { reason: input.reason }),
         ...(input.remark === undefined ? {} : { remark: input.remark }),
+        ...(input.useSystemNumber === false
+          ? { useSystemNumber: false, docNo: input.docNo ?? '' }
+          : {}),
         ...(input.sourceType && input.sourceId
           ? { sourceType: input.sourceType, sourceId: input.sourceId }
           : {}),

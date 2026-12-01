@@ -95,7 +95,7 @@ export interface CreateWorkOrderInput {
 }
 
 /**
- * 服务端 work-orders 路由 RULE_REASON 的六码全集（R-023 W3-3）。
+ * 服务端 work-orders 路由 RULE_REASON 的全集（R-023 W3-3 与复刻补齐第三批）。
  * 报工页另有 WORK_REPORT_RULE_REASONS；这张清单给 FormDialog 的规则码入口与两语守门共用。
  */
 export const WORK_ORDER_RULE_REASONS = [
@@ -105,6 +105,8 @@ export const WORK_ORDER_RULE_REASONS = [
   'WO_NOT_EDITABLE',
   'WO_OPERATION_NOT_IN_ROUTE',
   'WO_INVALID_INPUT',
+  'WORK_ORDER_NOT_COPYABLE',
+  'INTERNAL_ORDER_NOT_COMPLETED',
 ] as const;
 
 export type WorkOrderRuleReason = (typeof WORK_ORDER_RULE_REASONS)[number];

@@ -91,7 +91,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Suppliers'],
         summary: 'List suppliers',
         description:
-          'Requires suppliers.view. q matches entity name and supplier code (multiple words all match, case-insensitive); group, buyer and status filter the archive columns; sorted by code; paginated 20 per page, at most 100.',
+          'Requires suppliers.view. q matches entity name and supplier code (multiple words all match, case-insensitive); group, buyer, status or its alias displayStatus, and the customFieldName + customFieldValue pair (both required, exact match) filter the archive; sorted by code; paginated 20 per page, at most 100.',
         operationId: 'listSuppliers',
         responses: {
           '200': objectResponse(SupplierListSchema, 'One page of suppliers'),
@@ -151,7 +151,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Suppliers'],
         summary: 'Read one supplier with its contacts',
         description:
-          'Requires suppliers.view. Entity fields are read through the supplier profile; there are no delivery addresses. A person that is only a customer returns 404.',
+          'Requires suppliers.view. Entity fields are read through the supplier profile; there are no delivery addresses. The detail also carries legalPerson, customFields and the narrow attachment list (id, name, contentType, size only). A person that is only a customer returns 404.',
         operationId: 'readSupplier',
         responses: {
           '200': objectResponse(SupplierDetailSchema, 'The supplier with contacts'),
@@ -175,7 +175,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Suppliers'],
         summary: 'Create a supplier',
         description:
-          'Requires suppliers.create. Send entity fields (name and optional taxId, address, phone, email) or an existing entityId, not both. A matching name + tax number links to the same business entity and reports linkedExistingEntity; the code is issued by the code service as SU-… and cannot be set by the client. New suppliers are active.',
+          'Requires suppliers.create. Send entity fields (name and optional taxId, address, phone, email) or an existing entityId, not both. A matching name + tax number links to the same business entity and reports linkedExistingEntity; the code is issued by the code service as SU-… and cannot be set by the client. New suppliers are active. Optional legalPerson, customFields ({name,value} pairs, at most 10) and fileIds (at most 10, bound as a whole group) are replica fields on the supplier profile.',
         operationId: 'createSupplier',
         responses: {
           '201': objectResponse(SupplierDetailSchema, 'The created supplier'),
@@ -205,7 +205,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Suppliers'],
         summary: 'Edit a supplier, its shared business entity or its status',
         description:
-          'Requires suppliers.update. Changing name, tax number, address, phone or email changes the shared business entity, so a linked customer profile changes too; the response reports sharedWithCustomer. Deactivating is a status field on this endpoint, not a separate route, and needs no reason.',
+          'Requires suppliers.update. Changing name, tax number, address, phone or email changes the shared business entity, so a linked customer profile changes too; the response reports sharedWithCustomer. Deactivating is a status field on this endpoint, not a separate route, and needs no reason. Optional legalPerson, customFields ({name,value} pairs, at most 10) and fileIds (at most 10, re-bound as a whole group) are replica fields on the supplier profile.',
         operationId: 'updateSupplier',
         responses: {
           '200': objectResponse(SupplierDetailSchema, 'The updated supplier'),

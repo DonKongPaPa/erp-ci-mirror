@@ -3,11 +3,11 @@ import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { type ReactElement } from 'react';
 import { Link } from 'react-router';
 
+import { DetailFields } from '#components/erp/detail';
 import { Button } from '#components/ui/button';
 
 import { formatAmount } from '../orders/model.js';
 import type { ApprovalDetail } from '../approvals/client.js';
-import { Dash } from './fields.js';
 
 /**
  * 审批快照里的窄列：服务端只给这些键，页面不推断人员电话、邮箱，也不回附件存储键。
@@ -35,21 +35,6 @@ const text = (value: unknown): string =>
 
 const num = (value: unknown): number | null =>
   typeof value === 'number' ? value : null;
-
-function Field({
-  label,
-  value,
-}: {
-  readonly label: string;
-  readonly value: ReactElement | string;
-}): ReactElement {
-  return (
-    <div className='contents'>
-      <dt className='font-medium text-muted-foreground'>{label}</dt>
-      <dd className='break-words'>{value || <Dash />}</dd>
-    </div>
-  );
-}
 
 /** 审批详情里的请款 / 报销页签：表头的只读视图，加一条打开原单的链接。 */
 export function renderFinanceRequestApprovalTab(
@@ -89,26 +74,29 @@ function FinanceRequestApprovalContent({
           {t('financeRequestDocs.actions.openRequest')}
         </Button>
       </div>
-      <dl className='grid grid-cols-2 gap-x-4 gap-y-2'>
-        <Field label={t('financeRequestDocs.fields.docNo')} value={text(snap.docNo)} />
-        <Field label={t('financeRequestDocs.fields.docType')} value={docType} />
-        <Field label={t('financeRequestDocs.fields.requestDate')} value={text(snap.requestDate)} />
-        <Field
-          label={t('financeRequestDocs.fields.expenseType')}
-          value={text(snap.expenseTypeLabel) || text(snap.expenseTypeCode)}
-        />
-        <Field
-          label={t('financeRequestDocs.fields.amount')}
-          value={amount === null ? '' : formatAmount(amount, locale)}
-        />
-        <Field label={t('financeRequestDocs.fields.handler')} value={text(handler?.name)} />
-        <Field
-          label={t('financeRequestDocs.fields.project')}
-          value={text(snap.projectLabel) || text(snap.projectCode)}
-        />
-        <Field label={t('financeRequestDocs.fields.reason')} value={text(snap.reason)} />
-        <Field label={t('erp.docFiles.files')} value={String(files)} />
-      </dl>
+      <DetailFields
+        layout='stack'
+        fields={[
+          { label: t('financeRequestDocs.fields.docNo'), value: text(snap.docNo) },
+          { label: t('financeRequestDocs.fields.docType'), value: docType },
+          { label: t('financeRequestDocs.fields.requestDate'), value: text(snap.requestDate) },
+          {
+            label: t('financeRequestDocs.fields.expenseType'),
+            value: text(snap.expenseTypeLabel) || text(snap.expenseTypeCode),
+          },
+          {
+            label: t('financeRequestDocs.fields.amount'),
+            value: amount === null ? '' : formatAmount(amount, locale),
+          },
+          { label: t('financeRequestDocs.fields.handler'), value: text(handler?.name) },
+          {
+            label: t('financeRequestDocs.fields.project'),
+            value: text(snap.projectLabel) || text(snap.projectCode),
+          },
+          { label: t('financeRequestDocs.fields.reason'), value: text(snap.reason) },
+          { label: t('erp.docFiles.files'), value: String(files) },
+        ]}
+      />
     </div>
   );
 }

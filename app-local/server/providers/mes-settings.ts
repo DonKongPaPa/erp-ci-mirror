@@ -54,6 +54,7 @@ export type MesRuleCode =
   | 'in-use'
   | 'invalid-value'
   | 'price-invalid'
+  | 'bulk-invalid'
   | 'step-no-duplicate'
   | 'step-no-gap'
   | 'operation-not-active'
@@ -78,8 +79,24 @@ export type MesRow = Record<string, unknown>;
 export interface MesListQuery {
   readonly active?: 'active' | 'inactive' | 'all';
   readonly q?: string;
+  /** RS-MFG-003：工序列表的两个可选筛选；其余列表忽略。 */
+  readonly workCenterId?: string;
+  readonly displayStatus?: string;
   readonly page: number;
   readonly pageSize: number;
+}
+
+/** RS-MFG-004：批量配置只改这九个字段，其余键一律拒绝。 */
+export const OPERATION_BULK_FIELDS = [
+  'defaultWorkCenterId', 'unitHourlyCapacity', 'equipmentRequired', 'handoverConfirm',
+  'inspectionFree', 'autoComplete', 'currentReportLimit', 'previousReportLimit',
+  'displayStatus',
+] as const;
+export type OperationBulkField = (typeof OPERATION_BULK_FIELDS)[number];
+export type OperationBulkPatch = Partial<Record<OperationBulkField, unknown>>;
+export interface OperationBulkItem {
+  readonly id: string;
+  readonly sortOrder: number;
 }
 
 export interface MesPriceQuery {
@@ -221,6 +238,17 @@ export interface MesSettingsReader {
   saveSteps(routeId: string, steps: readonly MesStepInput[], op?: OperationContext): Promise<MesStepList>;
   /** 停用前的引用判定入口：现在只看 processRouteSteps，W3-3 工单在这里追加。 */
   assertOperationDeactivatable(operationId: string): Promise<void>;
+  /** RS-MFG-004：统一配置只改选中行的九个字段；ids 或 patch 非法回 422 MES_BULK_INVALID。 */
+  bulkUpdateOperations(
+    ids: readonly string[],
+    patch: OperationBulkPatch,
+    op?: OperationContext,
+  ): Promise<readonly MesRow[]>;
+  /** RS-MFG-004：整批保存排序；sortOrder 重复或行不存在回 422 MES_BULK_INVALID。 */
+  reorderOperations(
+    items: readonly OperationBulkItem[],
+    op?: OperationContext,
+  ): Promise<readonly MesRow[]>;
 }
 
 const COLUMNS: Readonly<Record<MesListKind, readonly string[]>> = {
@@ -337,6 +365,11 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
     const filter: Record<string, string | number | boolean | null> = {};
     if (kind !== 'reportRules' && query.active !== undefined && query.active !== 'all') {
       filter.active = query.active === 'active';
+    }
+    // RS-MFG-003：工序列表的精确匹配筛选；不带时行为不变。
+    if (kind === 'operations') {
+      if (query.workCenterId !== undefined) filter.defaultWorkCenterId = query.workCenterId;
+      if (query.displayStatus !== undefined) filter.displayStatus = query.displayStatus;
     }
     const rows = await this.database.repository<MesRow>(kind).findMany({
       filter: Object.keys(filter).length === 0 ? undefined : filter as never,
@@ -850,6 +883,79 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
     });
     if (steps.length > 0) fail('in-use', operationId);
     // W3-3 的 workOrderOperations 建表后在这里追加同样的引用判定；本片只做上面这一条。
+  }
+
+  /** RS-MFG-004：ids 与 patch 的非法组合统一回 bulk-invalid，由路由映射成 422 MES_BULK_INVALID。 */
+  public async bulkUpdateOperations(
+    ids: readonly string[],
+    patch: OperationBulkPatch,
+    op?: OperationContext,
+  ): Promise<readonly MesRow[]> {
+    const rowIds = [...new Set(ids)];
+    if (rowIds.length === 0 || rowIds.some((id) => typeof id !== 'string' || id === '')) {
+      fail('bulk-invalid', 'ids');
+    }
+    const keys = Object.keys(patch).filter((key): key is OperationBulkField =>
+      (OPERATION_BULK_FIELDS as readonly string[]).includes(key));
+    if (keys.length === 0 || keys.length !== Object.keys(patch).length) {
+      fail('bulk-invalid', 'patch');
+    }
+    return await this.database.transaction(async (tx) => {
+      const repo = tx.repository<MesRow>('operations');
+      const updated: MesRow[] = [];
+      for (const id of rowIds) {
+        const row = await repo.findOne({ filter: { id } as never });
+        if (row === undefined) fail('bulk-invalid', id);
+        const { record } = await repo.updateOne({
+          filter: { id } as never,
+          values: {
+            ...patch,
+            updatedAt: new Date().toISOString(),
+          } as never,
+        });
+        const logKind = LOGGED_KINDS.operations;
+        await logWired(await this.knex(tx), op, 'operations', id, 'bulkUpdate',
+          keys.map((field) => ({ field, before: row[field], after: patch[field] })),
+          logKind.whitelist, logKind.sensitiveFields);
+        updated.push(view('operations', record));
+      }
+      return updated;
+    });
+  }
+
+  /** RS-MFG-004：整批保存排序；sortOrder 必须是不重复的整数，行必须都在。 */
+  public async reorderOperations(
+    items: readonly OperationBulkItem[],
+    op?: OperationContext,
+  ): Promise<readonly MesRow[]> {
+    if (items.length === 0) fail('bulk-invalid', 'items');
+    const seen = new Set<number>();
+    for (const item of items) {
+      if (typeof item.id !== 'string' || item.id === '') fail('bulk-invalid', 'id');
+      if (!Number.isInteger(item.sortOrder)) fail('bulk-invalid', 'sortOrder');
+      if (seen.has(item.sortOrder)) fail('bulk-invalid', String(item.sortOrder));
+      seen.add(item.sortOrder);
+    }
+    return await this.database.transaction(async (tx) => {
+      const repo = tx.repository<MesRow>('operations');
+      const updated: MesRow[] = [];
+      for (const item of items) {
+        const row = await repo.findOne({ filter: { id: item.id } as never });
+        if (row === undefined) fail('bulk-invalid', item.id);
+        const { record } = await repo.updateOne({
+          filter: { id: item.id } as never,
+          values: {
+            sortOrder: item.sortOrder,
+            updatedAt: new Date().toISOString(),
+          } as never,
+        });
+        await logWired(await this.knex(tx), op, 'operations', item.id, 'reorder',
+          [{ field: 'sortOrder', before: row.sortOrder, after: item.sortOrder }],
+          ['sortOrder'], []);
+        updated.push(view('operations', record));
+      }
+      return updated;
+    });
   }
 }
 

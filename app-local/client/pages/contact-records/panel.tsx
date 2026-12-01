@@ -80,9 +80,12 @@ interface DictEntry {
 export function ContactRecordsPanel({
   customerId,
   canCreate,
+  onCreated,
 }: {
   readonly customerId: string;
   readonly canCreate: boolean;
+  /** 弹层等复用方在保存成功后回读外层列表（如客户列表的最近联系时间列）。 */
+  readonly onCreated?: () => void;
 }): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
@@ -187,6 +190,7 @@ export function ContactRecordsPanel({
       setNextDate('');
       setNextTime('');
       list.reload();
+      onCreated?.();
       toaster.show({ type: 'success', title: t('contactRecords.form.createdToast') });
     } catch {
       setError(t('contactRecords.form.failed'));

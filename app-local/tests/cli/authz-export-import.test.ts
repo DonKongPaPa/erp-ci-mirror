@@ -105,8 +105,11 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r021',
     'upgrade-r021-page',
     'upgrade-r021-price',
+    'upgrade-r021-purchase-from-sales',
     'upgrade-r021-purchase-request',
     'upgrade-r022-quotation',
+    // R-023 复刻补齐第三批：给能下达内部生产单的两个角色补 complete。
+    'upgrade-r023-internal-complete',
     'upgrade-r023-mes',
     // R-023 W3-3/4：给六个现成角色补工单与报工动作，可单独跑、可重跑。
     'upgrade-r023-work-orders',

@@ -1,4 +1,4 @@
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -14,7 +14,14 @@ import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
 import { ActiveBadge } from '#components/erp/detail';
-import { ListPage, ListSearch, NewButton } from '#components/erp/list-page';
+import {
+  FilterRow,
+  FilterToggle,
+  ListPage,
+  ListSearch,
+  NewButton,
+  SelectFilter,
+} from '#components/erp/list-page';
 import {
   SKELETON_ROW_COUNT,
   skeletonColumns,
@@ -24,8 +31,15 @@ import { useEntityList } from '#components/erp/list-state';
 import { useOptionPage } from '#components/erp/options';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
+import { Button } from '#components/ui/button';
+import { Checkbox } from '#components/ui/checkbox';
 
 import { MesSettingsClient, type SettingsRow } from './client.js';
+import { OperationsBulkConfigDialog } from './operations/bulk-config.js';
+import {
+  OperationsReorderDialog,
+  type OperationsReorderRow,
+} from './operations/reorder-dialog.js';
 import {
   MES_ENDPOINTS,
   MES_OPERATION_LIMITS,
@@ -48,13 +62,17 @@ export function MesSettingsList({
 }): ReactElement {
   const { t } = useTranslation();
   const api = useApiClient();
+  const toaster = useToaster();
   const location = useLocation();
   const client = useMemo(() => new MesSettingsClient(api), [api]);
   const view = useCan({ resource: MES_RESOURCE, action: 'view' });
   const maintain = useCan({ resource: MES_RESOURCE, action: 'maintain' });
+  const bulkKind = kind === 'operations' && maintain.can;
   const list = useEntityList<SettingsRow>({
     path: MES_ENDPOINTS[kind],
     fixed: { active: 'all' },
+    // RS-MFG-003：只有工序列表带工作中心与展示状态两个筛选。
+    filterKeys: kind === 'operations' ? ['workCenterId', 'displayStatus'] : [],
     enabled: view.can,
     pending: view.isPending,
   });
@@ -71,6 +89,68 @@ export function MesSettingsList({
   );
   const [busyId, setBusyId] = useState<string>();
   const [error, setError] = useState<string>();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  // RS-MFG-004：批量配置与保存排序只在工序页、且持 maintain 时出现。
+  const [bulkIds, setBulkIds] = useState<readonly string[]>();
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState<string>();
+  const [reorderRows, setReorderRows] = useState<readonly OperationsReorderRow[]>();
+  const [reorderBusy, setReorderBusy] = useState(false);
+  const [reorderError, setReorderError] = useState<string>();
+
+  const bulkSave = async (patch: Record<string, unknown>): Promise<void> => {
+    const ids = bulkIds ?? [];
+    setBulkBusy(true);
+    setBulkError(undefined);
+    try {
+      await client.bulkUpdateOperations(ids, patch);
+      setBulkIds(undefined);
+      list.reload();
+      toaster.show({
+        type: 'success',
+        title: t('mesSettings.bulk.saved', { count: ids.length }),
+      });
+    } catch {
+      setBulkError(t('mesSettings.bulk.failed'));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const openReorder = async (): Promise<void> => {
+    setReorderBusy(true);
+    setReorderError(undefined);
+    try {
+      const page = await client.list('operations', { page: 1, pageSize: 100 });
+      setReorderRows(
+        page.items.map((row) => ({
+          id: row.id,
+          label: `${row.code ?? ''} ${row.name}`.trim(),
+        })),
+      );
+    } catch {
+      setReorderError(t('mesSettings.reorder.failed'));
+    } finally {
+      setReorderBusy(false);
+    }
+  };
+
+  const reorderSave = async (
+    items: readonly { readonly id: string; readonly sortOrder: number }[],
+  ): Promise<void> => {
+    setReorderBusy(true);
+    setReorderError(undefined);
+    try {
+      await client.reorderOperations(items);
+      setReorderRows(undefined);
+      list.reload();
+      toaster.show({ type: 'success', title: t('mesSettings.reorder.saved') });
+    } catch {
+      setReorderError(t('mesSettings.reorder.failed'));
+    } finally {
+      setReorderBusy(false);
+    }
+  };
 
   const toggle = async (row: SettingsRow): Promise<void> => {
     setBusyId(row.id);
@@ -246,8 +326,36 @@ export function MesSettingsList({
       cell: ({ row }) => <ActiveBadge active={row.original.active === true} />,
     });
     if (maintain.can) base.push(actions);
-    return base;
-  }, [t, kind, location.search, maintain.can, busyId, workCenterName]);
+    // RS-MFG-004：工序页给持 maintain 的人一列勾选，批量按钮只对勾选的行生效。
+    const selectable: ColumnDef<SettingsRow>[] = bulkKind
+      ? [
+          {
+            id: 'select',
+            header: ({ table }) => (
+              <Checkbox
+                aria-label={t('mesSettings.bulk.selectAll')}
+                checked={table.getIsAllPageRowsSelected()}
+                onCheckedChange={(checked) =>
+                  table.toggleAllPageRowsSelected(checked === true)
+                }
+              />
+            ),
+            cell: ({ row }) => (
+              <Checkbox
+                aria-label={t('mesSettings.bulk.selectRow', {
+                  name: row.original.name,
+                })}
+                checked={row.getIsSelected()}
+                onCheckedChange={(checked) =>
+                  row.toggleSelected(checked === true)
+                }
+              />
+            ),
+          },
+        ]
+      : [];
+    return [...selectable, ...base];
+  }, [t, kind, location.search, maintain.can, bulkKind, busyId, workCenterName]);
 
   const copy = t(`mesSettings.${kind}.search`);
   const skeleton = list.skeleton;
@@ -305,7 +413,106 @@ export function MesSettingsList({
         search={
           <ListSearch value={list.q} onSearch={list.setSearch} label={copy} />
         }
+        toolbar={(table) => {
+          const ids = table
+            .getSelectedRowModel()
+            .rows.map((row) => row.original.id);
+          const applied = ['workCenterId', 'displayStatus'].filter((key) =>
+            Boolean(list.filters[key]),
+          ).length;
+          return (
+            <>
+              {kind === 'operations' ? (
+                <FilterToggle
+                  expanded={filtersOpen}
+                  applied={applied}
+                  onClick={() => setFiltersOpen((open) => !open)}
+                />
+              ) : null}
+              {bulkKind ? (
+                <>
+                  <Button
+                    variant='outline'
+                    disabled={reorderBusy}
+                    onClick={() => void openReorder()}
+                  >
+                    {t('mesSettings.reorder.action')}
+                  </Button>
+                  {ids.length > 0 ? (
+                    <>
+                      <span className='text-sm text-muted-foreground'>
+                        {t('mesSettings.bulk.selected', { count: ids.length })}
+                      </span>
+                      <Button
+                        variant='outline'
+                        onClick={() => {
+                          setBulkError(undefined);
+                          setBulkIds(ids);
+                        }}
+                      >
+                        {t('mesSettings.bulk.action')}
+                      </Button>
+                    </>
+                  ) : null}
+                </>
+              ) : null}
+            </>
+          );
+        }}
+        filterPanel={
+          kind === 'operations' && filtersOpen ? (
+            <FilterRow>
+              <SelectFilter
+                label={t('mesSettings.filters.workCenter')}
+                value={list.filters.workCenterId ?? ''}
+                options={(workCenters.items ?? []).map((one) => ({
+                  value: one.id,
+                  label: one.code ? `${one.code} ${one.name}` : one.name,
+                }))}
+                onChange={(value) => list.setFilter('workCenterId', value)}
+              />
+              <SelectFilter
+                label={t('mesSettings.filters.displayStatus')}
+                value={list.filters.displayStatus ?? ''}
+                options={[
+                  {
+                    value: 'active',
+                    label: t('mesSettings.fields.displayStatusOn'),
+                  },
+                  {
+                    value: 'inactive',
+                    label: t('mesSettings.fields.displayStatusOff'),
+                  },
+                ]}
+                onChange={(value) => list.setFilter('displayStatus', value)}
+              />
+            </FilterRow>
+          ) : undefined
+        }
       />
+      {bulkIds !== undefined ? (
+        <OperationsBulkConfigDialog
+          count={bulkIds.length}
+          busy={bulkBusy}
+          error={bulkError}
+          onClose={() => setBulkIds(undefined)}
+          onConfirm={(patch) => void bulkSave(patch)}
+        />
+      ) : null}
+      {reorderRows !== undefined ? (
+        <OperationsReorderDialog
+          rows={reorderRows}
+          busy={reorderBusy}
+          error={reorderError}
+          onClose={() => setReorderRows(undefined)}
+          onConfirm={(items) => void reorderSave(items)}
+        />
+      ) : null}
+      {reorderError && reorderRows === undefined ? (
+        <p role='alert' className='text-sm text-destructive'>
+          {reorderError}
+        </p>
+      ) : null}
       {error ? (
         <p role='alert' className='text-sm text-destructive'>
           {error}

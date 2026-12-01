@@ -1,4 +1,5 @@
 import type { ApiClient } from '@nocobase/app-client';
+import type { DocFile } from '#components/erp/doc-files';
 import type { EntityPage } from '#components/erp/list-state';
 
 /** 服务端的窄人员选项：只有标识与姓名，没有邮箱、手机号。 */
@@ -61,6 +62,10 @@ export interface SupplierDetail {
   readonly payeeBankCode: string | null;
   readonly note: string | null;
   readonly status: 'active' | 'inactive';
+  // 复刻补齐（第三批，R-015）：法人姓名、自定义字段与附件窄视图。
+  readonly legalPerson: string | null;
+  readonly customFields: readonly CustomField[] | null;
+  readonly files: readonly DocFile[];
   readonly contacts: readonly Contact[];
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -70,6 +75,11 @@ export interface SupplierDetail {
   readonly sharedWithCustomer?: boolean;
   /** 详情端点也回这个布尔；只回答另一侧档案是否存在，不含另一侧字段。 */
   readonly alsoCustomer?: boolean;
+}
+
+export interface CustomField {
+  readonly name: string;
+  readonly value: string;
 }
 
 export interface CreateSupplierInput {
@@ -86,6 +96,9 @@ export interface CreateSupplierInput {
   readonly payeeAccountNo?: string | null;
   readonly payeeBankName?: string | null;
   readonly payeeBankCode?: string | null;
+  readonly legalPerson?: string | null;
+  readonly customFields?: readonly CustomField[] | null;
+  readonly fileIds?: readonly string[];
 }
 
 export interface UpdateSupplierInput {
@@ -101,6 +114,9 @@ export interface UpdateSupplierInput {
   readonly payeeBankName?: string | null;
   readonly payeeBankCode?: string | null;
   readonly status?: 'active' | 'inactive';
+  readonly legalPerson?: string | null;
+  readonly customFields?: readonly CustomField[] | null;
+  readonly fileIds?: readonly string[];
 }
 
 export interface ContactInput {

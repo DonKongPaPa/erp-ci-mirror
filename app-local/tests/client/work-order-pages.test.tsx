@@ -402,6 +402,46 @@ describe('详情操作按钮按状态与权限显隐', () => {
   });
 });
 
+describe('复制工单', () => {
+  it('有 create 与 view 时显示复制，确认后发出 copy 并提示新单号；没有导出与打印', async () => {
+    const user = userEvent.setup();
+    const answerBefore = writeAnswer;
+    writeAnswer = (call) =>
+      call.path === 'work-orders/wo1/copy'
+        ? { ...detail, id: 'wo9', docNo: 'GD-0009' }
+        : { ...detail, ...call.json };
+    try {
+      await renderAt('/work-orders/wo1', grants(['view', 'create']));
+      await screen.findAllByText('GD-0001', {}, WAIT);
+      await user.click(await screen.findByRole('button', { name: '复制' }, WAIT));
+      const dialog = await screen.findByRole('alertdialog', WAIT);
+      await user.click(
+        await within(dialog).findByRole('button', { name: '确认复制' }, WAIT),
+      );
+      await waitFor(
+        () =>
+          expect(
+            writeCalls.some(
+              (call) => call.path === 'work-orders/wo1/copy' && call.method === 'POST',
+            ),
+          ).toBe(true),
+        WAIT,
+      );
+      expect(await screen.findByText('已复制工单 GD-0009', {}, WAIT)).toBeVisible();
+      for (const label of ['导出', '打印'])
+        expect(screen.queryByRole('button', { name: label }), `不该有 ${label}`).toBeNull();
+    } finally {
+      writeAnswer = answerBefore;
+    }
+  });
+
+  it('没有 create 的会话看不到复制按钮', async () => {
+    await renderAt('/work-orders/wo1', viewer);
+    await screen.findAllByText('GD-0001', {}, WAIT);
+    expect(screen.queryByRole('button', { name: '复制' })).toBeNull();
+  });
+});
+
 describe('规则码提示', () => {
   const zh = (key: string): string =>
     String(

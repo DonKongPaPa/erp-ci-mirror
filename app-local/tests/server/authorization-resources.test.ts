@@ -1423,7 +1423,7 @@ test('R-013: booting the authorization resources provider twice registers once',
     registered.composites.find((composite) => composite.name === name)
       ?.actions.map((action) => action.name).sort() ?? [];
   expect(productionActions('internalProductionOrders')).toEqual([
-    'create', 'issue', 'update', 'view',
+    'complete', 'create', 'issue', 'update', 'view',
   ]);
   expect(productionActions('workOrders')).toEqual([
     'create', 'operate', 'receiptView', 'view',
@@ -1523,8 +1523,8 @@ test('R-065: 采购与销售各有自己的窄 financeView，不是借同一份�
     'submit', 'update', 'view', 'viewPrice',
   ]);
   expect(actionsOf('salesOrders')).toEqual([
-    'cancel', 'create', 'createIssue', 'financeView', 'ledgerView', 'ship', 'submit', 'update',
-    'view', 'viewPrice',
+    'cancel', 'create', 'createIssue', 'financeView', 'ledgerView', 'purchaseOptions',
+    'ship', 'submit', 'update', 'view', 'viewPrice',
   ]);
   expect(actionsOf('orderReviews')).toEqual([
     'confirm', 'create', 'submit', 'update', 'view', 'void',

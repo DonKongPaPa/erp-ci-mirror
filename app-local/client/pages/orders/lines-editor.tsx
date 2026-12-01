@@ -5,11 +5,13 @@ import {
   createContext,
   useContext,
   useMemo,
+  useState,
   type KeyboardEvent,
   type ReactElement,
 } from 'react';
 
 import { DataTable } from '#components/data-table';
+import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { NumberField } from '#components/erp/number-field';
@@ -36,6 +38,7 @@ interface EditorContextValue {
   readonly itemsById: ReadonlyMap<string, Item>;
   readonly choices: readonly Choice[];
   readonly disabled: boolean;
+  readonly lines: readonly LineDraft[];
   readonly onChange: (key: string, patch: Readonly<Partial<LineDraft>>) => void;
   readonly onRemove: (key: string) => void;
 }
@@ -294,6 +297,32 @@ function NoteCell({ line, index }: Line): ReactElement {
 
 const REMOVE_HEADER = (): ReactElement => <RemoveHeader />;
 
+/**
+ * R-021 条目 8：列头「一键填充」——选一天写到所有行，清空则把所有行恢复为空。
+ * 只改行的交付日期；头上的最迟交期由服务端派生。
+ */
+function DeliveryDateHeader(): ReactElement {
+  const { t } = useTranslation();
+  const { lines, disabled, onChange } = useEditor();
+  const [value, setValue] = useState('');
+  const apply = (next: string): void => {
+    setValue(next);
+    for (const line of lines) onChange(line.key, { deliveryDate: next });
+  };
+  return (
+    <div className='flex min-w-36 flex-col gap-1'>
+      <span>{t('orderDocs.fields.deliveryDate')}</span>
+      {disabled ? null : (
+        <DateField
+          ariaLabel={t('orderDocs.fields.fillDeliveryDate')}
+          value={value}
+          onChange={apply}
+        />
+      )}
+    </div>
+  );
+}
+
 export function LinesEditor({
   formId,
   lines,
@@ -337,7 +366,7 @@ export function LinesEditor({
       { id: 'taxRate', header: t('orderDocs.fields.taxRate'), cell: CELLS.taxRate },
       {
         id: 'deliveryDate',
-        header: t('orderDocs.fields.deliveryDate'),
+        header: () => <DeliveryDateHeader />,
         cell: CELLS.deliveryDate,
       },
       { id: 'note', header: t('erp.fields.note'), cell: CELLS.note },
@@ -353,7 +382,7 @@ export function LinesEditor({
 
   return (
     <EditorContext.Provider
-      value={{ formId, errors, itemsById, choices, disabled, onChange, onRemove }}
+      value={{ formId, errors, itemsById, choices, disabled, lines, onChange, onRemove }}
     >
       <DetailSection
         title={

@@ -29,6 +29,8 @@ const RULE_STATUS: Readonly<
   'dict-code-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'custom-fields-too-many': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  // R-015 第三批：customFields 不是 {name,value} 数组时 422，由服务层逐项判形状。
+  'custom-field-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'file-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'entity-args-conflict': { status: 'INVALID_ARGUMENT' },
 };

@@ -313,14 +313,23 @@ export default function StocktakingDetailPage(): ReactElement {
         actions={
           stock ? (
             <>
+              {/* RS-INV-021：暂存状态的三个动作是「暂存 / 结束盘点 / 取消」。
+                  暂存进编辑页改实盘数量；取消就是调既有 void（设计待确认 2 按建议甲）；
+                  结束盘点只按会话实际持有的 finish 动作显隐，不按角色名猜；
+                  没有 void 动作的人看不到「取消」，已结束的单据没有取消。 */}
               {stock.status === 'staging' && update.can ? (
                 <Button
                   variant='outline'
                   nativeButton={false}
                   render={<Link to={{ pathname: `${base}/edit`, search: location.search }} />}
                 >
-                  {t('erp.actions.edit')}
+                  {t('stocktaking.actions.stage')}
                 </Button>
+              ) : null}
+              {stock.status === 'staging' && finish.can ? (
+                <PendingButton busy={busy} action='post' onClick={() => setFinishing(true)}>
+                  {t('stocktaking.actions.finish')}
+                </PendingButton>
               ) : null}
               {stock.status === 'staging' && voiding.can ? (
                 <Button
@@ -329,14 +338,8 @@ export default function StocktakingDetailPage(): ReactElement {
                   onClick={() => setVoidingOpen(true)}
                 >
                   <ActionGlyph action='void' />
-                  {t('stocktaking.actions.void')}
+                  {t('stocktaking.actions.cancel')}
                 </Button>
-              ) : null}
-              {/* 结束盘点只按会话实际持有的 finish 动作显隐，不按角色名猜。 */}
-              {stock.status === 'staging' && finish.can ? (
-                <PendingButton busy={busy} action='post' onClick={() => setFinishing(true)}>
-                  {t('stocktaking.actions.finish')}
-                </PendingButton>
               ) : null}
             </>
           ) : undefined

@@ -270,6 +270,18 @@ const purchaseLedgerLineRead = defineDatabasePermission((permission) =>
   ]),
 );
 
+/** R-021 条目 8：采购从销售订单选料的窄读，只给单号、日期、物品与数量。 */
+const purchaseOptionsHeaderRead = defineDatabasePermission((permission) =>
+  permission.collection('salesOrders').title(salesHeaderTitle).read([
+    'id', 'orderNo', 'orderDate', 'status',
+  ]),
+);
+const purchaseOptionsLineRead = defineDatabasePermission((permission) =>
+  permission.collection('salesOrderLines').title(salesLineTitle).read([
+    'id', 'itemId', 'qty',
+  ]),
+);
+
 export const ORDER_COLLECTIONS: readonly DatabaseCollectionDefinition[] = [
   {
     name: 'purchaseOrders',
@@ -362,6 +374,14 @@ const defineOrderResource = (kind: 'purchase' | 'sales') => {
           .grant('salesOrders', financeViewSalesOrdersPermission)
           .grant('partners', financeViewSalesCustomerPermission)
           .grant('businessEntities', financeViewSalesCustomerEntityPermission),
+      );
+      // R-021 条目 8：采购从销售订单选料，只回单号、日期、物品与数量；只给采购与 root。
+      result = result.action('purchaseOptions', (action) =>
+        action
+          .title(title('authorization.salesOrders.actions.purchaseOptions'))
+          .grant('salesOrders', purchaseOptionsHeaderRead)
+          .grant('salesOrderLines', purchaseOptionsLineRead)
+          .grant('items', readItemForReceive),
       );
     }
     return result.action('submit', (action) =>

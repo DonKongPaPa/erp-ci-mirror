@@ -1,16 +1,20 @@
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
+import { Input } from '#components/ui/input';
 import { DataTable } from '#components/data-table';
 import { ActiveBadge } from '#components/erp/detail';
 import {
+  FilterRow,
+  FilterToggle,
   ListPage,
   ListSearch,
   NewButton,
   ResultCount,
+  SelectFilter,
 } from '#components/erp/list-page';
 import {
   SKELETON_ROW_COUNT,
@@ -22,7 +26,7 @@ import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 
 import type { SupplierRow } from './client.js';
-import { SUPPLIERS_RESOURCE } from './page-id.js';
+import { SUPPLIERS_LIST_KEYS, SUPPLIERS_RESOURCE } from './page-id.js';
 import { PURCHASE_ORDERS_RESOURCE } from '../purchase-orders/page-id.js';
 
 /** 供应商列表（`/suppliers`）：列照复刻清单；「关联订单」入口按 purchaseOrders.view 显隐。 */
@@ -34,13 +38,23 @@ export default function SuppliersPage(): ReactElement {
   const update = useCan({ resource: SUPPLIERS_RESOURCE, action: 'update' });
   const orderView = useCan({ resource: PURCHASE_ORDERS_RESOURCE, action: 'view' });
   const pending = view.isPending || orderView.isPending;
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const list = useEntityList<SupplierRow>({
     path: 'suppliers',
+    filterKeys: SUPPLIERS_LIST_KEYS,
     searchable: true,
     enabled: view.can,
     pending,
   });
+  // 复刻补齐（第三批，R-015）：展示状态用 status 的别名；自定义字段按名称 + 值精确匹配。
+  const applied = SUPPLIERS_LIST_KEYS.filter(
+    (key) => Boolean(list.filters[key] ?? ''),
+  ).length;
+  const statuses = [
+    { value: 'active', label: t('erp.status.active') },
+    { value: 'inactive', label: t('erp.status.inactive') },
+  ];
   const columns = useMemo<ColumnDef<SupplierRow>[]>(() => {
     const detailLink = (supplier: SupplierRow) =>
       `/suppliers/${encodeURIComponent(supplier.id)}${location.search}`;
@@ -190,6 +204,49 @@ export default function SuppliersPage(): ReactElement {
           />
         }
         summary={<ResultCount count={list.total} />}
+        toolbar={() => (
+          <FilterToggle
+            expanded={filtersOpen}
+            applied={applied}
+            onClick={() => setFiltersOpen((open) => !open)}
+          />
+        )}
+        filterPanel={
+          filtersOpen ? (
+            <FilterRow>
+              <SelectFilter
+                label={t('suppliers.filters.displayStatus')}
+                value={list.filters.displayStatus ?? ''}
+                options={statuses}
+                onChange={(value) => list.setFilter('displayStatus', value)}
+              />
+              <div className='flex w-44 flex-col gap-1.5'>
+                <span className='text-sm font-medium'>
+                  {t('suppliers.filters.customFieldName')}
+                </span>
+                <Input
+                  aria-label={t('suppliers.filters.customFieldName')}
+                  value={list.filters.customFieldName ?? ''}
+                  onChange={(event) =>
+                    list.setFilter('customFieldName', event.target.value)
+                  }
+                />
+              </div>
+              <div className='flex w-44 flex-col gap-1.5'>
+                <span className='text-sm font-medium'>
+                  {t('suppliers.filters.customFieldValue')}
+                </span>
+                <Input
+                  aria-label={t('suppliers.filters.customFieldValue')}
+                  value={list.filters.customFieldValue ?? ''}
+                  onChange={(event) =>
+                    list.setFilter('customFieldValue', event.target.value)
+                  }
+                />
+              </div>
+            </FilterRow>
+          ) : undefined
+        }
       />
       <Outlet />
     </ListPage>

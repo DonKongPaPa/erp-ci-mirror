@@ -37,7 +37,15 @@ const grant = (id: string, actions: string[]): AuthorizationSnapshot => ({
   permissions: [{ resource: { type: 'composite', id }, actions }],
 });
 const customerGrant = (...actions: string[]) => grant('customers', actions);
+const contactGrant = (...actions: string[]) => grant('customerContactRecords', actions);
 const sales = customerGrant('view', 'create', 'update');
+const salesWithContactCreate: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    ...sales.permissions,
+    ...contactGrant('view', 'create').permissions,
+  ],
+};
 const salesViewer = customerGrant('view');
 const nobody: AuthorizationSnapshot = { unrestricted: false, permissions: [] };
 const withOrders: AuthorizationSnapshot = {
@@ -471,5 +479,64 @@ describe('R-096 第三片 客户页', () => {
     const drawer = await screen.findByRole('dialog', { name: /Sample Buyer Co\./ }, WAIT);
     await waitFor(() => expect(within(drawer).queryByRole('status')).toBeNull(), WAIT);
     expect(within(drawer).queryByText('Operation log')).toBeNull();
+  });
+
+  it('RS-CUS-008: 行末菜单有「新增联系记录」，点开表单后提交走联系记录端点并刷新最近联系时间', async () => {
+    viewport(1440);
+    let lastContactAt = '2026-12-01T02:00:00.000Z';
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'customers')
+        return page(row({ lastContactAt }));
+      // 弹层复用 #642 的页签表单：读它的联系记录列表与方式字典。
+      if (call.method === 'GET' && call.path.startsWith('customers/c1/contact-records'))
+        return { items: [], total: 0, page: 1, pageSize: 20 };
+      if (call.method === 'GET' && call.path.startsWith('biz-dict/entries'))
+        return { items: [{ code: 'CALL', name: 'Phone call', status: 'active' }], total: 1, page: 1, pageSize: 100 };
+      if (call.method === 'POST' && call.path === 'customers/c1/contact-records') {
+        lastContactAt = '2026-12-02T03:00:00.000Z';
+        return { id: 'cr1', content: String((call.json as { content?: string })?.content ?? '') };
+      }
+      return notFound();
+    };
+    await renderAt('/customers', salesWithContactCreate);
+    expect(await screen.findByText('Sample Buyer Co.', {}, WAIT)).toBeVisible();
+    const nameRow = () => screen.getByText('Sample Buyer Co.').closest('tr')!;
+    const before = nameRow().textContent;
+    expect(before).toContain('2026');
+
+    // ① 行末菜单出现「新增联系记录」。
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Sample Buyer Co.' }));
+    const addRecord = await screen.findByRole('menuitem', { name: 'Add contact record' }, WAIT);
+    expect(addRecord).toBeVisible();
+
+    // ② 点击打开联系记录表单（复用 #642 的页签表单组件）。
+    await userEvent.click(addRecord);
+    const dialog = await screen.findByRole('dialog', { name: 'Add contact record' }, WAIT);
+    const content = await within(dialog).findByRole('textbox', { name: 'Content' }, WAIT);
+    await userEvent.type(content, 'Called the buyer');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add contact record' }));
+
+    // ③ 提交走的是 #642 的联系记录写端点，保存后该客户名下有记录。
+    await waitFor(() => {
+      expect(posts().some((call) => call.path === 'customers/c1/contact-records')).toBe(true);
+    }, WAIT);
+    expect(posts().find((call) => call.path === 'customers/c1/contact-records')?.json)
+      .toMatchObject({ content: 'Called the buyer' });
+
+    // 列表已有「联系记录」列：保存后回读一次，最近联系时间刷新。
+    await waitFor(() => expect(listGets().length).toBeGreaterThan(1), WAIT);
+    await waitFor(() => expect(nameRow().textContent).not.toBe(before), WAIT);
+  });
+
+  it('RS-CUS-008: 没有联系记录写动作时行末菜单不出现该项', async () => {
+    viewport(1440);
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'customers' ? page(row()) : notFound();
+    await renderAt('/customers', sales);
+    expect(await screen.findByText('Sample Buyer Co.', {}, WAIT)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Sample Buyer Co.' }));
+    // 先等到菜单真的打开（Edit 出现），再断言那一项不存在，不拿同步 query 冒充等待。
+    expect(await screen.findByRole('menuitem', { name: 'Edit' }, WAIT)).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: 'Add contact record' })).toBeNull();
   });
 });

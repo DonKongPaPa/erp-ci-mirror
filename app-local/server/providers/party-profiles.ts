@@ -48,6 +48,7 @@ export type PartyRuleCode =
   | 'dict-code-invalid'
   | 'person-invalid'
   | 'custom-fields-too-many'
+  | 'custom-field-invalid'
   | 'file-invalid'
   | 'entity-args-conflict';
 
@@ -190,6 +191,10 @@ export interface SupplierDetailView {
   readonly payeeBankCode: string | null;
   readonly note: string | null;
   readonly status: PartyStatus;
+  // 复刻补齐（第三批，R-015）：法人姓名、自定义字段与附件窄视图。
+  readonly legalPerson: string | null;
+  readonly customFields: readonly { readonly name: string; readonly value: string }[] | null;
+  readonly files: readonly DocFileView[];
   readonly contacts: readonly PartyContactRecord[];
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -226,6 +231,10 @@ export interface CustomerListQuery {
 export interface SupplierListQuery extends CustomerListQuery {
   readonly buyer?: string;
   readonly status?: PartyStatus;
+  // 复刻补齐（第三批，R-015）：displayStatus 是 status 的别名；自定义字段两个都给才过滤。
+  readonly displayStatus?: PartyStatus;
+  readonly customFieldName?: string;
+  readonly customFieldValue?: string;
 }
 
 export interface PartyOptionsQuery {
@@ -296,6 +305,10 @@ export interface CreateSupplierInput extends CreatePartyInput {
   readonly payeeAccountNo?: string | null;
   readonly payeeBankName?: string | null;
   readonly payeeBankCode?: string | null;
+  // 复刻补齐（第三批，R-015）：形状由服务层判（非 {name,value} 数组 422）。
+  readonly legalPerson?: string | null;
+  readonly customFields?: unknown;
+  readonly fileIds?: readonly string[];
 }
 
 export interface UpdateSupplierInput extends UpdateCustomerInput {
@@ -304,6 +317,8 @@ export interface UpdateSupplierInput extends UpdateCustomerInput {
   readonly payeeBankName?: string | null;
   readonly payeeBankCode?: string | null;
   readonly status?: PartyStatus;
+  readonly legalPerson?: string | null;
+  readonly customFields?: unknown;
 }
 
 /** 路由传来的会话操作人，与业务写入同事务追加一行（同第一片）。 */
@@ -360,6 +375,9 @@ interface SupplierRow {
   readonly payeeBankCode: string | null;
   readonly note: string | null;
   readonly status: PartyStatus;
+  // 复刻补齐（第三批，R-015）：法人姓名与自定义字段，原样存取。
+  readonly legalPerson: string | null;
+  readonly customFields: readonly { readonly name: string; readonly value: string }[] | null;
   readonly primaryContactId: string | null;
   readonly createdById: string | null;
   readonly createdAt: string | Date;
@@ -546,6 +564,52 @@ async function assertCustomerReplica(
       name: row.name,
       value: row.value,
     }));
+  }
+  return values;
+}
+
+/**
+ * 复刻补齐（第三批，R-015）：供应商的法人姓名与自定义字段。
+ * 客户侧的形状由 zod 收口；供应商这边设计约定「非 {name,value} 数组 422
+ * SUPPLIER_CUSTOM_FIELD_INVALID」，所以线上形状放宽、这里逐项判：
+ * null 清空，不是数组或元素缺名称/值（名称去空白后 1–64 字符、值 ≤255 字符）都 422。
+ */
+async function assertSupplierReplica(
+  input: Readonly<Record<string, unknown>>,
+): Promise<Record<string, unknown>> {
+  const values: Record<string, unknown> = {};
+  if (hasOwn(input, 'legalPerson')) {
+    values.legalPerson = text(input.legalPerson as string | null | undefined);
+  }
+  if (hasOwn(input, 'customFields')) {
+    const raw = input.customFields;
+    if (raw === null || raw === undefined) {
+      values.customFields = null;
+    } else if (!Array.isArray(raw)) {
+      return fail('custom-field-invalid', 'customFields');
+    } else {
+      const fields = raw as readonly unknown[];
+      if (fields.length > 10) return fail('custom-fields-too-many', 'customFields');
+      values.customFields = fields.map((entry) => {
+        if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+          return fail('custom-field-invalid');
+        }
+        const record = entry as Record<string, unknown>;
+        // 恰好 {name, value} 两组键：多带键的组不是设计约定的形状，也拒。
+        if (
+          Object.keys(record).length !== 2 ||
+          !hasOwn(record, 'name') || !hasOwn(record, 'value')
+        ) {
+          return fail('custom-field-invalid');
+        }
+        const { name, value } = record;
+        const nameText = typeof name === 'string' ? name.trim() : '';
+        if (nameText === '' || nameText.length > 64 || typeof value !== 'string' || value.length > 255) {
+          return fail('custom-field-invalid');
+        }
+        return { name: nameText, value };
+      });
+    }
   }
   return values;
 }
@@ -1536,6 +1600,7 @@ class SupplierService {
     private readonly database: DatabaseManager,
     private readonly codes: CodeService,
     private readonly employees: EmployeeService,
+    private readonly docFiles: DocFiles,
   ) {}
 
   private async knex(): Promise<Knex> {
@@ -1564,6 +1629,14 @@ class SupplierService {
       );
     if (query.group !== undefined) void base.where('c.supplier_group_code', query.group);
     if (query.buyer !== undefined) void base.where('c.buyer_user_id', query.buyer);
+    // 复刻补齐（第三批，R-015）：displayStatus 与 status 同义；自定义字段按名称 + 值
+    // 精确匹配（jsonb 包含），列是 json，先转 jsonb 再比对。
+    if (query.displayStatus !== undefined) void base.where('c.status', query.displayStatus);
+    if (query.customFieldName !== undefined && query.customFieldValue !== undefined) {
+      void base.whereRaw('(c.custom_fields)::jsonb @> ?::jsonb', [
+        JSON.stringify([{ name: query.customFieldName, value: query.customFieldValue }]),
+      ]);
+    }
     if (query.status !== undefined) void base.where('c.status', query.status);
     termFilters(base, { name: 'e', code: 'c' }, query.q);
     return base;
@@ -1670,16 +1743,36 @@ class SupplierService {
       });
   }
 
+  /** 与档案保存同一事务整组绑定；文件非法按 R-008 的规则码收口成 422。 */
+  private async bindFiles(
+    connection: DatabaseConnection,
+    id: string,
+    fileIds: readonly string[] | undefined,
+    uploaderId: string,
+  ): Promise<void> {
+    if (fileIds === undefined) return;
+    try {
+      await this.docFiles.bind(
+        await connection.client<Knex>(), 'supplier', id, fileIds, uploaderId,
+      );
+    } catch (error) {
+      if (error instanceof DocFileRuleError) return fail('file-invalid', error.code);
+      throw error;
+    }
+  }
+
   private async render(
     connection: DatabaseConnection,
     id: string,
   ): Promise<SupplierDetailView> {
     const row = await this.load(connection, id);
     if (row === undefined) return fail('not-found');
-    const [contacts, names, alsoCustomer] = await Promise.all([
+    const knex = await connection.client<Knex>();
+    const [contacts, names, alsoCustomer, files] = await Promise.all([
       this.contactsOf(connection, id),
       namesOf(this.employees, [row.supplier.buyerUserId]),
       hasArchive(connection, 'customers', row.entity.id),
+      this.docFiles.filesOf(knex, 'supplier', id),
     ]);
     return {
       id: row.supplier.id,
@@ -1698,6 +1791,9 @@ class SupplierService {
       payeeBankCode: row.supplier.payeeBankCode ?? null,
       note: row.supplier.note ?? null,
       status: row.supplier.status,
+      legalPerson: row.supplier.legalPerson ?? null,
+      customFields: row.supplier.customFields ?? null,
+      files,
       contacts: contacts.map(contactRecord),
       createdAt: iso(row.supplier.createdAt),
       updatedAt: iso(row.supplier.updatedAt),
@@ -1725,6 +1821,9 @@ class SupplierService {
       const buyer = text(input.buyerUserId);
       if (group !== null) await assertDict(tx, 'supplier_group', group);
       if (buyer !== null) await assertPerson(this.employees, buyer);
+      const replica = await assertSupplierReplica(
+        input as unknown as Record<string, unknown>,
+      );
 
       let entityId: string;
       let resolvedName: string;
@@ -1794,6 +1893,7 @@ class SupplierService {
             payeeBankCode: input.payeeBankCode ?? null,
             note: input.note ?? null,
             status: 'active',
+            ...replica,
             primaryContactId: null,
             createdById: actorId ?? null,
             createdAt: now,
@@ -1805,6 +1905,7 @@ class SupplierService {
         if (isUniqueConstraintViolation(error)) return fail('entity-conflict', entityId);
         throw error;
       }
+      await this.bindFiles(tx, id, input.fileIds, actorId ?? op?.actor.actorId ?? '');
       await logOperation(
         tx,
         op,
@@ -1819,6 +1920,7 @@ class SupplierService {
               ...([
                 'group', 'buyerUserId', 'note', 'taxId', 'phone', 'email', 'address',
                 'payeeAccountNo', 'payeeBankName', 'payeeBankCode',
+                'legalPerson', 'customFields',
               ] as const)
                 .filter((field) => (input as unknown as Record<string, unknown>)[field] !== undefined)
                 .map((field) => ({
@@ -1859,6 +1961,9 @@ class SupplierService {
       if (buyer !== undefined && buyer !== null) {
         await assertPerson(this.employees, buyer);
       }
+      const replica = await assertSupplierReplica(
+        input as unknown as Record<string, unknown>,
+      );
       const now = new Date();
       const before: Record<string, unknown> = {
         name: row.entity.name,
@@ -1906,6 +2011,10 @@ class SupplierService {
           valuesForLog[key] = raw[key];
         }
       }
+      for (const [field, value] of Object.entries(replica)) {
+        archiveValues[field] = value;
+        valuesForLog[field] = value;
+      }
       if (Object.keys(entityValues).length > 0) {
         try {
           await tx.repository<EntityRow>('businessEntities').updateOne({
@@ -1923,6 +2032,7 @@ class SupplierService {
           values: { ...archiveValues, updatedAt: now },
         });
       }
+      await this.bindFiles(tx, id, input.fileIds, op?.actor.actorId ?? '');
       await logOperation(
         tx,
         op,
@@ -2093,10 +2203,13 @@ const CUSTOMER_SENSITIVE: readonly string[] = [
   'phone', 'email', 'address', 'taxId', 'salespersonUserId',
   'alias', 'website', 'legalPerson', 'lastContactAt',
 ];
-const SUPPLIER_WHITELIST: readonly string[] = ['name', 'group', 'note', 'status'];
+const SUPPLIER_WHITELIST: readonly string[] = [
+  'name', 'group', 'note', 'status', 'customFields',
+];
+// 法人姓名是自然人名，操作记录里只记「改过」（与客户侧同口径）。
 const SUPPLIER_SENSITIVE: readonly string[] = [
   'phone', 'email', 'address', 'taxId', 'buyerUserId',
-  'payeeAccountNo', 'payeeBankName', 'payeeBankCode',
+  'payeeAccountNo', 'payeeBankName', 'payeeBankCode', 'legalPerson',
 ];
 const CONTACT_WHITELIST: readonly string[] = [
   'title', 'isPrimary', 'socialMediaType', 'department', 'decisionRole',
@@ -2127,7 +2240,8 @@ export default class PartyProfilesProvider extends ServiceProvider<Application> 
       const database = this.app.container.resolve(databaseManagerToken);
       const codes = this.app.container.resolve(codeServiceToken);
       const employees = this.app.container.resolve(employeeServiceToken);
-      return new SupplierService(database, codes, employees);
+      const docFiles = this.app.container.resolve(docFilesToken);
+      return new SupplierService(database, codes, employees, docFiles);
     });
   }
 }

@@ -875,3 +875,183 @@ test('R-071 条目 3：销售员不是在职员工，建单与改草稿都回 42
   expect((await jsonOf(patched)).error?.reason).toBe('STOCK_PERSON_INVALID');
 }, 30_000);
 
+// RS-INV-002：入库单手填单号。勾选（或缺省）时服务端按 RK- 规则发号、忽略传入的 docNo；
+// 取消勾选时手填号非空（422）且全表唯一（409），不做格式前缀校验。
+test('RS-INV-002：勾选系统编号时忽略 docNo 照 RK- 规则发号，缺省请求逐字节照旧', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const warehouse = await createWarehouse(admin);
+  const wh = String(warehouse.id);
+  const itemId = await createItem(connection);
+  const body = {
+    docType: 'in', reason: 'purchase_receipt',
+    lines: [{ itemId, warehouseId: wh, qty: 1 }],
+  };
+
+  // 勾选（显式 true）时就算带了单号也被忽略：发号器按 RK- 规则发。
+  const checked = await jsonOf(await admin.fetch('/stock-docs', write({
+    ...body, useSystemNumber: true, docNo: 'RK-IGNORED-001',
+  })));
+  expect(String(checked.docNo)).toMatch(/^RK-\d{8}-\d{4,}$/u);
+  expect(String(checked.docNo)).not.toBe('RK-IGNORED-001');
+
+  // 缺省（不带新键）时逐字节照旧：照常发号。
+  const legacy = await jsonOf(await admin.fetch('/stock-docs', write(body)));
+  expect(String(legacy.docNo)).toMatch(/^RK-\d{8}-\d{4,}$/u);
+}, 30_000);
+
+test('RS-INV-002：取消勾选手填 RK-TEST-001 保存成功、列表可见；重复 409；空 422', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const warehouse = await createWarehouse(admin);
+  const wh = String(warehouse.id);
+  const itemId = await createItem(connection);
+  const hand = (docNo: string): Row => ({
+    docType: 'in', reason: 'purchase_receipt',
+    useSystemNumber: false, docNo,
+    lines: [{ itemId, warehouseId: wh, qty: 2 }],
+  });
+
+  const created = await admin.fetch('/stock-docs', write(hand('RK-TEST-001')));
+  expect(created.status, `手填单号建单失败：${await created.clone().text()}`).toBe(201);
+  const doc = await jsonOf(created);
+  expect(doc.docNo).toBe('RK-TEST-001');
+  expect(doc.status).toBe('draft');
+  // 手填路径不消耗发号器：紧接着的缺省建单照 RK- 规则发号。
+  const nextDoc = await jsonOf(await admin.fetch('/stock-docs', write({
+    docType: 'in', reason: 'purchase_receipt',
+    lines: [{ itemId, warehouseId: wh, qty: 1 }],
+  })));
+  expect(String(nextDoc.docNo)).toMatch(/^RK-\d{8}-\d{4,}$/u);
+  const listed = await jsonOf(await admin.fetch('/stock-docs?docType=in&q=RK-TEST-001', get()));
+  expect((listed.items ?? []).map((row) => row.docNo)).toContain('RK-TEST-001');
+
+  // 同号再建一张：409 STOCK_DOC_NO_TAKEN，草稿没有落库。
+  const duplicate = await admin.fetch('/stock-docs', write(hand('RK-TEST-001')));
+  expect(duplicate.status, `同号应当 409：${await duplicate.clone().text()}`).toBe(409);
+  expect((await jsonOf(duplicate)).error?.reason).toBe('STOCK_DOC_NO_TAKEN');
+  expect(
+    await connection.repository<Row>('stockDocs').findMany({ filter: { docNo: 'RK-TEST-001' } }),
+  ).toHaveLength(1);
+
+  // 出库单也不能再抢这个号：唯一是全表一列，不分单据方向。
+  const crossType = await admin.fetch('/stock-docs', write({
+    docType: 'out', reason: 'other_out', useSystemNumber: false, docNo: 'RK-TEST-001',
+    lines: [{ itemId, warehouseId: wh, qty: 1 }],
+  }));
+  expect(crossType.status).toBe(409);
+  expect((await jsonOf(crossType)).error?.reason).toBe('STOCK_DOC_NO_TAKEN');
+
+  // 空号：422 STOCK_DOC_NO_REQUIRED。
+  for (const empty of ['', '   ']) {
+    const blank = await admin.fetch('/stock-docs', write({ ...hand('x'), docNo: empty }));
+    expect(blank.status, `空号「${empty}」应当 422`).toBe(422);
+    expect((await jsonOf(blank)).error?.reason).toBe('STOCK_DOC_NO_REQUIRED');
+  }
+
+  // 先授权后读内容：没有 stockWrite 的会话就算手填重复号也是 403，不是 409。
+  const { session: viewer } = await makeRoleUser(admin, testApp, 'r020docnoview', [
+    { resource: { type: 'composite', id: 'inventory' }, actions: [{ action: 'stockView' }] },
+  ]);
+  const denied = await viewer.fetch('/stock-docs', write(hand('RK-TEST-001')));
+  expect(denied.status, '无 stockWrite 手填重复号应当先 403').toBe(403);
+}, 30_000);
+
+test('RS-INV-002：改草稿显式手填换号、撞号 409；勾选或缺省时 docNo 被忽略', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const warehouse = await createWarehouse(admin);
+  const wh = String(warehouse.id);
+  const itemId = await createItem(connection);
+  const first = await createInbound(admin, itemId, wh, 1);
+  const second = await createInbound(admin, itemId, wh, 1);
+
+  // 显式手填：草稿号换成手填值。
+  const renamed = await admin.fetch(`/stock-docs/${String(first.id)}`, write({
+    useSystemNumber: false, docNo: 'RK-HAND-EDIT-01',
+    lines: [{ itemId, warehouseId: wh, qty: 1 }],
+  }, 'PATCH'));
+  expect(renamed.status, `手填改号失败：${await renamed.clone().text()}`).toBe(200);
+  expect((await jsonOf(renamed)).docNo).toBe('RK-HAND-EDIT-01');
+
+  // 撞上别的单的号：409，且本号没有被改掉。
+  const clash = await admin.fetch(`/stock-docs/${String(first.id)}`, write({
+    useSystemNumber: false, docNo: String(second.docNo),
+    lines: [{ itemId, warehouseId: wh, qty: 1 }],
+  }, 'PATCH'));
+  expect(clash.status, `改草稿撞号应当 409：${await clash.clone().text()}`).toBe(409);
+  expect((await jsonOf(clash)).error?.reason).toBe('STOCK_DOC_NO_TAKEN');
+  const stored = await connection.repository<Row>('stockDocs').findOne({ filter: { id: first.id } });
+  expect(stored?.docNo).toBe('RK-HAND-EDIT-01');
+
+  // 勾选（或缺省）改草稿：docNo 被忽略，原号不动。
+  for (const useSystemNumber of [true, undefined]) {
+    const ignored = await admin.fetch(`/stock-docs/${String(first.id)}`, write({
+      ...(useSystemNumber === undefined ? {} : { useSystemNumber }),
+      docNo: String(second.docNo),
+      lines: [{ itemId, warehouseId: wh, qty: 1 }],
+    }, 'PATCH'));
+    expect(ignored.status, `勾选改草稿应当照常保存：${await ignored.clone().text()}`).toBe(200);
+    expect((await jsonOf(ignored)).docNo).toBe('RK-HAND-EDIT-01');
+  }
+}, 30_000);
+
+// RS-INV-028：现存量与流水按批次号精确筛选；组合筛选同时生效，前缀不算命中。
+test('RS-INV-028：balances 与 transactions 按 batchNo 精确筛选，与物料/仓库/时间组合生效', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const warehouse = await createWarehouse(admin);
+  const wh = String(warehouse.id);
+  const itemId = await createItem(connection);
+  const post = async (batchNo: string, qty: number): Promise<void> => {
+    const doc = await createInbound(admin, itemId, wh, qty, batchNo);
+    expect((await admin.fetch(`/stock-docs/${String(doc.id)}/post`, write())).status).toBe(200);
+  };
+  await post('B1', 10);
+  await post('B12', 20);
+  await post('B2', 30);
+
+  const balances = await jsonOf(await admin.fetch(`/stock/balances?warehouseId=${wh}&batchNo=B1`, get()));
+  // 精确匹配：B1 不带出 B12。
+  expect(balances.items?.map((row) => row.batchNo)).toEqual(['B1']);
+  expect(Number(balances.items?.[0]?.qty)).toBe(10);
+
+  const combined = await jsonOf(await admin.fetch(
+    `/stock/balances?warehouseId=${wh}&batchNo=B2&itemId=${itemId}`,
+    get(),
+  ));
+  expect(combined.items?.map((row) => row.batchNo)).toEqual(['B2']);
+  expect(Number(combined.items?.[0]?.qty)).toBe(30);
+
+  const transactions = await jsonOf(await admin.fetch(
+    `/stock/transactions?warehouseId=${wh}&batchNo=B12`,
+    get(),
+  ));
+  expect(transactions.items?.map((row) => row.batchNo)).toEqual(['B12']);
+  expect(Number(transactions.items?.[0]?.qtyDelta)).toBe(20);
+
+  // 时间范围与批次组合：流水的时间筛选照旧。
+  const from = '2020-01-01T00:00:00Z';
+  const to = '2099-01-01T00:00:00Z';
+  const ranged = await jsonOf(await admin.fetch(
+    `/stock/transactions?batchNo=B2&from=${from}&to=${to}`,
+    get(),
+  ));
+  expect(ranged.items?.map((row) => row.batchNo)).toEqual(['B2']);
+  const emptyRange = await jsonOf(await admin.fetch(
+    `/stock/transactions?batchNo=B2&from=${from}&to=2020-01-02T00:00:00Z`,
+    get(),
+  ));
+  expect(emptyRange.total).toBe(0);
+
+  // 没有这个批次：两边都回空页。
+  const none = await jsonOf(await admin.fetch('/stock/balances?batchNo=NOPE', get()));
+  expect(none.total).toBe(0);
+  const noneLedger = await jsonOf(await admin.fetch('/stock/transactions?batchNo=NOPE', get()));
+  expect(noneLedger.total).toBe(0);
+}, 30_000);
+

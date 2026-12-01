@@ -476,3 +476,188 @@ test('R-096 复核修复: 同一 entityId 并发建供应商 → 恰好一条档
   }
   expect(await raw(connection, 'suppliers', { entityId })).toHaveLength(1);
 }, TIMEOUT);
+
+const upload = async (session: TestSession, name = 'doc.pdf'): Promise<Row> => {
+  const form = new FormData();
+  form.append(
+    'file',
+    new File([Buffer.from('%PDF-1.4\n供应商附件')], name, { type: 'application/pdf' }),
+  );
+  const uploaded = await session.fetch('/doc-files', {
+    method: 'POST', headers: { origin: ORIGIN }, body: form,
+  });
+  if (uploaded.status !== 201) {
+    throw new Error(`上传附件失败：${uploaded.status} ${await uploaded.text()}`);
+  }
+  return await jsonOf(uploaded);
+};
+
+test('R-015 第三批: 法人姓名与自定义字段可写可读；11 组与坏形状都 422，回包没有字段定义键', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const tag = unique('R015F');
+  const created = await create(admin, {
+    name: `法人供应商${tag}`,
+    legalPerson: '张三',
+    customFields: [{ name: '税率', value: '13%' }],
+  });
+  expect(created.legalPerson).toBe('张三');
+  expect(created.customFields).toEqual([{ name: '税率', value: '13%' }]);
+  // 每一组只有名称与值两个键：没有字段定义、类型或 schema 键。
+  for (const group of created.customFields as Row[]) {
+    expect(Object.keys(group).sort()).toEqual(['name', 'value']);
+  }
+  expect(Object.keys(created)).not.toContain('fieldDefinitions');
+  const stored = (await raw(connection, 'suppliers', { id: String(created.id) }))[0];
+  expect(stored?.legalPerson).toBe('张三');
+  expect(stored?.customFields).toEqual([{ name: '税率', value: '13%' }]);
+
+  const detail = await jsonOf(await admin.fetch(`/suppliers/${String(created.id)}`, get()));
+  expect(detail.legalPerson).toBe('张三');
+  expect(detail.customFields).toEqual([{ name: '税率', value: '13%' }]);
+
+  // 不带这两个键新建：详情回 null，不预录任何值。
+  const plain = await create(admin, { name: `空字段供应商${tag}` });
+  const plainDetail = await jsonOf(await admin.fetch(`/suppliers/${String(plain.id)}`, get()));
+  expect(plainDetail.legalPerson).toBeNull();
+  expect(plainDetail.customFields).toBeNull();
+
+  // PATCH 整组替换与清空。
+  const renamed = await admin.fetch(`/suppliers/${String(created.id)}`, patch({
+    customFields: [
+      { name: '税率', value: '17%' },
+      { name: '账期', value: '30 天' },
+    ],
+  }));
+  expect(renamed.status).toBe(200);
+  expect((await jsonOf(renamed)).customFields).toEqual([
+    { name: '税率', value: '17%' },
+    { name: '账期', value: '30 天' },
+  ]);
+  const cleared = await admin.fetch(`/suppliers/${String(created.id)}`, patch({
+    legalPerson: null,
+    customFields: null,
+  }));
+  expect(cleared.status).toBe(200);
+  const clearedBody = await jsonOf(cleared);
+  expect(clearedBody.legalPerson).toBeNull();
+  expect(clearedBody.customFields).toBeNull();
+
+  // 11 组超上限：422 SUPPLIER_CUSTOM_FIELDS_TOO_MANY。
+  const tooMany = await admin.fetch('/suppliers', writeWithKey({
+    name: uniqueName('超组供应商'),
+    customFields: Array.from({ length: 11 }, (_, index) => ({
+      name: `字段${index}`, value: String(index),
+    })),
+  }));
+  expect(tooMany.status, `11 组应被拒：${await tooMany.clone().text()}`).toBe(422);
+  expect((await jsonOf(tooMany)).error?.reason).toBe('SUPPLIER_CUSTOM_FIELDS_TOO_MANY');
+
+  // 不是 {name,value} 数组的形状：缺值、名称空白、不是数组，一律 422 SUPPLIER_CUSTOM_FIELD_INVALID。
+  for (const bad of [
+    [{ name: '税率' }],
+    [{ name: '  ', value: '13%' }],
+    [{ name: '税率', value: 13 }],
+    '税率',
+    [{ name: '税率', value: '13%', extra: true }],
+  ]) {
+    const invalid = await admin.fetch('/suppliers', writeWithKey({
+      name: uniqueName('坏形状供应商'),
+      customFields: bad,
+    }));
+    expect(
+      invalid.status,
+      `坏形状 ${JSON.stringify(bad)} 应被拒：${await invalid.clone().text()}`,
+    ).toBe(422);
+    expect((await jsonOf(invalid)).error?.reason).toBe('SUPPLIER_CUSTOM_FIELD_INVALID');
+  }
+}, TIMEOUT);
+
+test('R-015 第三批: 附件整组绑定；详情只回四列；超过 10 个 422', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const first = await upload(admin, 'first.pdf');
+  const tag = unique('R015F');
+  const created = await create(admin, {
+    name: `附件供应商${tag}`,
+    fileIds: [String(first.id)],
+  });
+  expect(created.files).toEqual([{
+    id: first.id, name: 'first.pdf', contentType: 'application/pdf', size: 24,
+  }]);
+  const stored = await connection.repository<Row>('docFiles')
+    .findOne({ filter: { id: String(first.id) } });
+  expect(stored?.ownerType).toBe('supplier');
+  expect(stored?.ownerId).toBe(String(created.id));
+  // 详情与列表响应都不带存储键与上传人。
+  const detailText = JSON.stringify(
+    await jsonOf(await admin.fetch(`/suppliers/${String(created.id)}`, get())),
+  );
+  expect(detailText).not.toContain('storageKey');
+  expect(detailText).not.toContain('createdById');
+
+  // PATCH 整组替换：换成第二个文件。
+  const second = await upload(admin, 'second.pdf');
+  const rebound = await admin.fetch(`/suppliers/${String(created.id)}`, patch({
+    fileIds: [String(second.id)],
+  }));
+  expect(rebound.status, `换绑附件失败：${await rebound.clone().text()}`).toBe(200);
+  expect((await jsonOf(rebound)).files).toEqual([{
+    id: second.id, name: 'second.pdf', contentType: 'application/pdf', size: 24,
+  }]);
+}, TIMEOUT);
+
+test('R-015 第三批: 列表按 displayStatus 与自定义字段名称+值精确筛；只给一个 400', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const tag = unique('R015L');
+  const active13 = await create(admin, {
+    name: `筛甲${tag}`,
+    customFields: [{ name: '税率', value: '13%' }],
+  });
+  const inactive17 = await create(admin, {
+    name: `筛乙${tag}`,
+    customFields: [{ name: '税率', value: '17%' }],
+  });
+  const noField = await create(admin, { name: `筛丙${tag}` });
+  expect(
+    (await admin.fetch(`/suppliers/${String(inactive17.id)}`, patch({ status: 'inactive' })))
+      .status,
+  ).toBe(200);
+
+  const idsOf = async (query: string): Promise<string[]> =>
+    (((await jsonOf(await admin.fetch(`/suppliers?${query}`, get()))).items ?? []) as Row[])
+      .map((row) => String(row.id));
+
+  // displayStatus 是 status 的别名；筛丙没有自定义字段但同样按状态筛。
+  expect((await idsOf(`q=${tag}&displayStatus=active`)).sort()).toEqual(
+    [String(active13.id), String(noField.id)].sort(),
+  );
+  expect(await idsOf(`q=${tag}&displayStatus=inactive`)).toEqual([String(inactive17.id)]);
+  expect(await idsOf(`q=${tag}&status=inactive`)).toEqual([String(inactive17.id)]);
+
+  // 自定义字段名称 + 值精确匹配：13% 只回筛甲，17% 只回筛乙；没有这组的筛丙永不回。
+  expect(await idsOf(`q=${tag}&customFieldName=${encodeURIComponent('税率')}&customFieldValue=13%25`))
+    .toEqual([String(active13.id)]);
+  expect(await idsOf(`q=${tag}&customFieldName=${encodeURIComponent('税率')}&customFieldValue=17%25`))
+    .toEqual([String(inactive17.id)]);
+  expect(
+    await idsOf(`q=${tag}&customFieldName=${encodeURIComponent('税率')}&customFieldValue=13%25&displayStatus=active`),
+  ).toEqual([String(active13.id)]);
+  expect(
+    await idsOf(`q=${tag}&customFieldName=${encodeURIComponent('税率')}&customFieldValue=0%25`),
+  ).toEqual([]);
+
+  // 只给名称或只给值：400。
+  const nameOnly = await admin.fetch(
+    `/suppliers?customFieldName=${encodeURIComponent('税率')}`, get(),
+  );
+  expect(nameOnly.status).toBe(400);
+  const valueOnly = await admin.fetch('/suppliers?customFieldValue=13%25', get());
+  expect(valueOnly.status).toBe(400);
+}, TIMEOUT);

@@ -25,6 +25,7 @@ import {
 import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
 import { DateField } from '#components/erp/date-field';
+import { Input } from '#components/ui/input';
 
 import type { Balance, Transaction } from './client.js';
 import { dateInputValue, endOfDay, formatDateTime, formatQty, startOfDay } from './format.js';
@@ -46,6 +47,7 @@ const TAB_RESET_KEYS = [
   'itemId',
   'warehouseId',
   'categoryId',
+  'batchNo',
   'from',
   'to',
 ] as const;
@@ -80,14 +82,15 @@ export default function StockPage(): ReactElement {
   const waiting = stockView.isPending || lookup.pending;
   const balances = useEntityList<Balance>({
     path: 'stock/balances',
-    filterKeys: ['itemId', 'warehouseId'],
+    // RS-INV-028：批次号成了显式筛选（精确匹配）；搜索框仍按批次号做包含搜索。
+    filterKeys: ['itemId', 'warehouseId', 'batchNo'],
     enabled: canRead && view !== 'detail',
     pending: waiting,
   });
   const ledger = useEntityList<Transaction>({
     path: 'stock/transactions',
     searchable: false,
-    filterKeys: ['itemId', 'warehouseId', 'from', 'to'],
+    filterKeys: ['itemId', 'warehouseId', 'batchNo', 'from', 'to'],
     enabled: canRead && view !== 'detail',
     pending: waiting,
   });
@@ -381,6 +384,12 @@ export default function StockPage(): ReactElement {
                 options={warehouseOptions}
                 onChange={(value) => list.setFilter('warehouseId', value)}
               />
+              {/* RS-INV-028：批次号精确匹配，两个标签都有。 */}
+              <TextFilter
+                label={t('stock.filters.batchNo')}
+                value={list.filters.batchNo ?? ''}
+                onChange={(text) => list.setFilter('batchNo', text.trim())}
+              />
               {view === 'ledger' ? (
                 <>
                   <DateInput
@@ -401,6 +410,30 @@ export default function StockPage(): ReactElement {
         summary={<ResultCount count={list.total} />}
       />
     </ListPage>
+  );
+}
+
+/** 展开行里的一个文本筛选（RS-INV-028 的批次号）：原样回给地址栏，空值即清除。 */
+function TextFilter({
+  label,
+  value,
+  onChange,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly onChange: (text: string) => void;
+}): ReactElement {
+  return (
+    <div className='flex w-44 flex-col gap-1.5'>
+      <span className='text-sm font-medium'>{label}</span>
+      <Input
+        aria-label={label}
+        autoComplete='off'
+        maxLength={64}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
   );
 }
 

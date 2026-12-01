@@ -7,7 +7,7 @@ import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import { Link, Outlet, useParams } from 'react-router';
+import { Link, Outlet, useNavigate, useParams } from 'react-router';
 import { ScanLine } from 'lucide-react';
 
 import { ActionGlyph } from '#components/action-glyph';
@@ -54,6 +54,7 @@ interface WorkCenterOption {
 
 type ConfirmAction =
   | { readonly kind: 'workOrder'; readonly action: 'online' | 'complete' | 'close' }
+  | { readonly kind: 'copy' }
   | { readonly kind: 'reopen'; readonly operationId: string };
 
 const DASH = <span className='text-muted-foreground'>—</span>;
@@ -64,6 +65,7 @@ export default function WorkOrderDetailPage(): ReactElement {
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
+  const navigate = useNavigate();
   const id = useParams().workOrderId ?? '';
   const client = useMemo(() => new WorkOrdersClient(api), [api]);
   const view = useCan({
@@ -73,6 +75,11 @@ export default function WorkOrderDetailPage(): ReactElement {
   const operate = useCan({
     resource: { type: 'composite', id: 'workOrders' },
     action: 'operate',
+  });
+  // RS-MFG-012：复制要 create 与 view 两个动作；没有 create 的人看不到复制按钮。
+  const create = useCan({
+    resource: { type: 'composite', id: 'workOrders' },
+    action: 'create',
   });
   // R-092：生成单台码是写动作，两个入口都只给持 generate 的人；数量读列表的 total。
   const generate = useCan({
@@ -122,6 +129,17 @@ export default function WorkOrderDetailPage(): ReactElement {
             type: 'success',
             title: t(`workOrders.toasts.${target.action}`),
           });
+        } else if (target.kind === 'copy') {
+          // RS-MFG-012：复制成功后跳到新工单；新单从零开始，报工与良品数都是 0。
+          const copy = await client.copy(id);
+          setConfirm(undefined);
+          setBusy(false);
+          toaster.show({
+            type: 'success',
+            title: t('workOrders.toasts.copy', { docNo: copy.docNo }),
+          });
+          void navigate(`${WORK_ORDERS_PATH}/${encodeURIComponent(copy.id)}`);
+          return;
         } else {
           await client.reopen(id, target.operationId);
           toaster.show({ type: 'success', title: t('workOrders.toasts.reopen') });
@@ -135,7 +153,7 @@ export default function WorkOrderDetailPage(): ReactElement {
         setBusy(false);
       }
     },
-    [client, id, record, t, toaster],
+    [client, id, navigate, record, t, toaster],
   );
 
   const qty = useCallback(
@@ -289,15 +307,20 @@ export default function WorkOrderDetailPage(): ReactElement {
         ),
       }))
     : [];
+  // RS-MFG-012：复制不随四态变化（已关闭的服务端会拒绝），只看 create + view。
+  const showCopy = Boolean(workOrder) && create.can && view.can;
   const confirmLabel = (() => {
     if (confirm === undefined) return '';
     if (confirm.kind === 'reopen') return t('workOrders.actions.reopenConfirm');
+    if (confirm.kind === 'copy') return t('workOrders.actions.copyConfirm');
     return t(`workOrders.actions.${confirm.action}Confirm`);
   })();
   const confirmTitle = (() => {
     if (confirm === undefined) return '';
     if (confirm.kind === 'reopen')
       return t('workOrders.confirm.reopen', { docNo: workOrder?.docNo ?? '' });
+    if (confirm.kind === 'copy')
+      return t('workOrders.confirm.copy', { docNo: workOrder?.docNo ?? '' });
     return t(`workOrders.confirm.${confirm.action}`, {
       docNo: workOrder?.docNo ?? '',
     });
@@ -321,8 +344,21 @@ export default function WorkOrderDetailPage(): ReactElement {
         }
         status={status}
         actions={
-          operate.can && actions.length > 0 ? (
-            <>{actions.map((one) => one.node)}</>
+          (operate.can && actions.length > 0) || showCopy ? (
+            <>
+              {operate.can
+                ? actions.map((one) => one.node)
+                : null}
+              {showCopy ? (
+                <PendingButton
+                  variant='outline'
+                  busy={busy}
+                  onClick={() => setConfirm({ kind: 'copy' })}
+                >
+                  {t('workOrders.actions.copy')}
+                </PendingButton>
+              ) : null}
+            </>
           ) : undefined
         }
       >

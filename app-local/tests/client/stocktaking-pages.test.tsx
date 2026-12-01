@@ -126,6 +126,7 @@ const finance: AuthorizationSnapshot = {
 };
 
 let storedFinish: Raw = {};
+let storedVoid: Raw = {};
 let permissions: AuthorizationSnapshot;
 let handlers: Readonly<Record<string, (call: ApiCall) => unknown>>;
 const answer = (call: ApiCall): unknown => {
@@ -185,6 +186,7 @@ async function choose(
 beforeEach(() => {
   api.mockClear();
   getSession.mockClear();
+  storedVoid = {};
   handlers = {
     'GET items': () => page(ITEM),
     'GET warehouses': () => page(WAREHOUSE),
@@ -363,7 +365,8 @@ describe('R-020 盘点单页面', () => {
     expect(await screen.findByText('PD-20261127-0001', {}, WAIT)).toBeVisible();
     // 已经等到单据落定，才断言没有这个按钮。
     expect(screen.queryByRole('button', { name: L.actions.finish })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: L.actions.void })).toBeInTheDocument();
+    // RS-INV-021：详情页的作废按钮按旧系统叫「取消」，仍是只有 void 动作的会话能看到。
+    expect(screen.getByRole('button', { name: L.actions.cancel })).toBeInTheDocument();
   });
 
   it('财务在详情里能看到结束盘点并填监盘人后提交', async () => {
@@ -382,13 +385,75 @@ describe('R-020 盘点单页面', () => {
     };
     await renderAt('/stocktakings/r1', finance);
     const finishButton = await screen.findByRole('button', { name: L.actions.finish }, WAIT);
-    expect(screen.queryByRole('button', { name: L.actions.void })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: L.actions.cancel })).not.toBeInTheDocument();
     await user.click(finishButton);
     await choose(user, L.fields.supervisor, SUPERVISOR.name);
     await user.click(
       screen.getAllByRole('button', { name: L.actions.finish }).at(-1)!,
     );
     await waitFor(() => expect(storedFinish).toEqual({ supervisorUserId: SUPERVISOR.userId }), WAIT);
+  });
+
+  it('RS-INV-021：暂存单有暂存/结束盘点/取消三个动作；取消走既有 void 后状态变 Void', async () => {
+    const user = userEvent.setup();
+    let voided = false;
+    // 一个同时持有 finish 与 void 的会话：三个动作应当同屏出现。
+    const both: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        grant('stocktakings', ['view', 'create', 'update', 'void', 'finish']),
+        grant('items', ['view']),
+        grant('inventory', ['warehouseView', 'stockView']),
+        grant('bizOptions', ['view']),
+      ],
+    };
+    handlers = {
+      ...handlers,
+      'POST stocktakings/r1/void': (call) => {
+        storedVoid = call.json as Raw;
+        voided = true;
+        return rawStocktaking({ status: 'void' });
+      },
+      'GET stocktakings/r1': () => rawStocktaking({ status: voided ? 'void' : 'staging' }),
+    };
+    await renderAt('/stocktakings/r1', both);
+
+    expect(
+      await screen.findByRole('button', { name: L.actions.stage }, WAIT),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: L.actions.finish })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: L.actions.cancel }));
+
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    await user.click(within(dialog).getByTestId('void-reason-quick-typo'));
+    await user.click(within(dialog).getByTestId('void-reason-confirm'));
+
+    // 取消就是既有的作废：原因必填，端点是 POST /stocktakings/:id/void。
+    await waitFor(
+      () => expect(storedVoid).toEqual({ reason: enUS.voidReason.quick.typo }),
+      WAIT,
+    );
+    // 取消后状态是 Void，三个暂存动作都不再出现。
+    await waitFor(
+      () => expect(screen.getAllByText('Void').length).toBeGreaterThan(0),
+      WAIT,
+    );
+    expect(screen.queryByRole('button', { name: L.actions.stage })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: L.actions.finish })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: L.actions.cancel })).not.toBeInTheDocument();
+  });
+
+  it('RS-INV-021：已结束的盘点单没有取消', async () => {
+    handlers = {
+      ...handlers,
+      'GET stocktakings/r1': () => rawStocktaking({ status: 'finished' }),
+      // 已结束的单会反查生成的盘盈盘亏单；这里给空页，不干扰断言。
+      'GET stock-docs': () => page(),
+    };
+    await renderAt('/stocktakings/r1', warehouse);
+    expect(await screen.findByText('PD-20261127-0001', {}, WAIT)).toBeVisible();
+    // 已经等到单据落定，才断言没有这个按钮。
+    expect(screen.queryByRole('button', { name: L.actions.cancel })).not.toBeInTheDocument();
   });
 
   it('已结束的详情按盘点单号反查并链接到盘盈入库单与盘亏出库单', async () => {

@@ -834,6 +834,30 @@ export interface OrderReader {
   summary(kind: OrderKind, query: OrderListQuery, withPrice?: boolean): Promise<OrderListSummary>;
   detail(kind: OrderKind, id: string, withPrice?: boolean): Promise<OrderRecord | undefined>;
   receivable(kind: OrderKind, query: OrderListQuery): Promise<Page<NarrowOrder>>;
+  purchaseOptions(query: PurchaseOptionsQuery): Promise<Page<PurchaseOption>>;
+}
+
+/** R-021 条目 8：从销售订单选择采购明细的窄读入参。 */
+export interface PurchaseOptionsQuery extends PageQuery {
+  readonly orderNo?: string;
+  readonly from?: string;
+  readonly to?: string;
+}
+export interface PurchaseOptionLine {
+  readonly itemId: string;
+  readonly itemCode: string;
+  readonly itemName: string;
+  readonly spec: string | null;
+  readonly unitCode: string;
+  readonly qty: number;
+}
+/** 采购选料只回单号、日期、物品与数量；没有客户、价格、金额与联系方式。 */
+export interface PurchaseOption {
+  readonly id: string;
+  readonly orderNo: string;
+  readonly orderDate: string;
+  readonly itemSummary: readonly OrderItemSummary[];
+  readonly lines: readonly PurchaseOptionLine[];
 }
 
 /** R-079 接入批次①：字段口径与登记表逐行一致；联系方式只记「改过」。 */
@@ -1141,6 +1165,84 @@ export class DatabaseOrderReader implements OrderReader {
     }
     const start = (query.page - 1) * query.pageSize;
     return { items: items.slice(start, start + query.pageSize), total: items.length };
+  }
+
+  /**
+   * R-021 条目 8：采购从销售订单选料。只回单号、日期、物品与数量；
+   * 不回客户、联系人、价格、金额、备注与经办人。
+   */
+  public async purchaseOptions(
+    query: PurchaseOptionsQuery,
+  ): Promise<Page<PurchaseOption>> {
+    const knex = await this.knex();
+    const config = CONFIG.sales;
+    const base = knex<HeaderRow>(config.headerTable).modify((builder) => {
+      void builder.whereIn('status', [...config.issuable]);
+      if (query.orderNo !== undefined && query.orderNo !== '') {
+        void builder.whereILike('order_no', `%${query.orderNo}%`);
+      }
+      if (query.from !== undefined) void builder.where('order_date', '>=', query.from);
+      if (query.to !== undefined) void builder.where('order_date', '<=', query.to);
+    });
+    const rows = (await base
+      .clone()
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'asc')) as HeaderRow[];
+    if (rows.length === 0) return { items: [], total: 0 };
+    interface OptionLineRow {
+      id: string; order_id: string; item_id: string; qty: string | number;
+    }
+    const lines = await knex<OptionLineRow>(config.lineTable)
+      .select('id', 'order_id', 'item_id', 'qty')
+      .whereIn('order_id', rows.map((row) => row.id))
+      .orderBy('id', 'asc');
+    const itemIds = [...new Set(lines.map((line) => line.item_id))];
+    const itemRows = itemIds.length === 0
+      ? []
+      : await knex<NarrowItemRow>('items')
+        .select('id', 'code', 'name', 'spec', 'unit_code')
+        .whereIn('id', itemIds)
+        .orderBy('code', 'asc');
+    const itemOf = new Map(itemRows.map((item) => [item.id, item]));
+    const linesOf = new Map<string, OptionLineRow[]>();
+    for (const line of lines) {
+      const list = linesOf.get(line.order_id) ?? [];
+      list.push(line);
+      linesOf.set(line.order_id, list);
+    }
+    const options: PurchaseOption[] = [];
+    for (const row of rows) {
+      const own = linesOf.get(row.id) ?? [];
+      if (own.length === 0) continue;
+      const optionLines: PurchaseOptionLine[] = own.flatMap((line) => {
+        const item = itemOf.get(line.item_id);
+        if (item === undefined) return [];
+        return [{
+          itemId: item.id,
+          itemCode: item.code,
+          itemName: item.name,
+          spec: item.spec,
+          unitCode: item.unit_code,
+          qty: num(line.qty),
+        }];
+      });
+      if (optionLines.length === 0) continue;
+      const ids = new Set(optionLines.map((line) => line.itemId));
+      const itemSummary: OrderItemSummary[] = itemRows
+        .filter((item) => ids.has(item.id))
+        .map((item) => ({
+          code: item.code, name: item.name, spec: item.spec, unitCode: item.unit_code,
+        }));
+      options.push({
+        id: row.id,
+        orderNo: row.order_no,
+        orderDate: dayString(row.order_date),
+        itemSummary,
+        lines: optionLines,
+      });
+    }
+    const start = (query.page - 1) * query.pageSize;
+    return { items: options.slice(start, start + query.pageSize), total: options.length };
   }
 }
 

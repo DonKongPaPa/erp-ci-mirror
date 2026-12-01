@@ -263,3 +263,24 @@ const narrowOrder = z.object({
 });
 export const ReceivableOrderListSchema = paged(narrowOrder);
 export const ShippableOrderListSchema = ReceivableOrderListSchema;
+
+/** R-021 条目 8：采购从销售订单选料的窄读。只有单号、日期、物品与数量。 */
+export const PurchaseOptionsQuery = z.object({
+  orderNo: z.string().min(1).max(64).optional(),
+  from: day.optional(),
+  to: day.optional(),
+  page,
+  pageSize,
+});
+const purchaseOptionLine = z.object({
+  itemId: z.string(), itemCode: z.string(), itemName: z.string(),
+  spec: z.string().nullable(), unitCode: z.string(), qty: z.number(),
+});
+const purchaseOption = z.object({
+  id: z.string(),
+  orderNo: z.string(),
+  orderDate: z.string(),
+  itemSummary: z.array(orderItemSummary),
+  lines: z.array(purchaseOptionLine),
+});
+export const PurchaseOptionsListSchema = paged(purchaseOption);

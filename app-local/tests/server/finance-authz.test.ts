@@ -139,3 +139,41 @@ test('财务角色能上传附件并绑定到支出记录，响应不回内部�
   expect(JSON.stringify(body)).not.toContain('storageKey');
   expect(JSON.stringify(body)).not.toContain('createdById');
 }, TIMEOUT);
+
+test('R-015 第三批: 供应商详情付款的保存路径——supplierId+不绑定能建；无 expenses.create 仍 403', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  // 供应商详情「付款」跳到支出新建并预填 supplierId + bindMode=none：这条保存路径
+  // 由 expenses.create 与表单校验决定，本测试钉住它不带订单也能建、供应商已落库。
+  const supplier = await jsonOf(await admin.fetch('/suppliers', write({
+    name: unique('付款预填供应商'),
+  })));
+  const { session: finance } = await makeRoleUser(admin, testApp, 'r015pay', FINANCE_GRANTS);
+  const created = await finance.fetch('/expenses', write({
+    expenseDate: '2026-11-28',
+    bindMode: 'none',
+    amount: 12,
+    supplierId: String(supplier.id),
+  }));
+  expect(created.status, `不绑定单据建支出失败：${await created.clone().text()}`).toBe(201);
+  const body = await jsonOf(created);
+  expect((body.supplier as Row).id).toBe(String(supplier.id));
+  const stored = await connection.repository<Row>('expenseRecords')
+    .findOne({ filter: { id: String(body.id) } });
+  expect(String(stored?.supplierId)).toBe(String(supplier.id));
+  expect(stored?.bindMode).toBe('none');
+
+  // 没有 expenses.create 的会话（采购只读供应商）手敲同一地址、提交同一表单：仍 403，
+  // 且先授权后校验——错误码不是参数校验的 FINANCE_LINE_INVALID。
+  const supplierView = [
+    { resource: { type: 'composite', id: 'suppliers' }, actions: [{ action: 'view' }] },
+  ];
+  const { session: buyer } = await makeRoleUser(admin, testApp, 'r015payno', supplierView);
+  const denied = await buyer.fetch('/expenses', write({
+    expenseDate: '2026-11-28', bindMode: 'none', amount: 12, supplierId: String(supplier.id),
+  }));
+  expect(denied.status, `无 expenses.create 应 403：${await denied.clone().text()}`).toBe(403);
+  expect((await jsonOf(denied)).error?.reason).not.toBe('FINANCE_LINE_INVALID');
+}, TIMEOUT);

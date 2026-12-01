@@ -1013,6 +1013,26 @@ export const ItemOptionsSchema = z.object({
   pageSize: z.number(),
 });
 
+/**
+ * R-020 复刻补齐第三批 RS-INV-005 / R-022 第三批 RS-SAL-003 的扫码窄读：
+ * `code` 是物品的条码或编码，精确匹配，不做模糊搜索。
+ */
+export const ItemLookupQuery = z.object({
+  code: z.string().min(1).max(128),
+});
+/** 只回物品七键，不带两个基准价、库存、客户、供应商。 */
+export const ItemLookupSchema = z.object({
+  item: z.object({
+    id: z.string(),
+    code: z.string(),
+    name: z.string(),
+    spec: z.string().nullable(),
+    unitCode: z.string(),
+    barcode: z.string().nullable(),
+    status: z.string(),
+  }),
+});
+
 /** parentId=root 取顶层类目；其它值精确匹配父 id。 */
 export const DictionaryListQuery = z.object({
   ...listPaging,

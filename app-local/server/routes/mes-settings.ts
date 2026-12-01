@@ -57,6 +57,7 @@ const RULE_STATUS: Readonly<
   'in-use': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'invalid-value': { status: 'INVALID_ARGUMENT' },
   'price-invalid': { status: 'INVALID_ARGUMENT', httpStatus: 422 },
+  'bulk-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'step-no-duplicate': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'step-no-gap': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'operation-not-active': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -72,6 +73,7 @@ const RULE_REASON: Readonly<Record<MesRuleCode, string>> = {
   'in-use': 'MES_SETTING_IN_USE',
   'invalid-value': 'MES_INVALID_VALUE',
   'price-invalid': 'MES_PRICE_INVALID',
+  'bulk-invalid': 'MES_BULK_INVALID',
   'step-no-duplicate': 'MES_STEP_NO_DUPLICATE',
   'step-no-gap': 'MES_STEP_NO_GAP',
   'operation-not-active': 'MES_OPERATION_NOT_ACTIVE',
@@ -172,6 +174,9 @@ const optionalId = z.string().min(1).max(64).optional();
 export const MesListQuery = z.object({
   active: active.optional(),
   q: z.string().min(1).max(128).optional(),
+  // RS-MFG-003：工序列表的两个可选筛选，精确匹配；别的列表忽略这两个键。
+  workCenterId: optionalId,
+  displayStatus: z.string().min(1).max(32).optional(),
   page,
   pageSize,
 });
@@ -238,6 +243,31 @@ export const SaveStepsBody = z.object({
     operationId: z.string().min(1).max(64),
     stepNo: z.number().int().min(1),
     note: z.string().max(500).nullable().optional(),
+  })),
+});
+
+/** RS-MFG-004：统一配置只收九个字段；空 ids、空 patch、未知行由服务层判 422 MES_BULK_INVALID。 */
+export const OperationsBulkUpdateBody = z.object({
+  // 空串也交给服务层判 422，不在 schema 里提前变 400。
+  ids: z.array(z.string()),
+  patch: z.object({
+    defaultWorkCenterId: optionalId,
+    unitHourlyCapacity: z.number().nullable().optional(),
+    equipmentRequired: z.boolean().nullable().optional(),
+    handoverConfirm: z.boolean().nullable().optional(),
+    inspectionFree: z.boolean().nullable().optional(),
+    autoComplete: z.boolean().nullable().optional(),
+    currentReportLimit: z.string().max(64).nullable().optional(),
+    previousReportLimit: z.string().max(64).nullable().optional(),
+    displayStatus: z.string().max(32).optional(),
+  }).passthrough(),
+});
+
+/** RS-MFG-004：整批保存排序；空标识、非整数或重复由服务层判 422 MES_BULK_INVALID。 */
+export const OperationsReorderBody = z.object({
+  items: z.array(z.object({
+    id: z.string(),
+    sortOrder: z.number(),
   })),
 });
 
@@ -433,6 +463,64 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     registerCrud('processRoutes', '/process-routes', 'MES process routes', 'MesProcessRoute');
     registerCrud('defectItems', '/defect-items', 'MES defect items', 'MesDefectItem');
     registerCrud('workTimeSettings', '/work-time-settings', 'MES work time settings', 'MesWorkTimeSetting', CreateWorkTimeBody, UpdateWorkTimeBody);
+
+    // RS-MFG-004：统一配置与保存排序；先授权后读内容，非法组合回 422 MES_BULK_INVALID。
+    // 导入导出不做（R-071 默认口径），所以这里只有这两条批量端点。
+    router.post(
+      '/operations/bulk-update',
+      describeRoute({
+        tags: ['MES operations'],
+        summary: 'Bulk-update the selected operations with the nine configurable fields',
+        description:
+          'Requires mesSettings.maintain. Only the selected ids change. ids must carry at least one id and patch at least one of the nine fields; unknown rows or an empty patch return 422 MES_BULK_INVALID.',
+        operationId: 'bulkUpdateMesOperations',
+        responses: {
+          '200': objectResponse(z.object({ items: z.array(MesItemSchema) }), 'The updated operations'),
+          '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeMes(context, 'maintain');
+        await next();
+      },
+      apiValidator('json', OperationsBulkUpdateBody),
+      async (context) => {
+        await authorizeMes(context, 'maintain');
+        const body = context.req.valid('json');
+        const rows = await withMappedErrors(context, () =>
+          settings.bulkUpdateOperations(body.ids, body.patch, operationOf(context)));
+        return context.json({ items: rows });
+      },
+    );
+
+    router.post(
+      '/operations/reorder',
+      describeRoute({
+        tags: ['MES operations'],
+        summary: 'Save the sortOrder of a batch of operations in one call',
+        description:
+          'Requires mesSettings.maintain. The whole batch is saved as given; sortOrder values must be unique integers and every row must exist, otherwise 422 MES_BULK_INVALID.',
+        operationId: 'reorderMesOperations',
+        responses: {
+          '200': objectResponse(z.object({ items: z.array(MesItemSchema) }), 'The reordered operations'),
+          '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeMes(context, 'maintain');
+        await next();
+      },
+      apiValidator('json', OperationsReorderBody),
+      async (context) => {
+        await authorizeMes(context, 'maintain');
+        const body = context.req.valid('json');
+        const rows = await withMappedErrors(context, () =>
+          settings.reorderOperations(body.items, operationOf(context)));
+        return context.json({ items: rows });
+      },
+    );
 
     // 工艺路线步骤：页面按 /process-routes/:routeId/steps 整单读写。
     // 上面 /process-routes/* 的鉴权中间件已覆盖这两条；handler 第一行再按窄动作授权。

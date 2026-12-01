@@ -8,6 +8,7 @@ import zhCN from '../../client/locales/zh-CN.ts';
 import { WORK_ORDER_RULE_REASONS } from '../../client/pages/work-orders/model.ts';
 import serverEnUS from '../../server/locales/en-US.ts';
 import serverZhCN from '../../server/locales/zh-CN.ts';
+import { REPORT_DEFINITIONS } from '../../server/providers/report-definitions.ts';
 
 const clientDirectory = path.resolve(import.meta.dirname, '../../client');
 
@@ -23,6 +24,18 @@ function translationKeys(
       ? translationKeys(value as Record<string, unknown>, keyPath)
       : [keyPath.replace(/_(?:zero|one|two|few|many|other)$/u, '')];
   });
+}
+
+/** 递归收集词表里的所有字符串值：编号前缀写在值里就会直接上屏。 */
+function translationValues(resource: unknown, collected: string[] = []): string[] {
+  if (typeof resource === 'string') {
+    collected.push(resource);
+  } else if (resource && typeof resource === 'object') {
+    for (const value of Object.values(resource as Record<string, unknown>)) {
+      translationValues(value, collected);
+    }
+  }
+  return collected;
 }
 
 function sourceFiles(directory: string): string[] {
@@ -143,6 +156,8 @@ const WORK_ORDER_SERVER_KEYS: Readonly<Record<string, string>> = {
   WO_NOT_EDITABLE: 'not-editable',
   WO_OPERATION_NOT_IN_ROUTE: 'operation-not-in-route',
   WO_INVALID_INPUT: 'invalid-input',
+  WORK_ORDER_NOT_COPYABLE: 'not-copyable',
+  INTERNAL_ORDER_NOT_COMPLETED: 'internal-not-completed',
 };
 
 describe('工单规则码两语文案', () => {
@@ -196,6 +211,59 @@ describe('工单规则码两语文案', () => {
       );
       if (cjk) expect(text, `${locale}/${code} 必须是中文`).toMatch(cjk);
     }
+  });
+});
+
+/**
+ * 报表中心的标题与列名走另一条通道：服务端下发 titleKey / labelKey，客户端用 t(key) 逐字取词。
+ * 源码里没有任何 t('…') 字面量，所以上面的扫描看不见它们，服务端加报表忘了补词也不会红。
+ */
+describe('报表中心下发的标题与列名守门', () => {
+  const dispatchedKeys = [
+    ...REPORT_DEFINITIONS.map(({ titleKey }) => titleKey),
+    ...REPORT_DEFINITIONS.flatMap(({ columns }) =>
+      columns.map(({ labelKey }) => labelKey),
+    ),
+  ];
+  const uniqueKeys = [...new Set(dispatchedKeys)].sort();
+  const serverEnglish = new Set(
+    translationKeys(serverEnUS as Record<string, unknown>),
+  );
+  const serverChinese = new Set(
+    translationKeys(serverZhCN as Record<string, unknown>),
+  );
+
+  it('从每张报表和每列反查出下发的 key', () => {
+    expect(dispatchedKeys.length).toBeGreaterThan(50);
+    for (const { titleKey, columns } of REPORT_DEFINITIONS) {
+      expect(uniqueKeys).toContain(titleKey);
+      for (const { labelKey } of columns) expect(uniqueKeys).toContain(labelKey);
+    }
+  });
+
+  it.each([
+    ['客户端中文', chinese],
+    ['客户端英文', english],
+    ['服务端中文', serverChinese],
+    ['服务端英文', serverEnglish],
+  ] as const)('%s 逐键覆盖所有下发的报表标题与列名', (locale, written) => {
+    const missing = uniqueKeys.filter((key) => !written.has(key));
+    expect(missing, `${locale} 缺词条：${missing.join(', ')}`).toEqual([]);
+  });
+
+  /** 报表目录里的「采3 / S5」是调研编号，不是业务名称；进了词条就会显示在标题上。 */
+  const catalogPrefix = /^(?:[\u4e00-\u9fa5]{1,2}|[A-Z])\d+\s/u;
+
+  it.each([
+    ['客户端中文', zhCN],
+    ['客户端英文', enUS],
+    ['服务端中文', serverZhCN],
+    ['服务端英文', serverEnUS],
+  ] as const)('%s 的词条值不带报表目录编号前缀', (locale, copy) => {
+    const values = translationValues(copy);
+    expect(values.length, `${locale} 的词条值集合不能为空`).toBeGreaterThan(100);
+    const numbered = values.filter((value) => catalogPrefix.test(value));
+    expect(numbered, `${locale} 带编号前缀：${numbered.join(' | ')}`).toEqual([]);
   });
 });
 

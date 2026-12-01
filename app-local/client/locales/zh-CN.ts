@@ -791,7 +791,8 @@ const zhCN: AppResource = {
     editTitle: '编辑支出记录',
     editDescription: '{{docNo}} · 只有草稿能改。',
     detailTitle: '支出记录详情',
-    searchLabel: '搜索单号、收款方或备注',
+    // 375 窄屏的完整提示会被输入框截掉；短提示仍然写明可搜的三个字段。
+    searchLabel: '单号/收款方/备注',
     empty: '还没有支出记录',
     createdToast: '已创建支出记录“{{docNo}}”',
     savedToast: '已保存支出记录“{{docNo}}”',
@@ -985,6 +986,11 @@ const zhCN: AppResource = {
     profile: { title: '客户档案' },
     relatedOrders: '关联订单',
     relatedOrdersCount: '关联订单（{{count}}）',
+    // RS-CUS-008：列表行末的联系记录入口。
+    actions: {
+      addContactRecord: '新增联系记录',
+      addContactRecordDescription: '为该客户添加一条联系记录。',
+    },
     // R-096 第二批：客户详情的页签、往来页签与收款动作。
     ledger: {
       tab: { info: '详细信息', quotations: '报价记录', stock: '出库记录', invoices: '开票记录', incomes: '收款记录' },
@@ -1149,6 +1155,22 @@ const zhCN: AppResource = {
       payeeAccountNo: '收款账号',
       payeeBankName: '开户银行',
       payeeBankCode: '银行代码',
+      legalPerson: '法人姓名',
+    },
+    // 复刻补齐（第三批，R-015）：表单「自定义」区、附件区、列表筛选与详情付款动作。
+    custom: {
+      title: '自定义',
+      add: '添加字段',
+      remove: '删除字段',
+      name: '字段名称',
+      value: '字段值',
+    },
+    attachments: '供应商附件',
+    pay: '付款',
+    filters: {
+      displayStatus: '展示状态',
+      customFieldName: '自定义字段名称',
+      customFieldValue: '自定义字段值',
     },
     contacts: '联系人',
     contact: {
@@ -1168,6 +1190,10 @@ const zhCN: AppResource = {
     sharedEditToast: '客户那边已同步为同一个名称',
     errors: {
       contactRows: '每一行联系人都要填姓名。',
+      customFieldRows: '每一行自定义字段都要填名称。',
+      customFieldsTooMany: '自定义字段最多 10 组。',
+      customFieldInvalid: '自定义字段每一组都要有名称和值。',
+      fileInvalid: '附件保存失败：{{reason}}。',
       partialSave: '供应商已保存，但以下几行没存上：{{rows}}。请留在本页重试。',
     },
   },
@@ -1216,6 +1242,8 @@ const zhCN: AppResource = {
       category: '类目',
       from: '开始日期',
       to: '结束日期',
+      // RS-INV-028：批次号精确筛选。
+      batchNo: '批次号',
     },
     columns: {
       time: '时间',
@@ -1250,6 +1278,11 @@ const zhCN: AppResource = {
       '可用数量 = 库存数量 − 销售占用 − 生产占用，为负表示缺口；预计可用 = 可用数量 + 采购在途。占用、在途、在产都按未完成的订单与工单在查询时计算。',
     docType: { in: '入库单', out: '出库单' },
     lookupDenied: '你的角色读不了物料或仓库的清单，显示不出名字，先显示标识。',
+  },
+  // RS-INV-020：列配置公共件的词条；共享组先展开 system 的那份，再补应用自己的一句话。
+  dataTable: {
+    ...systemZhCN.dataTable,
+    columnConfig: '字段配置',
   },
   // R-020 入库单、出库单（《基座ERP前端设计》2.4、3.3）：同一个骨架，in / out 两组是各自的那几句话。
   legacyDocs: {
@@ -1343,6 +1376,14 @@ const zhCN: AppResource = {
       takerDepartment: '领用部门',
       taker: '领用人',
       continuousCreate: '保存后继续新建',
+      // RS-INV-002：手填单号与系统编号勾选。
+      useSystemNumber: '用系统编号',
+      docNo: '单号（手填）',
+    },
+    scan: {
+      label: '扫码录入物品',
+      placeholder: '扫描或输入物品条码 / 编码，回车加行',
+      action: '添加',
     },
     header: '表头',
     lines: '明细',
@@ -1563,6 +1604,9 @@ const zhCN: AppResource = {
       invalidPair: '辅助单位与换算比要一起填，或一起留空。',
       invalidRatio: '单位换算比要大于 0。',
       invalidLimits: '库存下限不能大于库存上限。',
+      // RS-INV-005 / R-022 第三批：扫码窄读的两个规则码。
+      lookupNotFound: '没有找到这个条码或编码对应的物品。',
+      lookupAmbiguous: '这个条码或编码对应多个物品，无法确定是哪一个。',
     },
     units: {
       newTitle: '新建计量单位',
@@ -1642,6 +1686,7 @@ const zhCN: AppResource = {
       taxAmount: '税额',
       taxIncludedAmount: '价税合计',
       deliveryDate: '交付日期',
+      fillDeliveryDate: '批量填写每一行的交付日期',
       customerOrderNo: '客户订单号',
       taxExcludedPriceInLine: '未税单价，第 {{row}} 行',
       taxRateInLine: '税率，第 {{row}} 行',
@@ -1655,6 +1700,13 @@ const zhCN: AppResource = {
       saveDraft: '保存草稿',
       generate: '生成',
     },
+    // R-021 条目 8：采购从销售订单选择。
+    pickSalesOrderAction: '从销售订单选择',
+    pickSalesOrderTitle: '选择销售订单',
+    pickSalesOrderHint:
+      '只列出已提交的销售订单；回包没有客户、价格与联系方式，单价留给采购补。',
+    pickSalesOrder: '选择销售订单 {{orderNo}}',
+    noSalesOrdersToPick: '没有可选的销售订单',
     filters: {
       status: '状态',
       createdFrom: '创建时间（起）',
@@ -2941,6 +2993,7 @@ const zhCN: AppResource = {
         ship: '从销售订单发货',
         viewPrice: '查看价格与金额',
         ledgerView: '查看订单总台账',
+        purchaseOptions: '从销售订单选择采购明细',
       },
     },
     // R-064：订单评审资源；ledgerView 是上面销售订单资源的新动作。
@@ -3073,6 +3126,9 @@ const zhCN: AppResource = {
       docReasonInvalid: '事由与单据类型不相配。',
       docNotFound: '单据不存在。',
       docNotDraft: '只有草稿单据可以修改。',
+      // RS-INV-002：手填单号的两个规则码。
+      docNoRequired: '手填单号不能为空。',
+      docNoTaken: '这个单号已经被别的出入库单占用。',
       insufficient: '现存量不足，整单已回滚。',
       emptyUpdate: '至少要带一项要改的字段。',
     },
@@ -3610,6 +3666,35 @@ const zhCN: AppResource = {
       seq: '顺序',
       dueAt: '到期时间',
     },
+    node: {
+      manager: '部门主管审批',
+      finance: '财务复核',
+    },
+    // 通用提交快照的键名映射：没有词条时才回落到原始 key。
+    snapshot: {
+      id: '标识',
+      docType: '单据类型',
+      docNo: '单据编号',
+      requestDate: '申请日期',
+      expenseTypeCode: '费用类型编码',
+      expenseTypeLabel: '费用类型',
+      amount: '金额',
+      reason: '事由',
+      handler: '经办人',
+      projectCode: '项目编码',
+      projectLabel: '项目',
+      files: '附件',
+      approvers: '审批人',
+      department: '部门',
+      requester: '申请人',
+      customText1: '自定义文本一',
+      customText2: '自定义文本二',
+      description: '说明',
+      totalQty: '总数量',
+      estimatedTotal: '预估金额',
+      lines: '明细',
+      demoKey: '样例标记',
+    },
     searchLabel: '搜索流程、单据或单据标识',
     status: {
       draft: '草稿',
@@ -3814,6 +3899,8 @@ const zhCN: AppResource = {
       stage: '暂存',
       finish: '结束盘点',
       void: '作废',
+      // RS-INV-021：详情页沿用旧系统的叫法，取消就是作废暂存的盘点单。
+      cancel: '取消',
       addLine: '加行',
       removeLine: '删除',
     },
@@ -4104,29 +4191,33 @@ const zhCN: AppResource = {
 
   reporting: {
     titles: {
-      purchase_detail: '采1 采购明细表',
-      purchase_tracking: '采2 采购订单跟踪汇总表',
-      purchase_summary_by_supplier: '采4 采购汇总表（按供应商）',
-      purchase_return_stats: '采5 采购及退货统计表',
-      inspection_records: '采8 检验记录明细表',
-      purchase_reconciliation: '采9 采购订单对账表',
-      sales_detail: '销1 销售明细表',
-      sales_tracking: '销2 销售订单跟踪汇总表',
-      sales_summary_by_customer: '销4 销售汇总表（按客户）',
-      sales_return_stats: '销9 销售及退货统计表',
-      quotation_detail: '销10 报价明细表',
-      sales_reconciliation: '销12 销售订单对账表',
-      sales_income_expense: '销15 销售收支明细表',
-      sales_delivery: '销16 销售交付查询表',
-      stock_movement_detail: '入1 出入库明细表',
-      sales_issue_detail: '入2 销售出库明细表',
-      purchase_receipt_detail: '入3 采购入库明细表',
-      stock_summary: '入4 出入库汇总表',
-      income_expense_detail: '财1 收支明细表',
-      invoice_receipt_detail: '财2 到票记录明细表',
-      sale_invoice_detail: '财3 开票记录明细表',
-      income_record_detail: '财4 收入记录明细表',
-      expense_record_detail: '财5 支出记录明细表',
+      purchase_detail: '采购明细表',
+      purchase_tracking: '采购订单跟踪汇总表',
+      purchase_summary_by_item: '采购汇总表（按物品）',
+      purchase_summary_by_supplier: '采购汇总表（按供应商）',
+      purchase_price_trend: '采购价格走势表',
+      purchase_return_stats: '采购及退货统计表',
+      inspection_records: '检验记录明细表',
+      purchase_reconciliation: '采购订单对账表',
+      sales_detail: '销售明细表',
+      sales_tracking: '销售订单跟踪汇总表',
+      sales_summary_by_customer: '销售汇总表（按客户）',
+      sales_summary_by_item: '销售汇总表（按物品）',
+      sales_summary_by_salesperson: '销售汇总表（按销售员）',
+      sales_return_stats: '销售及退货统计表',
+      quotation_detail: '报价明细表',
+      sales_reconciliation: '销售订单对账表',
+      sales_income_expense: '销售收支明细表',
+      sales_delivery: '销售交付查询表',
+      stock_movement_detail: '出入库明细表',
+      sales_issue_detail: '销售出库明细表',
+      purchase_receipt_detail: '采购入库明细表',
+      stock_summary: '出入库汇总表',
+      income_expense_detail: '收支明细表',
+      invoice_receipt_detail: '到票记录明细表',
+      sale_invoice_detail: '开票记录明细表',
+      income_record_detail: '收入记录明细表',
+      expense_record_detail: '支出记录明细表',
     },
     columns: {
       date: '日期',
@@ -4211,6 +4302,14 @@ const zhCN: AppResource = {
       invoiceAmount: '开票金额',
       totalIncomeAmount: '收入总金额',
       totalExpenseAmount: '支出总金额',
+      itemSpec: '规格型号',
+      itemBrand: '品牌',
+      itemCode: '物品编号',
+      itemUnit: '单位',
+      itemManufacturerModel: '制造商型号',
+      orderNo: '单号',
+      department: '部门',
+      salesOrderNo: '上游销售单号',
     },
     filterOptions: {
       received: '已入库', partial: '部分', none: '无', paid: '已付款',
@@ -4228,6 +4327,9 @@ const zhCN: AppResource = {
   reports: {
     title: '报表中心',
     description: '选择报表、设置筛选与维度度量，然后生成结果。',
+    search: '搜索报表名称',
+    noMatch: '没有匹配的报表。',
+    untitledReport: '未命名报表',
     groups: {
       title: '报表分组',
       purchase: '采购',
@@ -4610,6 +4712,33 @@ const zhCN: AppResource = {
       stepNoLine: '第 {{n}} 步的步骤号',
       noteLine: '第 {{n}} 步的备注',
     },
+    filters: {
+      workCenter: '工作中心',
+      displayStatus: '展示状态',
+    },
+    bulk: {
+      action: '统一配置',
+      title: '统一配置',
+      description: '只改选中的 {{count}} 道工序；没填的字段保持原值。',
+      keep: '保持原值',
+      hint: '只改勾选的工序',
+      save: '保存',
+      selectAll: '全选本页工序',
+      selectRow: '选择工序 {{name}}',
+      selected: '已选 {{count}} 道工序',
+      saved: '已更新 {{count}} 道工序',
+      failed: '批量配置失败，请检查输入后重试。',
+    },
+    reorder: {
+      action: '排序',
+      title: '保存排序',
+      description: '拖动工序行调整顺序，保存后列表按新的顺序显示。',
+      rowLabel: '第 {{index}} 行：{{name}}，拖到新位置调整顺序',
+      hint: '拖动行调整顺序',
+      save: '保存排序',
+      saved: '排序已保存',
+      failed: '保存排序失败，请重试。',
+    },
     errors: {
       inUse: '这道工序仍被工艺流程引用。请先从流程中移除，再停用。',
       writeFailed: '这次修改被拒绝，请检查输入后重试。',
@@ -4749,6 +4878,9 @@ const zhCN: AppResource = {
       reopenConfirm: '确认重开',
       // R-092：工单详情的两个单台码入口只给持 generate 的人。
       viewProductUnits: '查看单台码',
+      // RS-MFG-012：复制成一张新工单，不复制报工与良品数。
+      copy: '复制',
+      copyConfirm: '确认复制',
     },
     status: {
       issued: '下达',
@@ -4822,6 +4954,7 @@ const zhCN: AppResource = {
       complete: '完成工单 {{docNo}}？',
       close: '关闭工单 {{docNo}}？',
       reopen: '重开工单 {{docNo}} 的这道工序？',
+      copy: '复制工单 {{docNo}}？',
       description: '确认后立刻写入，状态会随之更新；这一步不能撤销。',
     },
     toasts: {
@@ -4830,6 +4963,7 @@ const zhCN: AppResource = {
       complete: '工单已完成',
       close: '工单已关闭',
       reopen: '工序已重开',
+      copy: '已复制工单 {{docNo}}',
     },
     rules: {
       WO_NOT_FOUND: '工单不存在或已删除',
@@ -4838,6 +4972,8 @@ const zhCN: AppResource = {
       WO_NOT_EDITABLE: '已下达工单不能修改锁定的 BOM',
       WO_OPERATION_NOT_IN_ROUTE: '工序不在所选工艺流程中',
       WO_INVALID_INPUT: '填写的内容不合法',
+      WORK_ORDER_NOT_COPYABLE: '已关闭的工单不能复制',
+      INTERNAL_ORDER_NOT_COMPLETED: '内部生产单下还有未完成的工单',
     },
     errors: {
       generic: '这次操作被拒绝，请检查填写的内容后重试。',

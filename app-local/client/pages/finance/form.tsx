@@ -154,6 +154,17 @@ export function FinanceFormPage({
     label: t(`navigation.${kind.l}`),
     to: { pathname: owner, search: useAncestorSearch(owner, FINANCE_LIST_KEYS) },
   };
+  // RS-PUR-009（R-015 第三批）：供应商详情「付款」带 supplierId 跳进来；
+  // 只在支出新建时读这个参数：预选供应商，绑定方式默认「不绑定单据」。
+  const location = useLocation();
+  const prefillSupplierId = !editing && kind.id === 'expense'
+    ? (new URLSearchParams(location.search).get('supplierId') ?? '')
+    : '';
+  const initialValues = record.data
+    ? formOf(record.data)
+    : prefillSupplierId
+      ? { ...emptyForm(), supplierId: prefillSupplierId, bindMode: 'none' as const }
+      : emptyForm();
   const title = editing ? t(`${kind.l}.editTitle`) : t(`${kind.l}.newTitle`);
   usePageBreadcrumb(
     editing
@@ -199,7 +210,7 @@ export function FinanceFormPage({
       key={record.data?.updatedAt}
       kind={kind}
       client={client}
-      initial={record.data ? formOf(record.data) : emptyForm()}
+      initial={initialValues}
       record={record.data}
       types={types.items}
       funds={funds.items}
@@ -369,6 +380,13 @@ function FinanceForm({
       ),
     ],
   );
+  // RS-PUR-009：从供应商详情带 supplierId 跳进来时 bindMode 由代码预置为 none；
+  // 与对账单表单同形给 items，Base UI 才能把预置值显示成「不绑定单据」而不是原始码。
+  const bindChoices = [
+    { value: 'purchase_order', label: t('finance.bindPurchaseOrder') },
+    { value: 'payable_recon', label: t('finance.bindPayableRecon') },
+    { value: 'none', label: t('finance.bindNone') },
+  ];
   const reconChoices = recons.map((one) => ({ value: one.id, label: `${one.docNo} (${one.reconDate})` }));
   const orderChoices = (payable ?? []).map((one) => ({
     value: one.id,
@@ -454,7 +472,7 @@ function FinanceForm({
                 </>
               ) : null}
               <FinanceField id={`${formId}-bindMode`} label={t('finance.bindMode')}>
-                <Select value={values.bindMode} onValueChange={(next) => set('bindMode', (next ?? 'none'))}>
+                <Select items={bindChoices} value={values.bindMode} onValueChange={(next) => set('bindMode', (next ?? 'none'))}>
                   <SelectTrigger id={`${formId}-bindMode`} className='w-full'><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value='purchase_order'>{t('finance.bindPurchaseOrder')}</SelectItem>

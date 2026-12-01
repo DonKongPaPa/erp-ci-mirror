@@ -10,15 +10,18 @@ import {
   DetailSection,
   RecordDrawer,
 } from '#components/erp/detail';
+import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { OperationLogPanel } from '#components/erp/operation-log-panel';
 import { RecordRoute } from '#components/erp/form-route';
 import { useRecord } from '#components/erp/record';
 import { RowActions } from '#components/row-actions';
 import { Button } from '#components/ui/button';
+import { HandCoinsIcon } from 'lucide-react';
 
 import type { Contact, SupplierDetail } from './client.js';
 import { useSupplierGroupName } from './dictionaries.js';
 import { SUPPLIERS_RESOURCE } from './page-id.js';
+import { EXPENSES_RESOURCE } from '../finance/page-id.js';
 import { PURCHASE_ORDERS_RESOURCE } from '../purchase-orders/page-id.js';
 
 const OPERATION_LOG_RESOURCE = {
@@ -29,8 +32,9 @@ const OPERATION_LOG_RESOURCE = {
 const DASH = <span className='text-muted-foreground'>—</span>;
 
 /**
- * 供应商详情抽屉（`/suppliers/:supplierId`）：实体、档案、联系人、关联订单与操作记录。
- * 关联订单只在有 purchaseOrders.view 时画；操作记录只在有 operationLogs.query 时画。
+ * 供应商详情抽屉（`/suppliers/:supplierId`）：实体、档案、自定义字段、附件、联系人、
+ * 关联订单与操作记录。关联订单只在有 purchaseOrders.view 时画；操作记录只在有
+ * operationLogs.query 时画；「付款」只在有 expenses.create 时画（R-015 第三批）。
  */
 export default function SupplierDetailPage(): ReactElement {
   const { supplierId = '' } = useParams();
@@ -39,7 +43,9 @@ export default function SupplierDetailPage(): ReactElement {
   const update = useCan({ resource: SUPPLIERS_RESOURCE, action: 'update' });
   const orderView = useCan({ resource: PURCHASE_ORDERS_RESOURCE, action: 'view' });
   const logView = useCan({ resource: OPERATION_LOG_RESOURCE, action: 'query' });
-  const pending = view.isPending || orderView.isPending || logView.isPending;
+  const payCreate = useCan({ resource: EXPENSES_RESOURCE, action: 'create' });
+  const pending =
+    view.isPending || orderView.isPending || logView.isPending || payCreate.isPending;
   const record = useRecord<SupplierDetail>(
     `suppliers/${encodeURIComponent(supplierId)}`,
     !pending && view.can,
@@ -55,6 +61,7 @@ export default function SupplierDetailPage(): ReactElement {
             canUpdate={update.can}
             canViewOrders={orderView.can}
             canViewLogs={logView.can}
+            canCreateExpense={!payCreate.isPending && payCreate.can}
           />
         )}
       </RecordRoute>
@@ -67,15 +74,18 @@ function SupplierDrawer({
   canUpdate,
   canViewOrders,
   canViewLogs,
+  canCreateExpense,
 }: {
   readonly detail: SupplierDetail;
   readonly canUpdate: boolean;
   readonly canViewOrders: boolean;
   readonly canViewLogs: boolean;
+  readonly canCreateExpense: boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const location = useLocation();
   const base = `/suppliers/${encodeURIComponent(detail.id)}`;
+  const payTo = `/expenses/new?supplierId=${encodeURIComponent(detail.id)}`;
   const groupName = useSupplierGroupName(detail.group, detail.group !== null);
 
   const contactColumns = useMemo<ColumnDef<Contact>[]>(() => {
@@ -132,13 +142,29 @@ function SupplierDrawer({
       description={t('suppliers.codeLabel', { code: detail.code })}
       wide
       footer={
-        canUpdate ? (
-          <Button
-            nativeButton={false}
-            render={<Link to={`${base}/edit${location.search}`} />}
-          >
-            {t('erp.actions.edit')}
-          </Button>
+        canUpdate || canCreateExpense ? (
+          <>
+            {/* 付款跟 expenses.create 走：支出记录是财务的单据，供应商页不替它放宽。 */}
+            {canCreateExpense ? (
+              <Button
+                variant={canUpdate ? 'outline' : 'default'}
+                nativeButton={false}
+                render={<Link to={payTo} />}
+                data-testid='supplier-pay-button'
+              >
+                <HandCoinsIcon data-icon='inline-start' aria-hidden='true' />
+                {t('suppliers.pay')}
+              </Button>
+            ) : null}
+            {canUpdate ? (
+              <Button
+                nativeButton={false}
+                render={<Link to={`${base}/edit${location.search}`} />}
+              >
+                {t('erp.actions.edit')}
+              </Button>
+            ) : null}
+          </>
         ) : undefined
       }
     >
@@ -188,6 +214,7 @@ function SupplierDrawer({
               label: t('suppliers.fields.payeeBankCode'),
               value: detail.payeeBankCode,
             },
+            { label: t('suppliers.fields.legalPerson'), value: detail.legalPerson },
             {
               label: t('erp.fields.status'),
               value:
@@ -197,6 +224,24 @@ function SupplierDrawer({
             },
             { label: t('erp.fields.note'), value: detail.note, wide: true },
           ]}
+        />
+      </DetailSection>
+      {(detail.customFields?.length ?? 0) > 0 ? (
+        <DetailSection title={t('suppliers.custom.title')}>
+          <DetailFields
+            fields={(detail.customFields ?? []).map((field) => ({
+              label: field.name,
+              value: field.value,
+            }))}
+          />
+        </DetailSection>
+      ) : null}
+      <DetailSection title={t('suppliers.attachments')}>
+        <DocFilesPanel
+          files={detail.files ?? []}
+          ids={(detail.files ?? []).map((file) => file.id)}
+          disabled
+          onChange={() => undefined}
         />
       </DetailSection>
       <DetailSection title={t('suppliers.contacts')}>

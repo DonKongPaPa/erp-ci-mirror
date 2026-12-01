@@ -8,3 +8,10 @@ export const SUPPLIERS_RESOURCE = {
   type: 'composite',
   id: 'suppliers',
 } as const;
+
+/** 复刻补齐（第三批，R-015）：列表地址栏里服务端认识、刷新可恢复的筛选项。 */
+export const SUPPLIERS_LIST_KEYS = [
+  'displayStatus',
+  'customFieldName',
+  'customFieldValue',
+] as const;

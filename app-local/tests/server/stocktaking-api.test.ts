@@ -11,7 +11,7 @@ import type { Knex } from 'knex';
 
 import { createAppTest } from '../helpers/test-app.js';
 import { createItem } from '../helpers/inventory.js';
-import { createEmployee } from '../helpers/orders.js';
+import { createEmployee, makeRoleUser as makeGrantUser } from '../helpers/orders.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 import {
   StocktakingRuleError,
@@ -516,4 +516,59 @@ test('多行单：列表的物品摘要与详情的第一条明细取同一条',
   // 改过主键后按 id 升序的第一条是后插入的 itemB。
   expect(detail.lines![0]!.itemId).toBe(itemB);
   expect(listedRow.itemSummary).toMatchObject({ id: itemB });
+}, 30_000);
+
+// RS-INV-021：盘点的「取消」就是作废草稿（设计待确认 2 按建议甲）。
+// 只 staging 能取消；取消后不生成盘盈盘亏单、库存不动；结束后的单没有取消；没有 void 动作先 403。
+test('RS-INV-021：取消（void）暂存盘点单不生成盘盈盘亏单；已结束与重复取消都被拒', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const keeper = await makeRoleUser(admin, testApp, 'stkvoid', ['warehouse']);
+  const finance = await makeRoleUser(admin, testApp, 'stkvoidfin', ['finance']);
+  await createEmployee(connection, finance.id);
+  const warehouseId = await createWarehouse(admin);
+  const itemA = await createItem(connection);
+  await stockIn(admin, itemA, warehouseId, 10);
+
+  const created = await keeper.session.fetch('/stocktakings', write({
+    warehouseId, lines: [{ itemId: itemA, actualQty: 12 }],
+  }));
+  expect(created.status, `建盘点单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  const beforeBalance = await balanceOf(connection, itemA, warehouseId);
+
+  const voided = await keeper.session.fetch(`/stocktakings/${id}/void`, write({ reason: 'RS-INV-021 录错仓库' }));
+  expect(voided.status, `取消失败：${await voided.clone().text()}`).toBe(200);
+  expect((await jsonOf(voided)).status).toBe('void');
+  // 取消不生成盘盈盘亏单，也不动库存。
+  expect(await docsOf(connection, 'stocktakingId', id)).toHaveLength(0);
+  expect(await balanceOf(connection, itemA, warehouseId)).toBe(beforeBalance);
+
+  const again = await keeper.session.fetch(`/stocktakings/${id}/void`, write());
+  expect(again.status, '已取消的盘点单再取消应当被拒').toBe(422);
+  expect((await jsonOf(again)).error?.reason).toBe('STOCKTAKE_NOT_STAGING');
+
+  // 已结束的单没有取消：finish 之后 void 端点回 422 STOCKTAKE_NOT_STAGING。
+  const second = await keeper.session.fetch('/stocktakings', write({
+    // 结束盘点要求每行都有实盘数量；这一张只为验证「结束后不能再取消」。
+    warehouseId, lines: [{ itemId: itemA, actualQty: 10 }],
+  }));
+  expect(second.status).toBe(201);
+  const secondId = String((await jsonOf(second)).id);
+  const finished = await finance.session.fetch(`/stocktakings/${secondId}/finish`, write({
+    supervisorUserId: finance.id,
+  }));
+  expect(finished.status, `结束盘点失败：${await finished.clone().text()}`).toBe(200);
+  const voidFinished = await keeper.session.fetch(`/stocktakings/${secondId}/void`, write());
+  expect(voidFinished.status, '已结束的盘点单不能取消').toBe(422);
+  expect((await jsonOf(voidFinished)).error?.reason).toBe('STOCKTAKE_NOT_STAGING');
+
+  // 先授权后读内容：只有 view 的会话取消任何单都是 403。
+  const { session: viewer } = await makeGrantUser(
+    admin, testApp, 'stknovoid',
+    [{ resource: { type: 'composite', id: 'stocktakings' }, actions: [{ action: 'view' }] }],
+  );
+  const denied = await viewer.fetch(`/stocktakings/${secondId}/void`, write());
+  expect(denied.status, '无 stocktakings.void 应当先 403').toBe(403);
 }, 30_000);

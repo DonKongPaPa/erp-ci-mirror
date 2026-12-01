@@ -39,7 +39,7 @@ import {
 } from './client.js';
 import { Dash, DateFilter, OrderStatusBadge } from './fields.js';
 import type { OrderKindDef } from './kinds.js';
-import { formatAmount } from './model.js';
+import { formatAmount, formatNumber } from './model.js';
 import { useReferencePage, type PartnerOption } from './reference.js';
 
 /**
@@ -279,45 +279,92 @@ export function OrderListPage({
         header: t('orderDocs.fields.project'),
         cell: ({ row }) => row.original.projectLabel ?? row.original.projectCode ?? <Dash />,
       },
+      // R-021 条目 8：数量列只给持 viewPrice 的会话；键不出现时不画列。
+      ...(price.can
+        ? [
+            {
+              id: 'totalQty',
+              header: t('orderDocs.fields.totalQty'),
+              cell: ({ row }: CellContext<Order, unknown>) =>
+                row.original.totalQty === null || row.original.totalQty === undefined
+                  ? <Dash />
+                  : (
+                      <span className='tabular-nums'>
+                        {formatNumber(row.original.totalQty, locale)}
+                      </span>
+                    ),
+            } satisfies ColumnDef<Order>,
+          ]
+        : []),
       // R-022 复刻补齐第 4 条：优惠前后金额、已收、已开票只在有 viewPrice 时出现。
       ...(sales && price.can
         ? [
-          {
-            id: 'taxIncludedTotal',
-            header: t('salesOrders.fields.taxIncludedTotal'),
-            cell: ({ row }: CellContext<Order, unknown>) =>
-              money(row.original.taxIncludedTotal),
-          },
-          {
-            id: 'payableTotal',
-            header: t('salesOrders.fields.payableTotal'),
-            cell: ({ row }: CellContext<Order, unknown>) =>
-              money(row.original.payableTotal),
-          },
-          {
-            id: 'paidAmount',
-            header: t('salesOrders.fields.paidAmount'),
-            cell: ({ row }: CellContext<Order, unknown>) =>
-              money(row.original.paidAmount),
-          },
-          {
-            id: 'invoicedAmount',
-            header: t('salesOrders.fields.invoicedAmount'),
-            cell: ({ row }: CellContext<Order, unknown>) =>
-              money(row.original.invoicedAmount),
-          },
-        ]
+            {
+              id: 'taxIncludedTotal',
+              header: t('salesOrders.fields.taxIncludedTotal'),
+              cell: ({ row }: CellContext<Order, unknown>) => money(row.original.taxIncludedTotal),
+            },
+            {
+              id: 'payableTotal',
+              header: t('salesOrders.fields.payableTotal'),
+              cell: ({ row }: CellContext<Order, unknown>) => money(row.original.payableTotal),
+            },
+            {
+              id: 'paidAmount',
+              header: t('salesOrders.fields.paidAmount'),
+              cell: ({ row }: CellContext<Order, unknown>) => money(row.original.paidAmount),
+            },
+            {
+              id: 'invoicedAmount',
+              header: t('salesOrders.fields.invoicedAmount'),
+              cell: ({ row }: CellContext<Order, unknown>) => money(row.original.invoicedAmount),
+            },
+          ]
+        : []),
+      // R-021 条目 8：采购列表金额列只给持 viewPrice 的会话；销售用上面的窄读列。
+      ...(!sales && price.can
+        ? [
+            {
+              id: 'taxIncludedTotal',
+              header: t('orderDocs.fields.taxIncludedTotal'),
+              cell: ({ row }: CellContext<Order, unknown>) =>
+                row.original.taxIncludedTotal === null || row.original.taxIncludedTotal === undefined
+                  ? <Dash />
+                  : (
+                      <span className='tabular-nums'>
+                        {t('orderDocs.money', {
+                          amount: formatAmount(row.original.taxIncludedTotal, locale),
+                        })}
+                      </span>
+                    ),
+            } satisfies ColumnDef<Order>,
+            {
+              id: 'payableTotal',
+              header: t(`${def.l}.payableLabel`),
+              cell: ({ row }: CellContext<Order, unknown>) =>
+                row.original.payableTotal === null || row.original.payableTotal === undefined
+                  ? <Dash />
+                  : (
+                      <span className='tabular-nums'>
+                        {t('orderDocs.money', {
+                          amount: formatAmount(row.original.payableTotal, locale),
+                        })}
+                      </span>
+                    ),
+            } satisfies ColumnDef<Order>,
+          ]
         : []),
       ...(sales
-        ? [{
-          id: 'currencyCode',
-          header: t('salesOrders.fields.currencyCode'),
-          cell: ({ row }: CellContext<Order, unknown>) =>
-            row.original.currencyCode === null ||
-            row.original.currencyCode === undefined
-              ? <Dash />
-              : row.original.currencyCode,
-        }]
+        ? [
+            {
+              id: 'currencyCode',
+              header: t('salesOrders.fields.currencyCode'),
+              cell: ({ row }: CellContext<Order, unknown>) =>
+                row.original.currencyCode === null || row.original.currencyCode === undefined
+                  ? <Dash />
+                  : row.original.currencyCode,
+            },
+          ]
         : []),
       {
         id: 'status',

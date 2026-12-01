@@ -23,10 +23,19 @@ import { useEntityList } from '#components/erp/list-state';
 import { DateField } from '#components/erp/date-field';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '#components/ui/dialog';
 
 import type { CustomerRow } from './client.js';
 import { useCustomerDictionaries } from './dictionaries.js';
 import { CUSTOMERS_LIST_KEYS, CUSTOMERS_RESOURCE } from './page-id.js';
+import { CONTACT_RECORDS_RESOURCE } from '../contact-records/page-id.js';
+import { ContactRecordsPanel } from '../contact-records/panel.js';
 import { formatDateTime } from '../stock/format.js';
 import { SALES_ORDERS_RESOURCE } from '../sales-orders/page-id.js';
 
@@ -41,8 +50,11 @@ export default function CustomersPage(): ReactElement {
   const create = useCan({ resource: CUSTOMERS_RESOURCE, action: 'create' });
   const update = useCan({ resource: CUSTOMERS_RESOURCE, action: 'update' });
   const orderView = useCan({ resource: SALES_ORDERS_RESOURCE, action: 'view' });
-  const pending = view.isPending || orderView.isPending;
+  // RS-CUS-008：行末「新增联系记录」按 #642 的口径（customerContactRecords.create）裁切。
+  const contactCreate = useCan({ resource: CONTACT_RECORDS_RESOURCE, action: 'create' });
+  const pending = view.isPending || orderView.isPending || contactCreate.isPending;
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [contactCustomer, setContactCustomer] = useState<CustomerRow | null>(null);
 
   const list = useEntityList<CustomerRow>({
     path: 'customers',
@@ -140,7 +152,7 @@ export default function CustomersPage(): ReactElement {
         ),
       });
     // 没有任何写权限时整列操作都不画。
-    if (update.can)
+    if (update.can || contactCreate.can)
       base.push({
         id: 'actions',
         header: () => <span className='sr-only'>{t('erp.fields.actions')}</span>,
@@ -153,12 +165,17 @@ export default function CustomersPage(): ReactElement {
                 label: t('erp.actions.edit'),
                 render: <Link to={`${detailLink(row.original)}/edit`} />,
               },
+              contactCreate.can && {
+                key: 'addContactRecord',
+                label: t('customers.actions.addContactRecord'),
+                onClick: () => setContactCustomer(row.original),
+              },
             ]}
           />
         ),
       });
     return base;
-  }, [t, locale, orderView.can, update.can, location.search]);
+  }, [t, locale, orderView.can, update.can, contactCreate.can, location.search]);
 
   const skeleton = list.skeleton;
   return (
@@ -177,7 +194,7 @@ export default function CustomersPage(): ReactElement {
             ? skeletonColumns(
                 columns,
                 (row) => t('erp.list.loadingRow', { row }),
-                orderView.can || update.can,
+                orderView.can || update.can || contactCreate.can,
               )
             : columns
         }
@@ -294,6 +311,31 @@ export default function CustomersPage(): ReactElement {
           ) : undefined
         }
       />
+      <Dialog
+        open={contactCustomer !== null}
+        onOpenChange={(open) => {
+          if (!open) setContactCustomer(null);
+        }}
+      >
+        <DialogContent className='flex flex-col overflow-hidden sm:max-w-2xl'>
+          <DialogHeader className='shrink-0'>
+            <DialogTitle>{t('customers.actions.addContactRecord')}</DialogTitle>
+            <DialogDescription>
+              {t('customers.actions.addContactRecordDescription')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className='-mx-6 min-h-0 flex-1 overflow-y-auto px-6'>
+            {contactCustomer === null ? null : (
+              <ContactRecordsPanel
+                customerId={contactCustomer.id}
+                canCreate={contactCreate.can}
+                // 列表已有「联系记录」列：保存成功后回读一次，最近联系时间随之刷新。
+                onCreated={list.reload}
+              />
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
       <Outlet />
     </ListPage>
   );

@@ -186,4 +186,30 @@ export class MesSettingsClient {
       },
     });
   }
+
+  /**
+   * RS-MFG-004：统一配置只改选中行；patch 只带填了的字段，空值不出现在请求里。
+   * 服务端对空 ids、空 patch、未知行回 422 MES_BULK_INVALID。
+   */
+  bulkUpdateOperations(
+    ids: readonly string[],
+    patch: Record<string, unknown>,
+  ): Promise<EntityPage<SettingsRow>> {
+    return this.api.request<EntityPage<SettingsRow>>({
+      path: `${MES_ENDPOINTS.operations}/bulk-update`,
+      method: 'POST',
+      json: { ids: [...ids], patch },
+    });
+  }
+
+  /** RS-MFG-004：整批保存排序；sortOrder 由页面按当前顺序生成，服务端拒重复值。 */
+  reorderOperations(
+    items: readonly { readonly id: string; readonly sortOrder: number }[],
+  ): Promise<EntityPage<SettingsRow>> {
+    return this.api.request<EntityPage<SettingsRow>>({
+      path: `${MES_ENDPOINTS.operations}/reorder`,
+      method: 'POST',
+      json: { items: [...items] },
+    });
+  }
 }

@@ -9,6 +9,17 @@ export interface ReportBrief {
   readonly category: ReportCategory;
 }
 
+/**
+ * 报表名称的模糊搜索：按空白切词，每个词都要包含在名称里（不区分大小写）。
+ * 与列表搜索口径一致；空查询不过滤。
+ */
+export function matchesReportName(query: string, name: string): boolean {
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+  if (terms.length === 0) return true;
+  const text = name.toLocaleLowerCase();
+  return terms.every((term) => text.includes(term));
+}
+
 export type ReportFilterType =
   | 'text' | 'date' | 'enum' | 'dict'
   | 'partner' | 'item' | 'itemCategory' | 'warehouse' | 'user' | 'project';

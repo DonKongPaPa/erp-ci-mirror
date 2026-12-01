@@ -154,8 +154,9 @@ test('登记表：本批 25 行与 R-004 问答一行全部 wired，十批并入
   const rows = WRITE_ENDPOINT_REGISTRY.filter((row) =>
     prefixes.some((prefix) => row.pathPattern.startsWith(prefix)));
   // R-004 的 POST /api/quality/ask 也是 /api/quality/ 前缀，由末批 ASK_WIRED 单独接入。
-  expect(rows, `${prefixes.join(',')} 共 26 行`).toHaveLength(26);
-  expect(rows.every((row) => row.status === 'wired'), '这 26 行全部 wired').toBe(true);
+  // R-023 复刻补齐第三批另加 /api/operations/bulk-update 与 /api/operations/reorder 两行。
+  expect(rows, `${prefixes.join(',')} 共 28 行`).toHaveLength(28);
+  expect(rows.every((row) => row.status === 'wired'), '这 28 行全部 wired').toBe(true);
   // 最后一批：十批显式接入加兜底之后待接入为零；这里只验关系，不写死中途的数。
   expect(PINNED_PENDING_COUNT).toBe(0);
   expect(WRITE_ENDPOINT_REGISTRY.filter((row) => row.status === 'pending')).toHaveLength(PINNED_PENDING_COUNT);

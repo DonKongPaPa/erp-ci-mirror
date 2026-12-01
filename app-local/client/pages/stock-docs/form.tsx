@@ -251,6 +251,7 @@ export function StockDocFormPage({
       canPickInspection={inspectionView.can}
       canPickFqc={fqcView.can}
       canPickUnit={unitLookup.can}
+      canScanItems={def.kind === 'in' && itemView.can}
       projects={projects.items}
       people={people.items}
       departments={departments.items}
@@ -271,6 +272,8 @@ interface StockDocFormProps {
   readonly canPickInspection: boolean;
   readonly canPickFqc: boolean;
   readonly canPickUnit: boolean;
+  /** RS-INV-005：入库单扫码要 items.view 的窄读；没有就不画扫码框。 */
+  readonly canScanItems: boolean;
   readonly projects: readonly DictEntry[] | undefined;
   readonly people: readonly PersonOption[] | undefined;
   readonly departments: readonly DepartmentOption[] | undefined;
@@ -288,6 +291,7 @@ function StockDocForm({
   canPickInspection,
   canPickFqc,
   canPickUnit,
+  canScanItems,
   projects,
   people,
   departments,
@@ -516,6 +520,41 @@ function StockDocForm({
     }));
   };
 
+  /**
+   * RS-INV-005：扫码录单。命中加一行（已有该物品就数量 +1），批次与单价留空由用户补；
+   * 查不到只提示一句话，不改单据。查询走按条码/编码精确匹配的物品窄读。
+   */
+  const scanItem = async (code: string): Promise<void> => {
+    try {
+      const result = await api.request<{ item: { id: string } }>({
+        path: `items/lookup?code=${encodeURIComponent(code)}`,
+      });
+      const itemId = result.item.id;
+      setTouched(true);
+      setValues((old) => {
+        const at = old.lines.findIndex((line) => line.itemId === itemId);
+        if (at >= 0) {
+          const quantity = (parseQty(old.lines[at]?.qty ?? '') ?? 0) + 1;
+          return {
+            ...old,
+            lines: old.lines.map((line, index) =>
+              index === at ? { ...line, qty: String(quantity) } : line,
+            ),
+          };
+        }
+        return {
+          ...old,
+          lines: [
+            ...old.lines,
+            { ...emptyLine(), itemId, qty: '1', taxRate: defaultTaxRate },
+          ],
+        };
+      });
+    } catch (error) {
+      toaster.show({ type: 'error', title: errorText(error, t) });
+    }
+  };
+
   const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy || !canPick) return;
@@ -685,6 +724,23 @@ function StockDocForm({
             {t('stockDocs.fields.continuousCreate')}
           </label>
         ) : null}
+        {/* RS-INV-002：默认用系统编号；取消勾选才出现手填单号框。 */}
+        {doc === undefined ? (
+          <label className='flex items-center gap-2 text-sm'>
+            <Checkbox
+              aria-label={t('stockDocs.fields.useSystemNumber')}
+              checked={values.useSystemNumber}
+              onCheckedChange={(next) =>
+                setValues((old) => ({
+                  ...old,
+                  useSystemNumber: next === true,
+                  ...(next === true ? { docNo: '' } : {}),
+                }))
+              }
+            />
+            {t('stockDocs.fields.useSystemNumber')}
+          </label>
+        ) : null}
         <DocumentSection title={t('stockDocs.header')}>
           <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-3'>
             <DocField
@@ -733,6 +789,23 @@ function StockDocForm({
                 onChange={(next) => setHeader('docDate', next)}
               />
             </DocField>
+            {doc === undefined && !values.useSystemNumber ? (
+              <DocField
+                id={idOf('docNo')}
+                label={t('stockDocs.fields.docNo')}
+                required
+                error={errors.docNo}
+              >
+                <Input
+                  id={idOf('docNo')}
+                  autoComplete='off'
+                  maxLength={64}
+                  aria-invalid={Boolean(errors.docNo)}
+                  value={values.docNo}
+                  onChange={(event) => setHeader('docNo', event.target.value)}
+                />
+              </DocField>
+            ) : null}
             {partnerSide !== null ? (
               <DocField
                 id={idOf('partnerId')}
@@ -1053,6 +1126,16 @@ function StockDocForm({
             <p role='alert' className='text-sm text-destructive'>
               {errors.lines}
             </p>
+          ) : null}
+          {/* RS-INV-005：入库单新建页的扫码录单；没有 items.view 不画，编辑旧单也不画。 */}
+          {doc === undefined && def.kind === 'in' && canScanItems ? (
+            <ScanField
+              label={t('stockDocs.scan.label')}
+              placeholder={t('stockDocs.scan.placeholder')}
+              actionLabel={t('stockDocs.scan.action')}
+              disabled={busy}
+              onCode={(code) => void scanItem(code)}
+            />
           ) : null}
           <div data-slot='detail-lines-table'
           className='overflow-x-auto rounded-lg border border-border'>

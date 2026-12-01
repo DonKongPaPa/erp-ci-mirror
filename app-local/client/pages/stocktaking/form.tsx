@@ -6,6 +6,7 @@ import {
   type ApiClient,
 } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useUserPreference } from '@nocobase/app-plugin-users/client/preferences';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
@@ -21,6 +22,7 @@ import {
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
+import { ColumnConfigButton } from '#components/data-table';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
@@ -410,6 +412,161 @@ function StockForm({
       disabled: one.status !== 'active',
     }));
 
+  // RS-INV-020：隐藏列记在当前登录人的偏好里（键 `stocktaking.columns`，只记隐藏的列 id），
+  // 刷新、换浏览器都还在；存的不是字符串数组就当没配过，回落全显示。
+  const [hiddenColumns, setHiddenColumns] = useUserPreference<readonly string[]>(
+    'stocktaking.columns',
+    {
+      defaultValue: [],
+      parse: (value) =>
+        Array.isArray(value) && value.every((one) => typeof one === 'string')
+          ? value
+          : undefined,
+    },
+  );
+  const lineColumns = [
+    {
+      id: 'index',
+      header: '#',
+      cell: ({ row }) => (
+        <span className='text-muted-foreground tabular-nums'>
+          {row.index + 1}
+        </span>
+      ),
+    },
+    {
+      id: 'item',
+      header: t('stocktaking.fields.item'),
+      cell: ({ row }) => {
+        const line = row.original;
+        const label = t('stocktaking.fields.itemLine', { n: row.index + 1 });
+        return (
+          <CellField
+            invalid={Boolean(errors[`item-${line.key}`])}
+            error={errors[`item-${line.key}`]}
+          >
+            <Select
+              items={itemOpts}
+              value={line.itemId || null}
+              onValueChange={(value) => {
+                const chosen = items?.find((item) => item.id === value);
+                setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '', spec: chosen?.spec ?? null, categoryCode: chosen?.categoryCode ?? null, barcode: chosen?.barcode ?? null });
+              }}
+              disabled={busy}
+            >
+              <SelectTrigger aria-label={label}>
+                <SelectValue placeholder={t('stocktaking.form.choose')} />
+              </SelectTrigger>
+              <SelectContent>
+                {itemOpts.map((option) => (
+                  <SelectItem
+                    key={option.value}
+                    value={option.value}
+                    disabled={option.disabled}
+                  >
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </CellField>
+        );
+      },
+    },
+    {
+      id: 'spec',
+      header: t('stocktaking.fields.spec'),
+      cell: ({ row }) => row.original.spec || <Dash />,
+    },
+    {
+      id: 'category',
+      header: t('stocktaking.fields.category'),
+      cell: ({ row }) => row.original.categoryCode || <Dash />,
+    },
+    {
+      id: 'barcode',
+      header: t('stocktaking.fields.barcode'),
+      cell: ({ row }) => row.original.barcode || <Dash />,
+    },
+    {
+      id: 'systemQty',
+      header: t('stocktaking.fields.systemQty'),
+      // 系统数量是服务端快照：新建时按仓库与物料从现存量读，保存后由服务端重取。
+      cell: ({ row }) => {
+        const qty = systemOf(row.original.itemId);
+        return qty === undefined ? <Dash /> : (
+          <span className='tabular-nums'>{qty}</span>
+        );
+      },
+    },
+    {
+      id: 'actualQty',
+      header: t('stocktaking.fields.actualQty'),
+      cell: ({ row }) => {
+        const line = row.original;
+        const label = t('stocktaking.fields.actualQtyLine', { n: row.index + 1 });
+        return (
+          <CellField
+            invalid={Boolean(errors[`actual-${line.key}`])}
+            error={errors[`actual-${line.key}`]}
+          >
+            <NumberField
+              id={`${formId}-actual-${line.key}`}
+              label={label}
+              value={line.actualQty}
+              onChange={(value) =>
+                setLine(line.key, { actualQty: value })
+              }
+              min={0}
+              step={1}
+              unit={line.unitCode || undefined}
+              disabled={busy}
+            />
+          </CellField>
+        );
+      },
+    },
+    {
+      id: 'note',
+      header: t('stocktaking.fields.note'),
+      cell: ({ row }) => {
+        const line = row.original;
+        return (
+          <Input
+            aria-label={t('stocktaking.fields.noteLine', { n: row.index + 1 })}
+            value={line.note}
+            disabled={busy}
+            onChange={(event) =>
+              setLine(line.key, { note: event.target.value })
+            }
+          />
+        );
+      },
+    },
+    {
+      id: 'remove',
+      header: <span className='sr-only'>{t('erp.fields.actions')}</span>,
+      cell: ({ row }) => (
+        <Button
+          type='button'
+          variant='ghost'
+          size='sm'
+          disabled={busy}
+          onClick={() => removeLine(row.original.key)}
+        >
+          {t('stocktaking.actions.removeLine')}
+        </Button>
+      ),
+    },
+  ] as ColumnDef<LineDraft>[];
+  // 勾掉的列整列不画；序号、物品、实盘数量与删行不在配置清单里，永远显示。
+  const visibleLineColumns = lineColumns.filter(
+    (column) => !hiddenColumns.includes(String(column.id)),
+  );
+  const configurableColumns = (
+    ['spec', 'category', 'barcode', 'systemQty'] as const
+  ).map((id) => ({ id, label: t(`stocktaking.fields.${id}`) }));
+
   return (
     <RouteChildPage>
       <PageContainer>
@@ -492,147 +649,20 @@ function StockForm({
             </FieldGroup>
           </DetailSection>
           <DetailSection title={t('stocktaking.fields.lines')}>
+            <div className='flex justify-end'>
+              <ColumnConfigButton
+                columns={configurableColumns}
+                hiddenIds={hiddenColumns}
+                onChange={setHiddenColumns}
+              />
+            </div>
             {errors.lines ? (
               <p role='alert' className='text-sm text-destructive'>
                 {errors.lines}
               </p>
             ) : null}
             <LinesTable
-              columns={[
-                {
-                  id: 'index',
-                  header: '#',
-                  cell: ({ row }) => (
-                    <span className='text-muted-foreground tabular-nums'>
-                      {row.index + 1}
-                    </span>
-                  ),
-                },
-                {
-                  id: 'item',
-                  header: t('stocktaking.fields.item'),
-                  cell: ({ row }) => {
-                    const line = row.original;
-                    const label = t('stocktaking.fields.itemLine', { n: row.index + 1 });
-                    return (
-                      <CellField
-                        invalid={Boolean(errors[`item-${line.key}`])}
-                        error={errors[`item-${line.key}`]}
-                      >
-                        <Select
-                          items={itemOpts}
-                          value={line.itemId || null}
-                          onValueChange={(value) => {
-                            const chosen = items?.find((item) => item.id === value);
-                            setLine(line.key, { itemId: value ?? '', unitCode: chosen?.unitCode ?? '', spec: chosen?.spec ?? null, categoryCode: chosen?.categoryCode ?? null, barcode: chosen?.barcode ?? null });
-                          }}
-                          disabled={busy}
-                        >
-                          <SelectTrigger aria-label={label}>
-                            <SelectValue placeholder={t('stocktaking.form.choose')} />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {itemOpts.map((option) => (
-                              <SelectItem
-                                key={option.value}
-                                value={option.value}
-                                disabled={option.disabled}
-                              >
-                                {option.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </CellField>
-                    );
-                  },
-                },
-                {
-                  id: 'spec',
-                  header: t('stocktaking.fields.spec'),
-                  cell: ({ row }) => row.original.spec || <Dash />,
-                },
-                {
-                  id: 'category',
-                  header: t('stocktaking.fields.category'),
-                  cell: ({ row }) => row.original.categoryCode || <Dash />,
-                },
-                {
-                  id: 'barcode',
-                  header: t('stocktaking.fields.barcode'),
-                  cell: ({ row }) => row.original.barcode || <Dash />,
-                },
-                {
-                  id: 'systemQty',
-                  header: t('stocktaking.fields.systemQty'),
-                  // 系统数量是服务端快照：新建时按仓库与物料从现存量读，保存后由服务端重取。
-                  cell: ({ row }) => {
-                    const qty = systemOf(row.original.itemId);
-                    return qty === undefined ? <Dash /> : (
-                      <span className='tabular-nums'>{qty}</span>
-                    );
-                  },
-                },
-                {
-                  id: 'actualQty',
-                  header: t('stocktaking.fields.actualQty'),
-                  cell: ({ row }) => {
-                    const line = row.original;
-                    const label = t('stocktaking.fields.actualQtyLine', { n: row.index + 1 });
-                    return (
-                      <CellField
-                        invalid={Boolean(errors[`actual-${line.key}`])}
-                        error={errors[`actual-${line.key}`]}
-                      >
-                        <NumberField
-                          id={`${formId}-actual-${line.key}`}
-                          label={label}
-                          value={line.actualQty}
-                          onChange={(value) =>
-                            setLine(line.key, { actualQty: value })
-                          }
-                          min={0}
-                          step={1}
-                          unit={line.unitCode || undefined}
-                          disabled={busy}
-                        />
-                      </CellField>
-                    );
-                  },
-                },
-                {
-                  id: 'note',
-                  header: t('stocktaking.fields.note'),
-                  cell: ({ row }) => {
-                    const line = row.original;
-                    return (
-                      <Input
-                        aria-label={t('stocktaking.fields.noteLine', { n: row.index + 1 })}
-                        value={line.note}
-                        disabled={busy}
-                        onChange={(event) =>
-                          setLine(line.key, { note: event.target.value })
-                        }
-                      />
-                    );
-                  },
-                },
-                {
-                  id: 'remove',
-                  header: <span className='sr-only'>{t('erp.fields.actions')}</span>,
-                  cell: ({ row }) => (
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      size='sm'
-                      disabled={busy}
-                      onClick={() => removeLine(row.original.key)}
-                    >
-                      {t('stocktaking.actions.removeLine')}
-                    </Button>
-                  ),
-                },
-              ] as ColumnDef<LineDraft>[]}
+              columns={visibleLineColumns}
               rows={values.lines}
               getRowId={(line) => line.key}
               emptyMessage={t('stocktaking.form.linesEmpty')}

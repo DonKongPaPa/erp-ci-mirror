@@ -109,6 +109,9 @@ export type StockRuleCode =
   | 'doc-reason-invalid'
   | 'doc-not-found'
   | 'doc-not-draft'
+  // RS-INV-002：手填单号为空是必填缺失（422），与已有单号撞车是唯一冲突（409）。
+  | 'doc-no-required'
+  | 'doc-no-taken'
   | 'insufficient'
   | 'empty-update'
   | 'source-required'
@@ -137,6 +140,21 @@ export class StockRuleError extends Error {
 
 function fail(code: StockRuleCode, detail?: string): never {
   throw new StockRuleError(code, detail);
+}
+
+/**
+ * RS-INV-002：手填单号。勾选（或缺省）时返回 null、由发号器发号并忽略传入的 docNo；
+ * 显式 false 时取手工号，只校验非空（422 STOCK_DOC_NO_REQUIRED）——长度由请求 schema 挡，
+ * 唯一由 stock_docs 的 uq_stock_docs_doc_no 兜底（409 STOCK_DOC_NO_TAKEN）。
+ * 不做格式前缀校验（设计待确认第 1 题按建议甲）。
+ */
+function handDocNoOf(input: {
+  readonly useSystemNumber?: boolean;
+  readonly docNo?: string;
+}): string | null {
+  if (input.useSystemNumber !== false) return null;
+  const docNo = (input.docNo ?? '').trim();
+  return docNo === '' ? fail('doc-no-required') : docNo;
 }
 
 export type DocType = 'in' | 'out';
@@ -332,12 +350,15 @@ export interface BalanceListQuery extends PageQuery {
   readonly itemId?: string;
   readonly warehouseId?: string;
   readonly q?: string;
+  // RS-INV-028：批次号的显式精确筛选，与 q 的包含搜索并存。
+  readonly batchNo?: string;
 }
 export interface TransactionListQuery extends PageQuery {
   readonly itemId?: string;
   readonly warehouseId?: string;
   readonly from?: string;
   readonly to?: string;
+  readonly batchNo?: string;
 }
 export interface Page<T> {
   readonly items: readonly T[];
@@ -409,6 +430,9 @@ interface DocExtraInput {
   readonly workOrderId?: string;
   /** R-092：只在完工入库带这个键时绑定单台码；不写库存表的新列。 */
   readonly productUnitCodes?: readonly string[];
+  // RS-INV-002：勾选（或缺省）时服务端发号、忽略传入的 docNo；只有显式 false 才用手工单号。
+  readonly useSystemNumber?: boolean;
+  readonly docNo?: string;
   readonly productionIssueId?: string;
   readonly materialReturnId?: string;
 }
@@ -1389,6 +1413,9 @@ export class DatabaseStockReader implements StockReader {
     const base = knex<BalanceRow>('stock_balances').modify((builder) => {
       if (query.itemId !== undefined) void builder.where('item_id', query.itemId);
       if (query.warehouseId !== undefined) void builder.where('warehouse_id', query.warehouseId);
+      if (query.batchNo !== undefined && query.batchNo !== '') {
+        void builder.where('batch_no', query.batchNo);
+      }
       if (query.q !== undefined && query.q !== '') {
         void builder.whereILike('batch_no', `%${query.q}%`);
       }
@@ -1409,6 +1436,9 @@ export class DatabaseStockReader implements StockReader {
     const base = knex<TransactionRow>('stock_transactions').modify((builder) => {
       if (query.itemId !== undefined) void builder.where('item_id', query.itemId);
       if (query.warehouseId !== undefined) void builder.where('warehouse_id', query.warehouseId);
+      if (query.batchNo !== undefined && query.batchNo !== '') {
+        void builder.where('batch_no', query.batchNo);
+      }
       if (query.from !== undefined) void builder.where('at', '>=', query.from);
       if (query.to !== undefined) void builder.where('at', '<=', query.to);
     });
@@ -1606,53 +1636,61 @@ export class DatabaseStockMutations implements StockMutations {
       const amounts = computedAmounts(input.lines);
       const totals = headerTotals(amounts, input.discountAmount ?? 0);
       const now = new Date();
-      const docNo = await this.codes.nextCode(
+      // RS-INV-002：勾选（或缺省）走发号器；显式手填时不消耗发号器序列。
+      const handDocNo = handDocNoOf(input);
+      const docNo = handDocNo ?? await this.codes.nextCode(
         tx,
         input.docType === 'in' ? CODE_PREFIXES.inbound : CODE_PREFIXES.outbound,
       );
       const id = randomUUID();
-      await knex('stock_docs').insert({
-        id,
-        doc_no: docNo,
-        doc_type: input.docType,
-        reason: input.reason,
-        status: 'draft',
-        remark: input.remark ?? '',
-        source_type: sourceType ?? null,
-        source_id: sourceId ?? null,
-        created_by_id: byUserId,
-        doc_date: input.docDate ?? today(),
-        partner_id: input.partnerId ?? null,
-        contact_name: input.contactName ?? null,
-        contact_phone: input.contactPhone ?? null,
-        delivery_address: input.deliveryAddress ?? null,
-        customer_order_no: input.customerOrderNo ?? null,
-        project_code: input.projectCode ?? null,
-        handler_user_id: handlerUserId,
-        taker_department_id: input.takerDepartmentId ?? null,
-        taker_user_id: input.takerUserId ?? null,
-        logistics_company: input.logisticsCompany ?? null,
-        logistics_no: input.logisticsNo ?? null,
-        seller_name: input.sellerName ?? null,
-        salesperson_user_id: input.salespersonUserId ?? null,
-        discount_amount: totals.discountAmount,
-        total_qty: totals.totalQty,
-        tax_included_total: totals.taxIncludedTotal,
-        tax_excluded_total: totals.taxExcludedTotal,
-        tax_total: totals.taxTotal,
-        payable_total: totals.payableTotal,
-        stocktaking_id: input.stocktakingId ?? null,
-        transfer_doc_id: input.transferDocId ?? null,
-        return_doc_id: input.returnDocId ?? null,
-        outsourcing_order_id: input.outsourcingOrderId ?? null,
-        inspection_id: input.inspectionId ?? null,
-        fqc_inspection_id: input.fqcInspectionId ?? null,
-        work_order_id: workOrderId,
-        production_issue_id: input.productionIssueId ?? null,
-        material_return_id: input.materialReturnId ?? null,
-        created_at: now,
-        updated_at: now,
-      });
+      try {
+        await knex('stock_docs').insert({
+          id,
+          doc_no: docNo,
+          doc_type: input.docType,
+          reason: input.reason,
+          status: 'draft',
+          remark: input.remark ?? '',
+          source_type: sourceType ?? null,
+          source_id: sourceId ?? null,
+          created_by_id: byUserId,
+          doc_date: input.docDate ?? today(),
+          partner_id: input.partnerId ?? null,
+          contact_name: input.contactName ?? null,
+          contact_phone: input.contactPhone ?? null,
+          delivery_address: input.deliveryAddress ?? null,
+          customer_order_no: input.customerOrderNo ?? null,
+          project_code: input.projectCode ?? null,
+          handler_user_id: handlerUserId,
+          taker_department_id: input.takerDepartmentId ?? null,
+          taker_user_id: input.takerUserId ?? null,
+          logistics_company: input.logisticsCompany ?? null,
+          logistics_no: input.logisticsNo ?? null,
+          seller_name: input.sellerName ?? null,
+          salesperson_user_id: input.salespersonUserId ?? null,
+          discount_amount: totals.discountAmount,
+          total_qty: totals.totalQty,
+          tax_included_total: totals.taxIncludedTotal,
+          tax_excluded_total: totals.taxExcludedTotal,
+          tax_total: totals.taxTotal,
+          payable_total: totals.payableTotal,
+          stocktaking_id: input.stocktakingId ?? null,
+          transfer_doc_id: input.transferDocId ?? null,
+          return_doc_id: input.returnDocId ?? null,
+          outsourcing_order_id: input.outsourcingOrderId ?? null,
+          inspection_id: input.inspectionId ?? null,
+          fqc_inspection_id: input.fqcInspectionId ?? null,
+          work_order_id: workOrderId,
+          production_issue_id: input.productionIssueId ?? null,
+          material_return_id: input.materialReturnId ?? null,
+          created_at: now,
+          updated_at: now,
+        });
+      } catch (error) {
+        // 手填单号撞上已有单据（任何类型）：409，让用户换一个号，不回滚发号器。
+        if (isUniqueConstraintViolation(error)) return fail('doc-no-taken');
+        throw error;
+      }
       await this.insertLines(knex, id, input.lines, amounts);
       if (input.productUnitCodes !== undefined) {
         // R-092：先有行 id 才能把批次与入库行回填到码上；绑定与建单同一事务。
@@ -1698,6 +1736,8 @@ export class DatabaseStockMutations implements StockMutations {
       // 先看单据状态，再校验内容：已过账的草稿无论带什么内容都回 doc-not-draft。
       await this.requireDraft(knex, id);
       validateDoc(input);
+      // RS-INV-002：显式手填时改草稿的单号；勾选（或缺省）时忽略传入的 docNo，原号不动。
+      const handDocNo = handDocNoOf(input);
       await this.requireWarehouses(knex, input.lines);
       await assertItemsActive(knex, input.lines.map((line) => line.itemId));
       const current = await knex<DocRow>('stock_docs').where({ id }).first();
@@ -1764,27 +1804,34 @@ export class DatabaseStockMutations implements StockMutations {
       if (input.salespersonUserId !== undefined && input.salespersonUserId !== null) {
         await requireActivePerson(knex, input.salespersonUserId);
       }
-      await knex('stock_docs').where({ id }).update({
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-        ...(input.remark === undefined ? {} : { remark: input.remark }),
-        ...(input.sourceType === undefined ? {} : { source_type: input.sourceType }),
-        ...(input.sourceId === undefined ? {} : { source_id: input.sourceId }),
-        ...(input.docDate === undefined ? {} : { doc_date: input.docDate }),
-        ...(input.partnerId === undefined ? {} : { partner_id: input.partnerId }),
-        ...(input.contactName === undefined ? {} : { contact_name: input.contactName }),
-        ...(input.contactPhone === undefined ? {} : { contact_phone: input.contactPhone }),
-        ...(input.deliveryAddress === undefined ? {} : { delivery_address: input.deliveryAddress }),
-        ...(input.customerOrderNo === undefined ? {} : { customer_order_no: input.customerOrderNo }),
-        ...(input.projectCode === undefined ? {} : { project_code: input.projectCode }),
-        ...(input.handlerUserId === undefined ? {} : { handler_user_id: input.handlerUserId }),
-        ...(input.takerDepartmentId === undefined ? {} : { taker_department_id: input.takerDepartmentId }),
-        ...(input.takerUserId === undefined ? {} : { taker_user_id: input.takerUserId }),
-        ...(input.logisticsCompany === undefined ? {} : { logistics_company: input.logisticsCompany }),
-        ...(input.logisticsNo === undefined ? {} : { logistics_no: input.logisticsNo }),
-        ...(input.sellerName === undefined ? {} : { seller_name: input.sellerName }),
-        ...(input.salespersonUserId === undefined ? {} : { salesperson_user_id: input.salespersonUserId }),
-        updated_at: new Date(),
-      });
+      try {
+        await knex('stock_docs').where({ id }).update({
+          ...(handDocNo === null ? {} : { doc_no: handDocNo }),
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.remark === undefined ? {} : { remark: input.remark }),
+          ...(input.sourceType === undefined ? {} : { source_type: input.sourceType }),
+          ...(input.sourceId === undefined ? {} : { source_id: input.sourceId }),
+          ...(input.docDate === undefined ? {} : { doc_date: input.docDate }),
+          ...(input.partnerId === undefined ? {} : { partner_id: input.partnerId }),
+          ...(input.contactName === undefined ? {} : { contact_name: input.contactName }),
+          ...(input.contactPhone === undefined ? {} : { contact_phone: input.contactPhone }),
+          ...(input.deliveryAddress === undefined ? {} : { delivery_address: input.deliveryAddress }),
+          ...(input.customerOrderNo === undefined ? {} : { customer_order_no: input.customerOrderNo }),
+          ...(input.projectCode === undefined ? {} : { project_code: input.projectCode }),
+          ...(input.handlerUserId === undefined ? {} : { handler_user_id: input.handlerUserId }),
+          ...(input.takerDepartmentId === undefined ? {} : { taker_department_id: input.takerDepartmentId }),
+          ...(input.takerUserId === undefined ? {} : { taker_user_id: input.takerUserId }),
+          ...(input.logisticsCompany === undefined ? {} : { logistics_company: input.logisticsCompany }),
+          ...(input.logisticsNo === undefined ? {} : { logistics_no: input.logisticsNo }),
+          ...(input.sellerName === undefined ? {} : { seller_name: input.sellerName }),
+          ...(input.salespersonUserId === undefined ? {} : { salesperson_user_id: input.salespersonUserId }),
+          updated_at: new Date(),
+        });
+      } catch (error) {
+        // 手填单号撞上别的单据：409，草稿原号与本次改动一并回滚。
+        if (isUniqueConstraintViolation(error)) return fail('doc-no-taken');
+        throw error;
+      }
       await knex('stock_doc_lines').where({ doc_id: id }).delete();
       await this.insertLines(knex, id, input.lines, computedAmounts(input.lines));
       const finalLines = await this.linesAsInputs(knex, id);

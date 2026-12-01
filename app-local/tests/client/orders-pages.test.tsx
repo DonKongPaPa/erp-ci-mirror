@@ -1120,3 +1120,130 @@ describe('purchase order backlink to its purchase request', () => {
     );
   });
 });
+
+describe('R-021 条目 8：一键填充与从销售订单选择', () => {
+  it('列头一键填充把同一交付日期写到每一行，清空则恢复为空', async () => {
+    const user = userEvent.setup();
+    await renderAt('/purchase-orders/new', writer(KINDS[0]!));
+    await screen.findByRole('heading', {
+      name: enUS.purchaseOrders.newTitle,
+    }, WAIT);
+
+    // 新建默认没有行；加两行，两行都要被填到。
+    await user.click(
+      await screen.findByRole('button', { name: 'Add line' }, WAIT),
+    );
+    await user.click(screen.getByRole('button', { name: 'Add line' }));
+    const fill = await screen.findByRole(
+      'textbox',
+      { name: 'Fill the delivery date for every line' },
+      WAIT,
+    );
+    await user.type(fill, '2026-12-01');
+    await waitFor(
+      () => {
+        expect(screen.getByRole('textbox', { name: 'Delivery date, line 1' }))
+          .toHaveValue('2026-12-01');
+        expect(screen.getByRole('textbox', { name: 'Delivery date, line 2' }))
+          .toHaveValue('2026-12-01');
+      },
+      WAIT,
+    );
+
+    // 清空列头日期：所有行的交付日期一起清空。
+    fireEvent.change(fill, { target: { value: '' } });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('textbox', { name: 'Delivery date, line 1' }))
+          .toHaveValue('');
+        expect(screen.getByRole('textbox', { name: 'Delivery date, line 2' }))
+          .toHaveValue('');
+      },
+      WAIT,
+    );
+  });
+
+  it('从销售订单选择带出物料与数量，单价留空，保存前可补往来单位', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    const pickerWriter: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        ...writer(KINDS[0]!).permissions,
+        grant('salesOrders', ['purchaseOptions']),
+      ],
+    };
+    handlers = {
+      ...handlers,
+      'GET sales-orders/purchase-options': () =>
+        page({
+          id: 'so1',
+          orderNo: 'XS-20261127-0009',
+          orderDate: '2026-11-27',
+          itemSummary: [
+            { code: ITEM_A.code, name: ITEM_A.name, spec: null, unitCode: ITEM_A.unitCode },
+          ],
+          lines: [
+            {
+              itemId: ITEM_A.id,
+              itemCode: ITEM_A.code,
+              itemName: ITEM_A.name,
+              spec: null,
+              unitCode: ITEM_A.unitCode,
+              qty: 7,
+            },
+          ],
+        }),
+      'POST purchase-orders': (call) => {
+        stored.created = call.json;
+        return rawOrder(KINDS[0]!, { id: 'o9', orderNo: KINDS[0]!.no.created });
+      },
+      'GET purchase-orders/o9': () =>
+        rawOrder(KINDS[0]!, { id: 'o9', orderNo: KINDS[0]!.no.created }),
+    };
+    await renderAt('/purchase-orders/new', pickerWriter);
+    await screen.findByRole('heading', {
+      name: enUS.purchaseOrders.newTitle,
+    }, WAIT);
+
+    await choose(
+      user,
+      enUS.purchaseOrders.partnerLabel,
+      `${PARTNER.code} ${PARTNER.name}`,
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Select from sales orders' }, WAIT),
+    );
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    // 选择器只有单号、日期、物品与数量；没有客户与价格列。
+    expect(within(dialog).queryByRole('columnheader', { name: 'Customer' })).toBeNull();
+    expect(within(dialog).queryByRole('columnheader', { name: 'Unit price' })).toBeNull();
+    expect(await within(dialog).findByText('XS-20261127-0009', {}, WAIT)).toBeVisible();
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Select sales order XS-20261127-0009' }),
+    );
+
+    // 带出明细：物料、数量在；单价留空。
+    expect(
+      await screen.findByRole('combobox', { name: 'Item, line 1' }, WAIT),
+    ).toHaveTextContent(`${ITEM_A.code} ${ITEM_A.name}`);
+    expect(
+      screen.getByRole('textbox', { name: 'Quantity, line 1' }),
+    ).toHaveValue('7');
+    expect(
+      screen.getByRole('textbox', { name: 'Unit price, line 1' }),
+    ).toHaveValue('');
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Save draft' }, WAIT),
+    );
+    await waitFor(
+      () =>
+        expect(stored.created).toMatchObject({
+          supplierId: PARTNER.id,
+          lines: [{ itemId: ITEM_A.id, qty: 7 }],
+        }),
+      WAIT,
+    );
+  });
+});

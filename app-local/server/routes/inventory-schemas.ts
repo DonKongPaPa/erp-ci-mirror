@@ -48,6 +48,10 @@ const headerExtras = {
   fqcInspectionId: z.string().min(1).max(64).optional(),
   // R-020 复刻波 3：完工入库可选挂工单；reason=production_receipt 时必须给。
   workOrderId: z.string().min(1).max(64).optional(),
+  // RS-INV-002：勾选（或缺省）时服务端发号、忽略 docNo；显式 false 才用手填号。
+  // 长度在这里挡（>64 是 400），非空与唯一由服务层按规则码回。
+  useSystemNumber: z.boolean().optional(),
+  docNo: z.string().max(64).optional(),
 } as const;
 
 export const WarehouseListQuery = z.object({
@@ -156,6 +160,8 @@ export const BalanceListQuery = z.object({
   itemId: z.string().min(1).max(64).optional(),
   warehouseId: z.string().min(1).max(64).optional(),
   q: z.string().min(1).max(64).optional(),
+  // RS-INV-028：批次号精确筛选；q 仍是包含搜索。
+  batchNo: z.string().min(1).max(64).optional(),
   page,
   pageSize,
 });
@@ -205,6 +211,8 @@ export const TransactionListQuery = z.object({
   warehouseId: z.string().min(1).max(64).optional(),
   from: isoDate.optional(),
   to: isoDate.optional(),
+  // RS-INV-028：批次号精确筛选；时间范围照旧。
+  batchNo: z.string().min(1).max(64).optional(),
   page,
   pageSize,
 });

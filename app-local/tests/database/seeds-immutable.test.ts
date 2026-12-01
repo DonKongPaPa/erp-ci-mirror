@@ -131,6 +131,9 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // R-022 复刻补齐第 7 条：销售补报价参数与公式授权的新种子，排在 202612010020 之后；随本片入库后不可改。
   '202612010021_seed_quotation_config_grants.ts':
     'a9c31413c15727099fbe2b6009e1762b4460ac741891953e0204827efb93e956',
+  // R-023 复刻补齐（第三批）：内部生产完成授权的新种子，排在 202612010021 之后；随本片入库后不可改。
+  '202612010022_seed_internal_production_complete_grant.ts':
+    '1b3f8015770e06f9af220bb523ccd9376ea3dcf566ca8f273fe600082105367e',
 };
 
 const RULE =

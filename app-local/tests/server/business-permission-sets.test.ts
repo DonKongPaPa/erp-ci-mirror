@@ -12,6 +12,9 @@ import { expect } from 'vitest';
 import inventoryCostViewSeed, {
   inventoryCostViewGrant,
 } from '../../database/main/seeds/202612010020_seed_inventory_cost_view.js';
+import purchaseFromSalesSeed, {
+  purchaseOptionsGrant,
+} from '../../database/main/seeds/202612010021_seed_purchase_from_sales.js';
 import type { QueryAdapter } from '@nocobase/db';
 
 import businessPermissionSetsSeed, {
@@ -108,6 +111,10 @@ import workOrderGrantsSeed, {
   WORK_ORDER_ROLES,
   workOrderGrantsFor,
 } from '../../database/main/seeds/202611280034_seed_work_order_grants.js';
+import {
+  INTERNAL_COMPLETE_ROLES,
+  internalCompleteGrantsFor,
+} from '../../database/main/seeds/202612010022_seed_internal_production_complete_grant.js';
 import { productUnitGrantsFor } from '../../database/main/seeds/202611280036_seed_product_unit_grants.js';
 import {
   PRODUCTION_MATERIAL_ROLES,
@@ -751,6 +758,12 @@ const expectedProcessDocAdditions = {
 const expectedWorkOrderAdditions: Readonly<Record<string, readonly unknown[]>> =
   Object.fromEntries(WORK_ORDER_ROLES.map((role) => [role, workOrderGrantsFor(role)]));
 
+/** R-023 复刻补齐（第三批）：022 种子只给两个能下达内部生产单的角色追加 complete。 */
+const expectedInternalCompleteAdditions: Readonly<Record<string, readonly unknown[]>> =
+  Object.fromEntries(
+    INTERNAL_COMPLETE_ROLES.map((role) => [role, internalCompleteGrantsFor(role)]),
+  );
+
 /** R-020 复刻波 3：037 种子给五个角色追加领料、退料与可入库窄读授权，排在 034 之后。 */
 const expectedProductionMaterialAdditions: Readonly<Record<string, readonly unknown[]>> =
   Object.fromEntries(PRODUCTION_MATERIAL_ROLES.map((role) => [role, productionMaterialGrantsFor(role)]));
@@ -855,6 +868,9 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202612010020_seed_inventory_cost_view': {
     finance: [inventoryCostViewGrant],
   },
+  '202612010021_seed_purchase_from_sales': {
+    purchase: [purchaseOptionsGrant],
+  },
   '202611280019_seed_finance_reconciliation_grants': {
     finance: expectedReconciliationGrants,
   },
@@ -957,6 +973,9 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202612010021_seed_quotation_config_grants': {
     sales: [...quotationConfigGrants],
   },
+  // R-023 复刻补齐（第三批）：新种子只给能下达内部生产单的两个角色补 complete。
+  '202612010022_seed_internal_production_complete_grant':
+    expectedInternalCompleteAdditions,
 };
 
 /** 基础种子里已有的角色取 expectedRoles；craft 由 022 建、planning 由 003 建、production 由 031 建。 */
@@ -1034,6 +1053,7 @@ const test = createAppTest({
 
 test('R-013: declares the keys, titles and grants of the designed roles', () => {
   expect(inventoryCostViewSeed.name).toBe('202612010020_seed_inventory_cost_view');
+  expect(purchaseFromSalesSeed.name).toBe('202612010021_seed_purchase_from_sales');
   expect(businessPermissionSets.map((set) => set.key)).toEqual(roleKeys);
   for (const set of businessPermissionSets) {
     const expected = expectedRoles[set.key as keyof typeof expectedRoles];

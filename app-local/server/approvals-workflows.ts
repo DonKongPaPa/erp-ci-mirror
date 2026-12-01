@@ -17,6 +17,11 @@ export interface ApprovalWorkflowNode extends ApprovalNode {
   readonly addCandidates?: readonly ReviewerSelection[];
   /** 只有这一个节点配了超时；dueAt 由服务端写进任务行。 */
   readonly dueAfterMs?: number;
+  /**
+   * 节点显示名的词条键（client/locales 的 `approvals.node.*`）。
+   * key 是对外契约、存在审批记录的 nodeKey 列里，不能改；这里只加显示名。
+   */
+  readonly labelKey: string;
 }
 
 export interface ApprovalWorkflow {
@@ -35,6 +40,7 @@ const CONTEXT = (referenceId: string): ReviewerSelection => ({
 
 const managerNode: ApprovalWorkflowNode = {
   key: 'manager',
+  labelKey: 'approvals.node.manager',
   negotiation: 'all',
   reviewers: [CONTEXT('approvers')],
   canDelegate: true,
@@ -46,6 +52,7 @@ const managerNode: ApprovalWorkflowNode = {
 
 const extraNode: ApprovalWorkflowNode = {
   key: 'finance',
+  labelKey: 'approvals.node.finance',
   negotiation: 'all',
   reviewers: [CONTEXT('financeApprovers')],
   // 金额链上的财务复核不允许转交与加签；没配范围就是空范围。
@@ -71,6 +78,7 @@ export const APPROVAL_WORKFLOWS: Readonly<Record<string, ApprovalWorkflow>> = {
     key: 'finance_request',
     nodes: [{
       key: 'manager',
+      labelKey: 'approvals.node.manager',
       negotiation: 'all',
       reviewers: [CONTEXT('approvers')],
     }],
@@ -84,6 +92,7 @@ export const APPROVAL_WORKFLOWS: Readonly<Record<string, ApprovalWorkflow>> = {
     key: 'purchase_request',
     nodes: [{
       key: 'manager',
+      labelKey: 'approvals.node.manager',
       negotiation: 'all',
       reviewers: [CONTEXT('approvers')],
     }],
@@ -97,6 +106,7 @@ export const APPROVAL_WORKFLOWS: Readonly<Record<string, ApprovalWorkflow>> = {
     key: 'document_correction',
     nodes: [{
       key: 'manager',
+      labelKey: 'approvals.node.manager',
       negotiation: 'all',
       reviewers: [CONTEXT('approvers')],
     }],

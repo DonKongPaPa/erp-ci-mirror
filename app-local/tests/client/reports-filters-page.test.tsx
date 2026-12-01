@@ -120,7 +120,7 @@ async function renderPage() {
 }
 
 async function openReport(user: ReturnType<typeof userEvent.setup>) {
-  const button = await screen.findByRole('button', { name: 'S1 Sales detail' }, WAIT);
+  const button = await screen.findByRole('button', { name: 'Sales detail' }, WAIT);
   await user.click(button);
   await waitFor(() => expect(screen.getByTestId('filter-date')).toBeInTheDocument(), WAIT);
 }

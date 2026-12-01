@@ -13,13 +13,15 @@ import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
+import { DocFilesPanel } from '#components/erp/doc-files-panel';
+
 import { FormSelect } from '../items/form-parts.js';
 import { useDesktopAutofocus } from '../../hooks/use-desktop-autofocus.js';
 import type { SupplierDetail } from './client.js';
 import type { SupplierDictionaries } from './dictionaries.js';
 import { supplierOptions } from './dictionaries.js';
 import type { SupplierFormValues } from './model.js';
-import { contactRowOf } from './model.js';
+import { contactRowOf, customFieldRowOf } from './model.js';
 
 /**
  * 供应商表单字段，新建与编辑共用。实体信息与档案字段来自两个地方：名称、税号、地址、
@@ -171,6 +173,16 @@ export function SupplierFields({
             />
           )}
         </FormField>
+        <FormField name='legalPerson' label={t('suppliers.fields.legalPerson')}>
+          {(id, invalid) => (
+            <Input
+              id={id}
+              aria-invalid={invalid}
+              value={values.legalPerson}
+              onChange={(event) => form.set('legalPerson', event.target.value)}
+            />
+          )}
+        </FormField>
         <FormField name='status' label={t('erp.fields.status')}>
           {(id, invalid) => (
             <FormSelect
@@ -200,6 +212,57 @@ export function SupplierFields({
           )}
         </FormField>
       </FormGrid>
+
+      <section aria-label={t('suppliers.custom.title')} className='flex flex-col gap-2'>
+        <div className='flex items-center justify-between gap-2'>
+          <h3 className='text-sm font-medium'>{t('suppliers.custom.title')}</h3>
+          <Button type='button' size='sm' variant='outline'
+            onClick={() => form.set('customFields',
+              [...values.customFields, customFieldRowOf()])}>
+            <PlusIcon aria-hidden='true' />
+            {t('suppliers.custom.add')}
+          </Button>
+        </div>
+        {form.errors.customFields ? (
+          <p role='alert' className='text-sm text-destructive'>
+            {form.errors.customFields}
+          </p>
+        ) : null}
+        {values.customFields.map((row, index) => (
+          <div key={row.key} className='flex items-end gap-2'>
+            <Input className='min-w-0 flex-1'
+              aria-label={`${t('suppliers.custom.name')} ${index + 1}`}
+              value={row.name}
+              onChange={(event) => form.set('customFields', [
+                ...values.customFields.slice(0, index),
+                { ...row, name: event.target.value },
+                ...values.customFields.slice(index + 1),
+              ])} />
+            <Input className='min-w-0 flex-1'
+              aria-label={`${t('suppliers.custom.value')} ${index + 1}`}
+              value={row.value}
+              onChange={(event) => form.set('customFields', [
+                ...values.customFields.slice(0, index),
+                { ...row, value: event.target.value },
+                ...values.customFields.slice(index + 1),
+              ])} />
+            <Button type='button' variant='ghost' size='sm'
+              aria-label={`${t('suppliers.custom.remove')} ${index + 1}`}
+              onClick={() => form.set('customFields',
+                values.customFields.filter((entry) => entry.key !== row.key))}>
+              <Trash2Icon aria-hidden='true' />
+            </Button>
+          </div>
+        ))}
+        <div className='flex flex-col gap-2'>
+          <span className='text-sm font-medium'>{t('suppliers.attachments')}</span>
+          <DocFilesPanel
+            files={supplier?.files ?? []}
+            ids={values.fileIds}
+            onChange={(ids) => form.set('fileIds', [...ids])}
+          />
+        </div>
+      </section>
 
       <section aria-label={t('suppliers.contacts')} className='flex flex-col gap-2'>
         <div className='flex items-center justify-between gap-2'>

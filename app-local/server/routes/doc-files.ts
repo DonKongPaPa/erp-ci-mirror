@@ -64,10 +64,12 @@ const READ_CHECKS: Readonly<Record<string, readonly Check[]>> = {
   // R-066：按 docType 分型取附件内容，先过 view 或 convert。
   payment_request: [{ resource: 'financeRequests', actions: ['view', 'convert'] }],
   expense_claim: [{ resource: 'financeRequests', actions: ['view', 'convert'] }],
-  // R-071 第 4 条：客户附件按客户档案的读动作放行；供应商附件仍随它自己的片。
+  // R-071 第 4 条：客户附件按客户档案的读动作放行。
   customer: [{ resource: 'customers', actions: ['view'] }],
   // R-070 第三批复刻：检验单附件按检验单的读动作放行（质量、采购与 root）。
   inspection: [{ resource: 'inspectionOrders', actions: ['view'] }],
+  // R-015 第三批（RS-PUR-004）：供应商附件按供应商档案的读动作放行。
+  supplier: [{ resource: 'suppliers', actions: ['view'] }],
 };
 
 async function may(context: DocContext, checks: readonly Check[]): Promise<boolean> {

@@ -53,6 +53,29 @@ export function originLabel(t: Translator, origin: string): string {
 }
 
 /**
+ * 审批节点的显示名。`key`（manager / finance）是对外契约，留在 nodeKey 与请求体里；
+ * 页面上只显示中文/英文词条。未知 key 兜底成 key 本身，绝不显示空白。
+ * 与 server/approvals-workflows.ts 的 `labelKey` 用同一组词条键。
+ */
+const NODE_LABEL_KEYS: Readonly<Record<string, string>> = {
+  manager: 'approvals.node.manager',
+  finance: 'approvals.node.finance',
+};
+
+export function nodeLabel(t: Translator, nodeKey: string): string {
+  const key = NODE_LABEL_KEYS[nodeKey];
+  return key === undefined ? nodeKey : t(key, { defaultValue: nodeKey });
+}
+
+/**
+ * 通用提交快照的键先过词条映射：有 `approvals.snapshot.<key>` 就用译文，
+ * 没有才显示原始 key。不许把裸英文键直接渲染给用户。
+ */
+export function snapshotLabel(t: Translator, key: string): string {
+  return t(`approvals.snapshot.${key}`, { defaultValue: key });
+}
+
+/**
  * SIMU-F11：「我的审批」的申请单列显示单据编号。单号由服务端按类型解析回包；
  * 解析不了（回 null）时回落「类型名 + 短 id」，类型名取导航词条，列表里不出现裸 UUID。
  */

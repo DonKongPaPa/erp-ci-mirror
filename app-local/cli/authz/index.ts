@@ -25,6 +25,7 @@ import AuthzUpgradeR021 from './upgrade-r021.js';
 import AuthzUpgradeR021Price from './upgrade-r021-price.js';
 import AuthzUpgradeR021Page from './upgrade-r021-page.js';
 import AuthzUpgradeR021PurchaseRequest from './upgrade-r021-purchase-request.js';
+import AuthzUpgradeR021PurchaseFromSales from './upgrade-r021-purchase-from-sales.js';
 import AuthzUpgradeR022Quotation from './upgrade-r022-quotation.js';
 import AuthzUpgradeR026 from './upgrade-r026.js';
 import AuthzUpgradeR065 from './upgrade-r065.js';
@@ -53,6 +54,7 @@ import AuthzUpgradeR003QualityManagerRoutingRules from './upgrade-r003-quality-m
 import AuthzUpgradeR020FinanceSalesReturnsPageRevocation from './upgrade-r020-finance-sales-returns-page-revocation.js';
 import AuthzUpgradeR094Outsourcing from './upgrade-r094-outsourcing.js';
 import AuthzUpgradeR023WorkOrders from './upgrade-r023-work-orders.js';
+import AuthzUpgradeR023InternalComplete from './upgrade-r023-internal-complete.js';
 import AuthzUpgradeR092ProductUnits from './upgrade-r092-product-units.js';
 import AuthzUpgradeR020WorkOrderMaterials from './upgrade-r020-work-order-materials.js';
 import AuthzUpgradeR070IpqcFqc from './upgrade-r070-ipqc-fqc.js';
@@ -136,6 +138,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r021-page': AuthzUpgradeR021Page,
     // R-021 波 1 加片：给三个现成角色补请购单动作，可单独跑、可重跑。
     'upgrade-r021-purchase-request': AuthzUpgradeR021PurchaseRequest,
+    // R-021 条目 8：给已有环境的采购补「从销售订单选择」窄读动作，可单独跑、可重跑。
+    'upgrade-r021-purchase-from-sales': AuthzUpgradeR021PurchaseFromSales,
     // R-022 复刻波 1：给已有环境的 sales 补报价单六个动作，可单独跑、可重跑。
     'upgrade-r022-quotation': AuthzUpgradeR022Quotation,
     // R-076：给已有环境的仓管、采购、销售补三类单据的打印授权（仓管不给价格）。可单独跑、可重跑。
@@ -168,6 +172,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r094-outsourcing': AuthzUpgradeR094Outsourcing,
     // R-023 W3-3/4：给六个现成角色补工单与报工动作，可单独跑、可重跑。
     'upgrade-r023-work-orders': AuthzUpgradeR023WorkOrders,
+    // R-023 复刻补齐第三批：给能下达内部生产单的两个角色补 complete，可单独跑、可重跑。
+    'upgrade-r023-internal-complete': AuthzUpgradeR023InternalComplete,
     // R-092：给三个现成角色补单台码动作，可单独跑、可重跑。
     'upgrade-r092-product-units': AuthzUpgradeR092ProductUnits,
     // R-020 复刻波 3：给五个现成角色补领料、退料与可入库窄读动作，可单独跑、可重跑。

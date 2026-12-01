@@ -61,7 +61,7 @@ test('R-023 W3-3/4: 三个资源的动作与六角色授权逐条在，禁止的
   const byResource = (name: string) =>
     authz.compositeResources.list().find((entry) => entry.name === name)
       ?.actions.map((action) => action.name).sort();
-  expect(byResource('internalProductionOrders')).toEqual(['create', 'issue', 'update', 'view']);
+  expect(byResource('internalProductionOrders')).toEqual(['complete', 'create', 'issue', 'update', 'view']);
   // R-020 复刻波 3：工单上追加了仓管用的窄读动作。
   expect(byResource('workOrders')).toEqual(['create', 'operate', 'receiptView', 'view']);
   expect(byResource('workReports')).toEqual(['create', 'post', 'view']);
@@ -71,7 +71,7 @@ test('R-023 W3-3/4: 三个资源的动作与六角色授权逐条在，禁止的
   const actions = (role: string, resourceId: string) =>
     actionsOf((byRole.get(role)?.grants ?? []) as PermissionGrant[], resourceId);
 
-  expect(actions('planning', 'internalProductionOrders')).toEqual(['create', 'issue', 'update', 'view']);
+  expect(actions('planning', 'internalProductionOrders')).toEqual(['complete', 'create', 'issue', 'update', 'view']);
   expect(actions('planning', 'workOrders')).toEqual(['create', 'view']);
   expect(actions('production', 'workOrders')).toEqual(['operate', 'view']);
   expect(actions('production', 'workReports')).toEqual(['create', 'post', 'view']);

@@ -52,7 +52,9 @@ const sourceTypeOptions = [
 /**
  * 入库单、出库单的列表（`/inbound-orders`、`/outbound-orders`，R-020）：搜索（单号或备注），
  * 展开的筛选里是状态与创建时间（端点没有按类型筛的参数）。默认是全部状态。
- * 读要 inventory.stockView；编辑要 stockWrite，作废要 stockVoid。已过账、已作废的行没有操作。
+ * 读要 inventory.stockView；编辑要 stockWrite，作废要 stockVoid。
+ * 行末固定「查看 / 修改（仅草稿）/ 作废（仅草稿）」（RS-INV-011）：已过账、已作废的只剩查看，
+ * 任何状态都不提供删除。
  */
 export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElement {
   const { t } = useTranslation();
@@ -122,30 +124,43 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
       header: () => <span className='sr-only'>{t('erp.fields.actions')}</span>,
       cell: ({ row }: CellContext<StockDocSummary, unknown>) => {
         const doc = row.original;
-        // 只有草稿有操作；其余的行「⋮」不画。
-        if (doc.status !== 'draft') return null;
+        // RS-INV-011：查看每行都有；修改与作废只在草稿上；没有删除。
         return (
           <RowActions
             label={t('erp.fields.actionsFor', { name: doc.docNo })}
             actions={[
-              canWrite && {
-                key: 'edit',
-                label: t('erp.actions.edit'),
+              {
+                key: 'view',
+                label: t('erp.actions.view'),
                 render: (
                   <Link
                     to={{
-                      pathname: `${detailLink(def, doc)}/edit`,
+                      pathname: detailLink(def, doc),
                       search: location.search,
                     }}
                   />
                 ),
               },
-              canVoid && {
-                key: 'void',
-                label: t('stockDocs.void'),
-                destructive: true,
-                onClick: () => setVoidTarget(doc),
-              },
+              doc.status === 'draft' &&
+                canWrite && {
+                  key: 'edit',
+                  label: t('erp.actions.edit'),
+                  render: (
+                    <Link
+                      to={{
+                        pathname: `${detailLink(def, doc)}/edit`,
+                        search: location.search,
+                      }}
+                    />
+                  ),
+                },
+              doc.status === 'draft' &&
+                canVoid && {
+                  key: 'void',
+                  label: t('stockDocs.void'),
+                  destructive: true,
+                  onClick: () => setVoidTarget(doc),
+                },
             ]}
           />
         );
@@ -241,8 +256,8 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
           </StatusBadge>
         ),
       },
-      // 没有任何写权限的人整列操作都不画。
-      ...(canWrite || canVoid ? [actions] : []),
+      // 操作列每行都画：只持读权限的人至少有「查看」。
+      actions,
     ];
   }, [t, locale, def, canWrite, canVoid, priceView.can, location.search]);
 
@@ -275,7 +290,7 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
             ? skeletonColumns(
                 columns,
                 (row) => t('erp.list.loadingRow', { row }),
-                canWrite || canVoid,
+                true,
               )
             : columns
         }

@@ -25,6 +25,7 @@ import {
   applicationLabel,
   formatTime,
   MINE_SCOPES,
+  nodeLabel,
   recordStatusLabel,
   statusLabel,
   statusTone,
@@ -119,7 +120,7 @@ export function ApprovalListPage({
           const item = row.original as TaskRow;
           return (
             <RecordLink data-testid='task-link' to={linkTo(item.approvalId, item.id)}>
-              {item.nodeKey}
+              {nodeLabel(t, item.nodeKey)}
             </RecordLink>
           );
         },

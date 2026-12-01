@@ -284,6 +284,27 @@ export interface NarrowOrder {
 }
 
 /** 端点回的那张库存单据（R-020 的 `StockDoc`），页面只认这三列。 */
+export interface PurchaseOptionLine {
+  readonly itemId: string;
+  readonly itemCode: string;
+  readonly itemName: string;
+  readonly spec: string | null;
+  readonly unitCode: string;
+  readonly qty: number;
+}
+/** R-021 条目 8：采购从销售订单选料的窄形状，没有客户、价格与联系方式。 */
+export interface PurchaseOption {
+  readonly id: string;
+  readonly orderNo: string;
+  readonly orderDate: string;
+  readonly itemSummary: readonly {
+    readonly code: string;
+    readonly name: string;
+    readonly spec: string | null;
+    readonly unitCode: string;
+  }[];
+  readonly lines: readonly PurchaseOptionLine[];
+}
 export interface StockDocumentResponse {
   readonly id: string;
   readonly docNo: string;
@@ -470,6 +491,22 @@ export class OrdersClient {
     }
     return this.api.request<EntityPage<NarrowOrder>>({
       path: `${this.def.api}/${segment}?${search.toString()}`,
+    });
+  }
+
+  /**
+   * R-021 条目 8：采购从销售订单选料。后端是销售订单上的窄读动作，
+   * 只回单号、日期、物品与数量；不带客户、价格与联系方式。
+   */
+  purchaseOptions(
+    query: { orderNo?: string; from?: string; to?: string; page?: number; pageSize?: number } = {},
+  ): Promise<EntityPage<PurchaseOption>> {
+    const search = new URLSearchParams();
+    for (const [name, value] of Object.entries(query)) {
+      if (value !== undefined && value !== '') search.set(name, String(value));
+    }
+    return this.api.request<EntityPage<PurchaseOption>>({
+      path: `sales-orders/purchase-options?${search.toString()}`,
     });
   }
 
