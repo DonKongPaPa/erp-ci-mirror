@@ -15,6 +15,7 @@ import type { Knex } from 'knex';
 import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
 
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
+import { dateOnly } from '../helpers/date-only.js';
 
 /**
  * R-019 MVP：物料、计量单位、物料分类的读服务与写服务。
@@ -545,7 +546,7 @@ function matches(row: Record<string, unknown>, q: string | undefined): boolean {
 const RELATION_LIMIT = 50;
 
 function dayText(value: string | Date): string {
-  return typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10);
+  return dateOnly(value);
 }
 
 function timeText(value: string | Date): string {

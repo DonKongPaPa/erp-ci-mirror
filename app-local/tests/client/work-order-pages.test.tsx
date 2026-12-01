@@ -23,6 +23,7 @@ import { ACTION_ICONS } from '../../client/lib/action-icons.js';
 import WorkOrderDetailPage from '../../client/pages/work-orders/detail.js';
 import WorkOrdersPage from '../../client/pages/work-orders/index.js';
 import WorkOrderNewPage from '../../client/pages/work-orders/new.js';
+import { dayText } from '../../client/pages/work-orders/dates.js';
 import { ruleMessage, workOrderErrorText } from '../../client/pages/work-orders/model.js';
 
 import { expectActionIcon } from './action-icon-assert.js';
@@ -618,4 +619,10 @@ describe('新建工单的错误出口', () => {
       answer = answerBefore;
     }
   });
+});
+
+
+it('计划起止默认日期按 Asia/Shanghai 取日（00:00–07:59 不早一天）', () => {
+  // 2026-12-31 02:00 +08；UTC 取日会得到 12-30。
+  expect(dayText(new Date('2026-12-30T18:00:00Z'))).toBe('2026-12-31');
 });

@@ -35,6 +35,7 @@ import { quotationReaderToken, type QuotationReader } from './quotations.js';
 import { reconciliationReaderToken, type DatabaseReconciliationReader } from './reconciliation.js';
 import { returnsReaderToken, type ReturnsReader } from './returns.js';
 import { stockReaderToken, type StockReader } from './inventory.js';
+import { dateOnly } from '../helpers/date-only.js';
 
 /** 白名单被破坏、越权或分页越界时抛；路由把 code 翻成规则码与 HTTP 状态。 */
 export type ReportRuleCode =
@@ -141,10 +142,8 @@ const text = (value: unknown): string => {
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return JSON.stringify(value);
 };
-const dateOf = (value: string | Date | null | undefined): string => {
-  if (value === null || value === undefined) return '';
-  return typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10);
-};
+const dateOf = (value: string | Date | null | undefined): string =>
+  value === null || value === undefined ? '' : dateOnly(value);
 
 function definitionOf(row: DefinitionRow): LoadedDefinition {
   // 定义随种子入库，已执行的种子不改；类型与 ref 是代码常量这一份的追加元数据，
@@ -1050,8 +1049,8 @@ export class DatabaseReportEngine {
         if (!unrestricted) void builder.where('trace.user_id', actor);
         else if (query.userId !== undefined) void builder.where('trace.user_id', query.userId);
         if (query.reportKey !== undefined) void builder.where('trace.report_key', query.reportKey);
-        if (query.from !== undefined) void builder.where('trace.at', '>=', query.from);
-        if (query.to !== undefined) void builder.where('trace.at', '<=', `${query.to}T23:59:59Z`);
+        if (query.from !== undefined) void builder.where('trace.at', '>=', `${query.from}T00:00:00+08:00`);
+        if (query.to !== undefined) void builder.where('trace.at', '<=', `${query.to}T23:59:59.999+08:00`);
       });
     const countRow = await base.clone().clear('select').count('* as count').first() as
       | { count?: string | number } | undefined;
@@ -1060,7 +1059,7 @@ export class DatabaseReportEngine {
     return {
       items: rows.map((row) => ({
         id: row.id, userId: row.userId, reportKey: row.reportKey,
-        at: dateOf(row.at), format: 'csv' as const, filtersHash: row.filtersHash,
+        at: row.at instanceof Date ? row.at.toISOString() : String(row.at), format: 'csv' as const, filtersHash: row.filtersHash,
         rowCount: num(row.rowCount),
         user: { userId: row.userId, name: row.userName ?? '' },
       })),

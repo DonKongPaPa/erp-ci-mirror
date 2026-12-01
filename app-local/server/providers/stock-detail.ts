@@ -9,6 +9,7 @@ import type { Knex } from 'knex';
 
 import { bomExploderToken, type BomExploder } from './bom-explode.js';
 import { BomRuleError } from './boms.js';
+import { dateOnly, todayOnly } from '../helpers/date-only.js';
 
 /**
  * R-020 复刻补齐第二批：库存明细查询表（RS-INV-027）。
@@ -106,9 +107,9 @@ const positive = (value: number): number => Math.max(0, value);
 /** knex 的 groupBy + sum 结果类型不带 sum 出来的别名；按查询点声明的行类型收一下。 */
 const aggregateRows = <T>(rows: readonly unknown[]): T[] => rows as T[];
 
-const today = (): string => new Date().toISOString().slice(0, 10);
+const today = (): string => todayOnly();
 const dayOf = (value: Date | string | null): string | undefined =>
-  value === null ? undefined : new Date(value).toISOString().slice(0, 10);
+  value === null ? undefined : dateOnly(value);
 
 async function countOf(base: Knex.QueryBuilder): Promise<number> {
   const row = (await base.clone().clear('select').count('* as count').first()) as

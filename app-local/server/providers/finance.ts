@@ -22,6 +22,7 @@ import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { roundAmount } from './doc-amounts.js';
 import { writeBackPurchaseOrders, type WriteBackLogger } from './finance-writeback.js';
+import { dateOnly } from '../helpers/date-only.js';
 
 /**
  * R-065 第一片：支出记录与到票记录的读写服务。
@@ -352,8 +353,7 @@ const iso = (value: string | Date | null | undefined): string | null =>
   value === null || value === undefined
     ? null
     : value instanceof Date ? value.toISOString() : String(value);
-const day = (value: string | Date): string =>
-  typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10);
+const day = (value: string | Date): string => dateOnly(value);
 const nullableNum = (value: unknown): number | null =>
   value === null || value === undefined ? null : num(value);
 

@@ -16,6 +16,7 @@ import { recordOperation, type OperationLogInput } from '../helpers/record-opera
 
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
+import { dateOnly } from '../helpers/date-only.js';
 
 /**
  * R-019 波 2：BOM 头与行的读写、按生效日期选版、唯一与环校验。
@@ -111,9 +112,7 @@ export function round4(value: number): number {
 }
 
 function isoDate(value: string | Date): string {
-  return typeof value === 'string'
-    ? value.slice(0, 10)
-    : value.toISOString().slice(0, 10);
+  return dateOnly(value);
 }
 
 function isoTime(value: string | Date): string {

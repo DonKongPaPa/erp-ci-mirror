@@ -22,6 +22,7 @@ import {
   stockMutationsToken,
   type StockMutations,
 } from './inventory.js';
+import { dateOnly, shanghaiDate } from '../helpers/date-only.js';
 
 /** R-079 接入：路由传来的会话操作人；requestId 缺失时由服务层生成一个。 */
 export interface OperationContext {
@@ -255,10 +256,8 @@ const num = (value: string | number | null | undefined): number =>
 const iso = (value: string | Date | null | undefined): string | null =>
   value === null || value === undefined ? null
     : value instanceof Date ? value.toISOString() : String(value);
-const day = (value: string | Date | null | undefined): string | null => {
-  if (value === null || value === undefined) return null;
-  return typeof value === 'string' ? value.slice(0, 10) : iso(value)!.slice(0, 10);
-};
+const day = (value: string | Date | null | undefined): string | null =>
+  value === null || value === undefined ? null : dateOnly(value);
 
 interface HeaderRow {
   id: string;
@@ -587,7 +586,7 @@ export class DatabaseReturnsReader implements ReturnsReader {
     const all = docs.map((doc) => ({
       id: doc.id,
       docNo: doc.doc_no,
-      returnDate: day(doc.posted_at ?? doc.created_at),
+      returnDate: shanghaiDate(doc.posted_at ?? doc.created_at),
       status: doc.status as ReturnStatus,
       customerId: doc.partner_id,
       lines: lines.filter((line) => line.doc_id === doc.id)

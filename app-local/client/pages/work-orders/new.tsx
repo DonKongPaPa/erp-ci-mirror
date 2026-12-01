@@ -76,7 +76,7 @@ interface WorkOrderFormValues {
   readonly operationQtys: Readonly<Record<string, string>>;
 }
 
-const dayText = (date: Date): string => date.toISOString().slice(0, 10);
+import { dayText } from './dates.js';
 const defaultStart = dayText(new Date());
 const defaultEnd = dayText(new Date(Date.now() + 24 * 60 * 60 * 1000));
 

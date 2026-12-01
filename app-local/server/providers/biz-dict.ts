@@ -15,6 +15,7 @@ import {
 import type { Knex } from 'knex';
 
 import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+import { dateOnly } from '../helpers/date-only.js';
 
 /**
  * R-072 业务字典的读服务与写服务，以及给别的模块共用的 `assertActiveCodes`。
@@ -276,10 +277,8 @@ interface StoredEntry {
 const iso = (value: string | Date): string =>
   value instanceof Date ? value.toISOString() : String(value);
 
-const day = (value: string | Date | null): string | null => {
-  if (value === null) return null;
-  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value);
-};
+const day = (value: string | Date | null): string | null =>
+  value === null ? null : dateOnly(value);
 
 const view = (row: StoredEntry): BizDictEntry => ({
   id: row.id,

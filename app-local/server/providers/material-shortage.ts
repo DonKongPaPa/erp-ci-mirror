@@ -25,6 +25,7 @@ import {
   purchaseRequestsServiceToken,
   type PurchaseRequestService,
 } from './purchase-requests.js';
+import { dateOnly } from '../helpers/date-only.js';
 
 /**
  * R-019 波 3 加片二（W3-5）：缺料查询的读写、按组数算需求、现存量对减与转请购。
@@ -70,8 +71,7 @@ function fail(code: ShortageRuleCode, detail?: string): never {
 const MAX_PRODUCTS = 20;
 const num = (value: unknown): number => Number(value);
 const round4 = (value: number): number => Math.round((value + Number.EPSILON) * 10_000) / 10_000;
-const isoDate = (value: string | Date): string =>
-  typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10);
+const isoDate = (value: string | Date): string => dateOnly(value);
 const isoTime = (value: string | Date): string =>
   value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 /** 新建不传查询日期时按 Asia/Shanghai 的当天填，不依赖进程时区。 */

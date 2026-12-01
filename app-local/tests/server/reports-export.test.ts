@@ -140,3 +140,36 @@ test('留痕查询：普通角色传别人的 userId 仍只回自己，root 可�
   expect(filtered.total).toBe(1);
   expect((filtered.items as Row[])[0]?.userId).toBe(second.id);
 });
+
+
+test('留痕 from/to 按 +08 日边界：12-31 00:30 命中，前一秒不命中，at 是 ISO 时间戳', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const insideId = `trace-${randomUUID()}`;
+  const beforeId = `trace-${randomUUID()}`;
+  const base = {
+    userId: 'date-boundary-user', reportKey: 'income_record_detail',
+    format: 'csv', filtersHash: '0'.repeat(64), rowCount: 1,
+  };
+  await connection.query.insertInto('reportExportTraces').values([
+    { ...base, id: insideId, at: '2026-12-30T16:30:00Z' },
+    { ...base, id: beforeId, at: '2026-12-30T15:59:59Z' },
+  ]).execute();
+
+  const from = await jsonOf(await admin.fetch(
+    '/reports/export-traces?from=2026-12-31&pageSize=100', get(),
+  ));
+  const ids = (from.items as Row[]).map((row) => String(row.id));
+  expect(ids).toContain(insideId);
+  expect(ids).not.toContain(beforeId);
+  const inside = (from.items as Row[]).find((row) => row.id === insideId)!;
+  expect(new Date(String(inside.at)).toISOString()).toBe('2026-12-30T16:30:00.000Z');
+
+  const to = await jsonOf(await admin.fetch(
+    '/reports/export-traces?to=2026-12-30&pageSize=100', get(),
+  ));
+  const toIds = (to.items as Row[]).map((row) => String(row.id));
+  expect(toIds).toContain(beforeId);
+  expect(toIds).not.toContain(insideId);
+}, 30_000);

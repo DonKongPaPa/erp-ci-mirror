@@ -10,6 +10,7 @@ import { type OperationLogCall } from '../helpers/operation-log-call.js';
 import { recordOperation } from '../helpers/record-operation.js';
 import { anyPartnerRefs } from './partner-refs.js';
 import type { Knex } from 'knex';
+import { dateOnly } from '../helpers/date-only.js';
 
 /**
  * R-076：打印数据与痕迹。只查库，不授权（授权在路由上先做）；没有 `printPrice` 时
@@ -158,10 +159,8 @@ interface ItemRef extends RefRow { spec: string | null; unitCode: string }
 const num = (value: string | number | null | undefined): number | null =>
   value === null || value === undefined ? null : Number(value);
 const text = (value: string | null | undefined): string => value ?? '';
-const day = (value: string | Date | null | undefined): string | null => {
-  if (value === null || value === undefined) return null;
-  return typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10);
-};
+const day = (value: string | Date | null | undefined): string | null =>
+  value === null || value === undefined ? null : dateOnly(value);
 
 /** Asia/Shanghai 当前时刻，ISO 形状带 +08:00；不依赖进程时区。 */
 export function shanghaiNow(): string {
