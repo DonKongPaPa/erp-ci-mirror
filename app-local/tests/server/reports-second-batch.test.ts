@@ -57,6 +57,21 @@ const firstItem = (body: Row): Row => {
   return items[0]!;
 };
 
+/** 报表口径只算已提交订单：夹具先走真实提交，再让报表取数。 */
+async function createSubmitted(
+  admin: Parameters<typeof createOrder>[0],
+  kind: 'purchase' | 'sales',
+  body: Row = {},
+): Promise<Row> {
+  const order = await createOrder(admin, kind, body);
+  const path = kind === 'purchase'
+    ? `/purchase-orders/${String(order.id)}/submit`
+    : `/sales-orders/${String(order.id)}/submit`;
+  const response = await admin.fetch(path, write());
+  expect(response.status, `提交订单失败：${await response.clone().text()}`).toBe(200);
+  return order;
+}
+
 const reportsUser = async (
   admin: TestSession,
   testApp: Parameters<typeof signIn>[0],
@@ -103,10 +118,10 @@ test('采3 采购汇总按物品：次数、数量、加权均价与采购金额
     actions: [{ action: 'view' }, { action: 'viewPrice' }],
   }, { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'view' }] }]);
   const item = await prepareItem(connection);
-  await createOrder(admin, 'purchase', {
+  await createSubmitted(admin, 'purchase', {
     orderDate: '2026-11-26', lines: [{ itemId: item.itemId, qty: 2, price: 50, taxRate: 13 }],
   });
-  await createOrder(admin, 'purchase', {
+  await createSubmitted(admin, 'purchase', {
     orderDate: '2026-11-27', lines: [{ itemId: item.itemId, qty: 4, price: 100, taxRate: 13 }],
   });
 
@@ -131,10 +146,10 @@ test('采6 采购价格走势：按日期与物品两行，带规格 / 品牌 / 
     actions: [{ action: 'view' }, { action: 'viewPrice' }],
   }, { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'view' }] }]);
   const item = await prepareItem(connection);
-  const older = await createOrder(admin, 'purchase', {
+  const older = await createSubmitted(admin, 'purchase', {
     orderDate: '2026-11-26', lines: [{ itemId: item.itemId, qty: 2, price: 50, taxRate: 13 }],
   });
-  const newer = await createOrder(admin, 'purchase', {
+  const newer = await createSubmitted(admin, 'purchase', {
     orderDate: '2026-11-27', lines: [{ itemId: item.itemId, qty: 4, price: 100, taxRate: 13 }],
   });
 
@@ -166,10 +181,10 @@ test('销3 销售汇总按物品：次数、数量、加权均价与金额', asy
     actions: [{ action: 'view' }, { action: 'viewPrice' }],
   }, { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'view' }] }]);
   const item = await prepareItem(connection);
-  await createOrder(admin, 'sales', {
+  await createSubmitted(admin, 'sales', {
     orderDate: '2026-11-26', lines: [{ itemId: item.itemId, qty: 3, price: 100, taxRate: 13 }],
   });
-  await createOrder(admin, 'sales', {
+  await createSubmitted(admin, 'sales', {
     orderDate: '2026-11-27', lines: [{ itemId: item.itemId, qty: 1, price: 200, taxRate: 13 }],
   });
 
@@ -209,7 +224,7 @@ test('销5 销售汇总按销售员：一单一行，已收款不按明细行重
   const otherItem = await prepareItem(connection);
   const warehouseOne = await createWarehouse(admin);
   const warehouseTwo = await createWarehouse(admin);
-  const firstOrder = await createOrder(admin, 'sales', {
+  const firstOrder = await createSubmitted(admin, 'sales', {
     orderDate: '2026-11-26', handlerUserId: sales.id,
     warehouseId: String(warehouseOne.id), discountAmount: 20,
     lines: [
@@ -217,7 +232,7 @@ test('销5 销售汇总按销售员：一单一行，已收款不按明细行重
       { itemId: otherItem.itemId, qty: 1, price: 100, taxRate: 13 },
     ],
   });
-  const secondOrder = await createOrder(admin, 'sales', {
+  const secondOrder = await createSubmitted(admin, 'sales', {
     orderDate: '2026-11-27', handlerUserId: sales.id,
     warehouseId: String(warehouseTwo.id), discountAmount: 10,
     lines: [{ itemId: item.itemId, qty: 3, price: 100, taxRate: 13 }],
@@ -273,7 +288,7 @@ test('销3 次数按订单去重：同一订单同一物品多行只算一次', 
   }, { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'view' }] }]);
   const item = await prepareItem(connection);
   const otherItem = await prepareItem(connection);
-  const order = await createOrder(admin, 'sales', {
+  const order = await createSubmitted(admin, 'sales', {
     orderDate: '2026-11-26',
     lines: [
       { itemId: item.itemId, qty: 2, price: 100, taxRate: 13 },
@@ -302,7 +317,7 @@ test('裁列：没有 viewPrice 时均价与金额键不出现，数量列仍在
     resource: { type: 'composite', id: 'salesOrders' }, actions: [{ action: 'view' }],
   }]);
   const item = await prepareItem(connection);
-  await createOrder(admin, 'sales', {
+  await createSubmitted(admin, 'sales', {
     orderDate: '2026-11-26', lines: [{ itemId: item.itemId, qty: 2, price: 100, taxRate: 13 }],
   });
 
@@ -324,7 +339,7 @@ test('采购侧裁列：没有 viewPrice 时采3 / 采6 不出现均价与采购
     resource: { type: 'composite', id: 'purchaseOrders' }, actions: [{ action: 'view' }],
   }, { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'view' }] }]);
   const item = await prepareItem(connection);
-  await createOrder(admin, 'purchase', {
+  await createSubmitted(admin, 'purchase', {
     orderDate: '2026-11-26', lines: [{ itemId: item.itemId, qty: 2, price: 100, taxRate: 13 }],
   });
 

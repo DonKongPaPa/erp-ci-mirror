@@ -24,6 +24,7 @@ import { ConfirmDialog } from '#components/erp/confirm';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
+import { LegacyDocLinks, LegacySourceBadge } from '#components/erp/legacy-docs';
 import { errorText, type Translate } from '#components/erp/messages';
 import { StatusBadge } from '#components/status-badge';
 import { useRecord } from '#components/erp/record';
@@ -547,6 +548,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
                 })}
               </span>
             ) : null}
+            <LegacySourceBadge sourceSystem={doc.sourceSystem} readonly={doc.status === 'posted' || doc.status === 'void'} />
             <Link
               to='/stock'
               className='font-medium underline-offset-4 hover:underline'
@@ -593,6 +595,11 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
           emptyMessage={t('stockDocs.noLines')}
         />
       </DocumentSection>
+      {doc.legacyLinks === undefined || doc.legacyLinks.length === 0 ? null : (
+        <DocumentSection title={t('legacyDocs.links')}>
+          <LegacyDocLinks links={doc.legacyLinks} />
+        </DocumentSection>
+      )}
       <DocumentSection title={t('erp.docFiles.title')}>
         <DocFilesPanel
           files={doc.files ?? []}

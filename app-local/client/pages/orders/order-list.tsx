@@ -24,6 +24,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
+import { LegacySourceBadge } from '#components/erp/legacy-docs';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
@@ -173,7 +174,10 @@ export function OrderListPage({
         header: t('orderDocs.fields.orderNo'),
         // 首列点开这一张单的子页，列表还在下面。
         cell: ({ row }) => (
-          <RecordLink to={to(row.original)}>{row.original.orderNo}</RecordLink>
+          <span className='inline-flex min-w-0 items-center gap-2'>
+            <RecordLink to={to(row.original)}>{row.original.orderNo}</RecordLink>
+            <LegacySourceBadge sourceSystem={row.original.sourceSystem} />
+          </span>
         ),
       },
       {

@@ -214,9 +214,10 @@ test('采1 出数：物品 / 往来单位显示名称，物品类目解析不到
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const itemId = await createItem(connection);
   const supplier = await createPartner(admin, { isSupplier: true });
-  await createOrder(admin, 'purchase', {
+  const order = await createOrder(admin, 'purchase', {
     supplierId: supplier.id, lines: [{ itemId, qty: 3, price: 100 }],
   });
+  expect((await admin.fetch(`/purchase-orders/${String(order.id)}/submit`, write())).status).toBe(200);
   const result = await jsonOf(await admin.fetch('/reports/purchase_detail/run', write({
     filters: {}, dimensions: ['item', 'supplier', 'itemCategory'], measures: ['qty'],
   })));
@@ -271,8 +272,11 @@ test('按物品类目筛：筛出该类目的行、筛不出别的类目（真 P
   const categoryB = await createCategory(connection, codeB, '类目乙');
   const itemA = await createItemInCategory(connection, `IA${suffix}`, codeA);
   const itemB = await createItemInCategory(connection, `IB${suffix}`, codeB);
-  await createOrder(admin, 'purchase', { lines: [{ itemId: itemA, qty: 2 }] });
-  await createOrder(admin, 'purchase', { lines: [{ itemId: itemB, qty: 3 }] });
+  const orderA = await createOrder(admin, 'purchase', { lines: [{ itemId: itemA, qty: 2 }] });
+  const orderB = await createOrder(admin, 'purchase', { lines: [{ itemId: itemB, qty: 3 }] });
+  for (const order of [orderA, orderB]) {
+    expect((await admin.fetch(`/purchase-orders/${String(order.id)}/submit`, write())).status).toBe(200);
+  }
 
   const rowsFor = async (itemCategory: string): Promise<Row[]> => {
     const response = await admin.fetch('/reports/purchase_detail/run', write({

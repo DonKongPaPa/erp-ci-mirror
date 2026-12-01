@@ -27,6 +27,7 @@ import {
 } from '#components/erp/document';
 import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
+import { LegacyDocLinks, LegacySourceBadge } from '#components/erp/legacy-docs';
 import { OperationLogPanel } from '#components/erp/operation-log-panel';
 import { errorText, type Translate } from '#components/erp/messages';
 import { PendingButton } from '#components/pending-button';
@@ -313,6 +314,10 @@ export function OrderDetailPage({
       >
         <span className='flex min-w-0 flex-col gap-1'>
           <span>{orderStatusText(order, def, t)}</span>
+          <LegacySourceBadge
+            sourceSystem={order.sourceSystem}
+            readonly={order.apiStatus === 'received' || order.apiStatus === 'shipped' || order.apiStatus === 'cancelled'}
+          />
           {/* 全部数量都生成过入库单（出库单）还没过账：剩余为 0 而已到货为 0。 */}
           {order.status === 'ordered' &&
           order.lines.length > 0 &&
@@ -554,6 +559,11 @@ export function OrderDetailPage({
                 emptyMessage={t('orderDocs.form.linesEmpty')}
               />
             </DocumentSection>
+            {order.legacyLinks === undefined || order.legacyLinks.length === 0 ? null : (
+              <DocumentSection title={t('legacyDocs.links')}>
+                <LegacyDocLinks links={order.legacyLinks} />
+              </DocumentSection>
+            )}
             <DocumentSection title={t('erp.docFiles.title')}>
               <DocFilesPanel
                 files={order.files ?? []}

@@ -1250,6 +1250,15 @@ const zhCN: AppResource = {
     lookupDenied: '你的角色读不了物料或仓库的清单，显示不出名字，先显示标识。',
   },
   // R-020 入库单、出库单（《基座ERP前端设计》2.4、3.3）：同一个骨架，in / out 两组是各自的那几句话。
+  legacyDocs: {
+    archive: '迁移档案',
+    archiveReadonly: '迁移档案 · 已完结只读',
+    links: '关联单据（迁移档案）',
+    relation: {
+      order_to_inbound: '入库单',
+      order_to_outbound: '出库单',
+    },
+  },
   stockDocs: {
     detail: '库存单据',
     reasons: {

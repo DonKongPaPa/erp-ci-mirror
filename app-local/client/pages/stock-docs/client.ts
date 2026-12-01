@@ -68,6 +68,9 @@ export interface StockDoc {
   readonly remark: string;
   readonly sourceType: SourceType | null;
   readonly sourceId: string | null;
+  readonly sourceSystem?: string | null;
+  readonly sourceKey?: string | null;
+  readonly legacyLinks?: readonly import('../../components/erp/legacy-docs.js').LegacyDocLink[];
   /** R-070：采购入库单来自哪张检验单；老单据没有这个键。 */
   readonly inspectionId?: string | null;
   /** R-070 加片二：完工入库单来自哪张 FQC 检验单。 */

@@ -229,6 +229,11 @@ const StockDocSchema = z.object({
   remark: z.string(),
   sourceType: sourceType.nullable(),
   sourceId: z.string().nullable(),
+  sourceSystem: z.string().nullable().optional(),
+  sourceKey: z.string().nullable().optional(),
+  legacyLinks: z.array(z.object({
+    relation: z.string(), domain: z.string(), docNo: z.string(), id: z.string().nullable(),
+  })).optional(),
   createdById: z.string(),
   postedAt: z.string().nullable(),
   postedById: z.string().nullable(),

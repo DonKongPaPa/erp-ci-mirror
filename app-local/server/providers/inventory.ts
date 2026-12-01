@@ -15,6 +15,7 @@ import type { Knex } from 'knex';
 
 import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
 
+import { legacyLinksOf, type LegacyDocLinkView } from '../legacy-doc-links.js';
 import { IqcRuleError, reserveFqcInspection, reserveInspection } from './iqc.js';
 import { productUnitsToken, type ProductUnitsMutations } from './product-units.js';
 
@@ -206,6 +207,9 @@ export interface StockDocRecord {
   readonly remark: string;
   readonly sourceType: SourceType | null;
   readonly sourceId: string | null;
+  readonly sourceSystem: string | null;
+  readonly sourceKey: string | null;
+  readonly legacyLinks?: readonly LegacyDocLinkView[];
   readonly createdById: string;
   readonly postedAt: string | null;
   readonly postedById: string | null;
@@ -509,6 +513,8 @@ interface DocRow {
   remark: string;
   source_type: string | null;
   source_id: string | null;
+  source_system: string | null;
+  source_key: string | null;
   created_by_id: string;
   posted_at: string | Date | null;
   posted_by_id: string | null;
@@ -705,6 +711,8 @@ function docView(
     remark: row.remark,
     sourceType: row.source_type as SourceType | null,
     sourceId: row.source_id,
+    sourceSystem: row.source_system ?? null,
+    sourceKey: row.source_key ?? null,
     createdById: row.created_by_id,
     postedAt: iso(row.posted_at),
     postedById: row.posted_by_id,
@@ -1230,7 +1238,12 @@ export class DatabaseStockReader implements StockReader {
       .orderBy('id', 'asc');
     const refs = await refsOf(knex, [row]);
     const doc = docView(row, lines, refs, withPrice);
-    return { ...doc, files: await this.docFiles.filesOf(knex, 'stock_doc', id) };
+    const domain = row.doc_type === 'in' ? 'stock_in' : 'stock_out';
+    return {
+      ...doc,
+      files: await this.docFiles.filesOf(knex, 'stock_doc', id),
+      legacyLinks: await legacyLinksOf(knex, domain, row.source_key),
+    };
   }
 
   public async listBalances(query: BalanceListQuery): Promise<Page<BalanceRecord>> {

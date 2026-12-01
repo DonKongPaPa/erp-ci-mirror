@@ -18,6 +18,7 @@ const KINDS = {
     header: 'purchase_orders',
     lines: 'purchase_order_lines',
     progress: 'received_qty',
+    legacy: 'legacy_received_qty',
     complete: 'received',
     partial: 'partially_received',
   },
@@ -25,6 +26,7 @@ const KINDS = {
     header: 'sales_orders',
     lines: 'sales_order_lines',
     progress: 'shipped_qty',
+    legacy: 'legacy_shipped_qty',
     complete: 'shipped',
     partial: 'partially_shipped',
   },
@@ -34,6 +36,7 @@ interface LineRow {
   id: string;
   item_id: string;
   qty: string | number;
+  legacy_qty?: string | number | null;
 }
 interface TotalRow {
   item_id: string;
@@ -81,18 +84,20 @@ export async function syncOrderProgress(
   );
 
   const lines = await knex.raw<{ rows?: readonly LineRow[] }>(
-    `select id, item_id, qty from ${kind.lines} where order_id = ? order by id asc for update`,
+    `select id, item_id, qty, ${kind.legacy} as legacy_qty from ${kind.lines} where order_id = ? order by id asc for update`,
     [sourceId],
   );
   const typedLines = lines.rows ?? [];
   let touched = 0;
   for (const line of typedLines) {
-    const done = byItem.get(line.item_id) ?? 0;
+    const baseline = Number(line.legacy_qty ?? 0) || 0;
+    const done = baseline + (byItem.get(line.item_id) ?? 0);
     await knex(kind.lines).where({ id: line.id }).update({ [kind.progress]: done });
     if (Number(done) > 0) touched += 1;
   }
   const complete = typedLines.length > 0 && typedLines.every((line) => {
-    const done = byItem.get(line.item_id) ?? 0;
+    const baseline = Number(line.legacy_qty ?? 0) || 0;
+    const done = baseline + (byItem.get(line.item_id) ?? 0);
     return Number(done) >= Number(line.qty);
   });
   const status = complete ? kind.complete : touched > 0 ? kind.partial : 'ordered';

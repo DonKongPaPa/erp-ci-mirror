@@ -719,10 +719,12 @@ async function prepareDoc(
         const done = numberValue(lineContext, line.quantityDelivered ?? line.recQuantity, 'receivedQty', { min: 0 }) ?? 0;
         if (done > qty) issue(lineContext, 'LEGACY_QTY_OVERFLOW', 'receivedQty');
         lineRecord.received_qty = done;
+        lineRecord.legacy_received_qty = done;
       } else {
         const done = numberValue(lineContext, line.actualNum ?? line.outNum ?? line.receiverQuantity, 'shippedQty', { min: 0 }) ?? 0;
         if (done > qty) issue(lineContext, 'LEGACY_QTY_OVERFLOW', 'shippedQty');
         lineRecord.shipped_qty = done;
+        lineRecord.legacy_shipped_qty = done;
       }
       lineRecord.delivery_date = dateValue(lineContext, line.deliveryDeadlineDate, 'deliveryDeadlineDate');
     } else {
@@ -810,10 +812,12 @@ async function buildPatchLines(
         const done = numberValue(lineContext, line.quantityDelivered ?? line.recQuantity, 'receivedQty', { min: 0 }) ?? 0;
         if (done > qty) issue(lineContext, 'LEGACY_QTY_OVERFLOW', 'receivedQty');
         record.received_qty = done;
+        record.legacy_received_qty = done;
       } else {
         const done = numberValue(lineContext, line.actualNum ?? line.outNum ?? line.receiverQuantity, 'shippedQty', { min: 0 }) ?? 0;
         if (done > qty) issue(lineContext, 'LEGACY_QTY_OVERFLOW', 'shippedQty');
         record.shipped_qty = done;
+        record.legacy_shipped_qty = done;
       }
       record.delivery_date = dateValue(lineContext, line.deliveryDeadlineDate, 'deliveryDeadlineDate');
     } else {

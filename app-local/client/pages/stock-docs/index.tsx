@@ -24,6 +24,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
+import { LegacySourceBadge } from '#components/erp/legacy-docs';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { StatusBadge } from '#components/status-badge';
@@ -148,6 +149,11 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
             {row.original.docNo}
           </RecordLink>
         ),
+      },
+      {
+        id: 'source',
+        header: t('legacyDocs.archive'),
+        cell: ({ row }) => <LegacySourceBadge sourceSystem={row.original.sourceSystem} />,
       },
       {
         id: 'reason',

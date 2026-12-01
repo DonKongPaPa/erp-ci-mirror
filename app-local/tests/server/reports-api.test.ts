@@ -109,6 +109,7 @@ test('采1 / 入1 / 销2：采购、仓管、计划各自出数，列的键与�
     lines: [{ itemId, qty: 3, price: 113, taxRate: 13 }],
   });
   expect(String(order.id).length).toBeGreaterThan(0);
+  expect((await admin.fetch(`/purchase-orders/${String(order.id)}/submit`, write())).status).toBe(200);
   const detail = await run(purchase.session, 'purchase_detail', {
     filters: {}, dimensions: [], measures: ['qty', 'taxIncludedPrice', 'taxRate', 'taxIncludedAmount'],
   });
@@ -130,7 +131,8 @@ test('采1 / 入1 / 销2：采购、仓管、计划各自出数，列的键与�
   expect(stockResult.response.status).toBe(200);
   expect(Number(firstItem(stockResult.body).inQty)).toBe(5);
 
-  await createOrder(admin, 'sales', { lines: [{ itemId, qty: 4 }] });
+  const salesOrderForTracking = await createOrder(admin, 'sales', { lines: [{ itemId, qty: 4 }] });
+  expect((await admin.fetch(`/sales-orders/${String(salesOrderForTracking.id)}/submit`, write())).status).toBe(200);
   const tracking = await run(planning.session, 'sales_tracking', {
     filters: {}, dimensions: [], measures: ['shippedQty', 'unshippedQty', 'returnQty'],
   });

@@ -75,6 +75,9 @@ export interface OrderHeaderFields {
 
 export interface Order extends OrderHeaderFields {
   readonly id: string;
+  readonly sourceSystem?: string | null;
+  readonly sourceKey?: string | null;
+  readonly legacyLinks?: readonly import('../../components/erp/legacy-docs.js').LegacyDocLink[];
   readonly orderNo: string;
   readonly partnerId: string;
   readonly partner: OrderPartner | null;
@@ -195,6 +198,9 @@ export interface OrderLineResponse {
 export interface OrderResponse extends OrderHeaderFields {
   readonly id: string;
   readonly orderNo: string;
+  readonly sourceSystem?: string | null;
+  readonly sourceKey?: string | null;
+  readonly legacyLinks?: readonly import('../../components/erp/legacy-docs.js').LegacyDocLink[];
   /** 请购单转单时带上；详情用它回链到请购单（R-021 加片）。 */
   readonly purchaseRequestId?: string | null;
   /** D-077：回链上显示的单据号；没有来源时端点不带这个键。 */
@@ -304,6 +310,9 @@ export function toOrder(def: OrderKindDef, raw: OrderResponse): Order {
     }),
     id: raw.id,
     orderNo: raw.orderNo,
+    sourceSystem: raw.sourceSystem ?? null,
+    sourceKey: raw.sourceKey ?? null,
+    ...(raw.legacyLinks === undefined ? {} : { legacyLinks: raw.legacyLinks }),
     partnerId: purchase ? (raw.supplierId ?? '') : (raw.customerId ?? ''),
     partner: purchase ? (raw.supplier ?? null) : (raw.customer ?? null),
     orderDate: raw.orderDate,

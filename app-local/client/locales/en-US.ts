@@ -2377,6 +2377,15 @@ const enUS = {
       'Item and warehouse names cannot be shown because your role cannot read their lists; identifiers are shown instead.',
   },
   // R-020 入库单、出库单（《基座ERP前端设计》2.4、3.3）：同一个骨架，in / out 两组是各自的那几句话。
+  legacyDocs: {
+    archive: 'Migrated archive',
+    archiveReadonly: 'Migrated archive · closed, read-only',
+    links: 'Related documents (migrated archive)',
+    relation: {
+      order_to_inbound: 'Inbound',
+      order_to_outbound: 'Outbound',
+    },
+  },
   stockDocs: {
     detail: 'Stock document',
     reasons: {

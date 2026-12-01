@@ -27,6 +27,7 @@ import {
 import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
 import { partnerNameSubquery, partnerRef } from './partner-refs.js';
 import type { LineViolation } from './line-violations.js';
+import { legacyLinksOf, type LegacyDocLinkView } from '../legacy-doc-links.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import {
   stockMutationsToken,
@@ -133,6 +134,9 @@ export interface OrderHeaderView {
   readonly submittedAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** R-068：迁移档案来源；原生单为空。 */
+  readonly sourceSystem: string | null;
+  readonly sourceKey: string | null;
   readonly supplierId?: string;
   readonly customerId?: string;
   readonly warehouseId: string | null;
@@ -169,12 +173,14 @@ export interface PurchaseOrderRecord extends OrderHeaderView {
   readonly supplier: PartnerSummary | null;
   readonly lines: readonly OrderLineView[];
   readonly files?: readonly DocFileView[];
+  readonly legacyLinks?: readonly LegacyDocLinkView[];
 }
 export interface SalesOrderRecord extends OrderHeaderView {
   readonly customerId: string;
   readonly customer: PartnerSummary | null;
   readonly lines: readonly OrderLineView[];
   readonly files?: readonly DocFileView[];
+  readonly legacyLinks?: readonly LegacyDocLinkView[];
 }
 export type OrderRecord = PurchaseOrderRecord | SalesOrderRecord;
 
@@ -392,6 +398,8 @@ interface HeaderRow {
   submitted_at: string | Date | null;
   created_at: string | Date;
   updated_at: string | Date;
+  source_system: string | null;
+  source_key: string | null;
   paid_amount: string | number;
   invoiced_amount: string | number;
   received_amount?: string | number;
@@ -421,6 +429,8 @@ interface LineRow {
   price: string | number | null;
   received_qty: string | number;
   shipped_qty: string | number;
+  legacy_received_qty?: string | number | null;
+  legacy_shipped_qty?: string | number | null;
   delivery_date: string | Date | null;
   tax_rate: string | number | null;
   tax_excluded_price: string | number | null;
@@ -495,6 +505,8 @@ function headerView(
     invoicedAmount: num(row.invoiced_amount ?? 0),
     createdAt: String(iso(row.created_at)),
     updatedAt: String(iso(row.updated_at)),
+    sourceSystem: row.source_system ?? null,
+    sourceKey: row.source_key ?? null,
     warehouseId: row.warehouse_id ?? null,
     contactName: row.contact_name ?? null,
     contactPhone: row.contact_phone ?? null,
@@ -553,6 +565,14 @@ function partnerView(
     name: row.name,
     status: row.status as PartnerSummary['status'],
   };
+}
+
+function baselineOf(kind: OrderKind, line: LineRow): number {
+  return num(kind === 'purchase' ? line.legacy_received_qty : line.legacy_shipped_qty);
+}
+
+function remainingOfLine(kind: OrderKind, line: LineRow, issued: Map<string, number>): number {
+  return Math.max(0, num(line.qty) - baselineOf(kind, line) - (issued.get(line.item_id) ?? 0));
 }
 
 function lineView(
@@ -858,7 +878,7 @@ export class DatabaseOrderReader implements OrderReader {
         .where({ order_id: row.id }).orderBy('id', 'asc');
       const issued = await issuedByItem(knex, kind, row.id);
       const remainingOf = new Map(
-        lines.map((line) => [line.id, Math.max(0, num(line.qty) - (issued.get(line.item_id) ?? 0))]),
+        lines.map((line) => [line.id, remainingOfLine(kind, line, issued)]),
       );
       const open = lines.filter((line) => (remainingOf.get(line.id) ?? 0) > 0);
       if (open.length === 0) continue;
@@ -946,7 +966,7 @@ async function readDetail(
   const views = lines.map((line) => lineView(
     kind,
     line,
-    Math.max(0, num(line.qty) - (issued.get(line.item_id) ?? 0)),
+    remainingOfLine(kind, line, issued),
     withPrice,
   ));
   const summary = headerView(
@@ -956,6 +976,11 @@ async function readDetail(
     withPrice,
   );
   const fileViews = await docFiles.filesOf(knex, kind === 'purchase' ? 'purchase_order' : 'sales_order', id);
+  const legacyLinks = await legacyLinksOf(
+    knex,
+    kind === 'purchase' ? 'purchase_order' : 'sales_order',
+    row.source_key,
+  );
   return kind === 'purchase'
     ? {
       ...summary,
@@ -964,6 +989,7 @@ async function readDetail(
       ...(purchaseRequestDocNo !== null ? { purchaseRequestDocNo } : {}),
       lines: views,
       files: fileViews,
+      legacyLinks,
     }
     : {
       ...summary,
@@ -971,6 +997,7 @@ async function readDetail(
       customer: partnerView(partner),
       lines: views,
       files: fileViews,
+      legacyLinks,
     };
 }
 
@@ -1404,7 +1431,7 @@ export class DatabaseOrderMutations implements OrderMutations {
       const remainingOf = new Map(
         orderLines.map((line) => [
           line.id,
-          Math.max(0, num(line.qty) - (issued.get(line.item_id) ?? 0)),
+          remainingOfLine(kind, line, issued),
         ]),
       );
       let selected: readonly IssueLineInput[];

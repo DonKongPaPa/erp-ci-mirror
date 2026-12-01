@@ -139,6 +139,8 @@ const commonOrder = {
   submittedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  sourceSystem: z.string().nullable().optional(),
+  sourceKey: z.string().nullable().optional(),
   warehouseId: z.string().nullable().optional(),
   contactName: z.string().nullable().optional(),
   contactPhone: z.string().nullable().optional(),
@@ -158,6 +160,9 @@ const commonOrder = {
   invoicedAmount: z.number().optional(),
   files: z.array(z.object({
     id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
+  })).optional(),
+  legacyLinks: z.array(z.object({
+    relation: z.string(), domain: z.string(), docNo: z.string(), id: z.string().nullable(),
   })).optional(),
 } as const;
 const purchaseOrder = z.object({
