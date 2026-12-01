@@ -7,6 +7,8 @@ import {
   type AuthorizationEnv,
 } from '@nocobase/app-plugin-authorization/server';
 import type { Application } from '@nocobase/app-server/application';
+import { databaseManagerToken } from '@nocobase/db';
+import type { Knex } from 'knex';
 import {
   AuthorizationDeniedError,
   type CompositeResourceConditions,
@@ -49,6 +51,11 @@ import {
   type ItemRecord,
   type ItemRuleCode,
 } from '../providers/items.js';
+import {
+  DocFileRuleError,
+  docFilesToken,
+  type DocFileView,
+} from '../providers/doc-files.js';
 
 export type ItemsAction = 'view' | 'manage';
 export type ItemsContext = Context<AuthEnv & AuthorizationEnv>;
@@ -76,6 +83,8 @@ const RULE_STATUS: Readonly<
   'aux-unit-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'number-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'category-too-deep': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'image-too-many': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'file-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'lookup-not-found': { status: 'NOT_FOUND' },
   'lookup-ambiguous': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
@@ -100,6 +109,8 @@ const REASON: Readonly<Record<ItemRuleCode, string>> = {
   'aux-unit-invalid': 'ITEM_AUX_UNIT_INVALID',
   'number-invalid': 'ITEM_NUMBER_INVALID',
   'category-too-deep': 'CATEGORY_TOO_DEEP',
+  'image-too-many': 'ITEM_IMAGE_TOO_MANY',
+  'file-invalid': 'ITEM_FILE_INVALID',
   'lookup-not-found': 'ITEM_LOOKUP_NOT_FOUND',
   'lookup-ambiguous': 'ITEM_LOOKUP_AMBIGUOUS',
 };
@@ -120,12 +131,17 @@ export const unprocessableResponse = objectResponse(
   'The request violates an item rule (422).',
 );
 
-/** 三片端点共用的错误映射：只有 ItemRuleError 才翻译成稳定的 reason。 */
+/** 三片端点共用的错误映射：ItemRuleError 与附件校验错误都翻译成稳定的 reason。 */
 export function itemApiError(
   error: unknown,
   translate: Translator,
   locale: string,
 ): ApiError {
+  // RS-ITM-011：附件校验（不存在 / 别人的 / 已挂别的单据）按设计收口成
+  // 422 ITEM_FILE_INVALID，不能落到框架的 500。
+  if (error instanceof DocFileRuleError) {
+    return itemApiError(new ItemRuleError('file-invalid', error.code), translate, locale);
+  }
   if (!(error instanceof ItemRuleError)) throw error;
   const rule = RULE_STATUS[error.code];
   return new ApiError({
@@ -295,6 +311,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const authz = app.container.resolve(authorizationToken);
     const reader = app.container.resolve(itemsReaderToken);
     const mutations = app.container.resolve(itemsMutationsToken);
+    const docFiles = app.container.resolve(docFilesToken);
+    const database = app.container.resolve(databaseManagerToken);
 
     for (const base of ['/items', '/items/*']) {
       router.use(base, auth.required(), authz.middleware());
@@ -439,9 +457,23 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         if (row === undefined) throw missingItem(context, 'item-not-found');
         const visible = await priceVisibility(context);
         const canStock = await hasStockView(context);
-        return context.json(
-          visibleItem(row, visible.canPurchase, visible.canSales, canStock),
-        );
+        // RS-ITM-011：图片按 imageFileIds 的 id 逐个取回，保持数组顺序；附件按 owner 取。
+        const knex = await database.connection().client<Knex>();
+        const images: DocFileView[] = [];
+        for (const fileId of row.imageFileIds ?? []) {
+          const file = await docFiles.find(knex, fileId);
+          if (file !== undefined) {
+            images.push({
+              id: file.id, name: file.name, contentType: file.contentType, size: file.size,
+            });
+          }
+        }
+        const files = await docFiles.filesOf(knex, 'item', row.id);
+        return context.json({
+          ...visibleItem(row, visible.canPurchase, visible.canSales, canStock),
+          images,
+          files,
+        });
       },
     );
 
@@ -550,14 +582,51 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         if (Object.keys(body).length === 0) {
           throw itemRuleError(context, 'empty-patch');
         }
+        const op = operationOf(context);
         const row = await withItemErrors(context, async () =>
-          mutations.update(context.req.param('id'), body, undefined, operationOf(context)),
+          mutations.update(context.req.param('id'), body, op.actor.actorId, undefined, op),
         );
         const visible = await priceVisibility(context);
         const canStock = await hasStockView(context);
         return context.json(
           visibleItem(row, visible.canPurchase, visible.canSales, canStock),
         );
+      },
+    );
+
+    router.post(
+      '/items/:id/copy',
+      describeRoute({
+        tags: ['Items'],
+        summary: 'Copy an item with a freshly issued code',
+        description:
+          'Requires items.manage (the resource write action covering create). Copies fields, issues a new code, and always creates an active item; image ids and attachments are not copied (doc_files has a single owner). Inactive items can be copied. No body is read; a client-supplied code is never accepted.',
+        operationId: 'copyItem',
+        responses: {
+          '201': objectResponse(ItemSchema, 'The copied item'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '409': apiErrorResponse(409),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context) => {
+        await authorizeItems(context, 'manage');
+        const session = context.get('auth');
+        if (session?.user?.id === undefined || session.user.id === null) {
+          throw itemRuleError(context, 'invalid-input', 'auth');
+        }
+        const row = await withItemErrors(context, async () =>
+          mutations.copy(
+            context.req.param('id'),
+            String(session.user.id),
+            undefined,
+            operationOf(context),
+          ),
+        );
+        const visible = await priceVisibility(context);
+        return context.json(visibleItem(row, visible.canPurchase, visible.canSales), 201);
       },
     );
 

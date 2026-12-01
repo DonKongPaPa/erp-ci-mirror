@@ -21,6 +21,7 @@ import { PURCHASE, SALES } from '../orders/kinds.js';
 import type { SourceOption } from './client.js';
 import { ReturnsClient } from './client.js';
 import type { LineDraft } from './model.js';
+import { linesFromOrder, pickedKey } from './picked-lines.js';
 import { returnResource, type ReturnKindDef } from './page-id.js';
 
 export interface PickedSource {
@@ -28,10 +29,6 @@ export interface PickedSource {
   readonly sourceId: string;
   readonly sourceLabel: string;
   readonly lines: readonly LineDraft[];
-}
-
-function key(): string {
-  return `picked-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 /**
@@ -98,7 +95,7 @@ export function SourcePickerDialog({
     const lines: LineDraft[] = source.lines
       .filter((line) => line.remainQty > 0)
       .map((line) => ({
-        key: key(),
+        key: pickedKey(),
         sourceLineId: line.sourceLineId,
         itemId: line.itemId,
         itemLabel: line.itemId,
@@ -115,22 +112,12 @@ export function SourcePickerDialog({
   }, [onPick, onOpenChange]);
 
   const pickOrder = useCallback((order: Order): void => {
-    const lines: LineDraft[] = order.lines
-      .filter((line) => line.doneQty > 0)
-      .map((line) => ({
-        key: key(),
-        sourceLineId: line.id,
-        itemId: line.itemId,
-        itemLabel: line.itemId,
-        unitCode: '',
-        warehouseId: order.warehouseId ?? '',
-        batchNo: '',
-        qty: line.doneQty,
-        remainQty: line.doneQty,
-        returnQty: '',
-        note: '',
-      }));
-    onPick({ sourceType: 'order', sourceId: order.id, sourceLabel: order.orderNo, lines });
+    onPick({
+      sourceType: 'order',
+      sourceId: order.id,
+      sourceLabel: order.orderNo,
+      lines: linesFromOrder(order),
+    });
     onOpenChange(false);
   }, [onPick, onOpenChange]);
 

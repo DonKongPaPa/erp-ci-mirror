@@ -504,7 +504,9 @@ export class DatabaseImportToolService implements ImportToolService {
     };
     if (existing !== undefined) {
       if (mode === 'update') {
-        actions.push(async (tx) => { await this.itemsMutations.update(existing.id, patch, tx); });
+        actions.push(async (tx, _mode, actorId) => {
+          await this.itemsMutations.update(existing.id, patch, actorId, tx);
+        });
         updated();
       } else {
         skipped();

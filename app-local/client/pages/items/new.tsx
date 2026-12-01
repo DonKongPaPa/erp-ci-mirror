@@ -1,11 +1,12 @@
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 
 import { FormDialog } from '#components/erp/form-dialog';
 import { FormRoute, RecordRoute } from '#components/erp/form-route';
+import { Checkbox } from '#components/ui/checkbox';
 
 import { ItemsClient } from './client.js';
 import { useItemDictionaries } from './dictionaries.js';
@@ -39,6 +40,8 @@ export default function ItemNewPage(): ReactElement {
     action: 'viewSalesPrice',
   });
   const dictionaries = useItemDictionaries(manage.can, manage.isPending);
+  // RS-ITM-012：新建默认勾选「连续新建」（旧系统的默认值）。
+  const [continuous, setContinuous] = useState(true);
   const title = t('items.form.newTitle');
   return (
     <FormRoute title={title} pending={manage.isPending} allowed={manage.can}>
@@ -52,6 +55,13 @@ export default function ItemNewPage(): ReactElement {
             validate={(values) => validateItem(values, t)}
             fieldErrors={itemFieldErrors}
             save={(values) => client.create(itemCreateInput(values))}
+            keepOpen={() => continuous}
+            resetOnKeep={(values) => ({
+              ...EMPTY_ITEM_FORM,
+              unitCode: values.unitCode,
+              categoryCode: values.categoryCode,
+              itemType: values.itemType,
+            })}
             onSuccess={(item) => {
               // 列表按编码升序，新记录的编码最大、排在最后一页；提示里带「查看」，点开就是它的详情。
               const view = (): void =>
@@ -67,12 +77,22 @@ export default function ItemNewPage(): ReactElement {
             }}
           >
             {(form) => (
-              <ItemFields
-                form={form}
-                dictionaries={loaded}
-                canViewPurchasePrice={purchasePrice.can}
-                canViewSalesPrice={salesPrice.can}
-              />
+              <>
+                <ItemFields
+                  form={form}
+                  dictionaries={loaded}
+                  canViewPurchasePrice={purchasePrice.can}
+                  canViewSalesPrice={salesPrice.can}
+                />
+                <label className='flex items-center gap-2 text-sm'>
+                  <Checkbox
+                    aria-label={t('items.actions.continuousCreate')}
+                    checked={continuous}
+                    onCheckedChange={(next) => setContinuous(next === true)}
+                  />
+                  {t('items.actions.continuousCreate')}
+                </label>
+              </>
             )}
           </FormDialog>
         )}

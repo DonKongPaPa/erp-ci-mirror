@@ -71,6 +71,9 @@ const enUS = {
       'auxUnitInvalid': 'The auxiliary unit and its ratio must be given together; the ratio must be positive and the auxiliary unit active and different from the base unit.',
       'numberInvalid': 'Prices must not be negative and the purchase lead days must be between 0 and 3650.',
       'categoryTooDeep': 'An item category can have at most three levels.',
+      // RS-ITM-011：图片与附件校验。
+      'imageTooMany': 'An item can have at most six product images.',
+      'fileInvalid': 'An attachment id is invalid or does not exist.',
       // RS-INV-005 / R-022 batch 3: the exact barcode / code scan lookup.
       'lookupNotFound': 'No item matches this barcode or code.',
       'lookupAmbiguous': 'This barcode or code matches several items; the item is ambiguous.',
@@ -224,6 +227,8 @@ const enUS = {
       discountInvalid: 'The discount must not be negative or exceed the tax-included total.',
       dictCodeInvalid: 'The project code is not active in the dictionary.',
       personInvalid: 'The handler or taker is not an active employee, or the department is inactive.',
+      // RS-ITM-025：服务类物品不能进出入库单行。
+      itemTypeInvalid: 'A service item cannot be used on a stock document line.',
       // RS-INV-002: the hand-filled document number (system number unchecked).
       docNoRequired: 'The hand-filled document number cannot be empty.',
       docNoTaken: 'That document number is already used by another stock document.',
@@ -498,6 +503,8 @@ const enUS = {
       // R-019 replication item 3: BOM operation area rule codes.
       operationInvalid: 'The operation must reference an active catalog operation.',
       operationStepTaken: 'Step numbers cannot repeat within one BOM.',
+      // RS-ITM-025：服务类物品不能进 BOM 配件行。
+      itemTypeInvalid: 'A service item cannot be used on a BOM line.',
     },
   },
   // R-019 波 3 加片二：缺料查询规则码文案；端点在缺键时用英文原句兜底。

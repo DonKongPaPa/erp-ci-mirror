@@ -73,6 +73,12 @@ export interface FormDialogProps<V, R> {
   /** 服务端收下了：提示、刷新列表都在这里做，之后对话框自己关。 */
   readonly onSuccess: (result: R) => unknown;
   /**
+   * RS-ITM-012 / R-071 条目 7「连续新建」：返回 true 时保存后不关对话框、不导航，
+   * 用 resetOnKeep 给出的干净表单继续填。默认不传，既有表单行为不变。
+   */
+  readonly keepOpen?: (result: R) => boolean;
+  readonly resetOnKeep?: (values: V, result: R) => V;
+  /**
    * 保存成功、对话框关掉之后去的地址（新记录的详情页，用回包里的 id 拼）。
    * 不能在 onSuccess 里 navigate：关闭对话框的导航（回父路由、replace）在它之后发起，
    * 同一拍里会把它盖回列表；这里等 close 完成后再导航，先后顺序是确定的。
@@ -118,6 +124,8 @@ export function FormDialog<V, R>({
   relatedFields,
   save,
   onSuccess,
+  keepOpen,
+  resetOnKeep,
   successTo,
   fieldErrors,
   blockSubmitOn,
@@ -152,6 +160,8 @@ export function FormDialog<V, R>({
           relatedFields={relatedFields}
           save={save}
           onSuccess={onSuccess}
+          keepOpen={keepOpen}
+          resetOnKeep={resetOnKeep}
           successTo={successTo}
           fieldErrors={fieldErrors}
           busy={busy}
@@ -172,6 +182,8 @@ function FormDialogBody<V, R>({
   relatedFields,
   save,
   onSuccess,
+  keepOpen,
+  resetOnKeep,
   successTo,
   fieldErrors,
   busy,
@@ -186,6 +198,8 @@ function FormDialogBody<V, R>({
   readonly relatedFields: FormDialogProps<V, R>['relatedFields'];
   readonly save: FormDialogProps<V, R>['save'];
   readonly onSuccess: FormDialogProps<V, R>['onSuccess'];
+  readonly keepOpen: FormDialogProps<V, R>['keepOpen'];
+  readonly resetOnKeep: FormDialogProps<V, R>['resetOnKeep'];
   readonly successTo: FormDialogProps<V, R>['successTo'];
   readonly fieldErrors: FormDialogProps<V, R>['fieldErrors'];
   readonly busy: boolean;
@@ -248,6 +262,14 @@ function FormDialogBody<V, R>({
     try {
       const result = await save(values);
       await onSuccess(result);
+      if (keepOpen?.(result) === true) {
+        // 连续新建：对话框还开着，换一张干净表单；单位 / 类目 / 类型保留。
+        setValues(resetOnKeep?.(values, result) ?? values);
+        setErrors(() => ({}));
+        setAsyncErrors(() => ({}));
+        setSaved(false);
+        return;
+      }
       setSaved(true);
       // 保存成功了，关掉对话框不再问「放弃未保存的更改」。
       leave.allow();

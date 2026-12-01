@@ -94,15 +94,21 @@ export function OrderFormPage({
   const { t } = useTranslation();
   const api = useApiClient();
   const params = useParams();
+  const location = useLocation();
   const orderId = editing ? (params[def.param] ?? '') : '';
   const client = useMemo(() => new OrdersClient(api, def), [api, def]);
   const view = useCan({ resource: def.resource, action: 'view' });
   const create = useCan({ resource: def.resource, action: 'create' });
   const update = useCan({ resource: def.resource, action: 'update' });
   const allowed = editing ? update.can : create.can;
+  // R-021 条目 11：「复制」在新建页带 `?copyFrom=<订单 id>`：读原单，只把表头与
+  // 明细的**原始输入**带进一张新草稿；附件、入库 / 到票 / 付款都是别的表或附件列，
+  // 不跟着搬（复制的是采购申请，不是历史记录）。编辑态忽略这个参数。
+  const copyFromId = editing ? '' : (new URLSearchParams(location.search).get('copyFrom') ?? '');
+  const copyRecord = useOrder(def, copyFromId, copyFromId !== '' && view.can);
   const pending = editing
     ? update.isPending || view.isPending
-    : create.isPending;
+    : create.isPending || (copyFromId !== '' && (view.isPending || copyRecord.loading));
   const itemsView = useCan({
     resource: { type: 'composite', id: 'items' },
     action: 'view',
@@ -208,10 +214,17 @@ export function OrderFormPage({
     );
   return (
     <OrderForm
-      key={order?.updatedAt}
+      key={order?.updatedAt ?? copyRecord.data?.updatedAt}
       def={def}
       client={client}
-      initial={order ? orderFormOf(order) : emptyOrderForm()}
+      initial={
+        order
+          ? orderFormOf(order)
+          : copyRecord.data
+            // 复制只搬表头与明细的原始输入；原单的附件不跟到新草稿。
+            ? { ...orderFormOf(copyRecord.data), fileIds: [] }
+            : emptyOrderForm()
+      }
       order={order}
       items={items.items}
       partners={partners.items}

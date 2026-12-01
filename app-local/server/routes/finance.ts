@@ -210,6 +210,8 @@ interface Query {
   invoiceTypeCode?: string; invoiceNo?: string; projectCode?: string;
   initiatorUserId?: string;
   from?: string; to?: string; q?: string; page: number; pageSize: number;
+  /** R-021 条目 11：按行上的采购订单反查（到票 / 付款页签）。 */
+  purchaseOrderId?: string;
 }
 
 const mapLines = (lines: Body['lines']): CreateFinanceInput['lines'] =>

@@ -76,6 +76,7 @@ export default function RequestFormPage({
   const { t } = useTranslation();
   const api = useApiClient();
   const params = useParams();
+  const location = useLocation();
   const id = editing ? (params.financeRequestId ?? '') : '';
   const client = useMemo(() => new FinanceRequestsClient(api), [api]);
   const view = useCan({ resource: FINANCE_REQUESTS_RESOURCE, action: 'view' });
@@ -170,7 +171,17 @@ export default function RequestFormPage({
       key={request?.updatedAt}
       client={client}
       editing={editing}
-      initial={request ? requestFormOf(request) : emptyRequestForm()}
+      initial={
+        request
+          ? requestFormOf(request)
+          // R-021 条目 11：详情页「请款」带 `?amount=` 进新建页，只预填金额。
+          : {
+              ...emptyRequestForm(),
+              amount: editing
+                ? ''
+                : (new URLSearchParams(location.search).get('amount') ?? ''),
+            }
+      }
       request={request}
       people={people.items}
       expenseTypes={expenseTypes.items}

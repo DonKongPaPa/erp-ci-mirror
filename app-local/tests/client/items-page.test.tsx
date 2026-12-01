@@ -399,6 +399,10 @@ describe('R-019 物料页', () => {
       within(dialog).getByRole('textbox', { name: 'Legacy code' }),
       'L-009',
     );
+    // RS-ITM-012 后新建默认勾选「连续新建」；这条验的是保存后回列表，先取消勾选。
+    await userEvent.click(
+      within(dialog).getByRole('checkbox', { name: 'Keep creating' }),
+    );
     await userEvent.click(
       within(dialog).getByRole('button', { name: enUS.erp.actions.create }),
     );

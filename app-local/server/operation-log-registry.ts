@@ -278,6 +278,8 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/invoice-receipts/:id/void'],
   ['POST', '/api/item-categories'],
   ['POST', '/api/items'],
+  // RS-ITM-006：行末「复制」新端点，单独接操作记录。
+  ['POST', '/api/items/:id/copy'],
   ['POST', '/api/job-grades'],
   ['POST', '/api/knowledge/docs'],
   ['POST', '/api/knowledge/docs/:docId/archive'],
@@ -614,6 +616,7 @@ const ITEM_WHITELIST = [
   'code', 'name', 'spec', 'itemType', 'categoryCode', 'unitCode', 'status',
   'legacyCode', 'note', 'englishName', 'stockMin', 'stockMax', 'barcode',
   'brand', 'manufacturerModel', 'auxUnitCode', 'unitRatio', 'purchaseLeadDays',
+  'description', 'imageFileIds', 'fileIds',
 ] as const;
 const ITEM_SENSITIVE = ['basePurchasePrice', 'baseSalesPrice'] as const;
 const CATEGORY_WHITELIST = ['id', 'code', 'name', 'parentId', 'sort', 'status'] as const;
@@ -1075,6 +1078,13 @@ const QUOTATION_CONFIG_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   )],
 ]);
 
+/** R-019 第三批 RS-ITM-006：物品复制端点单独一张表，不改别人的批次。 */
+const ITEMS_COPY_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/items/:id/copy', wiredRow(
+    'items', 'copy', ['name', 'itemType', 'unitCode', 'description', 'imageFileIds'], [],
+  )],
+]);
+
 const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   FINANCE_WIRED,
   STOCK_WIRED,
@@ -1093,6 +1103,7 @@ const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   REPL_WORK_TIME_WIRED,
   CUSTOMER_CONTACT_RECORD_WIRED,
   QUOTATION_CONFIG_WIRED,
+  ITEMS_COPY_WIRED,
 ];
 
 /** 各批次表的行数，顺序同 WIRED_BATCHES；守门测试用它查同一个端点被两批接入。 */

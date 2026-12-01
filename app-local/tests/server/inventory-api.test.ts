@@ -999,6 +999,77 @@ test('RS-INV-002：改草稿显式手填换号、撞号 409；勾选或缺省时
   }
 }, 30_000);
 
+// RS-INV-002 × R-094：手填单号撞上委外回厂单仍按单号冲突处理，不能被委外来源分流。
+test('RS-INV-002 × R-094：手填单号撞上委外回厂单/委外来源单仍是 409 STOCK_DOC_NO_TAKEN', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const sourceWarehouse = await createWarehouse(admin);
+  const targetWarehouse = await createWarehouse(admin);
+  const materialItem = await createItem(connection);
+  const productItem = await createItem(connection);
+  const partner = await createPartner(admin, { isSupplier: true });
+
+  // 发料前先在原料仓备货：走既有 other_in 单据并过账，不直接改现存量表。
+  const seeded = await admin.fetch('/stock-docs', write({
+    docType: 'in', reason: 'other_in',
+    lines: [{ itemId: materialItem, warehouseId: String(sourceWarehouse.id), qty: 10 }],
+  }));
+  expect(seeded.status).toBe(201);
+  const seededId = String((await jsonOf(seeded)).id);
+  expect((await admin.fetch(`/stock-docs/${seededId}/post`, write())).status).toBe(200);
+
+  const created = await admin.fetch('/outsourcing-orders', write({
+    recordDate: '2026-12-02',
+    sourceWarehouseId: sourceWarehouse.id,
+    targetWarehouseId: targetWarehouse.id,
+    partnerId: partner.id,
+    productLines: [{ itemId: productItem, qty: 2 }],
+    materialLines: [{ itemId: materialItem, qty: 2 }],
+  }));
+  expect(created.status, `建委外单失败：${await created.clone().text()}`).toBe(201);
+  const orderId = String((await jsonOf(created)).id);
+  const findOutsourceDoc = async (reason: 'other_out' | 'other_in'): Promise<Row> => {
+    const list = await jsonOf(await admin.fetch('/stock-docs?pageSize=100', get()));
+    const found = (list.items ?? []).find((row) =>
+      row.outsourcingOrderId === orderId && row.reason === reason);
+    expect(found, `找不到委外 ${reason} 单据`).toBeDefined();
+    return await jsonOf(await admin.fetch(`/stock-docs/${String((found as Row).id)}`, get()));
+  };
+  const issue = await findOutsourceDoc('other_out');
+  expect((await admin.fetch(`/stock-docs/${String(issue.id)}/post`, write())).status).toBe(200);
+  expect((await admin.fetch(`/outsourcing-orders/${orderId}/complete`, write())).status).toBe(200);
+  const receipt = await findOutsourceDoc('other_in');
+  expect(receipt.docType).toBe('in');
+  expect(receipt.outsourcingOrderId).toBe(orderId);
+
+  // 委外回厂单带 outsourcing_order_id；手填它的号撞的是 uq_stock_docs_doc_no，
+  // 不是 uq_stock_docs_outsource_receipt —— 仍必须是单号冲突。
+  const clashOnReceipt = await admin.fetch('/stock-docs', write({
+    docType: 'in', reason: 'purchase_receipt',
+    useSystemNumber: false, docNo: String(receipt.docNo),
+    lines: [{ itemId: productItem, warehouseId: String(targetWarehouse.id), qty: 1 }],
+  }));
+  expect(clashOnReceipt.status, `撞委外回厂单号应当 409：${await clashOnReceipt.clone().text()}`).toBe(409);
+  expect((await jsonOf(clashOnReceipt)).error?.reason).toBe('STOCK_DOC_NO_TAKEN');
+
+  // 来源是委外单的手工单也不能按来源放行重复号：修复必须按约束名分流。
+  const manualBody = {
+    docType: 'in', reason: 'other_in', partnerId: partner.id,
+    sourceType: 'outsourcingOrder', sourceId: orderId,
+    useSystemNumber: false, docNo: 'RK-OUTSRC-001',
+    lines: [{ itemId: productItem, warehouseId: String(targetWarehouse.id), qty: 1 }],
+  };
+  const manual = await admin.fetch('/stock-docs', write(manualBody));
+  expect(manual.status, `建委外来源手工单失败：${await manual.clone().text()}`).toBe(201);
+  const duplicate = await admin.fetch('/stock-docs', write(manualBody));
+  expect(duplicate.status, `委外来源手工单撞号应当 409：${await duplicate.clone().text()}`).toBe(409);
+  expect((await jsonOf(duplicate)).error?.reason).toBe('STOCK_DOC_NO_TAKEN');
+  expect(
+    await connection.repository<Row>('stockDocs').findMany({ filter: { docNo: 'RK-OUTSRC-001' } }),
+  ).toHaveLength(1);
+}, 30_000);
+
 // RS-INV-028：现存量与流水按批次号精确筛选；组合筛选同时生效，前缀不算命中。
 test('RS-INV-028：balances 与 transactions 按 batchNo 精确筛选，与物料/仓库/时间组合生效', async ({
   testApp, connection,

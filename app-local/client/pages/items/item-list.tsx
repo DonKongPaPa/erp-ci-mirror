@@ -1,10 +1,15 @@
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useUserPreference } from '@nocobase/app-plugin-users/client/preferences';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
-import { useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Link, useLocation } from 'react-router';
 
+import {
+  ColumnConfigButton,
+  type ColumnConfigColumn,
+} from '#components/data-table';
 import { ActiveBadge, TypeBadge } from '#components/erp/detail';
 import {
   FilterRow,
@@ -35,6 +40,23 @@ const ITEM_FILTER_KEYS = [
 ] as const;
 const detailLink = (item: Item, search = '') =>
   `/items/${encodeURIComponent(item.id)}${search}`;
+
+/** 手机视口；matchMedia 不可用时按桌面处理，不给测试环境添前置条件。 */
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(
+    () =>
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 767px)').matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 767px)');
+    const onChange = (): void => setPhone(mql.matches);
+    mql.addEventListener?.('change', onChange);
+    return () => mql.removeEventListener?.('change', onChange);
+  }, []);
+  return phone;
+}
 const editLink = (item: Item, search = '') =>
   `${detailLink(item, search)}/edit`;
 
@@ -65,6 +87,7 @@ export function ItemList({
     action: 'stockView',
   });
   const dictionaries = useItemDictionaries(canView, pending);
+  const isMobile = usePhone();
   const list = useEntityList<Item>({
     path: 'items',
     filterKeys: ITEM_FILTER_KEYS,
@@ -79,6 +102,23 @@ export function ItemList({
     description: t('items.deactivateDescription'),
     reload: list.reload,
   });
+  // RS-ITM-005：隐藏列只记 id，存当前登录人的偏好；坏的旧值回落成全显示。
+  const [hiddenColumns, setHiddenColumns] = useUserPreference<readonly string[]>(
+    'items.columns',
+    {
+      defaultValue: [],
+      parse: (value) =>
+        Array.isArray(value) && value.every((one) => typeof one === 'string')
+          ? value
+          : undefined,
+    },
+  );
+  const setService = useCallback(
+    (item: Item): void => {
+      void client.update(item.id, { itemType: 'service' }).then(list.reload);
+    },
+    [client, list.reload],
+  );
   // 带着筛选进来（地址栏里有类型或分类）时展开行先打开，让人看得见当前值。
   const [expanded, setExpanded] = useState(() =>
     Boolean(
@@ -98,14 +138,47 @@ export function ItemList({
         return (
           <RowActions
             label={t('erp.fields.actionsFor', { name: item.name })}
-            actions={
-              item.status === 'active'
+            actions={[
+              ...(item.status === 'active'
                 ? [
                     {
                       key: 'edit',
                       label: t('erp.actions.edit'),
                       render: <Link to={editLink(item, location.search)} />,
                     },
+                  ]
+                : []),
+              // RS-ITM-006：复制生成新编码的物品；停用物品也能复制。
+              {
+                key: 'copy',
+                label: t('items.actions.copy'),
+                onClick: () => {
+                  void client.copy(item.id).then(list.reload);
+                },
+              },
+              {
+                key: 'viewStock',
+                label: t('items.actions.viewStock'),
+                render: (
+                  <Link to={`/stock?itemId=${encodeURIComponent(item.id)}`} />
+                ),
+              },
+              {
+                key: 'supplierQuote',
+                label: t('items.actions.supplierQuoteUnavailable'),
+                disabled: true,
+              },
+              ...(item.itemType === 'service'
+                ? []
+                : [
+                    {
+                      key: 'setService',
+                      label: t('items.actions.setService'),
+                      onClick: () => setService(item),
+                    },
+                  ]),
+              ...(item.status === 'active'
+                ? [
                     {
                       key: 'deactivate',
                       label: t('erp.actions.deactivate'),
@@ -119,8 +192,8 @@ export function ItemList({
                       label: t('erp.actions.activate'),
                       onClick: () => activate(item),
                     },
-                  ]
-            }
+                  ]),
+            ]}
           />
         );
       },
@@ -262,11 +335,39 @@ export function ItemList({
     purchasePrice.can,
     salesPrice.can,
     stockView.can,
+    client,
+    setService,
+    list.reload,
   ]);
+
+  // RS-ITM-005：首列编码与行末操作始终显示，其余列按偏好勾选。
+  const configurableColumns: readonly ColumnConfigColumn[] = columns
+    .filter((column) =>
+      column.id !== undefined && column.id !== 'code' && column.id !== 'actions',
+    )
+    .map((column) => ({
+      id: column.id!,
+      label: typeof column.header === 'string' ? column.header : column.id!,
+    }));
+  const visibleColumns = columns.filter(
+    (column) =>
+      column.id === undefined ||
+      column.id === 'code' ||
+      column.id === 'actions' ||
+      !hiddenColumns.includes(column.id),
+  );
+  const columnConfig = (
+    <ColumnConfigButton
+      columns={configurableColumns}
+      hiddenIds={hiddenColumns}
+      onChange={setHiddenColumns}
+    />
+  );
 
   const typeOptions: readonly FilterOption[] = [
     { value: 'material', label: itemTypeLabel('material', t) },
     { value: 'product', label: itemTypeLabel('product', t) },
+    { value: 'service', label: itemTypeLabel('service', t) },
   ];
   const categoryFilter = list.filters.categoryCode ?? '';
   const categoryOptions = useMemo<FilterOption[]>(() => {
@@ -304,7 +405,7 @@ export function ItemList({
     <>
       <EntityTable
         list={list}
-        columns={columns}
+        columns={visibleColumns}
         canManage={canManage}
         getRowId={(item) => item.id}
         empty={t('items.empty')}
@@ -326,11 +427,13 @@ export function ItemList({
               checked={list.includeInactive}
               onCheckedChange={list.setIncludeInactive}
             />
+            {isMobile ? null : columnConfig}
           </>
         }
         filterPanel={
           expanded ? (
             <FilterRow>
+              {isMobile ? columnConfig : null}
               <SelectFilter
                 label={t('items.filters.itemType')}
                 value={list.filters.itemType ?? ''}

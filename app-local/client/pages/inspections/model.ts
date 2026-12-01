@@ -60,6 +60,32 @@ export function emptyInspectionForm(): InspectionFormValues {
   };
 }
 
+/**
+ * R-021 条目 11：详情页「检验」按钮带 `?purchaseOrderId=` 进新建页，
+ * 用窄端点的订单选项预填表头与可检明细；取不到订单时保持空表，让用户自己选。
+ */
+export function inspectionFormFromOrder(
+  order: {
+    readonly id: string;
+    readonly orderNo: string;
+    readonly lines: readonly {
+      readonly itemId: string;
+      readonly item: { readonly code: string; readonly name: string; readonly unitCode: string };
+      readonly purchaseQty: number;
+      readonly receivedRemainQty: number;
+    }[];
+  },
+): InspectionFormValues {
+  return {
+    ...emptyInspectionForm(),
+    purchaseOrderId: order.id,
+    purchaseOrderLabel: order.orderNo,
+    lines: order.lines
+      .filter((line) => line.receivedRemainQty > 0)
+      .map((line) => lineFromOrder(order.id, line)),
+  };
+}
+
 /** 从选来的采购订单行建草稿：收货默认填尚可收货数量，检验与合格跟着填满。 */
 export function lineFromOrder(
   orderId: string,

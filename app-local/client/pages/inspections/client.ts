@@ -144,6 +144,8 @@ export interface OrderOption {
 }
 export interface OrderOptionsQuery {
   readonly q?: string;
+  /** R-021 条目 11：详情页「检验」按钮按订单 id 取一张订单（预填新建表单）。 */
+  readonly purchaseOrderId?: string;
   readonly page: number;
   readonly pageSize: number;
 }

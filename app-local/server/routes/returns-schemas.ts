@@ -21,6 +21,8 @@ export const ReturnListQuery = z.object({
   from: isoDate.optional(),
   to: isoDate.optional(),
   q: z.string().min(1).max(128).optional(),
+  // R-021 条目 11：采购订单详情的退货页签按发起订单反查（sourceType=order 的退货）。
+  purchaseOrderId: id.optional(),
   page,
   pageSize,
 });

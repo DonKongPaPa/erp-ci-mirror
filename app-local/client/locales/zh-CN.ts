@@ -943,6 +943,7 @@ const zhCN: AppResource = {
       title: '单据附件',
       images: '图片',
       files: '文件',
+      unknown: '文件',
       pending: '待附上的文件',
       upload: '上传',
       preview: '预览 {{name}}',
@@ -1542,8 +1543,15 @@ const zhCN: AppResource = {
     printLabel: { button: '打印标签', unavailable: '标签打印未开通。' },
     view: { list: '物料清单', units: '计量单位', categories: '物料分类' },
     // 提示与确认框里怎么叫这一条。
-    noun: { item: '物料', material: '物料', product: '产品' },
-    itemType: { material: '物料', product: '产品' },
+    noun: { item: '物料', material: '物料', product: '产品', service: '服务类物品' },
+    itemType: { material: '物料', product: '产品', service: '服务类' },
+    actions: {
+      copy: '复制',
+      viewStock: '查看库存',
+      supplierQuoteUnavailable: '供应商报价（报价列表未上线）',
+      setService: '设为服务类物品',
+      continuousCreate: '连续新建',
+    },
     searchLabel: '按编码、名称、规格型号、旧系统编码或条码搜索',
     empty: '还没有物料',
     columns: {
@@ -1565,6 +1573,14 @@ const zhCN: AppResource = {
       purchaseLeadDays: '采购提前期（天）',
       decimals: '小数位',
       parent: '上级分类',
+    },
+    fields: {
+      description: '商品描述',
+      imageSlot: '图片 {{index}}',
+      imageSlotHint: '仅支持图片与 PDF，单个不超过 10 MB。',
+      uploadImage: '上传',
+      uploadImageSlot: '上传图片 {{index}}',
+      uploadedFile: '已上传文件',
     },
     filters: {
       itemType: '类型',
@@ -1777,6 +1793,13 @@ const zhCN: AppResource = {
       done: '已到货',
       remaining: '未到货',
       doneWord: '到货',
+      // R-021 条目 11 下游动作：跳到对应单据的预填新建表单。
+      returnDoc: '退货',
+      inspect: '检验',
+      requestFunds: '请款',
+      invoice: '到票',
+      pay: '付款',
+      copy: '复制',
     },
     statusBar: {
       draft: '草稿。明细还能改；下单后锁定，才能生成入库单。',
@@ -1794,6 +1817,23 @@ const zhCN: AppResource = {
     madeToast: '已生成入库单“{{name}}”（草稿）',
     cancelTitle: '取消采购订单“{{name}}”？',
     cancelDescription: '取消后不能再到货入库；已经生成过入库单的订单不能取消。',
+    // R-021 条目 11：详情的五个台账页签与下游动作。页签复用调用者已有的读动作。
+    ledger: {
+      receipt: '入库记录',
+      invoice: '到票记录',
+      payment: '付款记录',
+      inspection: '检验记录',
+      return: '退货记录',
+      docNo: '单号',
+      docDate: '单据日期',
+      date: '日期',
+      warehouse: '仓库',
+      partner: '供应商',
+      amount: '金额',
+      status: '状态',
+      verdict: '结果',
+      empty: '还没有相关单据',
+    },
   },
   // R-021 波 2：请购单页面。表头字段照旧系统「请购单」新建页的原字；合计由服务端算。
   purchaseRequests: {

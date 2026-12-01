@@ -42,6 +42,16 @@ const upload = (session: TestSession, name = 'doc.pdf'): Promise<Response> => {
   });
 };
 
+/** 物品图片位真实上传的是一张图；魔数与 items-api 的夹具一致。 */
+const uploadImage = (session: TestSession, name = 'item.png'): Promise<Response> => {
+  const form = new FormData();
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+  form.append('file', new File([png], name, { type: 'image/png' }));
+  return session.fetch('/doc-files', {
+    method: 'POST', headers: { origin: 'http://localhost' }, body: form,
+  });
+};
+
 test('没有任何写动作的会话上传得 403，而且坏请求体不会先拿到 400', async ({ testApp, app }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const { id, session: nobody } = await makeRoleUser(
@@ -61,6 +71,29 @@ test('没有任何写动作的会话上传得 403，而且坏请求体不会先�
   }
   // 不存在的文件是 404；已存在的未绑定文件只有上传人能取（见 api 测试）。
   expect((await nobody.fetch('/doc-files/missing/content', get())).status).toBe(404);
+}, TIMEOUT);
+
+test('RS-ITM-011：物品图片上传要 items.manage，只有 items.view 的会话 403', async ({
+  testApp, app,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const manager = await makeRoleUser(admin, testApp, 'r019itemupload', [
+    { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'manage' }] },
+  ]);
+  // 撤掉基线 staff：manager 唯一的写动作就是 items.manage，上传才真的在验这一条。
+  await app.container
+    .resolve(authorizationToken)
+    .permissionSets.revoke(`user:${manager.id}:staff`);
+  expect((await uploadImage(manager.session)).status).toBe(201);
+
+  // 基线 staff 可能带别的单据写动作；撤掉它，才是「只有 items.view」的会话。
+  const viewer = await makeRoleUser(admin, testApp, 'r019itemview', [
+    { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'view' }] },
+  ]);
+  await app.container
+    .resolve(authorizationToken)
+    .permissionSets.revoke(`user:${viewer.id}:staff`);
+  expect((await uploadImage(viewer.session, 'viewer.png')).status).toBe(403);
 }, TIMEOUT);
 
 test('绑定到出入库草稿：持 stockView 可取内容，没stockView 的会话 403', async ({

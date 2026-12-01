@@ -52,6 +52,11 @@ const WRITE_CHECKS: readonly Check[] = [
   { resource: 'financeRequests', actions: ['create', 'update'] },
   // R-070 第三批复刻：检验单的附件随建/改动作上传。
   { resource: 'inspectionOrders', actions: ['create', 'update'] },
+  // RS-ITM-011：物品图片与附件随物品的建/改动作上传。items 资源没有 create/update
+  // 两个动作：`manage` 就是「建/改物品」（items-resources.ts 的 manage 授予 items 的
+  // create/update 列），与 customers / suppliers 用各自 create/update 的判断同一口径。
+  // 上传只是拿到未绑定文件；随物品保存时 docFiles.bind 还要求文件是本人上传的。
+  { resource: 'items', actions: ['manage'] },
 ];
 // 往来单位附件随它自己的片来做，读取要按侧裁（客户/供应商不能互相放行）。
 const READ_CHECKS: Readonly<Record<string, readonly Check[]>> = {
@@ -68,6 +73,9 @@ const READ_CHECKS: Readonly<Record<string, readonly Check[]>> = {
   customer: [{ resource: 'customers', actions: ['view'] }],
   // R-070 第三批复刻：检验单附件按检验单的读动作放行（质量、采购与 root）。
   inspection: [{ resource: 'inspectionOrders', actions: ['view'] }],
+  // RS-ITM-011：物品附件与六张商品图都按 items.view 读，不再借用户名单。
+  item: [{ resource: 'items', actions: ['view'] }],
+  item_image: [{ resource: 'items', actions: ['view'] }],
   // R-015 第三批（RS-PUR-004）：供应商附件按供应商档案的读动作放行。
   supplier: [{ resource: 'suppliers', actions: ['view'] }],
 };

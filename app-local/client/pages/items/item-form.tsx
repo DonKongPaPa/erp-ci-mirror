@@ -1,6 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement } from 'react';
 
+import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import {
   FormApi,
   FormField,
@@ -19,10 +20,15 @@ import {
 } from './dictionaries.js';
 import { FormSelect, type FormOption } from './form-parts.js';
 import { useDesktopAutofocus } from '../../hooks/use-desktop-autofocus.js';
+import { ItemImageFields } from './item-media.js';
 import { itemTypeLabel, type ItemFormValues } from './model.js';
 
 /** 下拉框里「不选分类」的值：契约收的是 `categoryCode: null`。 */
 const NONE = '__none__';
+
+/** 表单里附件 id 用逗号分隔；单据附件区收的是数组。 */
+const attachmentIds = (text: string): string[] =>
+  text.split(',').map((id) => id.trim()).filter(Boolean);
 
 /**
  * 在用的一本字典当选项；当前值已停用（不在在用的里面）时也留下它并标明，
@@ -77,6 +83,8 @@ export function ItemFields({
   const typeOptions: readonly FormOption[] = [
     { value: 'material', label: itemTypeLabel('material', t) },
     { value: 'product', label: itemTypeLabel('product', t) },
+    // RS-ITM-025：服务类物品只用于销售 / 采购 / 报价行。
+    { value: 'service', label: itemTypeLabel('service', t) },
   ];
   const otherUnits = dictionaries.units.filter(
     (unit) => unit.code !== values.unitCode,
@@ -114,7 +122,10 @@ export function ItemFields({
             value={values.itemType}
             options={typeOptions}
             onChange={(next) =>
-              form.set('itemType', next === 'product' ? 'product' : 'material')
+              form.set(
+                'itemType',
+                next === 'product' || next === 'service' ? next : 'material',
+              )
             }
           />
         )}
@@ -319,6 +330,29 @@ export function ItemFields({
           />
         )}
       </FormField>
+      <FormField
+        name='description'
+        label={t('items.fields.description')}
+        className='sm:col-span-2'
+      >
+        {(id, invalid) => (
+          <Textarea
+            id={id}
+            rows={4}
+            aria-invalid={invalid}
+            value={values.description}
+            onChange={(event) => form.set('description', event.target.value)}
+          />
+        )}
+      </FormField>
+      <ItemImageFields form={form} images={item?.images} />
+      <div className='sm:col-span-2'>
+        <DocFilesPanel
+          files={item?.files ?? []}
+          ids={attachmentIds(values.fileIds)}
+          onChange={(ids) => form.set('fileIds', ids.join(','))}
+        />
+      </div>
       <FormField
         name='note'
         label={t('erp.fields.note')}

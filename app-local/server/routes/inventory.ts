@@ -122,6 +122,7 @@ const RULE_STATUS: Readonly<
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'receipt-no-good': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'receipt-exceed-good': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'item-type-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 规则码逐项写死，不用统一前缀拼：任务书点名的是 WAREHOUSE_INACTIVE 这类名字。 */
@@ -155,6 +156,7 @@ const RULE_REASON: Readonly<Record<StockRuleCode, string>> = {
   'person-invalid': 'STOCK_PERSON_INVALID',
   'receipt-no-good': 'RECEIPT_NO_GOOD',
   'receipt-exceed-good': 'RECEIPT_EXCEED_GOOD',
+  'item-type-invalid': 'ITEM_TYPE_INVALID',
 };
 
 const camelOf = (code: StockRuleCode): string =>

@@ -6,9 +6,11 @@ import {
   signIn,
   type TestSession,
 } from '@nocobase/app-plugin-authentication/testing';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 
 import { createAppTest } from '../helpers/test-app.js';
+import { makeRoleUser } from '../helpers/orders.js';
+import { docFilesToken } from '../../server/providers/doc-files.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
 /**
@@ -508,3 +510,188 @@ test('R-019 加片验收4: 类目三层与深度拒绝，根类目连子孙筛�
   const byBrand = await jsonOf(await admin.fetch('/items?brand=BRAND-X', get()));
   expect(byBrand.items?.map((row) => String(row.id))).toEqual([String(onRoot.id)]);
 });
+
+/** 上传一张编造的假图片，返回 docFiles 的 id。 */
+async function uploadFile(session: TestSession, name: string): Promise<string> {
+  const form = new FormData();
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+  form.append('file', new File([png], name, { type: 'image/png' }));
+  const response = await session.fetch('/doc-files', {
+    method: 'POST',
+    headers: { origin: 'http://localhost' },
+    body: form,
+  });
+  await expectStatus(response, 201);
+  return String((await jsonOf(response)).id);
+}
+
+/**
+ * RS-ITM-011 验收 4：描述换行原样回读、六张图片按数组顺序显示、附件随物品读写；
+ * 第七张 422；图片内容按 items.view 放行，没有该动作 403。
+ */
+test('RS-ITM-011：图片、描述与附件随物品读写，图片内容按 items.view 裁', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const unitCode = unique('U');
+  await expectStatus(
+    await admin.fetch('/units', write({ code: unitCode, name: '单位' })),
+    201,
+  );
+  const first = await uploadFile(admin, 'first.png');
+  const second = await uploadFile(admin, 'second.png');
+  const attachment = await uploadFile(admin, 'note.png');
+
+  const createdResponse = await admin.fetch('/items', write({
+    name: `物料${unique('N')}`,
+    itemType: 'material',
+    unitCode: unitCode,
+    description: '第一行\n第二行',
+    imageFileIds: [first, second],
+    fileIds: [attachment],
+  }));
+  await expectStatus(createdResponse, 201);
+  const created = await jsonOf(createdResponse);
+  const id = String(created.id);
+  expect(created.description).toBe('第一行\n第二行');
+  expect(created.imageFileIds).toEqual([first, second]);
+
+  const detail = await jsonOf(await admin.fetch(`/items/${id}`, get()));
+  expect(detail.description).toBe('第一行\n第二行');
+  expect((detail.images as Row[] | undefined)?.map((row) => String(row.id)))
+    .toEqual([first, second]);
+  expect((detail.files as Row[] | undefined)?.map((row) => String(row.id)))
+    .toContain(attachment);
+
+  // 第七张被拒：422，库里的物品没有被改。
+  const seven = await Promise.all(
+    Array.from({ length: 7 }, (_, index) => uploadFile(admin, `extra${index}.png`)),
+  );
+  const tooMany = await admin.fetch(`/items/${id}`, write({
+    imageFileIds: seven,
+  }, 'PATCH'));
+  expect(tooMany.status).toBe(422);
+  expect((await jsonOf(tooMany)).error?.reason).toBe('ITEM_IMAGE_TOO_MANY');
+  const afterReject = await jsonOf(await admin.fetch(`/items/${id}`, get()));
+  expect(afterReject.imageFileIds).toEqual([first, second]);
+
+  // 图片内容按 items.view 放行：先在图片仍绑定在物品上时验，避免清空后变成无主文件。
+  const viewer = await makeRoleUser(admin, testApp, 'r019media', [
+    { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'view' }] },
+  ]);
+  expect((await viewer.session.fetch(`/doc-files/${first}/content`, get())).status)
+    .toBe(200);
+  const outsider = await makeRoleUser(admin, testApp, 'r019mediaout', []);
+  const denied = await outsider.session.fetch(`/doc-files/${first}/content`, get());
+  expect(denied.status).toBe(403);
+
+  // 描述与图片都能清空。
+  const cleared = await jsonOf(await admin.fetch(`/items/${id}`, write({
+    description: null,
+    imageFileIds: null,
+  }, 'PATCH')));
+  expect(cleared.description).toBeNull();
+  expect(cleared.imageFileIds).toBeNull();
+}, 60_000);
+
+/**
+ * 验收退回 1：附件校验的三类失败（不存在 / 已挂到别的物品 / 别人上传的未绑定文件）
+ * 都按设计收口成 422 ITEM_FILE_INVALID，不能落到 500。
+ */
+test('RS-ITM-011：附件校验失败回 422 ITEM_FILE_INVALID', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const unitCode = unique('U');
+  await createUnit(admin, unitCode);
+  const bound = await uploadFile(admin, 'bound.png');
+  await createItem(admin, unitCode, 'material', { imageFileIds: [bound] });
+  const editor = await makeRoleUser(admin, testApp, 'r019fileerr', [
+    { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'manage' }] },
+  ]);
+  const unownedByOther = await uploadFile(editor.session, 'other.png');
+
+  const cases: readonly { readonly label: string; readonly body: Row }[] = [
+    { label: '不存在的 id', body: { fileIds: [unique('NO-FILE')] } },
+    { label: '已挂到别的物品', body: { imageFileIds: [bound] } },
+    { label: '别人上传的未绑定文件', body: { imageFileIds: [unownedByOther] } },
+  ];
+  for (const one of cases) {
+    const response = await admin.fetch('/items', write({
+      name: `物料${unique('N')}`,
+      itemType: 'material',
+      unitCode,
+      ...one.body,
+    }));
+    await expectStatus(response, 422);
+    expect((await jsonOf(response)).error?.reason).toBe('ITEM_FILE_INVALID');
+  }
+}, 60_000);
+
+/**
+ * 验收退回 2：上传人取会话操作人，不是物品建单人；非建单人给已有物品加图是主路径。
+ */
+test('RS-ITM-011：非建单人给已有物品加图成功', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const unitCode = unique('U');
+  await createUnit(admin, unitCode);
+  const item = await createItem(admin, unitCode);
+  const editor = await makeRoleUser(admin, testApp, 'r019itemeditor', [
+    { resource: { type: 'composite', id: 'items' }, actions: [{ action: 'manage' }] },
+  ]);
+  const image = await uploadFile(editor.session, 'editor.png');
+
+  const patched = await editor.session.fetch(
+    `/items/${String(item.id)}`,
+    write({ imageFileIds: [image] }, 'PATCH'),
+  );
+  await expectStatus(patched, 200);
+  expect((await jsonOf(patched)).imageFileIds).toEqual([image]);
+
+  const detail = await jsonOf(
+    await admin.fetch(`/items/${String(item.id)}`, get()),
+  );
+  expect((detail.images as Row[] | undefined)?.map((row) => String(row.id)))
+    .toEqual([image]);
+}, 60_000);
+
+/**
+ * 主会话裁决：编辑只绑新增的 id，已在 imageFileIds 里的不重新 bind；
+ * 移除的 id 走 release。这样将来即使允许共享引用，也不会因旧 id 再校验而失败。
+ */
+test('RS-ITM-011：编辑只绑新增图片 id，已在组里的不重新 bind', async ({
+  testApp, app,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const unitCode = unique('U');
+  await createUnit(admin, unitCode);
+  const first = await uploadFile(admin, 'keep.png');
+  const item = await createItem(admin, unitCode, 'material', {
+    imageFileIds: [first],
+  });
+  const second = await uploadFile(admin, 'add.png');
+  const docFiles = app.container.resolve(docFilesToken);
+  const bindAdded = vi.spyOn(docFiles, 'bindAdded');
+  const release = vi.spyOn(docFiles, 'release');
+  try {
+    // 新增：只把 second 交给 bindAdded；first 已在组里，不重新绑。
+    const added = await admin.fetch(`/items/${String(item.id)}`, write({
+      imageFileIds: [first, second],
+    }, 'PATCH'));
+    await expectStatus(added, 200);
+    expect(bindAdded).toHaveBeenCalledTimes(1);
+    expect(bindAdded.mock.calls[0]?.[3]).toEqual([second]);
+    expect(release).not.toHaveBeenCalled();
+
+    // 移除：只把 first 交给 release，不再 bind 任何 id。
+    bindAdded.mockClear();
+    const removed = await admin.fetch(`/items/${String(item.id)}`, write({
+      imageFileIds: [second],
+    }, 'PATCH'));
+    await expectStatus(removed, 200);
+    expect(bindAdded).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release.mock.calls[0]?.[3]).toEqual([first]);
+  } finally {
+    bindAdded.mockRestore();
+    release.mockRestore();
+  }
+}, 60_000);

@@ -15,6 +15,7 @@ import type { Knex } from 'knex';
 import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
 
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
+import { docFilesToken, type DocFiles } from './doc-files.js';
 import { dateOnly } from '../helpers/date-only.js';
 
 /**
@@ -50,6 +51,9 @@ export type ItemRuleCode =
   | 'aux-unit-invalid'
   | 'number-invalid'
   | 'category-too-deep'
+  // RS-ITM-011：图片超过六张 / 附件 id 非法。
+  | 'image-too-many'
+  | 'file-invalid'
   // RS-INV-005（扫码窄读，与 R-022 第三批共用）：按条码/编码精确查一个，查不到或多条命中。
   | 'lookup-not-found'
   | 'lookup-ambiguous';
@@ -94,6 +98,9 @@ export interface ItemRecord {
   readonly auxUnitCode: string | null;
   readonly unitRatio: number | null;
   readonly purchaseLeadDays: number | null;
+  // RS-ITM-011：纯文本商品描述与按显示顺序排列的图片文件 id。
+  readonly description: string | null;
+  readonly imageFileIds: readonly string[] | null;
   /** R-070：来料必检开关，默认关；只记录，不拦没有检验单的入库。 */
   readonly inspectionRequired: boolean;
   // 复刻补齐 第 1 条：读时按 stockBalances 汇总，不在库里存；由端点按 stockView 裁。
@@ -201,6 +208,9 @@ export interface CreateItemInput {
   readonly auxUnitCode?: string | null;
   readonly unitRatio?: number | null;
   readonly purchaseLeadDays?: number | null;
+  readonly description?: string | null;
+  readonly imageFileIds?: readonly string[] | null;
+  readonly fileIds?: readonly string[] | null;
 }
 
 export interface UpdateItemInput {
@@ -223,6 +233,9 @@ export interface UpdateItemInput {
   readonly auxUnitCode?: string | null;
   readonly unitRatio?: number | null;
   readonly purchaseLeadDays?: number | null;
+  readonly description?: string | null;
+  readonly imageFileIds?: readonly string[] | null;
+  readonly fileIds?: readonly string[] | null;
 }
 
 export interface CreateUnitInput {
@@ -320,6 +333,14 @@ export interface ItemsMutations {
   update(
     id: string,
     input: UpdateItemInput,
+    actorId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<ItemRecord>;
+  /** RS-ITM-006：复制字段、重发编码；图片与附件引用都不复制（2026-12-02 裁决）。 */
+  copy(
+    id: string,
+    actorId: string,
     transaction?: DatabaseConnection,
     op?: OperationContext,
   ): Promise<ItemRecord>;
@@ -366,6 +387,8 @@ function viewItem(row: ItemRecord): ItemRecord {
     auxUnitCode: row.auxUnitCode ?? null,
     unitRatio: numberOrNull(row.unitRatio),
     purchaseLeadDays: numberOrNull(row.purchaseLeadDays),
+    description: row.description ?? null,
+    imageFileIds: row.imageFileIds ?? null,
     inspectionRequired: Boolean(row.inspectionRequired),
     ...(row.currentStock === undefined
       ? {}
@@ -420,7 +443,8 @@ function viewCategory(
 
 /** 状态与类型只认字面量；这不是人员信息，也不查其它角色的授权。 */
 const STATUSES = ['active', 'inactive'] as const;
-const ITEM_TYPES = ['material', 'product'] as const;
+// RS-ITM-025：服务类物品能建、能进订单行；BOM 与出入库行各自的服务层会拒。
+const ITEM_TYPES = ['material', 'product', 'service'] as const;
 
 function status(value: string | undefined, field: string): string | undefined {
   if (value === undefined) return undefined;
@@ -533,6 +557,26 @@ function extText(
 ): string | null {
   if (value === undefined || value === null) return null;
   return text(value, field, max) ?? null;
+}
+
+/** RS-ITM-011：描述是纯文本，空串清成 null，换行原样保留（待确认 1 取甲）。 */
+function descriptionText(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) return null;
+  return value.length === 0 ? null : value;
+}
+
+/** 图片最多六张、附件最多十个；id 必须是非空字符串，越界分别给不同规则码。 */
+function fileIdList(
+  value: readonly string[] | null | undefined,
+  max: number,
+  code: ItemRuleCode,
+): string[] | null {
+  if (value === undefined || value === null) return null;
+  if (value.length > max) return fail(code, max === 6 ? 'imageFileIds' : 'fileIds');
+  if (value.some((id) => typeof id !== 'string' || id.trim().length === 0)) {
+    return fail('file-invalid', max === 6 ? 'imageFileIds' : 'fileIds');
+  }
+  return [...value];
 }
 
 function pageOf<T>(
@@ -860,6 +904,7 @@ const ITEM_WHITELIST: readonly string[] = [
   'code', 'name', 'spec', 'itemType', 'categoryCode', 'unitCode', 'status',
   'legacyCode', 'note', 'englishName', 'stockMin', 'stockMax', 'barcode',
   'brand', 'manufacturerModel', 'auxUnitCode', 'unitRatio', 'purchaseLeadDays',
+  'description', 'imageFileIds', 'fileIds',
 ];
 const ITEM_SENSITIVE: readonly string[] = ['basePurchasePrice', 'baseSalesPrice'];
 const CATEGORY_WHITELIST: readonly string[] = ['id', 'code', 'name', 'parentId', 'sort', 'status'];
@@ -898,6 +943,7 @@ export class DatabaseItemsMutations implements ItemsMutations {
   public constructor(
     private readonly database: DatabaseManager,
     private readonly codes: CodeService,
+    private readonly docFiles: DocFiles,
   ) {}
 
   private async knex(tx?: DatabaseConnection): Promise<Knex> {
@@ -938,6 +984,9 @@ export class DatabaseItemsMutations implements ItemsMutations {
       if (category !== null && category !== undefined) {
         await this.requireCategory(tx, category);
       }
+      const description = descriptionText(input.description);
+      const imageFileIds = fileIdList(input.imageFileIds, 6, 'image-too-many');
+      const fileIds = fileIdList(input.fileIds, 10, 'file-invalid');
       const code = await this.codes.nextCode(
         tx,
         type === 'product' ? CODE_PREFIXES.product : CODE_PREFIXES.item,
@@ -968,6 +1017,8 @@ export class DatabaseItemsMutations implements ItemsMutations {
             auxUnitCode,
             unitRatio: ratio,
             purchaseLeadDays,
+            description,
+            imageFileIds,
             createdById: actorId,
             createdAt: now,
             updatedAt: now,
@@ -977,8 +1028,15 @@ export class DatabaseItemsMutations implements ItemsMutations {
           if (isUniqueConstraintViolation(error)) return fail('code-taken');
           throw error;
         });
+      const knex = await this.knex(tx);
+      if (fileIds !== null) {
+        await this.docFiles.bind(knex, 'item', row.record.id, fileIds, actorId);
+      }
+      if (imageFileIds !== null) {
+        await this.docFiles.bind(knex, 'item_image', row.record.id, imageFileIds, actorId);
+      }
       await logOperation(
-        await this.knex(tx), op,
+        knex, op,
         { docType: 'items', docId: row.record.id, action: 'create', changeSummary: { changed: [
           { field: 'name', after: name },
           { field: 'itemType', after: type },
@@ -987,6 +1045,9 @@ export class DatabaseItemsMutations implements ItemsMutations {
           { field: 'code', after: code },
           { field: 'basePurchasePrice', after: basePurchasePrice },
           { field: 'baseSalesPrice', after: baseSalesPrice },
+          { field: 'description', after: description },
+          { field: 'imageFileIds', after: imageFileIds },
+          { field: 'fileIds', after: fileIds },
           ...(['spec', 'categoryCode', 'legacyCode', 'note', 'stockMin', 'stockMax'] as const)
             .filter((field) => input[field] !== undefined)
             .map((field) => ({ field, after: input[field] })),
@@ -1000,6 +1061,7 @@ export class DatabaseItemsMutations implements ItemsMutations {
   public async update(
     id: string,
     input: UpdateItemInput,
+    actorId: string,
     transaction?: DatabaseConnection,
     op?: OperationContext,
   ): Promise<ItemRecord> {
@@ -1042,6 +1104,15 @@ export class DatabaseItemsMutations implements ItemsMutations {
         await this.requireAuxUnit(tx, auxUnitCode, basicUnit);
       }
       const nextStatus = status(input.status, 'status');
+      const description = input.description === undefined
+        ? undefined
+        : descriptionText(input.description);
+      const imageFileIds = input.imageFileIds === undefined
+        ? undefined
+        : fileIdList(input.imageFileIds, 6, 'image-too-many');
+      const fileIds = input.fileIds === undefined
+        ? undefined
+        : fileIdList(input.fileIds, 10, 'file-invalid');
       const { record } = await tx
         .repository<ItemRecord>('items')
         .updateOne({
@@ -1086,11 +1157,40 @@ export class DatabaseItemsMutations implements ItemsMutations {
             ...(input.purchaseLeadDays === undefined
               ? {}
               : { purchaseLeadDays: lead }),
+            ...(description === undefined ? {} : { description }),
+            ...(imageFileIds === undefined ? {} : { imageFileIds }),
             updatedAt: new Date(),
           },
         });
+      const knex = await this.knex(tx);
+      // 编辑按差量同步：只绑新增、只释放移除，已在当前组里的不重新 bind。
+      const syncFiles = async (
+        ownerType: string,
+        before: readonly string[],
+        after: readonly string[],
+      ): Promise<void> => {
+        const beforeSet = new Set(before);
+        const afterSet = new Set(after);
+        const added = after.filter((fileId) => !beforeSet.has(fileId));
+        const removed = before.filter((fileId) => !afterSet.has(fileId));
+        if (added.length > 0) {
+          await this.docFiles.bindAdded(knex, ownerType, id, added, actorId);
+        }
+        if (removed.length > 0) {
+          await this.docFiles.release(knex, ownerType, id, removed);
+        }
+      };
+      if (fileIds !== undefined) {
+        const before = (await this.docFiles.filesOf(knex, 'item', id)).map(
+          (file) => file.id,
+        );
+        await syncFiles('item', before, fileIds ?? []);
+      }
+      if (imageFileIds !== undefined) {
+        await syncFiles('item_image', current.imageFileIds ?? [], imageFileIds ?? []);
+      }
       await logOperation(
-        await this.knex(tx), op,
+        knex, op,
         { docType: 'items', docId: id, action: 'update',
           changeSummary: { changed: Object.keys(input).map((field) => {
             const after = field === 'basePurchasePrice' ? purchasePrice
@@ -1102,6 +1202,78 @@ export class DatabaseItemsMutations implements ItemsMutations {
             const before = (current as unknown as Record<string, unknown>)[field];
             return { field, ...(before === undefined ? {} : { before }), after };
           }) } },
+        ITEM_WHITELIST, ITEM_SENSITIVE,
+      );
+      return viewItem(record);
+    });
+  }
+
+  /**
+   * RS-ITM-006：行末「复制」。字段照抄、编码由发号器重发、状态回 active；
+   * 图片与附件引用都不复制（2026-12-02 主会话裁决：doc_files 是单 owner，
+   * 复制引用会让两份业务对象争同一个文件）。停用物品也能复制；不碰原行。
+   */
+  public async copy(
+    id: string,
+    actorId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<ItemRecord> {
+    return await this.inTransaction(transaction, async (tx) => {
+      await this.lockStructure(tx);
+      const source = await this.requireItem(tx, id);
+      const code = await this.codes.nextCode(
+        tx,
+        source.itemType === 'product' ? CODE_PREFIXES.product : CODE_PREFIXES.item,
+      );
+      const now = new Date();
+      const { record } = await tx
+        .repository<ItemRecord>('items')
+        .createOne({
+          values: {
+            id: randomId(),
+            code,
+            name: source.name,
+            spec: source.spec ?? null,
+            itemType: source.itemType,
+            categoryCode: source.categoryCode ?? null,
+            unitCode: source.unitCode,
+            status: 'active',
+            legacyCode: source.legacyCode ?? null,
+            note: source.note ?? null,
+            englishName: source.englishName ?? null,
+            stockMin: source.stockMin ?? null,
+            stockMax: source.stockMax ?? null,
+            basePurchasePrice: source.basePurchasePrice ?? null,
+            baseSalesPrice: source.baseSalesPrice ?? null,
+            barcode: source.barcode ?? null,
+            brand: source.brand ?? null,
+            manufacturerModel: source.manufacturerModel ?? null,
+            auxUnitCode: source.auxUnitCode ?? null,
+            unitRatio: source.unitRatio ?? null,
+            purchaseLeadDays: source.purchaseLeadDays ?? null,
+            description: source.description ?? null,
+            // 图片引用不复制：新物品从 null 开始，附件同样不复制（新物品没有 item 绑定）。
+            imageFileIds: null,
+            inspectionRequired: Boolean(source.inspectionRequired),
+            createdById: actorId,
+            createdAt: now,
+            updatedAt: now,
+          },
+        })
+        .catch((error: unknown) => {
+          if (isUniqueConstraintViolation(error)) return fail('code-taken');
+          throw error;
+        });
+      await logOperation(
+        await this.knex(tx), op,
+        { docType: 'items', docId: record.id, action: 'copy',
+          changeSummary: { changed: [
+            { field: 'sourceId', before: id, after: record.id },
+            { field: 'code', after: code },
+            { field: 'status', after: 'active' },
+            { field: 'imageFileIds', after: null },
+          ] } },
         ITEM_WHITELIST, ITEM_SENSITIVE,
       );
       return viewItem(record);
@@ -1425,7 +1597,8 @@ export default class ItemsProvider extends ServiceProvider<Application> {
     this.app.container.singleton(itemsMutationsToken, () => {
       const database = this.app.container.resolve(databaseManagerToken);
       const codes = this.app.container.resolve(codeServiceToken);
-      return new DatabaseItemsMutations(database, codes);
+      const docFiles = this.app.container.resolve(docFilesToken);
+      return new DatabaseItemsMutations(database, codes, docFiles);
     });
   }
 }

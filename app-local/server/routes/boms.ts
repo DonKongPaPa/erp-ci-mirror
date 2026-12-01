@@ -72,6 +72,7 @@ const RULE_STATUS: Readonly<
   'file-unavailable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'operation-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'operation-step-taken': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'item-type-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 const REASON: Readonly<Record<BomRuleCode, string>> = {
@@ -88,6 +89,7 @@ const REASON: Readonly<Record<BomRuleCode, string>> = {
   'file-unavailable': 'FILE_UNAVAILABLE',
   'operation-invalid': 'BOM_OPERATION_INVALID',
   'operation-step-taken': 'BOM_OPERATION_STEP_TAKEN',
+  'item-type-invalid': 'ITEM_TYPE_INVALID',
 };
 
 const camelOf = (code: BomRuleCode): string =>

@@ -76,11 +76,17 @@ const lengthOf = (text: string): number => [...text].length;
 export const itemTypeLabel = (type: ItemType, t: Translate): string =>
   type === 'material'
     ? t('items.itemType.material')
-    : t('items.itemType.product');
+    : type === 'service'
+      ? t('items.itemType.service')
+      : t('items.itemType.product');
 
-/** 提示里怎么叫这一条：物料，或产品。 */
+/** 提示里怎么叫这一条：物料、产品或（RS-ITM-025）服务类物品。 */
 export const itemNoun = (type: ItemType, t: Translate): string =>
-  type === 'material' ? t('items.noun.material') : t('items.noun.product');
+  type === 'material'
+    ? t('items.noun.material')
+    : type === 'service'
+      ? t('items.noun.service')
+      : t('items.noun.product');
 
 /* ---------- 物料 ---------- */
 
@@ -105,6 +111,15 @@ export interface ItemFormValues {
   readonly unitRatio: string;
   readonly purchaseLeadDays: string;
   readonly note: string;
+  /** RS-ITM-011：纯文本描述与六个图片位、附件 id（逗号分隔）。 */
+  readonly description: string;
+  readonly image1: string;
+  readonly image2: string;
+  readonly image3: string;
+  readonly image4: string;
+  readonly image5: string;
+  readonly image6: string;
+  readonly fileIds: string;
 }
 
 export const EMPTY_ITEM_FORM: ItemFormValues = {
@@ -126,6 +141,14 @@ export const EMPTY_ITEM_FORM: ItemFormValues = {
   unitRatio: '',
   purchaseLeadDays: '',
   note: '',
+  description: '',
+  image1: '',
+  image2: '',
+  image3: '',
+  image4: '',
+  image5: '',
+  image6: '',
+  fileIds: '',
 };
 
 export const itemFormOf = (item: Item): ItemFormValues => ({
@@ -149,12 +172,28 @@ export const itemFormOf = (item: Item): ItemFormValues => ({
   purchaseLeadDays:
     item.purchaseLeadDays == null ? '' : String(item.purchaseLeadDays),
   note: item.note ?? '',
+  description: item.description ?? '',
+  image1: item.imageFileIds?.[0] ?? '',
+  image2: item.imageFileIds?.[1] ?? '',
+  image3: item.imageFileIds?.[2] ?? '',
+  image4: item.imageFileIds?.[3] ?? '',
+  image5: item.imageFileIds?.[4] ?? '',
+  image6: item.imageFileIds?.[5] ?? '',
+  fileIds: item.files?.map((file) => file.id).join(',') ?? '',
 });
 
 /** 数字字段：空串表示不填；新建不传这个键，编辑传 null 清空。 */
 const numeric = (text: string): number | undefined => {
   const value = text.trim();
   return value ? Number(value) : undefined;
+};
+
+/** 六个图片位与附件 id 列表：空位跳过，服务端按数组顺序显示。 */
+const mediaIds = (values: ItemFormValues, field: 'images' | 'files'): string[] => {
+  const raw = field === 'images'
+    ? [values.image1, values.image2, values.image3, values.image4, values.image5, values.image6]
+    : values.fileIds.split(',');
+  return raw.map((value) => value.trim()).filter(Boolean);
 };
 
 /** 表单的值 → 建单请求体。数字没填就不带键（建单的 schema 不接受 null）；空文本也不带。 */
@@ -194,6 +233,15 @@ export function itemCreateInput(values: ItemFormValues): CreateItemInput {
       ? {}
       : { purchaseLeadDays: numeric(values.purchaseLeadDays) }),
     note: optional(values.note),
+    ...(values.description.trim() ? { description: values.description } : {}),
+    ...(() => {
+      const images = mediaIds(values, 'images');
+      const files = mediaIds(values, 'files');
+      return {
+        ...(images.length > 0 ? { imageFileIds: images } : {}),
+        ...(files.length > 0 ? { fileIds: files } : {}),
+      };
+    })(),
   };
 }
 
@@ -237,6 +285,15 @@ export function itemUpdateInput(
   numberValue('baseSalesPrice', values.baseSalesPrice);
   numberValue('unitRatio', values.unitRatio);
   numberValue('purchaseLeadDays', values.purchaseLeadDays);
+  text('description', values.description);
+  const images = mediaIds(values, 'images');
+  const files = mediaIds(values, 'files');
+  if (images.length > 0 || original?.imageFileIds != null) {
+    result.imageFileIds = images.length > 0 ? images : null;
+  }
+  if (files.length > 0 || (original?.files?.length ?? 0) > 0) {
+    result.fileIds = files.length > 0 ? files : null;
+  }
   return result;
 }
 

@@ -241,6 +241,8 @@ export interface FqcReceivableQuery extends PageQuery {
 /** 新建检验单时选采购订单行用的窄查询；只按单号找，授权仍走 inspectionOrders.view。 */
 export interface OrderOptionsQuery extends PageQuery {
   readonly q?: string;
+  /** R-021 条目 11：按订单 id 预填检验单（详情页「检验」按钮）。 */
+  readonly purchaseOrderId?: string;
 }
 /** 只回建检验单需要的列：单号、日期、供应商摘要与可检明细，不回单价、经办人、联系方式。 */
 export interface InspectionOrderOption {
@@ -1066,6 +1068,10 @@ export class DatabaseInspectionReader implements InspectionReader {
       .modify((builder) => {
         if (query.q !== undefined && query.q !== '') {
           void builder.whereILike('order_no', `%${query.q}%`);
+        }
+        // R-021 条目 11：按订单 id 取一张；不带时行为逐字不变。
+        if (query.purchaseOrderId !== undefined) {
+          void builder.where('id', query.purchaseOrderId);
         }
       });
     const total = await countOf(base);

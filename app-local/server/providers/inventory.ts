@@ -104,6 +104,8 @@ export type StockRuleCode =
   | 'warehouse-inactive'
   | 'item-inactive'
   | 'item-not-found'
+  // RS-ITM-025：服务类物品不能进任何出入库单行。
+  | 'item-type-invalid'
   | 'line-invalid'
   | 'doc-invalid'
   | 'doc-reason-invalid'
@@ -155,6 +157,39 @@ function handDocNoOf(input: {
   if (input.useSystemNumber !== false) return null;
   const docNo = (input.docNo ?? '').trim();
   return docNo === '' ? fail('doc-no-required') : docNo;
+}
+
+/** R-094 迁移建的部分唯一索引：一张委外单只能有一张回厂入库单。 */
+const UNIQUE_OUTSOURCE_RECEIPT = 'uq_stock_docs_outsource_receipt';
+
+/**
+ * 撞上 `uq_stock_docs_outsource_receipt` 不是手填单号问题。
+ *
+ * #701 在 `createDoc` 里把所有唯一冲突都映射成 `doc-no-taken` 之后，委外并发点完成
+ * 拿不到原始 23505 了，`OUTSOURCE_ALREADY_RECEIVED` 的映射随之失效。委外服务靠约束名
+ * 识别这条冲突，所以这里必须原样抛回去。Postgres 的错误带 `constraint`，消息里也写
+ * 索引名，两种都认（写法同 `routes/quality.ts` 的 `feedbackUniqueError`）。
+ */
+function isOutsourceReceiptConflict(error: unknown): boolean {
+  if (!isUniqueConstraintViolation(error)) return false;
+  let current = error as {
+    constraint?: unknown;
+    constraintName?: unknown;
+    message?: unknown;
+    cause?: unknown;
+    originalError?: unknown;
+  } | null;
+  const visited = new Set<unknown>();
+  while (current !== null && typeof current === 'object' && !visited.has(current)) {
+    visited.add(current);
+    const name = current.constraint ?? current.constraintName;
+    const message = typeof current.message === 'string' ? current.message : '';
+    if (name === UNIQUE_OUTSOURCE_RECEIPT || message.includes(UNIQUE_OUTSOURCE_RECEIPT)) {
+      return true;
+    }
+    current = current.cause ?? current.originalError ?? null;
+  }
+  return false;
 }
 
 export type DocType = 'in' | 'out';
@@ -343,6 +378,7 @@ export interface DocListQuery extends PageQuery {
   /** R-071 条目 4：按明细所在的仓库 / 物料筛单据（有任一行相符即命中）。 */
   readonly warehouseId?: string;
   readonly itemId?: string;
+  /** R-021 条目 11：按来源单反查入库单（订单详情的台账页签）；两个参数各自独立。 */
   readonly sourceType?: SourceType;
   readonly sourceId?: string;
 }
@@ -1264,13 +1300,15 @@ async function assertItemsActive(
 ): Promise<void> {
   const ids = [...new Set(itemIds)];
   if (ids.length === 0) return;
-  const rows = await knex<{ id: string; status: string }>('items')
-    .select('id', 'status')
+  const rows = await knex<{ id: string; status: string; item_type: string }>('items')
+    .select('id', 'status', 'item_type')
     .whereIn('id', ids);
-  const found = new Map(rows.map((row) => [row.id, row.status]));
+  const found = new Map(rows.map((row) => [row.id, row]));
   for (const id of ids) {
-    if (!found.has(id)) return fail('item-not-found', id);
-    if (found.get(id) !== 'active') return fail('item-inactive', id);
+    const row = found.get(id);
+    if (row === undefined) return fail('item-not-found', id);
+    if (row.status !== 'active') return fail('item-inactive', id);
+    if (row.item_type === 'service') return fail('item-type-invalid', id);
   }
 }
 
@@ -1369,6 +1407,7 @@ export class DatabaseStockReader implements StockReader {
             .where('stock_doc_lines.item_id', query.itemId),
         );
       }
+      // R-021 条目 11：按来源单反查（采购订单详情的入库页签）；不带时行为逐字不变。
       if (query.sourceType !== undefined) void builder.where('source_type', query.sourceType);
       if (query.sourceId !== undefined) void builder.where('source_id', query.sourceId);
     });
@@ -1687,6 +1726,9 @@ export class DatabaseStockMutations implements StockMutations {
           updated_at: now,
         });
       } catch (error) {
+        // 委外回厂的并发唯一冲突不是单号撞车：原样抛给委外服务映射成
+        // OUTSOURCE_ALREADY_RECEIVED；其余唯一冲突才是手填单号撞上已有单据。
+        if (isOutsourceReceiptConflict(error)) throw error;
         // 手填单号撞上已有单据（任何类型）：409，让用户换一个号，不回滚发号器。
         if (isUniqueConstraintViolation(error)) return fail('doc-no-taken');
         throw error;
@@ -1828,6 +1870,9 @@ export class DatabaseStockMutations implements StockMutations {
           updated_at: new Date(),
         });
       } catch (error) {
+        // 这条 UPDATE 不写 outsourcing_order_id，撞不到回厂索引；分类仍与建单一致，
+        // 将来更新语句动到那几列时不会把委外冲突吞成单号问题。
+        if (isOutsourceReceiptConflict(error)) throw error;
         // 手填单号撞上别的单据：409，草稿原号与本次改动一并回滚。
         if (isUniqueConstraintViolation(error)) return fail('doc-no-taken');
         throw error;

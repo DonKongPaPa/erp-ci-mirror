@@ -39,7 +39,10 @@ import { Textarea } from '#components/ui/textarea';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
+import { useListData } from '#hooks/use-list-data';
 import { useReferencePage, type WarehouseOption } from '../orders/reference.js';
+import { toOrder, type OrderResponse } from '../orders/client.js';
+import { PURCHASE, SALES } from '../orders/kinds.js';
 import { ReturnsClient, type ReturnDoc } from './client.js';
 import { CellField, Dash, PageField, SelectField } from './fields.js';
 import {
@@ -55,6 +58,7 @@ import {
 } from './model.js';
 import { RETURN_LIST_KEYS, returnResource, type ReturnKindDef } from './page-id.js';
 import { useReturnDoc } from './record.js';
+import { linesFromOrder } from './picked-lines.js';
 import { SourcePickerDialog, type PickedSource } from './SourcePickerDialog.js';
 
 /** 新建与编辑退货单：先选来源（出入库单或订单），带出仓库与批次，只填退货数量。 */
@@ -68,6 +72,7 @@ export default function ReturnFormPage({
   const { t } = useTranslation();
   const api = useApiClient();
   const params = useParams();
+  const location = useLocation();
   const id = editing ? (params.returnId ?? '') : '';
   const client = useMemo(() => new ReturnsClient(api, def), [api, def]);
   const resource = returnResource(def);
@@ -78,9 +83,6 @@ export default function ReturnFormPage({
   const optionsView = useCan({ resource: { type: 'composite', id: 'bizOptions' }, action: 'view' });
   const warehouseView = useCan({ resource: { type: 'composite', id: 'inventory' }, action: 'warehouseView' });
   const allowed = editing ? update.can : create.can;
-  const pending = editing
-    ? update.isPending || view.isPending || postView.isPending
-    : create.isPending;
   const record = useReturnDoc(client, id, editing && (view.can || postView.can));
   const people = usePersonOptions(optionsView.can);
   // 仓库只在选来源后填明细行时才用得到；新建时不放在首屏的关键路径上。
@@ -91,6 +93,42 @@ export default function ReturnFormPage({
   const doc = record.data;
   const [pickerOpen, setPickerOpen] = useState(false);
   const openPicker = (): void => { setNeedWarehouses(true); setPickerOpen(true); };
+
+  // R-021 条目 11：详情页「退货」按钮带 `?sourceType=order&sourceId=<订单 id>` 进来。
+  // 从订单发起退货是既有形状（R-020）：读原单，把已收 / 已发数量当快照带出明细行。
+  // 没有参数或不是订单来源时，保持原新建页行为（从来源选择器挑）。
+  const search = new URLSearchParams(location.search);
+  const prefillSourceType = editing ? null : search.get('sourceType');
+  const prefillSourceId = editing ? '' : (search.get('sourceId') ?? '');
+  const orderDef = def.kind === 'purchase' ? PURCHASE : SALES;
+  const orderView = useCan({ resource: orderDef.resource, action: 'view' });
+  // 端点回的是原始形状（采购 `receivedQty` / 销售 `shippedQty`），先换成页面共用的
+  // `Order`（`doneQty` / `remainingQty`）再带明细；直接拿原始行会带不出任何明细。
+  const prefillRaw = useListData<OrderResponse>(
+    prefillSourceType === 'order' && prefillSourceId !== ''
+      ? `${orderDef.api}/${encodeURIComponent(prefillSourceId)}`
+      : '',
+    {
+      active:
+        prefillSourceType === 'order' &&
+        prefillSourceId !== '' &&
+        orderView.can,
+      keepPreviousData: false,
+    },
+  );
+  const prefillOrder = useMemo(
+    () =>
+      prefillRaw.data === undefined
+        ? undefined
+        : toOrder(orderDef, prefillRaw.data),
+    [prefillRaw.data, orderDef],
+  );
+  const pending = editing
+    ? update.isPending || view.isPending || postView.isPending
+    : create.isPending ||
+      (prefillSourceType === 'order' &&
+        prefillSourceId !== '' &&
+        (orderView.isPending || prefillRaw.loading));
 
   const owner = useResolvedPath(editing ? '../..' : '..').pathname;
   const listLevel = {
@@ -132,12 +170,24 @@ export default function ReturnFormPage({
 
   return (
     <ReturnForm
-      key={doc?.updatedAt}
+      key={doc?.updatedAt ?? prefillOrder?.updatedAt}
       client={client}
       def={def}
       editing={editing}
       record={doc}
-      initial={doc ? returnFormOf(doc) : emptyReturnForm()}
+      initial={
+        doc
+          ? returnFormOf(doc)
+          : prefillOrder
+            ? {
+                ...emptyReturnForm(),
+                sourceType: 'order',
+                sourceId: prefillOrder.id,
+                sourceLabel: prefillOrder.orderNo,
+                lines: linesFromOrder(prefillOrder),
+              }
+            : emptyReturnForm()
+      }
       people={people.items ?? []}
       warehouses={warehouses.items ?? []}
       pickerOpen={pickerOpen}

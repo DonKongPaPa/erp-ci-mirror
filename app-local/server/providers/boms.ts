@@ -44,7 +44,9 @@ export type BomRuleCode =
   | 'file-not-found'
   | 'file-unavailable'
   | 'operation-invalid'
-  | 'operation-step-taken';
+  | 'operation-step-taken'
+  // RS-ITM-025：服务类物品不能进 BOM 配件行。
+  | 'item-type-invalid';
 
 export class BomRuleError extends Error {
   public constructor(
@@ -841,6 +843,10 @@ export class DatabaseBomsMutations implements BomsMutations {
         .findOne({ filter: { id: itemId } });
       if (item === undefined || item.status !== 'active') {
         return fail('item-not-found', itemId);
+      }
+      // RS-ITM-025：BOM 配件行只接物料 / 产品，服务类物品不能进（待确认 3 取甲）。
+      if (item.itemType === 'service') {
+        return fail('item-type-invalid', itemId);
       }
       if (line.childBomId !== undefined && line.childBomId !== null) {
         const child = await tx.repository<BomHeader>('boms')

@@ -76,6 +76,8 @@ const commonList = {
   from: day.optional(),
   to: day.optional(),
   q: z.string().min(1).max(128).optional(),
+  // R-021 条目 11：采购订单详情的到票 / 付款页签按行上的订单反查；不带时行为逐字不变。
+  purchaseOrderId: id.optional(),
   page,
   pageSize,
 };

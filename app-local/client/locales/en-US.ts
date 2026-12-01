@@ -1013,6 +1013,7 @@ const enUS = {
       title: 'Attachments',
       images: 'Images',
       files: 'Files',
+      unknown: 'File',
       pending: 'Files to attach',
       upload: 'Upload',
       preview: 'Preview {{name}}',
@@ -1299,8 +1300,16 @@ const enUS = {
       categories: 'Item categories',
     },
     // How a sentence names one record.
-    noun: { item: 'item', material: 'material', product: 'product' },
-    itemType: { material: 'Material', product: 'Product' },
+    noun: { item: 'item', material: 'material', product: 'product', service: 'service item' },
+    itemType: { material: 'Material', product: 'Product', service: 'Service' },
+    // RS-ITM-006 / 011 / 012：行末与新建表单的新词条。
+    actions: {
+      copy: 'Copy',
+      viewStock: 'View stock',
+      supplierQuoteUnavailable: 'Supplier quotations (quotation list not available yet)',
+      setService: 'Set as service item',
+      continuousCreate: 'Keep creating',
+    },
     searchLabel: 'Search by code, name, specification, legacy code or barcode',
     empty: 'No items yet',
     columns: {
@@ -1322,6 +1331,15 @@ const enUS = {
       purchaseLeadDays: 'Purchase lead time (days)',
       decimals: 'Decimals',
       parent: 'Parent category',
+    },
+    // RS-ITM-011：描述、六个图片位与附件。
+    fields: {
+      description: 'Product description',
+      imageSlot: 'Image {{index}}',
+      imageSlotHint: 'Images and PDFs only, up to 10 MB each.',
+      uploadImage: 'Upload',
+      uploadImageSlot: 'Upload image {{index}}',
+      uploadedFile: 'Uploaded file',
     },
     filters: {
       itemType: 'Type',
@@ -1543,6 +1561,13 @@ const enUS = {
       done: 'Received',
       remaining: 'Outstanding',
       doneWord: 'received',
+      // R-021 entry 11 downstream actions: jump to the prefilled create form of each document.
+      returnDoc: 'Return',
+      inspect: 'Inspect',
+      requestFunds: 'Request payment',
+      invoice: 'Record invoice',
+      pay: 'Record payment',
+      copy: 'Duplicate',
     },
     statusBar: {
       draft:
@@ -1564,6 +1589,23 @@ const enUS = {
     cancelTitle: 'Cancel purchase order "{{name}}"?',
     cancelDescription:
       'Nothing more can be received against it. An order that already has an inbound document cannot be cancelled.',
+    // R-021 entry 11: the five ledger tabs, each gated by an action the session already holds.
+    ledger: {
+      receipt: 'Receipts',
+      invoice: 'Invoices',
+      payment: 'Payments',
+      inspection: 'Inspections',
+      return: 'Returns',
+      docNo: 'Document no.',
+      docDate: 'Document date',
+      date: 'Date',
+      warehouse: 'Warehouses',
+      partner: 'Supplier',
+      amount: 'Amount',
+      status: 'Status',
+      verdict: 'Verdict',
+      empty: 'No related documents',
+    },
   },
   // R-021 波 2：请购单页面。表头字段照旧系统「请购单」新建页的原字；合计由服务端算。
   purchaseRequests: {

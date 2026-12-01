@@ -952,7 +952,8 @@ export type UpdateAddressInput = z.infer<typeof UpdateAddressBody>;
 
 /** 状态与类型是封闭枚举；前端照这些字面量做筛选与表单。 */
 const itemStatus = z.enum(['active', 'inactive']);
-const itemTypeValue = z.enum(['material', 'product']);
+// RS-ITM-025：服务类物品只用于销售 / 采购 / 报价行，不能进 BOM 与出入库行。
+const itemTypeValue = z.enum(['material', 'product', 'service']);
 
 /** 可空文本：不给键是不动，null 是清掉，空串是 400（同反馈单的写法）。 */
 const itemNullableText = (max: number) =>
@@ -1040,6 +1041,14 @@ export const DictionaryListQuery = z.object({
 });
 export type DictionaryListQueryInput = z.infer<typeof DictionaryListQuery>;
 
+/** RS-ITM-011：图片与附件只回摘要，不带盘符、存储键或建单人。 */
+const ItemFileSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  contentType: z.string(),
+  size: z.number(),
+});
+
 export const ItemSchema = z.object({
   id: z.string(),
   code: itemCode,
@@ -1069,6 +1078,11 @@ export const ItemSchema = z.object({
   // 复刻补齐 第 1 条：两个键只在持有 inventory:stockView 时由端点放出。
   currentStock: z.number().optional(),
   stockStatus: z.enum(['belowMin', 'aboveMax', 'normal', 'negative']).optional(),
+  // RS-ITM-011：描述与图片 id 数组是库列；images / files 只在详情端点拼出来。
+  description: z.string().nullable(),
+  imageFileIds: z.array(z.string()).nullable(),
+  images: z.array(ItemFileSchema).optional(),
+  files: z.array(ItemFileSchema).optional(),
 });
 
 /** 复刻补齐 第 2 条：物品详情的四段往来摘要；没授权的段是空数组，不是 403。 */
@@ -1172,6 +1186,24 @@ const itemExtUpdate = {
 };
 
 /**
+ * RS-ITM-011：图片最多 6 个、附件最多 10 个，由 zod 守上限；空 id 与越界
+ * 由服务层映射成 ITEM_FILE_INVALID / ITEM_IMAGE_TOO_MANY 的 422。描述是纯文本，
+ * 空串在服务层清成 null，换行原样保留。
+ */
+// 数量上限由服务层按规则码报 422，不在 zod 里变成 400。
+const itemFileIds = () => z.array(z.string().trim().min(1).max(64));
+const itemMediaCreate = {
+  description: z.string().max(20000).optional(),
+  imageFileIds: itemFileIds().optional(),
+  fileIds: itemFileIds().optional(),
+};
+const itemMediaUpdate = {
+  description: z.string().max(20000).nullable().optional(),
+  imageFileIds: itemFileIds().nullable().optional(),
+  fileIds: itemFileIds().nullable().optional(),
+};
+
+/**
  * 建物料不收 code：编码由 R-016 发号服务在服务端事务里发。
  * 请求体里带了 code 也被 z.object 剥掉，不在入库值里出现。
  */
@@ -1184,6 +1216,7 @@ export const CreateItemBody = z.object({
   legacyCode: itemNullableText(64),
   note: itemNullableText(2000),
   ...itemExtCreate,
+  ...itemMediaCreate,
 });
 export type CreateItemInput = z.infer<typeof CreateItemBody>;
 
@@ -1202,6 +1235,7 @@ export const UpdateItemBody = z
     legacyCode: itemNullableText(64),
     note: itemNullableText(2000),
     ...itemExtUpdate,
+    ...itemMediaUpdate,
   })
   .passthrough();
 export type UpdateItemInput = z.infer<typeof UpdateItemBody>;

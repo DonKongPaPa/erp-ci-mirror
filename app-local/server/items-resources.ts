@@ -59,6 +59,9 @@ const ITEM_READ_FIELDS = [
   'purchaseLeadDays',
   // R-070：来料必检开关默认关；打开只影响建入库单时的提示，不拦。
   'inspectionRequired',
+  // RS-ITM-011：商品描述与图片 id 数组随物品读写。
+  'description',
+  'imageFileIds',
 ] as const;
 const ITEM_PURCHASE_PRICE_READ_FIELDS = [
   ...ITEM_READ_FIELDS,
@@ -87,6 +90,8 @@ const ITEM_CREATE_FIELDS = [
   'auxUnitCode',
   'unitRatio',
   'purchaseLeadDays',
+  'description',
+  'imageFileIds',
 ] as const;
 const ITEM_UPDATE_FIELDS = [
   'name',
@@ -108,6 +113,8 @@ const ITEM_UPDATE_FIELDS = [
   'auxUnitCode',
   'unitRatio',
   'purchaseLeadDays',
+  'description',
+  'imageFileIds',
 ] as const;
 
 const UNIT_READ_FIELDS = [

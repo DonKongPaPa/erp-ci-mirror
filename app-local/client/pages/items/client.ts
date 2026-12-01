@@ -2,7 +2,8 @@ import type { ApiClient } from '@nocobase/app-client';
 import type { EntityPage } from '#components/erp/list-state';
 
 export type ItemStatus = 'active' | 'inactive';
-export type ItemType = 'material' | 'product';
+// RS-ITM-025：服务类物品只能进销售 / 采购 / 报价行，不能进 BOM 与出入库行。
+export type ItemType = 'material' | 'product' | 'service';
 
 /** 一条物料，与 R-019 的 `Item` 对应。响应里另有建单人的账号 id，页面不读它，也不展开成人员信息。 */
 export interface Item {
@@ -31,8 +32,20 @@ export interface Item {
   readonly currentStock?: number;
   readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal' | 'negative';
   readonly note: string | null;
+  // RS-ITM-011：详情端点额外拼出 images / files；列表不带这两个键。
+  readonly description?: string | null;
+  readonly imageFileIds?: readonly string[] | null;
+  readonly images?: readonly ItemFile[];
+  readonly files?: readonly ItemFile[];
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+export interface ItemFile {
+  readonly id: string;
+  readonly name: string;
+  readonly contentType: string;
+  readonly size: number;
 }
 
 export interface Unit {
@@ -76,6 +89,9 @@ export interface CreateItemInput {
   readonly unitRatio?: number;
   readonly purchaseLeadDays?: number;
   readonly note?: string | null;
+  readonly description?: string | null;
+  readonly imageFileIds?: readonly string[];
+  readonly fileIds?: readonly string[];
 }
 
 /** 编码不在里面：带了服务端会拒（`ITEM_CODE_IMMUTABLE`）。`categoryCode: null` 表示清空。 */
@@ -99,6 +115,9 @@ export interface UpdateItemInput {
   readonly unitRatio?: number | null;
   readonly purchaseLeadDays?: number | null;
   readonly note?: string | null;
+  readonly description?: string | null;
+  readonly imageFileIds?: readonly string[] | null;
+  readonly fileIds?: readonly string[] | null;
 }
 
 export interface CreateUnitInput {
@@ -222,6 +241,15 @@ export class ItemsClient {
       path: `items/${encodeURIComponent(id)}`,
       method: 'PATCH',
       json: input,
+    });
+  }
+
+  /** RS-ITM-006：服务端重发编码；请求体不读客户端给的 code。 */
+  copy(id: string): Promise<Item> {
+    return this.api.request<Item>({
+      path: `items/${encodeURIComponent(id)}/copy`,
+      method: 'POST',
+      json: {},
     });
   }
 

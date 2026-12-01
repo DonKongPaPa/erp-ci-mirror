@@ -96,6 +96,7 @@ export function FinanceFormPage({
   const { t } = useTranslation();
   const api = useApiClient();
   const params = useParams();
+  const location = useLocation();
   const id = editing ? (params[kind.param] ?? '') : '';
   const client = useMemo(() => new FinanceClient(api), [api]);
   const view = useCan({ resource: kind.resource, action: 'view' });
@@ -156,15 +157,42 @@ export function FinanceFormPage({
   };
   // RS-PUR-009（R-015 第三批）：供应商详情「付款」带 supplierId 跳进来；
   // 只在支出新建时读这个参数：预选供应商，绑定方式默认「不绑定单据」。
-  const location = useLocation();
   const prefillSupplierId = !editing && kind.id === 'expense'
     ? (new URLSearchParams(location.search).get('supplierId') ?? '')
     : '';
-  const initialValues = record.data
-    ? formOf(record.data)
-    : prefillSupplierId
-      ? { ...emptyForm(), supplierId: prefillSupplierId, bindMode: 'none' as const }
-      : emptyForm();
+  // R-021 条目 11：采购订单详情的「到票 / 付款」按钮带
+  // `?purchaseOrderId=&supplierId=&amount=` 进新建页。三者都只作预填：
+  // 上游订单填进第一行、供应商填进表头、金额填进第一行；用户可以改。
+  // 有订单参数时两种单（到票 / 付款）都读 supplierId；只带 supplierId 的
+  // 供应商详情「付款」仍走上面那条、保持「不绑定单据」的默认。
+  const prefillSearch = new URLSearchParams(location.search);
+  const prefillOrderId = editing ? '' : (prefillSearch.get('purchaseOrderId') ?? '');
+  const prefillAmount = editing ? '' : (prefillSearch.get('amount') ?? '');
+  const orderSupplierId =
+    prefillOrderId === '' || editing
+      ? ''
+      : (prefillSearch.get('supplierId') ?? '');
+  const prefilled = (): FinanceFormValues => {
+    if (prefillOrderId === '' && prefillAmount === '')
+      return prefillSupplierId
+        ? { ...emptyForm(), supplierId: prefillSupplierId, bindMode: 'none' as const }
+        : emptyForm();
+    const base = emptyForm();
+    return {
+      ...base,
+      supplierId: orderSupplierId,
+      lines: base.lines.map((line, index) =>
+        index === 0
+          ? {
+              ...line,
+              purchaseOrderId: prefillOrderId,
+              amount: prefillAmount,
+            }
+          : line,
+      ),
+    };
+  };
+  const initialValues = record.data ? formOf(record.data) : prefilled();
   const title = editing ? t(`${kind.l}.editTitle`) : t(`${kind.l}.newTitle`);
   usePageBreadcrumb(
     editing

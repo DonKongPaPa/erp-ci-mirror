@@ -57,6 +57,8 @@ export const FqcReceivableQuery = z.object({
 /** 页面片新增：新建检验单时选采购订单行的窄读查询，授权仍走 inspectionOrders.view。 */
 export const OrderOptionsQuery = z.object({
   q: z.string().min(1).max(128).optional(),
+  // R-021 条目 11：采购订单详情的「检验」按钮按订单 id 预填；不带时行为逐字不变。
+  purchaseOrderId: id.optional(),
   page,
   pageSize,
 });

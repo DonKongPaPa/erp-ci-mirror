@@ -37,6 +37,12 @@ import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { PURCHASE_REQUESTS_RESOURCE } from '../purchase-requests/page-id.js';
+import {
+  PURCHASE_LEDGER_TABS,
+  usePurchaseReceiptDocs,
+  type PurchaseLedgerTab,
+} from '../purchase-orders/ledger-model.js';
+import { PurchaseOrderLedgerPanel } from '../purchase-orders/ledger.js';
 import { OrdersClient, type Order, type OrderLine } from './client.js';
 import { OrderReviewPanel } from './order-review-panel.js';
 import { useReviewAccess } from './review-access.js';
@@ -129,6 +135,54 @@ export function OrderDetailPage({
   });
   // R-064：评审页签按会话实际持有的动作显隐；采购订单本就没有这张页签。
   const review = useReviewAccess();
+  // R-021 条目 11：五个台账页签各自复用调用者已有的读动作，没有动作就没有页签；
+  // 本条不扩授权。打印按钮走既有 doc-print，认 docPrintPurchaseReceipt.print。
+  const stockDocsView = useCan({
+    resource: { type: 'composite', id: 'inventory' },
+    action: 'stockView',
+  });
+  const invoiceReceiptsView = useCan({
+    resource: { type: 'composite', id: 'invoiceReceipts' },
+    action: 'view',
+  });
+  const expensesView = useCan({
+    resource: { type: 'composite', id: 'expenses' },
+    action: 'view',
+  });
+  const inspectionOrdersView = useCan({
+    resource: { type: 'composite', id: 'inspectionOrders' },
+    action: 'view',
+  });
+  const purchaseReturnsView = useCan({
+    resource: { type: 'composite', id: 'purchaseReturns' },
+    action: 'view',
+  });
+  const printPurchase = useCan({
+    resource: { type: 'composite', id: 'docPrintPurchaseReceipt' },
+    action: 'print',
+  });
+  // 下游动作按钮按对应的建单动作显隐。
+  const returnCreate = useCan({
+    resource: { type: 'composite', id: 'purchaseReturns' },
+    action: 'create',
+  });
+  const inspectionCreate = useCan({
+    resource: { type: 'composite', id: 'inspectionOrders' },
+    action: 'create',
+  });
+  const fundsCreate = useCan({
+    resource: { type: 'composite', id: 'financeRequests' },
+    action: 'create',
+  });
+  const invoiceCreate = useCan({
+    resource: { type: 'composite', id: 'invoiceReceipts' },
+    action: 'create',
+  });
+  const expenseCreate = useCan({
+    resource: { type: 'composite', id: 'expenses' },
+    action: 'create',
+  });
+  const orderCreate = useCan({ resource: def.resource, action: 'create' });
   const [detailTab, setDetailTab] = useState('info');
   const record = useOrder(def, orderId, view.can);
   // 明细行只有物料 id，名字、规格、单位要拿物料列表来对。
@@ -138,6 +192,32 @@ export function OrderDetailPage({
     warehouseView.can,
   );
   const order = record.data;
+
+  // 条目 11：页签定义 × 会话动作 → 这一列页签；只有采购订单挂台账页签。
+  const ledgerAccess: Record<PurchaseLedgerTab, boolean> = {
+    receipt: stockDocsView.can,
+    invoice: invoiceReceiptsView.can,
+    payment: expensesView.can,
+    inspection: inspectionOrdersView.can,
+    return: purchaseReturnsView.can,
+  };
+  const ledgerPending =
+    stockDocsView.isPending ||
+    invoiceReceiptsView.isPending ||
+    expensesView.isPending ||
+    inspectionOrdersView.isPending ||
+    purchaseReturnsView.isPending;
+  const visibleLedgerTabs =
+    def.id === 'purchase' && !ledgerPending
+      ? PURCHASE_LEDGER_TABS.filter((tab) => ledgerAccess[tab.id])
+      : [];
+  const ledgerTab = visibleLedgerTabs.find((tab) => tab.id === detailTab);
+  // 「打印」走既有 doc-print：取本单最新一张未作废的入库单（与入库页签同一端点与筛选）。
+  const receiptDocs = usePurchaseReceiptDocs(
+    orderId,
+    def.id === 'purchase' && printPurchase.can && stockDocsView.can && orderId !== '',
+  );
+  const printDocNo = receiptDocs.rows[0]?.docNo;
 
   const owner = useResolvedPath('..').pathname;
   const listLevel = {
@@ -332,6 +412,14 @@ export function OrderDetailPage({
 
   const base = `${def.path}/${encodeURIComponent(order?.id ?? orderId)}`;
   const search = location.search;
+  // 条目 11 下游动作的预填参数：订单 id、供应商；金额只有持 viewPrice 的会话带得上。
+  const docId = encodeURIComponent(order?.id ?? orderId);
+  const supplierParam = order?.partnerId ? `&supplierId=${encodeURIComponent(order.partnerId)}` : '';
+  const payable = order?.payableTotal;
+  const amountParam =
+    payable === undefined || payable === null
+      ? ''
+      : `&amount=${encodeURIComponent(String(payable))}`;
   const actions =
     order &&
     (order.status === 'draft' || order.status === 'ordered') &&
@@ -510,6 +598,97 @@ export function OrderDetailPage({
                   {t(`${def.l}.actions.make`)}
                 </Button>
               ) : null}
+              {def.id === 'purchase' && returnCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/purchase-returns/new?sourceType=order&sourceId=${docId}`}
+                    />
+                  }
+                >
+                  {t('purchaseOrders.actions.returnDoc')}
+                </Button>
+              ) : null}
+              {def.id === 'purchase' && inspectionCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={<Link to={`/inspections/new?purchaseOrderId=${docId}`} />}
+                >
+                  {t('purchaseOrders.actions.inspect')}
+                </Button>
+              ) : null}
+              {def.id === 'purchase' && fundsCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={
+                        payable === undefined || payable === null
+                          ? '/finance-requests/new'
+                          : `/finance-requests/new?amount=${encodeURIComponent(String(payable))}`
+                      }
+                    />
+                  }
+                >
+                  {t('purchaseOrders.actions.requestFunds')}
+                </Button>
+              ) : null}
+              {def.id === 'purchase' && invoiceCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/invoice-receipts/new?purchaseOrderId=${docId}${supplierParam}${amountParam}`}
+                    />
+                  }
+                >
+                  {t('purchaseOrders.actions.invoice')}
+                </Button>
+              ) : null}
+              {def.id === 'purchase' && expenseCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/expenses/new?purchaseOrderId=${docId}${supplierParam}${amountParam}`}
+                    />
+                  }
+                >
+                  {t('purchaseOrders.actions.pay')}
+                </Button>
+              ) : null}
+              {def.id === 'purchase' && orderCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={<Link to={`${def.path}/new?copyFrom=${docId}`} />}
+                >
+                  {t('purchaseOrders.actions.copy')}
+                </Button>
+              ) : null}
+              {def.id === 'purchase' &&
+              printPurchase.can &&
+              stockDocsView.can &&
+              printDocNo !== undefined ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/main/doc-print/purchase-receipt/${encodeURIComponent(printDocNo)}`}
+                    />
+                  }
+                >
+                  <ActionGlyph action='print' />
+                  {t('docPrint.print')}
+                </Button>
+              ) : null}
             </>
           ) : undefined
         }
@@ -529,8 +708,29 @@ export function OrderDetailPage({
                 </TabsList>
               </Tabs>
             ) : null}
+            {def.id === 'purchase' && visibleLedgerTabs.length > 0 ? (
+              <Tabs value={ledgerTab === undefined ? 'info' : detailTab} onValueChange={setDetailTab}>
+                <TabsList variant='line'>
+                  <TabsTrigger value='info' className='px-3'>
+                    {t('orderReviews.infoTab')}
+                  </TabsTrigger>
+                  {visibleLedgerTabs.map((tab) => (
+                    <TabsTrigger
+                      key={tab.id}
+                      value={tab.id}
+                      className='px-3'
+                      data-testid={`purchase-ledger-tab-${tab.id}`}
+                    >
+                      {t(`purchaseOrders.ledger.${tab.id}`)}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+            ) : null}
             {def.id === 'sales' && detailTab === 'reviews' && review.view ? (
               <OrderReviewPanel salesOrderId={order.id} access={review} />
+            ) : def.id === 'purchase' && ledgerTab !== undefined ? (
+              <PurchaseOrderLedgerPanel tab={ledgerTab.id} orderId={order.id} />
             ) : (
               <>
             <DocumentSection title={t('orderDocs.form.header')}>

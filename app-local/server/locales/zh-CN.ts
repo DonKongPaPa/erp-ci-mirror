@@ -67,6 +67,8 @@ const zhCN: AppServerResource = {
       'auxUnitInvalid': '辅助单位与换算率要成对给；换算率必须为正，辅助单位必须在用且不同于基本单位。',
       'numberInvalid': '价格不能为负，采购提前期要在 0 到 3650 天之间。',
       'categoryTooDeep': '物料类目最多三级。',
+      'imageTooMany': '商品图片最多六张。',
+      'fileInvalid': '附件 id 不合法或不存在。',
       // RS-INV-005 / R-022 第三批：按条码 / 编码精确扫码查物品。
       'lookupNotFound': '没有找到这个条码或编码对应的物品。',
       'lookupAmbiguous': '这个条码或编码对应多个物品，无法确定是哪一个。',
@@ -220,6 +222,7 @@ const zhCN: AppServerResource = {
       discountInvalid: '优惠金额不能为负，也不能大于含税总金额。',
       dictCodeInvalid: '项目的码不在字典里，或已经停用。',
       personInvalid: '经办人、领用人不是在职员工，或领用部门不在用。',
+      itemTypeInvalid: '服务类物品不能进出入库单行。',
       // RS-INV-002：取消「用系统编号」后的手填单号。
       docNoRequired: '手填单号不能为空。',
       docNoTaken: '这个单号已经被别的出入库单占用。',
@@ -496,6 +499,7 @@ const zhCN: AppServerResource = {
       // R-019 复刻补齐 第 3 条：BOM 工序区的两个规则码。
       operationInvalid: '这道工序必须引用在用的目录工序。',
       operationStepTaken: '同一张 BOM 里顺序号不能重复。',
+      itemTypeInvalid: '服务类物品不能作为 BOM 配件行。',
     },
   },
   // R-019 波 3 加片二：缺料查询规则码文案；端点在缺键时用英文原句兜底。

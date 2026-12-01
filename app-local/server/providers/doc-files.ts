@@ -123,6 +123,21 @@ export interface DocFiles {
     fileIds: readonly string[] | undefined,
     uploaderId: string,
   ): Promise<void>;
+  /** 只绑定新增的文件，不动已属于本对象的其它文件；用于编辑时按差量同步。 */
+  bindAdded(
+    knex: Knex,
+    ownerType: string,
+    ownerId: string,
+    fileIds: readonly string[],
+    uploaderId: string,
+  ): Promise<void>;
+  /** 从本对象释放指定的文件（owner 置空），不动其它文件。 */
+  release(
+    knex: Knex,
+    ownerType: string,
+    ownerId: string,
+    fileIds: readonly string[],
+  ): Promise<void>;
   content(row: DocFileRecord): Promise<Readable>;
 }
 
@@ -208,17 +223,17 @@ export class DatabaseDocFiles implements DocFiles {
     return rows.map(view);
   }
 
-  public async bind(
+  /**
+   * 绑定前的统一校验：已挂在本单据上的文件谁上传的都可以保留，别人的文件仍不能绑。
+   * 先校验再解绑/落库：先解绑会把本单据上的文件变成「无主的别人的文件」，害得继任者保存不了。
+   */
+  private async assertBindable(
     knex: Knex,
     ownerType: string,
     ownerId: string,
-    fileIds: readonly string[] | undefined,
+    fileIds: readonly string[],
     uploaderId: string,
   ): Promise<void> {
-    if (fileIds === undefined) return;
-    if (fileIds.length > DOC_FILE_MAX_COUNT) return fail('file-too-many');
-    // 先校验再解绑：已经挂在本单据上的文件谁上传的都可以保留，别人的文件仍不能绑。
-    // 先解绑会把本单据上的文件变成「无主的别人的文件」，害得继任者保存不了。
     const seen = new Set<string>();
     for (const fileId of fileIds) {
       if (seen.has(fileId)) return fail('file-unavailable', fileId);
@@ -230,6 +245,18 @@ export class DatabaseDocFiles implements DocFiles {
         return fail('file-unavailable', fileId);
       }
     }
+  }
+
+  public async bind(
+    knex: Knex,
+    ownerType: string,
+    ownerId: string,
+    fileIds: readonly string[] | undefined,
+    uploaderId: string,
+  ): Promise<void> {
+    if (fileIds === undefined) return;
+    if (fileIds.length > DOC_FILE_MAX_COUNT) return fail('file-too-many');
+    await this.assertBindable(knex, ownerType, ownerId, fileIds, uploaderId);
     await knex('doc_files')
       .where({ owner_type: ownerType, owner_id: ownerId })
       .update({ owner_id: null });
@@ -238,6 +265,34 @@ export class DatabaseDocFiles implements DocFiles {
         .whereIn('id', [...fileIds])
         .update({ owner_type: ownerType, owner_id: ownerId });
     }
+  }
+
+  public async bindAdded(
+    knex: Knex,
+    ownerType: string,
+    ownerId: string,
+    fileIds: readonly string[],
+    uploaderId: string,
+  ): Promise<void> {
+    if (fileIds.length === 0) return;
+    if (fileIds.length > DOC_FILE_MAX_COUNT) return fail('file-too-many');
+    await this.assertBindable(knex, ownerType, ownerId, fileIds, uploaderId);
+    await knex('doc_files')
+      .whereIn('id', [...fileIds])
+      .update({ owner_type: ownerType, owner_id: ownerId });
+  }
+
+  public async release(
+    knex: Knex,
+    ownerType: string,
+    ownerId: string,
+    fileIds: readonly string[],
+  ): Promise<void> {
+    if (fileIds.length === 0) return;
+    await knex('doc_files')
+      .where({ owner_type: ownerType, owner_id: ownerId })
+      .whereIn('id', [...fileIds])
+      .update({ owner_id: null });
   }
 
   public async content(row: DocFileRecord): Promise<Readable> {

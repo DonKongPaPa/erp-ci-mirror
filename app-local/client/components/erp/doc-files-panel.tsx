@@ -5,14 +5,14 @@ import { useMemo, useState, type ReactElement } from 'react';
 import {
   AttachmentPanel,
   type AttachmentFile,
-  type AttachmentLabels,
 } from '#components/attachment-list';
 import { errorText } from '#components/erp/messages';
 
 import {
   acceptDocFiles,
-  DocFilesClient,
   docFileImage,
+  docFileLabels,
+  DocFilesClient,
   DOC_FILE_MAX_COUNT,
   type DocFile,
 } from './doc-files.js';
@@ -38,33 +38,36 @@ export function DocFilesPanel({
   const client = useMemo(() => new DocFilesClient(api), [api]);
   const [uploading, setUploading] = useState<readonly string[]>([]);
   const [error, setError] = useState<string>();
+  // 刚上传的文件：父层的 `files` 是保存前读到的旧清单，新建单据时还是空数组。
+  // 这里按 id 记住元数据，让上传成功的名字/缩略图立刻可见；从组里去掉的 id 不再显示。
+  const [uploaded, setUploaded] = useState<readonly DocFile[]>([]);
 
-  const labels: AttachmentLabels = {
-    title: t('erp.docFiles.title'),
-    images: t('erp.docFiles.images'),
-    files: t('erp.docFiles.files'),
-    pending: t('erp.docFiles.pending'),
-    upload: t('erp.docFiles.upload'),
-    preview: t('erp.docFiles.preview'),
-    download: t('erp.docFiles.download'),
-    remove: t('erp.docFiles.remove'),
-    uploading: t('erp.docFiles.uploading'),
-    removeTitle: t('erp.docFiles.removeTitle'),
-    removeDescription: t('erp.docFiles.removeDescription'),
-    removeConfirm: t('erp.docFiles.removeConfirm'),
-    cancel: t('erp.docFiles.cancel'),
-    previous: t('erp.docFiles.previous'),
-    next: t('erp.docFiles.next'),
-  };
+  const labels = docFileLabels(t);
 
-  const shown: readonly AttachmentFile[] = files.map((file) => ({
-    id: file.id,
-    name: file.name,
-    size: file.size,
-    image: docFileImage(file),
-    url: client.contentUrl(file.id),
-    downloadUrl: client.contentUrl(file.id),
-  }));
+  const known = new Map<string, DocFile>([
+    ...files.map((file) => [file.id, file] as const),
+    // 父层已经读到的元数据优先；上传回来的只补缺。
+    ...uploaded.map((file) => [file.id, file] as const),
+  ]);
+  const shown: readonly AttachmentFile[] = ids.map((id) => {
+    // 服务端详情总会带元数据；万一只有 id，也只显示通用名字，不把 id 端给用户。
+    const file = known.get(id) ?? {
+      id,
+      name: t('erp.docFiles.unknown'),
+      contentType: '',
+      size: 0,
+    };
+    return {
+      id: file.id,
+      name: file.name,
+      size: file.size,
+      image: docFileImage(file),
+      url: client.contentUrl(file.id),
+      downloadUrl: client.contentUrl(file.id),
+      // 有 onRemove 时才画删除按钮；disabled 的面板不给 onRemove。
+      canRemove: !disabled,
+    };
+  });
 
   const upload = async (picked: readonly File[]): Promise<void> => {
     if (disabled) return;
@@ -76,10 +79,11 @@ export function DocFilesPanel({
     setError(undefined);
     setUploading(accepted.map((file) => file.name));
     try {
-      const uploaded = await Promise.all(
+      const received = await Promise.all(
         accepted.map((file) => client.upload(file)),
       );
-      onChange([...ids, ...uploaded.map((file) => file.id)]);
+      setUploaded((old) => [...old, ...received]);
+      onChange([...ids, ...received.map((file) => file.id)]);
     } catch (cause) {
       setError(errorText(cause, t));
     } finally {
@@ -99,7 +103,10 @@ export function DocFilesPanel({
           ? {}
           : {
               onUpload: (picked) => void upload(picked),
-              onRemove: async (file) => onChange(ids.filter((id) => id !== file.id)),
+              onRemove: async (file) => {
+                setUploaded((old) => old.filter((one) => one.id !== file.id));
+                onChange(ids.filter((id) => id !== file.id));
+              },
             })}
       />
       {error ? (

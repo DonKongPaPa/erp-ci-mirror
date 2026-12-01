@@ -144,6 +144,8 @@ export interface ReturnListQuery extends PageQuery {
   readonly from?: string;
   readonly to?: string;
   readonly q?: string;
+  /** R-021 条目 11：按发起订单反查（sourceType=order 且 source_id=订单 id）。 */
+  readonly purchaseOrderId?: string;
 }
 export interface SourceOptionQuery extends PageQuery {
   readonly partnerId?: string;
@@ -499,6 +501,10 @@ export class DatabaseReturnsReader implements ReturnsReader {
       }
       if (query.from !== undefined) void builder.where('created_at', '>=', query.from);
       if (query.to !== undefined) void builder.where('created_at', '<=', query.to);
+      // R-021 条目 11：按发起订单反查；不带时行为逐字不变。
+      if (query.purchaseOrderId !== undefined) {
+        void builder.where({ source_type: 'order', source_id: query.purchaseOrderId });
+      }
     });
     const total = await countOf(base);
     const rows = (await base.clone().orderBy('created_at', 'desc')

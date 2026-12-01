@@ -17,6 +17,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { ConfirmDialog } from '#components/erp/confirm';
@@ -50,6 +51,7 @@ import {
   SelectValue,
 } from '#components/ui/select';
 import { Textarea } from '#components/ui/textarea';
+import { useListData } from '#hooks/use-list-data';
 
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
 import { useAncestorSearch } from '../../routing/route-context.js';
@@ -70,6 +72,7 @@ import {
   derivedOf,
   emptyInspectionForm,
   inspectionFieldErrors,
+  inspectionFormFromOrder,
   inspectionFormOf,
   lineFromOrder,
   validateInspectionForm,
@@ -109,6 +112,7 @@ export default function InspectionFormPage({
   const { t } = useTranslation();
   const api = useApiClient();
   const params = useParams();
+  const location = useLocation();
   const id = editing ? (params.inspectionId ?? '') : '';
   const client = useMemo(() => new InspectionsClient(api), [api]);
   const view = useCan({ resource: INSPECTIONS_RESOURCE, action: 'view' });
@@ -119,12 +123,28 @@ export default function InspectionFormPage({
     action: 'view',
   });
   const allowed = editing ? update.can : create.can;
-  const pending = editing
-    ? update.isPending || view.isPending
-    : create.isPending;
   const people = usePersonOptions(optionsView.can);
   const record = useInspection(id, editing && view.can);
   const inspection = record.data;
+  // R-021 条目 11：详情页「检验」按钮带 `?purchaseOrderId=` 进来。
+  // 没有参数或不持检验订单读时什么都不取，保持原新建页行为。
+  const prefillOrderId = editing
+    ? ''
+    : (new URLSearchParams(location.search).get('purchaseOrderId') ?? '');
+  const prefillOrder = useListData<{
+    items: readonly OrderOption[];
+    total: number;
+  }>(
+    prefillOrderId === ''
+      ? ''
+      : `inspections/order-options?purchaseOrderId=${encodeURIComponent(prefillOrderId)}&pageSize=1`,
+    { active: prefillOrderId !== '' && view.can, keepPreviousData: false },
+  );
+  const prefillOrderOption = prefillOrder.data?.items[0];
+  const pending = editing
+    ? update.isPending || view.isPending
+    : create.isPending ||
+      (prefillOrderId !== '' && (view.isPending || prefillOrder.loading));
 
   const owner = useResolvedPath(editing ? '../..' : '..').pathname;
   const listLevel = {
@@ -187,10 +207,16 @@ export default function InspectionFormPage({
     );
   return (
     <InspectionForm
-      key={inspection?.updatedAt}
+      key={inspection?.updatedAt ?? prefillOrderOption?.id}
       client={client}
       editing={editing}
-      initial={inspection ? inspectionFormOf(inspection) : emptyInspectionForm()}
+      initial={
+        inspection
+          ? inspectionFormOf(inspection)
+          : prefillOrderOption
+            ? inspectionFormFromOrder(prefillOrderOption)
+            : emptyInspectionForm()
+      }
       inspection={inspection}
       people={people.items}
       onNotEditable={record.reload}

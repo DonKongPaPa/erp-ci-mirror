@@ -147,6 +147,8 @@ export interface FinancePageQuery {
   readonly from?: string;
   readonly to?: string;
   readonly q?: string;
+  /** R-021 条目 11：按行上的采购订单反查（到票 / 付款页签的取数参数）。 */
+  readonly purchaseOrderId?: string;
 }
 
 export interface FinanceLineInput {
@@ -472,6 +474,15 @@ export class DatabaseFinanceReader implements FinanceReader {
             .orWhereILike('remark', `%${query.q}%`);
           if (kind === 'invoiceReceipt') inner.orWhereILike('invoice_no', `%${query.q}%`);
         });
+      }
+      // R-021 条目 11：行上绑了这张采购订单的单据才回；不带时行为逐字不变。
+      if (query.purchaseOrderId !== undefined) {
+        void builder.whereIn(
+          'id',
+          knex(config.lineTable)
+            .select('record_id')
+            .where('purchase_order_id', query.purchaseOrderId),
+        );
       }
     });
     const total = await countOf(base);
