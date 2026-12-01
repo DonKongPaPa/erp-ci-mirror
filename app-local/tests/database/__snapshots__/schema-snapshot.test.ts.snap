@@ -8150,6 +8150,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "legacy_received_qty": {
+        "character_maximum_length": null,
+        "column_default": "'0'::numeric",
+        "data_type": "numeric",
+        "is_nullable": "YES",
+        "numeric_precision": 18,
+        "numeric_scale": 4,
+      },
       "note": {
         "character_maximum_length": 500,
         "column_default": null,
@@ -10385,6 +10393,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "is_nullable": "NO",
         "numeric_precision": null,
         "numeric_scale": null,
+      },
+      "legacy_shipped_qty": {
+        "character_maximum_length": null,
+        "column_default": "'0'::numeric",
+        "data_type": "numeric",
+        "is_nullable": "YES",
+        "numeric_precision": 18,
+        "numeric_scale": 4,
       },
       "note": {
         "character_maximum_length": 500,

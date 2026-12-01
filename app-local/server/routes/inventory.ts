@@ -84,6 +84,7 @@ type InventoryAction =
   | 'stockWrite'
   | 'stockPost'
   | 'stockVoid'
+  | 'costView'
   | 'stockPriceView';
 type InventoryContext = Context<AuthEnv & AuthorizationEnv>;
 type InventoryDecision = AuthorizationDecision<CompositeResourceConditions>;
@@ -479,14 +480,17 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       async (context, next) => {
-        await authorizeInventory(context, 'stockView');
+        const allowed = await hasAction(context, 'stockView') || await hasAction(context, 'costView');
+        if (!allowed) await authorizeInventory(context, 'stockView');
         await next();
       },
       apiValidator('query', BalanceListQuery),
       async (context) => {
-        await authorizeInventory(context, 'stockView');
+        const allowed = await hasAction(context, 'stockView') || await hasAction(context, 'costView');
+        if (!allowed) await authorizeInventory(context, 'stockView');
         const query = context.req.valid('query');
-        const result = await reader.listBalances(query);
+        const withCost = await hasAction(context, 'costView');
+        const result = await reader.listBalances(query, withCost);
         return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },
     );

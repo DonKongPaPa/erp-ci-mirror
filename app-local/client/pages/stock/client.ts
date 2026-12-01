@@ -7,6 +7,8 @@ export interface Balance {
   readonly warehouseId: string;
   readonly batchNo: string;
   readonly qty: number;
+  readonly openingCost?: number | null;
+  readonly openingCostCurrency?: string | null;
 }
 
 /** 一行流水，与 R-020 的 `Transaction` 逐列对应。入库为正、出库为负。 */

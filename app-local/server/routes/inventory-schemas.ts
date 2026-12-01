@@ -272,6 +272,8 @@ const BalanceSchema = z.object({
   warehouseId: z.string(),
   batchNo: z.string(),
   qty: z.number(),
+  openingCost: z.number().nullable().optional(),
+  openingCostCurrency: z.string().nullable().optional(),
 });
 
 const TransactionSchema = z.object({

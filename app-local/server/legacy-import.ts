@@ -724,6 +724,14 @@ async function resolveUnitCode(db: Knex, legacyUnit: string): Promise<string | n
   return unit === undefined ? null : code;
 }
 
+async function resolveCurrency(db: Knex, legacyValue: string): Promise<string | null> {
+  const row = await db('legacy_value_maps')
+    .where({ map_type: 'currency', legacy_value: legacyValue })
+    .first<{ new_value: string | null }>('new_value');
+  const code = row?.new_value ?? null;
+  return code === null || code === '' ? null : code;
+}
+
 async function entityByName(db: Knex, name: string): Promise<{ id: string } | undefined> {
   return await db('business_entities')
     .whereNull('unified_credit_code')
@@ -959,6 +967,9 @@ interface OpeningRowPlan {
   readonly itemId: string;
   readonly warehouseId: string;
   readonly qty: number;
+  /** R068-08 未答前的写入通道：给定成本值就落 opening_cost，不猜来源口径。 */
+  readonly openingCost: number | null;
+  readonly openingCostCurrency: string | null;
   /** 同一冻结日的期初单里已有这一行：本次是更新数量，不是新建。 */
   readonly update: boolean;
 }
@@ -1900,6 +1911,16 @@ async function prepareOpening(
       issue(rowContext, 'LEGACY_REQUIRED_EMPTY', 'qty');
     }
     const qty = number(rowContext, row.qty, 'qty', { min: 0 });
+    const openingCost = number(rowContext, row.openingCost ?? row.costAmount, 'openingCost', { min: 0 });
+    const currencyRaw = text(rowContext, row.currency, 'currency', 16);
+    let openingCostCurrency: string | null = currencyRaw;
+    if (currencyRaw !== null && context.db !== null) {
+      openingCostCurrency = await resolveCurrency(context.db, currencyRaw);
+      if (openingCostCurrency === null) issue(rowContext, 'LEGACY_VALUE_UNMAPPED', 'currency');
+    }
+    if (openingCost !== null && openingCostCurrency === null && currencyRaw === null) {
+      openingCostCurrency = 'CNY';
+    }
     const zero = qty === 0;
     if (zero && existingDoc === null) {
       issue(rowContext, 'LEGACY_ZERO_QTY_SKIPPED', 'qty');
@@ -1959,6 +1980,8 @@ async function prepareOpening(
       itemId,
       warehouseId,
       qty,
+      openingCost,
+      openingCostCurrency,
       update,
     });
   }
@@ -2179,8 +2202,16 @@ async function writeDomain(
   }
   const zeroBalance = async (itemId: string, warehouseId: string): Promise<void> => {
     await db('stock_balances')
-      .insert({ item_id: itemId, warehouse_id: warehouseId, batch_no: '', qty: 0 })
-      .onConflict(['item_id', 'warehouse_id', 'batch_no']).merge(['qty']);
+      .insert({
+        item_id: itemId,
+        warehouse_id: warehouseId,
+        batch_no: '',
+        qty: 0,
+        opening_cost: null,
+        opening_cost_currency: null,
+      })
+      .onConflict(['item_id', 'warehouse_id', 'batch_no'])
+      .merge(['qty', 'opening_cost', 'opening_cost_currency']);
   };
   for (const row of plan.rows) {
     if (row.qty === 0) {
@@ -2224,9 +2255,20 @@ async function writeDomain(
       });
     }
     // 期初是快照：同一键再次导入时更新数量（不是忽略）。
+    const balanceInsert: Record<string, unknown> = {
+      item_id: row.itemId,
+      warehouse_id: row.warehouseId,
+      batch_no: '',
+      qty: row.qty,
+    };
+    if (row.openingCost !== null) {
+      balanceInsert.opening_cost = row.openingCost;
+      balanceInsert.opening_cost_currency = row.openingCostCurrency;
+    }
     await db('stock_balances')
-      .insert({ item_id: row.itemId, warehouse_id: row.warehouseId, batch_no: '', qty: row.qty })
-      .onConflict(['item_id', 'warehouse_id', 'batch_no']).merge(['qty']);
+      .insert(balanceInsert)
+      .onConflict(['item_id', 'warehouse_id', 'batch_no'])
+      .merge(row.openingCost === null ? ['qty'] : ['qty', 'opening_cost', 'opening_cost_currency']);
     await insertMapping(
       db,
       'stock_balance',

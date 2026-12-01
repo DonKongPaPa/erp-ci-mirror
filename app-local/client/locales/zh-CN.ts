@@ -2692,6 +2692,7 @@ const zhCN: AppResource = {
         stockPost: '过账库存单据',
         stockVoid: '作废库存单据',
         stockPriceView: '查看出入库单价格',
+        costView: '查看库存成本',
       },
     },
     // R-076：三组收窄的打印资源，各两个动作。

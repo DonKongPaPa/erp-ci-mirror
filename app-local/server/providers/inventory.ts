@@ -260,6 +260,8 @@ export interface BalanceRecord {
   readonly warehouseId: string;
   readonly batchNo: string;
   readonly qty: number;
+  readonly openingCost?: number | null;
+  readonly openingCostCurrency?: string | null;
 }
 
 export interface TransactionRecord {
@@ -398,7 +400,7 @@ export interface StockReader {
   detailWarehouse(id: string): Promise<WarehouseRecord | undefined>;
   listDocs(query: DocListQuery, withPrice?: boolean): Promise<Page<Omit<StockDocRecord, 'lines'>>>;
   detailDoc(id: string, withPrice?: boolean): Promise<StockDocRecord | undefined>;
-  listBalances(query: BalanceListQuery): Promise<Page<BalanceRecord>>;
+  listBalances(query: BalanceListQuery, withCost?: boolean): Promise<Page<BalanceRecord>>;
   listTransactions(query: TransactionListQuery): Promise<Page<TransactionRecord>>;
 }
 
@@ -580,6 +582,8 @@ interface BalanceRow {
   warehouse_id: string;
   batch_no: string;
   qty: string | number;
+  opening_cost: string | number | null;
+  opening_cost_currency: string | null;
 }
 interface TransactionRow {
   id: string;
@@ -803,12 +807,18 @@ function docSummaryView(row: DocRow, refs: Refs, withPrice: boolean): Omit<Stock
   return summary;
 }
 
-function balanceView(row: BalanceRow): BalanceRecord {
+function balanceView(row: BalanceRow, withCost: boolean): BalanceRecord {
   return {
     itemId: row.item_id,
     warehouseId: row.warehouse_id,
     batchNo: row.batch_no,
     qty: num(row.qty),
+    ...(withCost
+      ? {
+          openingCost: row.opening_cost === null || row.opening_cost === undefined ? null : num(row.opening_cost),
+          openingCostCurrency: row.opening_cost_currency ?? null,
+        }
+      : {}),
   };
 }
 
@@ -1246,7 +1256,7 @@ export class DatabaseStockReader implements StockReader {
     };
   }
 
-  public async listBalances(query: BalanceListQuery): Promise<Page<BalanceRecord>> {
+  public async listBalances(query: BalanceListQuery, withCost = false): Promise<Page<BalanceRecord>> {
     const knex = await this.knex();
     const base = knex<BalanceRow>('stock_balances').modify((builder) => {
       if (query.itemId !== undefined) void builder.where('item_id', query.itemId);
@@ -1263,7 +1273,7 @@ export class DatabaseStockReader implements StockReader {
       .orderBy('batch_no', 'asc')
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize)) as BalanceRow[];
-    return { items: rows.map(balanceView), total };
+    return { items: rows.map((row) => balanceView(row, withCost)), total };
   }
 
   public async listTransactions(query: TransactionListQuery): Promise<Page<TransactionRecord>> {

@@ -58,6 +58,7 @@ const LINE_PRICE_READ = [
 ] as const;
 const LINE_WRITE = [...LINE_READ, ...LINE_PRICE_READ] as const;
 const BALANCE_READ = ['itemId', 'warehouseId', 'batchNo', 'qty'] as const;
+const BALANCE_COST_READ = [...BALANCE_READ, 'openingCost', 'openingCostCurrency'] as const;
 const TRANSACTION_READ = [
   'id', 'docId', 'docLineId', 'docNo', 'itemId', 'warehouseId', 'batchNo',
   'qtyDelta', 'balanceAfter', 'at', 'byUserId',
@@ -104,6 +105,9 @@ const writeLines = defineDatabasePermission((permission) =>
 );
 const readBalances = defineDatabasePermission((permission) =>
   permission.collection('stockBalances').title(balanceTitle).read(BALANCE_READ),
+);
+const readBalancesWithCost = defineDatabasePermission((permission) =>
+  permission.collection('stockBalances').title(balanceTitle).read(BALANCE_COST_READ),
 );
 const readTransactions = defineDatabasePermission((permission) =>
   permission.collection('stockTransactions').title(transactionTitle).read(TRANSACTION_READ),
@@ -155,6 +159,11 @@ export const inventory = defineCompositeResource('inventory', (resource) =>
       action
         .title(title('authorization.inventory.actions.stockVoid'))
         .grant('stockDocs', writeDocs),
+    )
+    .action('costView', (action) =>
+      action
+        .title(title('authorization.inventory.actions.costView'))
+        .grant('stockBalances', readBalancesWithCost),
     )
     .action('stockPriceView', (action) =>
       action

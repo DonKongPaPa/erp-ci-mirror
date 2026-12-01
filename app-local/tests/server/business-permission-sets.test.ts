@@ -8,6 +8,10 @@ import { authorizationToken } from '@nocobase/app-plugin-authorization';
 import type { PermissionGrant } from '@nocobase/authorization/core';
 import { createAppTest } from '../helpers/test-app.js';
 import { expect } from 'vitest';
+
+import inventoryCostViewSeed, {
+  inventoryCostViewGrant,
+} from '../../database/main/seeds/202612010020_seed_inventory_cost_view.js';
 import type { QueryAdapter } from '@nocobase/db';
 
 import businessPermissionSetsSeed, {
@@ -845,6 +849,9 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   },
   '202611280017_seed_finance_request_grants': expectedFinanceRequestAdditions,
   '202611280018_seed_finance_request_page_grants': expectedFinanceRequestPageGrants,
+  '202612010020_seed_inventory_cost_view': {
+    finance: [inventoryCostViewGrant],
+  },
   '202611280019_seed_finance_reconciliation_grants': {
     finance: expectedReconciliationGrants,
   },
@@ -1019,6 +1026,7 @@ const test = createAppTest({
 });
 
 test('R-013: declares the keys, titles and grants of the designed roles', () => {
+  expect(inventoryCostViewSeed.name).toBe('202612010020_seed_inventory_cost_view');
   expect(businessPermissionSets.map((set) => set.key)).toEqual(roleKeys);
   for (const set of businessPermissionSets) {
     const expected = expectedRoles[set.key as keyof typeof expectedRoles];

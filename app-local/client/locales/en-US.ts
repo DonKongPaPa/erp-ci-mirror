@@ -2864,6 +2864,7 @@ const enUS = {
         stockPost: 'Post stock documents',
         stockVoid: 'Void stock documents',
         stockPriceView: 'View stock document prices',
+        costView: 'View inventory cost',
       },
     },
     // R-020 wave 2: purchase and sales returns; initiation, posting and finance view are separate actions.
