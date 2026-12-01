@@ -46,6 +46,11 @@ export default function BomDetailPage(): ReactElement {
   const update = useCan({ resource: BOMS_RESOURCE, action: 'update' });
   const voiding = useCan({ resource: BOMS_RESOURCE, action: 'void' });
   const explode = useCan({ resource: BOMS_RESOURCE, action: 'explode' });
+  // RS-ITM-020：配件行基准采购价跟 items.viewPurchasePrice 走。
+  const purchasePrice = useCan({
+    resource: { type: 'composite', id: 'items' },
+    action: 'viewPurchasePrice',
+  });
 
   const [voidOpen, setVoidOpen] = useState(false);
   const [explodeOpen, setExplodeOpen] = useState(false);
@@ -107,6 +112,19 @@ export default function BomDetailPage(): ReactElement {
         header: t('boms.fields.childBomId'),
         cell: ({ row }) => row.original.childBomId ?? t('boms.fields.none'),
       },
+      ...(purchasePrice.can
+        ? [
+            {
+              id: 'basePurchasePrice',
+              header: t('boms.fields.basePurchasePrice'),
+              cell: ({ row }: CellContext<BomLine, unknown>) =>
+                row.original.item.basePurchasePrice === undefined ||
+                row.original.item.basePurchasePrice === null
+                  ? t('boms.fields.none')
+                  : moneyText(row.original.item.basePurchasePrice, locale),
+            } as ColumnDef<BomLine>,
+          ]
+        : []),
       {
         id: 'note',
         header: t('boms.fields.note'),
@@ -138,7 +156,7 @@ export default function BomDetailPage(): ReactElement {
           ]
         : []),
     ],
-    [t, locale, create.can],
+    [t, locale, create.can, purchasePrice.can],
   );
 
   // 工序区：工序编号与名称是保存时的快照；工作中心与负责人只显示名称，不画标识。

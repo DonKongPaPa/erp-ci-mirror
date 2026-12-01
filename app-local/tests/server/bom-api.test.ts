@@ -223,7 +223,7 @@ test('R-019 波2 验收2/3: 两版按生效日期取，单层与多层展开形�
   ).toBe(false);
 }, TIMEOUT);
 
-test('R-019 波2 验收2/6: 展开按成本动作出金额键；详情不回建单人与两个基准价', async ({
+test('R-019 波2 验收2/6: 展开按成本动作出金额键；详情只按 viewPurchasePrice 回采购价，不回建单人', async ({
   testApp,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -253,9 +253,11 @@ test('R-019 波2 验收2/6: 展开按成本动作出金额键；详情不回建�
   const line = (detailed.lines as Row[])[0];
   const item = line.item as Row;
   expect(Object.keys(item).sort()).toEqual([
-    'brand', 'code', 'id', 'manufacturerModel', 'name', 'spec', 'unitCode',
+    'basePurchasePrice', 'brand', 'code', 'id', 'manufacturerModel', 'name',
+    'spec', 'unitCode',
   ]);
-  expect(has(item, 'basePurchasePrice')).toBe(false);
+  // RS-ITM-020：admin 持有 items.viewPurchasePrice，配件行回基准采购价；销售价仍不在这条链上。
+  expect(item.basePurchasePrice).toBe(11.5);
   expect(has(item, 'baseSalesPrice')).toBe(false);
   const productBrief = detailed.product as Row;
   expect(has(productBrief, 'basePurchasePrice')).toBe(false);

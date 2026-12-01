@@ -67,6 +67,15 @@ export function CategoryList({
                       render: <Link to={editLink(category, location.search)} />,
                     },
                     {
+                      key: 'createChild',
+                      label: t('items.categories.newChild'),
+                      render: (
+                        <Link
+                          to={`/items/categories/new?view=categories&parentId=${encodeURIComponent(category.id)}`}
+                        />
+                      ),
+                    },
+                    {
                       key: 'deactivate',
                       label: t('erp.actions.deactivate'),
                       destructive: true,

@@ -1332,3 +1332,138 @@ describe('换原因后的往来单位字段与标签', () => {
     expect(screen.queryByRole('combobox', { name: 'Supplier' })).toBeNull();
   });
 });
+
+describe('R-071 条目 3：出库单物流与销售员、明细辅助单位', () => {
+  it('出库单表头能录物流与销售方，明细能录单位关系、基本单位数量与辅助单位', async () => {
+    const auxKeeper: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [...keeper.permissions, permission('bizOptions', ['view'])],
+    };
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('person-options'))
+        return pageOf([
+          {
+            userId: 'u9',
+            name: 'Sam Sales',
+            departmentId: null,
+            departmentName: null,
+          },
+        ]);
+      if (call.method === 'POST' && call.path === 'stock-docs')
+        return outDoc({ id: 'd9', docNo: 'CK-20261127-0009' });
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/outbound-orders/new', auxKeeper);
+    await screen.findByRole('heading', { name: 'New outbound order' }, WAIT);
+
+    // 表头四个新字段在出库单新建页可见。
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Logistics company' }, WAIT),
+      'Sample Logistics',
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: 'Logistics number' }),
+      'WL-0001',
+    );
+    await user.type(screen.getByRole('textbox', { name: 'Seller' }), 'Sample Seller');
+    await waitFor(
+      () =>
+        expect(screen.getByRole('textbox', { name: 'Logistics company' }))
+          .toHaveValue('Sample Logistics'),
+      WAIT,
+    );
+    await user.click(screen.getByRole('combobox', { name: 'Salesperson' }));
+    await user.click(
+      await screen.findByRole('option', { name: 'Sam Sales' }, WAIT),
+    );
+
+    await user.click(
+      await screen.findByRole('combobox', { name: 'Item, line 1' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('option', { name: 'M001 Sample Sheet Metal' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('combobox', { name: 'Warehouse, line 1' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('option', { name: 'Sample Warehouse' }, WAIT),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+      '2',
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: 'Unit relation, line 1' }),
+      '1 carton = 12 bottles',
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: 'Base-unit quantity, line 1' }),
+      '24',
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: 'Auxiliary unit, line 1' }),
+      'carton',
+    );
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Save draft' }, WAIT),
+    );
+    await waitFor(
+      () =>
+        expect(calls('POST', 'stock-docs')[0]?.json).toEqual({
+          docType: 'out',
+          reason: 'other_out',
+          remark: '',
+          logisticsCompany: 'Sample Logistics',
+          logisticsNo: 'WL-0001',
+          sellerName: 'Sample Seller',
+          salespersonUserId: 'u9',
+          lines: [
+            {
+              itemId: 'i1',
+              warehouseId: 'w1',
+              batchNo: '',
+              qty: 2,
+              unitRelation: '1 carton = 12 bottles',
+              baseQty: 24,
+              auxUnit: 'carton',
+            },
+          ],
+        }),
+      WAIT,
+    );
+  });
+
+  it('出库单详情显示物流与销售方，明细三列有值', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'stock-docs/d1'
+        ? outDoc({
+            logisticsCompany: 'Sample Logistics',
+            logisticsNo: 'WL-0001',
+            sellerName: 'Sample Seller',
+            salesperson: { userId: 'u9', name: 'Sam Sales' },
+            lines: [
+              line({
+                unitRelation: '1 carton = 12 bottles',
+                baseQty: 24,
+                auxUnit: 'carton',
+              }),
+            ],
+          })
+        : lookups(call);
+    await renderAt('/outbound-orders/d1', keeper);
+
+    expect(await screen.findByText('Sample Logistics', {}, WAIT)).toBeVisible();
+    expect(screen.getByText('WL-0001')).toBeVisible();
+    expect(screen.getByText('Sample Seller')).toBeVisible();
+    expect(screen.getByText('Sam Sales')).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Unit relation' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Base-unit quantity' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Auxiliary unit' })).toBeVisible();
+    expect(screen.getByText('1 carton = 12 bottles')).toBeVisible();
+    expect(screen.getByText('carton')).toBeVisible();
+  });
+});
+

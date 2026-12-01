@@ -342,25 +342,93 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
       filter: Object.keys(filter).length === 0 ? undefined : filter as never,
     });
     const term = query.q?.toLowerCase();
-    const matched = rows
-      .filter((row) => {
-        if (term === undefined || term === '') return true;
-        const code = asText(row.code ?? row.docNo);
-        return code.toLowerCase().includes(term) || asText(row.name).toLowerCase().includes(term);
-      })
-      .map((row) => view(kind, row))
-      .sort((left, right) => {
-        const leftOrder = Number(left.sortOrder ?? 0);
-        const rightOrder = Number(right.sortOrder ?? 0);
-        if (leftOrder !== rightOrder) return leftOrder - rightOrder;
-        const leftCode = String(left.code ?? left.docNo ?? left.id);
-        const rightCode = String(right.code ?? right.docNo ?? right.id);
-        return leftCode < rightCode ? -1 : leftCode > rightCode ? 1 : 0;
-      });
+    const matched = await this.enrich(
+      kind,
+      rows
+        .filter((row) => {
+          if (term === undefined || term === '') return true;
+          const code = asText(row.code ?? row.docNo);
+          return code.toLowerCase().includes(term) || asText(row.name).toLowerCase().includes(term);
+        })
+        .map((row) => view(kind, row))
+        .sort((left, right) => {
+          const leftOrder = Number(left.sortOrder ?? 0);
+          const rightOrder = Number(right.sortOrder ?? 0);
+          if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+          const leftCode = String(left.code ?? left.docNo ?? left.id);
+          const rightCode = String(right.code ?? right.docNo ?? right.id);
+          return leftCode < rightCode ? -1 : leftCode > rightCode ? 1 : 0;
+        }),
+      rows,
+    );
     return {
       items: matched.slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
       total: matched.length,
     };
+  }
+
+  /**
+   * RS-MFG-001/002/005：列表行读时补新建人摘要与工艺流程的工序数量。
+   * 新建人只回标识与姓名；原始行的 createdById 不直接出现在响应里。
+   */
+  private async enrich(
+    kind: MesListKind,
+    items: readonly MesRow[],
+    rows: readonly MesRow[],
+  ): Promise<MesRow[]> {
+    let enriched = [...items];
+    const byId = new Map(rows.map((row) => [String(row.id), row]));
+    if (
+      kind === 'workCenters' ||
+      kind === 'operations' ||
+      kind === 'processRoutes'
+    ) {
+      const ids = new Set(
+        enriched
+          .map((item) => byId.get(String(item.id))?.createdById)
+          .filter((id): id is string => typeof id === 'string' && id !== ''),
+      );
+      const users = await Promise.all(
+        [...ids].map(async (id) =>
+          await this.database
+            .repository<{ readonly id: string; readonly name?: string | null }>('user')
+            .findOne({ filter: { id } as never })),
+      );
+      const names = new Map(
+        users
+          .filter((user) => user !== undefined)
+          .map((user) => [String(user.id), user.name ?? String(user.id)]),
+      );
+      enriched = enriched.map((item) => {
+        const raw = byId.get(String(item.id))?.createdById;
+        const createdById = typeof raw === 'string' ? raw : '';
+        return {
+          ...item,
+          createdBy:
+            createdById === ''
+              ? null
+              : {
+                  userId: createdById,
+                  name: names.get(createdById) ?? createdById,
+                },
+        };
+      });
+    }
+    if (kind === 'processRoutes') {
+      const steps = await this.database
+        .repository<{ readonly routeId: string }>('processRouteSteps')
+        .findMany();
+      const counts = new Map<string, number>();
+      for (const step of steps) {
+        const id = String(step.routeId);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      enriched = enriched.map((item) => ({
+        ...item,
+        stepCount: counts.get(String(item.id)) ?? 0,
+      }));
+    }
+    return enriched;
   }
 
   public async create(
@@ -568,21 +636,57 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
     const rows = await this.database.repository<MesRow>('operationPrices').findMany({
       filter: Object.keys(filter).length === 0 ? undefined : filter as never,
     });
+    const pageRows = rows
+      .map(priceView)
+      .sort((left, right) =>
+        String(left.itemId) < String(right.itemId)
+          ? -1
+          : String(left.itemId) > String(right.itemId)
+            ? 1
+            : String(left.operationId) < String(right.operationId)
+              ? -1
+              : String(left.operationId) > String(right.operationId)
+                ? 1
+                : 0,
+      )
+      .slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
+    // RS-MFG-009：工价行读时联物料与工序摘要，页面不再显示裸标识。
+    const itemIds = new Set(pageRows.map((row) => String(row.itemId)));
+    const operationIds = new Set(pageRows.map((row) => String(row.operationId)));
+    const [items, operations] = await Promise.all([
+      Promise.all([...itemIds].map(async (id) =>
+        await this.database.repository<MesRow>('items')
+          .findOne({ filter: { id } as never }))),
+      Promise.all([...operationIds].map(async (id) =>
+        await this.database.repository<MesRow>('operations')
+          .findOne({ filter: { id } as never }))),
+    ]);
+    const itemById = new Map(
+      items
+        .filter((item) => item !== undefined)
+        .map((item) => [String(item.id), {
+          id: item.id,
+          code: item.code,
+          name: item.name,
+          spec: item.spec ?? null,
+          unitCode: item.unitCode,
+        }]),
+    );
+    const operationById = new Map(
+      operations
+        .filter((operation) => operation !== undefined)
+        .map((operation) => [String(operation.id), {
+          id: operation.id,
+          code: operation.code,
+          name: operation.name,
+        }]),
+    );
     return {
-      items: rows
-        .map(priceView)
-        .sort((left, right) =>
-          String(left.itemId) < String(right.itemId)
-            ? -1
-            : String(left.itemId) > String(right.itemId)
-              ? 1
-              : String(left.operationId) < String(right.operationId)
-                ? -1
-                : String(left.operationId) > String(right.operationId)
-                  ? 1
-                  : 0,
-        )
-        .slice((query.page - 1) * query.pageSize, query.page * query.pageSize),
+      items: pageRows.map((row) => ({
+        ...row,
+        item: itemById.get(String(row.itemId)) ?? null,
+        operation: operationById.get(String(row.operationId)) ?? null,
+      })),
       total: rows.length,
     };
   }

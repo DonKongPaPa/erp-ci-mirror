@@ -59,7 +59,7 @@ export default function MesOperationPricesPage(): ReactElement {
         return (
           <RowActions
             label={t('erp.fields.actionsFor', {
-              name: `${one.itemId} / ${one.operationId}`,
+              name: `${one.item?.code ?? one.itemId} / ${one.operation?.code ?? one.operationId}`,
             })}
             actions={[
               maintain.can
@@ -87,7 +87,9 @@ export default function MesOperationPricesPage(): ReactElement {
         header: t('mesSettings.fields.itemId'),
         cell: ({ row }) => (
           <span className='font-medium tabular-nums'>
-            {row.original.itemId}
+            {row.original.item
+              ? `${row.original.item.code} ${row.original.item.name}`
+              : row.original.itemId}
           </span>
         ),
       },
@@ -95,7 +97,11 @@ export default function MesOperationPricesPage(): ReactElement {
         id: 'operationId',
         header: t('mesSettings.fields.operationId'),
         cell: ({ row }) => (
-          <span className='tabular-nums'>{row.original.operationId}</span>
+          <span className='tabular-nums'>
+            {row.original.operation
+              ? `${row.original.operation.code} ${row.original.operation.name}`
+              : row.original.operationId}
+          </span>
         ),
       },
       ...(showPrice

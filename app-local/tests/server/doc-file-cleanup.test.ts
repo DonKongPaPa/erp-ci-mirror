@@ -53,6 +53,31 @@ async function insertDocFile(
   return id;
 }
 
+/**
+ * 并发用例专用：created_at 由数据库自己的 now() 算，不经过应用时钟。
+ * 应用与库的时钟差再大，8 天前的行也稳稳落在 7 天 cutoff 之前。
+ */
+async function insertDocFileAtDatabaseClock(
+  connection: DatabaseConnection,
+  daysAgo: number,
+): Promise<string> {
+  const id = randomUUID();
+  const knex = await connection.client<Knex>();
+  await knex('doc_files').insert({
+    id,
+    owner_type: '',
+    owner_id: null,
+    name: `附件-${id.slice(0, 8)}.pdf`,
+    content_type: 'application/pdf',
+    size: 128,
+    storage_key: `doc-files/${id}.pdf`,
+    disk: 'local',
+    created_by_id: 'cleanup-test',
+    created_at: knex.raw('now() - make_interval(days => ?)', [daysAgo]),
+  });
+  return id;
+}
+
 async function reset(connection: DatabaseConnection): Promise<void> {
   const knex = await connection.client<Knex>();
   await knex('doc_files').where({ created_by_id: 'cleanup-test' }).del();
@@ -189,21 +214,48 @@ test('R-008 追加：并发两次扫描同一候选，合计只删一次、另�
   connection,
 }) => {
   await reset(connection);
-  const id = await insertDocFile(connection, { createdAt: new Date(NOW.getTime() - 8 * DAY) });
+  const id = await insertDocFileAtDatabaseClock(connection, 8);
+  const knex = await connection.client<Knex>();
+  const clock = await knex.raw<{ rows?: { now: Date }[] }>('select now() as now');
+  const now = clock.rows?.[0]?.now;
+  if (!now) throw new Error('select now() 没有返回时间');
   const objects = fakeObjects();
+
+  // 可控时序：两路都跑完候选 SELECT 之后才放行认领。
+  // 慢机器上连接池把两次 SELECT 排成先后也不会让后一路「看不到候选」而 0/0。
+  const seenOnSelect: string[][] = [];
+  let selected = 0;
+  let releaseBoth!: () => void;
+  const bothSelected = new Promise<void>((resolve) => {
+    releaseBoth = resolve;
+  });
+  const holdUntilBothSelected = async (ids: readonly string[]) => {
+    seenOnSelect.push([...ids]);
+    selected += 1;
+    if (selected === 2) releaseBoth();
+    await bothSelected;
+  };
+
   const [left, right] = await Promise.all([
     scanDocFileCleanup({
-      connection, now: NOW,
-      config: { retentionDays: 7, batchSize: 500, dryRun: false }, objects,
+      connection, now,
+      config: { retentionDays: 7, batchSize: 500, dryRun: false },
+      objects, afterCandidates: holdUntilBothSelected,
     }),
     scanDocFileCleanup({
-      connection, now: NOW,
-      config: { retentionDays: 7, batchSize: 500, dryRun: false }, objects,
+      connection, now,
+      config: { retentionDays: 7, batchSize: 500, dryRun: false },
+      objects, afterCandidates: holdUntilBothSelected,
     }),
   ]);
+  // 前提成立：两路都在认领之前选出了同一个候选；下面的 1/1 才是竞态的结果。
+  expect(seenOnSelect).toHaveLength(2);
+  expect(seenOnSelect.every((ids) => ids.includes(id))).toBe(true);
+  // 每一路都只看到这一个候选：一路认领成功删掉，另一路认领落空记 skipped。
+  expect(left.deleted + left.skipped).toBe(1);
+  expect(right.deleted + right.skipped).toBe(1);
   expect(left.deleted + right.deleted).toBe(1);
   expect(left.skipped + right.skipped).toBe(1);
   expect(objects.removed).toHaveLength(1);
-  const knex = await connection.client<Knex>();
   expect(await knex('doc_files').where({ id }).first()).toBeUndefined();
 }, 30_000);

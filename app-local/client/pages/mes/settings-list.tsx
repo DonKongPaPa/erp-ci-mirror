@@ -167,6 +167,19 @@ export function MesSettingsList({
         ),
       },
     ];
+    // RS-MFG-001/002/005：三张设置表都回新建人与新建时间；行里只画姓名与时间。
+    const creatorColumns: ColumnDef<SettingsRow>[] = [
+      {
+        id: 'createdBy',
+        header: t('mesSettings.fields.createdBy'),
+        cell: ({ row }) => row.original.createdBy?.name ?? DASH,
+      },
+      {
+        id: 'createdAt',
+        header: t('mesSettings.fields.createdAt'),
+        cell: ({ row }) => row.original.createdAt ?? DASH,
+      },
+    ];
     if (kind === 'workCenters')
       base.push(
         {
@@ -179,6 +192,7 @@ export function MesSettingsList({
           header: t('mesSettings.fields.workerCount'),
           cell: ({ row }) => row.original.workerCount ?? DASH,
         },
+        ...creatorColumns,
       );
     if (kind === 'operations') {
       base.push(
@@ -209,14 +223,23 @@ export function MesSettingsList({
           cell: ({ row }: { row: { original: SettingsRow } }) =>
             row.original[key] || DASH,
         })) as ColumnDef<SettingsRow>[]),
+        ...creatorColumns,
       );
     }
     if (kind === 'processRoutes')
-      base.push({
-        id: 'productId',
-        header: t('mesSettings.fields.productId'),
-        cell: ({ row }) => row.original.productId ?? DASH,
-      });
+      base.push(
+        {
+          id: 'productId',
+          header: t('mesSettings.fields.productId'),
+          cell: ({ row }) => row.original.productId ?? DASH,
+        },
+        {
+          id: 'stepCount',
+          header: t('mesSettings.fields.stepCount'),
+          cell: ({ row }) => row.original.stepCount ?? DASH,
+        },
+        ...creatorColumns,
+      );
     base.push({
       id: 'active',
       header: t('erp.fields.status'),

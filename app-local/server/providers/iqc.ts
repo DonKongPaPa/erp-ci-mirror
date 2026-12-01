@@ -148,6 +148,14 @@ export interface InspectionRecord {
   readonly files: readonly DocFileView[];
 }
 
+/** 列表的物品概要：只回编码、名称、规格、单位，不带单价与供应商联系人。 */
+export interface InspectionItemSummary {
+  readonly code: string;
+  readonly name: string;
+  readonly spec: string | null;
+  readonly unitCode: string;
+}
+
 /** 列表沿用 IQC 的非空 purchaseOrder 契约（采 8 报表按它取单号）；非 IQC 行给空摘要。 */
 export interface InspectionSummary {
   readonly id: string;
@@ -165,6 +173,12 @@ export interface InspectionSummary {
   readonly remark: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+/** 列表行在摘要之外多物品概要与新建人；两者都读时联表算，不落库。 */
+export interface InspectionListItem extends InspectionSummary {
+  readonly itemSummary: readonly InspectionItemSummary[];
+  readonly createdBy: PersonRef | null;
 }
 
 export interface ReceivableInspection {
@@ -282,7 +296,7 @@ export interface UpdateInspectionInput {
 }
 
 export interface InspectionReader {
-  list(query: InspectionListQuery, scenes?: readonly InspectionScene[]): Promise<Page<InspectionSummary>>;
+  list(query: InspectionListQuery, scenes?: readonly InspectionScene[]): Promise<Page<InspectionListItem>>;
   detail(id: string, scenes?: readonly InspectionScene[]): Promise<InspectionRecord | undefined>;
   receivable(query: ReceivableQuery): Promise<Page<ReceivableInspection>>;
   fqcReceivable(query: FqcReceivableQuery): Promise<Page<FqcReceivableInspection>>;
@@ -627,6 +641,7 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
   orders: Map<string, OrderRef>;
   suppliers: Map<string, SupplierRef>;
   people: Map<string, PersonRef>;
+  creators: Map<string, PersonRef>;
   workOrders: Map<string, SourceRef>;
   stockDocs: Map<string, SourceRef>;
 }> {
@@ -634,7 +649,10 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
     row.scene === 'iqc' && row.purchase_order_id !== null ? [row.purchase_order_id] : []))];
   const supplierIds = [...new Set(rows.flatMap((row) =>
     row.supplier_id === null ? [] : [row.supplier_id]))];
-  const userIds = [...new Set(rows.map((row) => row.inspector_user_id))];
+  // 检验人与新建人一起取姓名：列表要显示新建人，任何响应都只回标识与姓名。
+  const userIds = [...new Set(rows.flatMap((row) => [
+    row.inspector_user_id, row.created_by_id,
+  ]))];
   const workOrderIds = [...new Set(rows.flatMap((row) =>
     row.scene === 'ipqc' && row.source_id !== null ? [row.source_id] : []))];
   const stockDocIds = [...new Set(rows.flatMap((row) =>
@@ -661,17 +679,55 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
     new Map<string, SourceRef>(rowsWithStatus.map((row) => [
       row.id, { id: row.id, docNo: row.doc_no, status: row.status },
     ]));
+  const peopleRefs = new Map(people.map((row) => [
+    row.id, { userId: row.id, name: row.name ?? row.id },
+  ]));
   return {
     orders: orderRefs,
     suppliers: new Map([...suppliers].map(([id, row]) => [
       id, { id: row.id, code: row.code ?? row.id, name: row.name ?? row.id },
     ] as const)),
-    people: new Map(people.map((row) => [
-      row.id, { userId: row.id, name: row.name ?? row.id },
-    ])),
+    people: peopleRefs,
+    creators: peopleRefs,
     workOrders: sourceOf(workOrders),
     stockDocs: sourceOf(stockDocs),
   };
+}
+
+interface ListItemRow {
+  order_id: string;
+  item_id: string;
+  code: string;
+  name: string;
+  spec: string | null;
+  unit_code: string;
+}
+
+/** 列表的物品概要：按单取明细联物料，同一物料只留一条；不落库、不带单价。 */
+async function itemSummariesOf(
+  knex: Knex,
+  orderIds: readonly string[],
+): Promise<Map<string, readonly InspectionItemSummary[]>> {
+  if (orderIds.length === 0) return new Map();
+  const rows = (await knex('inspection_lines as il')
+    .join('items as i', 'i.id', 'il.item_id')
+    .select('il.order_id', 'il.item_id', 'i.code', 'i.name', 'i.spec', 'i.unit_code')
+    .whereIn('il.order_id', orderIds)
+    .orderBy('il.id', 'asc')) as ListItemRow[];
+  const summaries = new Map<string, InspectionItemSummary[]>();
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const key = `${row.order_id}:${row.item_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const list = summaries.get(row.order_id) ?? [];
+    list.push({
+      code: row.code, name: row.name,
+      spec: row.spec ?? null, unitCode: row.unit_code,
+    });
+    summaries.set(row.order_id, list);
+  }
+  return summaries;
 }
 
 interface OperationSummaryRow {
@@ -680,6 +736,7 @@ interface OperationSummaryRow {
   step_no: string | number;
   operation_id: string;
 }
+
 interface OperationNameRow { id: string; name: string; }
 interface FqcReferenceRow { id: string; doc_no: string; status: string; fqc_inspection_id: string; }
 
@@ -774,7 +831,7 @@ export class DatabaseInspectionReader implements InspectionReader {
   public async list(
     query: InspectionListQuery,
     scenes?: readonly InspectionScene[],
-  ): Promise<Page<InspectionSummary>> {
+  ): Promise<Page<InspectionListItem>> {
     const knex = await this.knex();
     const allowed = scenes === undefined ? undefined : [...new Set(scenes)];
     if (allowed !== undefined && allowed.length === 0) {
@@ -806,8 +863,13 @@ export class DatabaseInspectionReader implements InspectionReader {
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize)) as HeaderRow[];
     const refs = await refsOf(knex, rows);
+    const itemSummaries = await itemSummariesOf(knex, rows.map((row) => row.id));
     return {
-      items: rows.map((row) => summaryOf(row, refs)),
+      items: rows.map((row) => ({
+        ...summaryOf(row, refs),
+        itemSummary: itemSummaries.get(row.id) ?? [],
+        createdBy: refs.creators.get(row.created_by_id) ?? null,
+      })),
       total,
     };
   }

@@ -255,3 +255,20 @@ test('R-019 波2 验收6: 资源声明六个动作、两张表无删除；业务
     ).toBe(false);
   }
 }, TIMEOUT);
+
+test('RS-ITM-020: 详情配件行的基准采购价按 items.viewPurchasePrice 裁', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const { bomId } = await fixture(admin);
+
+  const adminBody = await jsonOf(await admin.fetch(`/boms/${bomId}`, get()));
+  const adminLine = (adminBody.lines as Row[])[0]!;
+  expect((adminLine.item as Row).basePurchasePrice).toBe(12.5);
+
+  const craft = await makeUser(admin, testApp, 'craft');
+  const craftBody = await jsonOf(await craft.fetch(`/boms/${bomId}`, get()));
+  const craftLine = (craftBody.lines as Row[])[0]!;
+  expect(has(craftLine.item as Row, 'basePurchasePrice'), 'craft 不该拿到基准采购价')
+    .toBe(false);
+}, TIMEOUT);

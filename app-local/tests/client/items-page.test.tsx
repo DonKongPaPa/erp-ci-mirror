@@ -756,6 +756,65 @@ describe('R-019 物料页', () => {
     ]);
   });
 
+  it('RS-ITM-017: 类目行末的新建子类目带着上级预填', async () => {
+    const user = userEvent.setup();
+    answer = withDictionaries((call) =>
+      call.method === 'GET' &&
+      call.path === 'item-categories' &&
+      call.query?.pageSize === '20'
+        ? page(category, childCategory)
+        : notFound(),
+    );
+    await renderAt('/items?view=categories', manager);
+    await user.click(
+      await screen.findByRole(
+        'button',
+        { name: enUS.erp.fields.actionsFor.replace('{{name}}', 'Sample raw material') },
+        WAIT,
+      ),
+    );
+    expect(
+      await screen.findByRole(
+        'menuitem',
+        { name: enUS.items.categories.newChild },
+        WAIT,
+      ),
+    ).toHaveAttribute(
+      'href',
+      '/items/categories/new?view=categories&parentId=c1',
+    );
+  });
+
+  it('RS-ITM-017: 新建子类目按 query 预填上级并随创建提交', async () => {
+    answer = withDictionaries((call) =>
+      call.method === 'POST' && call.path === 'item-categories'
+        ? childCategory
+        : notFound(),
+    );
+    await renderAt('/items/categories/new?parentId=c1&view=categories', manager);
+    const dialog = await liveDialog('Name');
+    await waitFor(
+      () =>
+        expect(
+          within(dialog).getByRole('combobox', { name: 'Parent category' }),
+        ).toHaveTextContent('Sample raw material'),
+      WAIT,
+    );
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: 'Code' }),
+      'met',
+    );
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: 'Name' }),
+      'Sample metal',
+    );
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: enUS.erp.actions.create }),
+    );
+    await waitFor(() => expect(posts()[0]?.path).toBe('item-categories'), WAIT);
+    expect((posts()[0]?.json as Record<string, unknown>).parentId).toBe('c1');
+  });
+
   it('creates a root category with a generated id', async () => {
     answer = withDictionaries((call) =>
       call.method === 'POST' && call.path === 'item-categories'

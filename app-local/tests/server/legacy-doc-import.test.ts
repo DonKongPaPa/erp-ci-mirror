@@ -75,6 +75,9 @@ async function seedReferences(db: Knex): Promise<void> {
   await db('warehouses').insert({
     id: 'wh-doc', code: 'WH1', name: '主仓', status: 'active', note: '', created_at: now, updated_at: now,
   }).onConflict('code').ignore();
+  await db('warehouses').insert({
+    id: 'wh-doc-2', code: 'WH2', name: '二号仓', status: 'active', note: '', created_at: now, updated_at: now,
+  }).onConflict('code').ignore();
   for (const [code, name] of [['I1', '测试物料一'], ['I2', '测试物料二']] as const) {
     await db('items').insert({
       id: `item-${code}`, code, name, item_type: 'material', unit_code: 'PCS',
@@ -118,6 +121,7 @@ async function writeDetails(
   root: string,
   slug: string,
   details: readonly (readonly Row[] | null)[],
+  head: Row = {},
 ): Promise<void> {
   const dir = path.join(root, slug);
   await mkdir(path.join(dir, 'raw'), { recursive: true });
@@ -130,7 +134,7 @@ async function writeDetails(
   for (const [parentIndex, lines] of details.entries()) {
     if (lines === null) continue;
     const keyHash = `p${parentIndex}`;
-    await writeFile(path.join(dir, 'raw', `${keyHash}.json`), `${JSON.stringify({ data: { prodList: lines } })}\n`, 'utf8');
+    await writeFile(path.join(dir, 'raw', `${keyHash}.json`), `${JSON.stringify({ data: { ...head, prodList: lines } })}\n`, 'utf8');
   }
   await writeFile(path.join(dir, 'index.jsonl'), `${index.join('\n')}\n`, 'utf8');
   await writeFile(path.join(dir, 'manifest.json'), `${JSON.stringify({
@@ -149,8 +153,16 @@ interface Fixture {
 
 async function writeFixture(options: {
   readonly missingDetail?: boolean;
+  readonly missingStockInDetail?: boolean;
   readonly badItem?: boolean;
   readonly badLink?: boolean;
+  readonly stockInLineExtra?: Row;
+  readonly stockOutLineExtra?: Row;
+  readonly stockInPartner?: 'supplier' | 'customer' | 'both' | 'none';
+  readonly stockInType?: { readonly billType?: string | number; readonly enterType?: string };
+  readonly stockOutPartner?: 'customer' | 'supplier' | 'none';
+  readonly stockOutType?: { readonly billType?: string | number; readonly outType?: string };
+  readonly stockInDetailHead?: Row;
 } = {}): Promise<Fixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), 'r068-docs-'));
   const purchaseRows: Row[] = [
@@ -187,16 +199,22 @@ async function writeFixture(options: {
     taxRate: 13, tax: 4.6, untaxedAmount: 35.4, untaxedPrice: 17.7, actualNum: out, outNum: out,
     recQuantity: out, deliveryDeadlineDate: MS, remarks: '行备注',
   }];
+  const stockInPartner = (): Row => {
+    if (options.stockInPartner === 'customer') return { customerCode: 'C1' };
+    if (options.stockInPartner === 'both') return { supplierCode: 'S1', customerCode: 'C1' };
+    if (options.stockInPartner === 'none') return {};
+    return { supplierCode: 'S1' };
+  };
   const inRows: Row[] = [
     {
-      key: 'IN-1', billNo: 'IN-1', supplierCode: 'S1', fkPurchaseOrderBillNo: 'PO-1',
+      key: 'IN-1', billNo: 'IN-1', ...stockInPartner(), fkPurchaseOrderBillNo: 'PO-1',
       enterDate: MS, warehouseName: 'WH1', aggregateAmount: 20, taxAllAmount: 2.3, discountAmount: 0,
-      prodAbstract: '入库一', approvedTime: MS, updatedTime: MS,
+      prodAbstract: '入库一', approvedTime: MS, updatedTime: MS, ...options.stockInType,
     },
     {
-      key: 'IN-2', billNo: 'IN-2', supplierCode: 'S1', enterDate: MS, warehouseName: 'WH1',
+      key: 'IN-2', billNo: 'IN-2', ...stockInPartner(), enterDate: MS, warehouseName: 'WH1',
       aggregateAmount: 20, taxAllAmount: 2.3, discountAmount: 0, prodAbstract: '入库二',
-      approvedTime: MS, updatedTime: MS,
+      approvedTime: MS, updatedTime: MS, ...options.stockInType,
       ...(options.badLink === true ? { fkPurchaseOrderBillNo: 'PO-MISSING' } : {}),
     },
   ];
@@ -204,10 +222,15 @@ async function writeFixture(options: {
     id, prodNo: 'I1', quantity: 1, unitPrice: 20, amount: 20, taxRate: 13, tax: 2.3,
     untaxedAmount: 17.7, untaxedPrice: 17.7, recQuantity: 1, remarks: '行备注', ...extra,
   });
+  const outPartner = options.stockOutPartner === 'supplier'
+    ? { supplierCode: 'S1' }
+    : options.stockOutPartner === 'none'
+      ? {}
+      : { fkCustomerNo: 'C1' };
   const outRows: Row[] = [{
-    key: 'OUT-1', billNo: 'OUT-1', fkCustomerNo: 'C1', fkSaleOrderBillNo: 'SO-1', outDate: MS,
+    key: 'OUT-1', billNo: 'OUT-1', ...outPartner, fkSaleOrderBillNo: 'SO-1', outDate: MS,
     warehouseName: 'WH1', aggregateAmount: 20, taxAllAmount: 2.3, discountAmount: 0,
-    prodAbstract: '出库一', approvedTime: MS, updatedTime: MS,
+    prodAbstract: '出库一', approvedTime: MS, updatedTime: MS, ...options.stockOutType,
   }];
   await writeList(root, '采购订单', purchaseRows);
   await writeList(root, '销售订单', salesRows);
@@ -221,11 +244,15 @@ async function writeFixture(options: {
   ]);
   await writeDetails(root, '销售订单明细', [salesLines(2), salesLines(1)]);
   // 入库两个父单共享同一个旧行 id，必须按父单 + 行序各落一行。
-  await writeDetails(root, '入库单明细', [
-    [stockLine('SHARED-LINE')],
-    [stockLine('SHARED-LINE')],
-  ]);
-  await writeDetails(root, '出库单明细', [[stockLine('OUT-LINE', { productCode: 'I1', prodNo: undefined })]]);
+  await writeDetails(root, '入库单明细', options.missingStockInDetail === true
+    ? [null, null]
+    : [
+        [stockLine('SHARED-LINE', options.stockInLineExtra)],
+        [stockLine('SHARED-LINE', options.stockInLineExtra)],
+      ], options.stockInDetailHead);
+  await writeDetails(root, '出库单明细', [[
+    stockLine('OUT-LINE', { productCode: 'I1', prodNo: undefined, ...options.stockOutLineExtra }),
+  ]]);
   return { root };
 }
 
@@ -430,6 +457,239 @@ test('明细未导出：单据头照迁、行进 issues；再导带明细的批�
   } finally {
     await removeFixture(firstFixture);
     await removeFixture(secondFixture);
+  }
+}, TIMEOUT);
+
+test('行仓库解析不到回退单头；解析得到用行仓库', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockInLineExtra: { enterWarehouseCode: 'RK-20261201-0001' },
+    stockOutLineExtra: { outWarehouseCode: 'WH2' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_in', 'stock_out']);
+    expect(report.domains.every((domain) => domain.errorCount === 0)).toBe(true);
+
+    const lines = await db('stock_doc_lines as l')
+      .join('stock_docs as d', 'd.id', 'l.doc_id')
+      .orderBy('d.doc_no', 'asc')
+      .select<{ doc_no: string; warehouse_id: string | null }[]>('d.doc_no', 'l.warehouse_id');
+    expect(lines.filter((line) => line.doc_no.startsWith('IN-'))).toEqual([
+      { doc_no: 'IN-1', warehouse_id: 'wh-doc' },
+      { doc_no: 'IN-2', warehouse_id: 'wh-doc' },
+    ]);
+    expect(lines.filter((line) => line.doc_no === 'OUT-1')).toEqual([
+      { doc_no: 'OUT-1', warehouse_id: 'wh-doc-2' },
+    ]);
+
+    const optional = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_OPTIONAL_REF_NOT_FOUND', field: 'warehouseCode' })
+      .select<{ id: string; legacy_value: string | null }[]>('id', 'legacy_value');
+    expect(optional).toHaveLength(2);
+    expect(optional.every((issue) => issue.legacy_value === null)).toBe(true);
+    const blocking = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_REF_NOT_FOUND', field: 'warehouseCode' })
+      .select('id');
+    expect(blocking).toHaveLength(0);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('补行路径同样回退单头仓库', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const firstFixture = await writeFixture({ missingStockInDetail: true });
+  const secondFixture = await writeFixture({
+    stockInLineExtra: { enterWarehouseCode: 'RK-20261201-0001' },
+    stockInDetailHead: { warehouseName: 'WH2' },
+  });
+  try {
+    await run(db, firstFixture, 'apply', ['stock_in']);
+    expect(await db('stock_doc_lines').count<{ count: string }>('* as count').first()).toEqual({ count: '0' });
+    const report = await run(db, secondFixture, 'apply', ['stock_in']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const lines = await db('stock_doc_lines as l')
+      .join('stock_docs as d', 'd.id', 'l.doc_id')
+      .orderBy('d.doc_no', 'asc')
+      .select<{ doc_no: string; warehouse_id: string | null }[]>('d.doc_no', 'l.warehouse_id');
+    expect(lines).toHaveLength(2);
+    expect(lines.every((line) => line.warehouse_id === 'wh-doc-2')).toBe(true);
+    const optional = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_OPTIONAL_REF_NOT_FOUND', field: 'warehouseCode' })
+      .select<{ id: string; legacy_value: string | null }[]>('id', 'legacy_value');
+    expect(optional).toHaveLength(2);
+    expect(optional.every((issue) => issue.legacy_value === null)).toBe(true);
+  } finally {
+    await removeFixture(firstFixture);
+    await removeFixture(secondFixture);
+  }
+}, TIMEOUT);
+
+test('补行时行值是真仓库编码：用行仓库', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const firstFixture = await writeFixture({ missingStockInDetail: true });
+  const secondFixture = await writeFixture({
+    stockInLineExtra: { enterWarehouseCode: 'WH2' },
+  });
+  try {
+    await run(db, firstFixture, 'apply', ['stock_in']);
+    const report = await run(db, secondFixture, 'apply', ['stock_in']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const lines = await db('stock_doc_lines').select<{ warehouse_id: string | null }[]>('warehouse_id');
+    expect(lines).toHaveLength(2);
+    expect(lines.every((line) => line.warehouse_id === 'wh-doc-2')).toBe(true);
+    const optional = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_OPTIONAL_REF_NOT_FOUND', field: 'warehouseCode' })
+      .select('id');
+    expect(optional).toHaveLength(0);
+  } finally {
+    await removeFixture(firstFixture);
+    await removeFixture(secondFixture);
+  }
+}, TIMEOUT);
+
+test('入库单只有 customerCode：按客户解析并落客户往来', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockInPartner: 'customer',
+    stockInType: { billType: 1, enterType: '1' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_in']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const docs = await db('stock_docs')
+      .orderBy('doc_no', 'asc')
+      .select<{ doc_no: string; partner_id: string | null; reason: string }[]>('doc_no', 'partner_id', 'reason');
+    expect(docs).toEqual([
+      { doc_no: 'IN-1', partner_id: 'cus-c1', reason: 'sales_return' },
+      { doc_no: 'IN-2', partner_id: 'cus-c1', reason: 'sales_return' },
+    ]);
+    const missing = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_REF_NOT_FOUND' })
+      .select('id');
+    expect(missing).toHaveLength(0);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('入库单两侧都有：按单据类型走供应商', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockInPartner: 'both',
+    stockInType: { billType: 0, enterType: '0' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_in']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const docs = await db('stock_docs')
+      .orderBy('doc_no', 'asc')
+      .select<{ doc_no: string; partner_id: string | null; reason: string }[]>('doc_no', 'partner_id', 'reason');
+    expect(docs).toEqual([
+      { doc_no: 'IN-1', partner_id: 'sup-s1', reason: 'purchase_receipt' },
+      { doc_no: 'IN-2', partner_id: 'sup-s1', reason: 'purchase_receipt' },
+    ]);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('入库单两侧都没有：不阻塞，往来为空并按类型落 reason', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockInPartner: 'none',
+    stockInType: { billType: 5, enterType: '5' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_in']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const docs = await db('stock_docs')
+      .orderBy('doc_no', 'asc')
+      .select<{ doc_no: string; partner_id: string | null; reason: string }[]>('doc_no', 'partner_id', 'reason');
+    expect(docs).toEqual([
+      { doc_no: 'IN-1', partner_id: null, reason: 'production_receipt' },
+      { doc_no: 'IN-2', partner_id: null, reason: 'production_receipt' },
+    ]);
+    const blocking = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_REQUIRED_EMPTY' })
+      .select('id');
+    expect(blocking).toHaveLength(0);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('入库类型查不到：落 other_in 并记非阻塞 issue', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockInPartner: 'none',
+    stockInType: { billType: 1, enterType: '1' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_in']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const docs = await db('stock_docs')
+      .orderBy('doc_no', 'asc')
+      .select<{ doc_no: string; partner_id: string | null; reason: string }[]>('doc_no', 'partner_id', 'reason');
+    expect(docs).toEqual([
+      { doc_no: 'IN-1', partner_id: null, reason: 'other_in' },
+      { doc_no: 'IN-2', partner_id: null, reason: 'other_in' },
+    ]);
+    const issues = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_VALUE_UNMAPPED', field: 'enterType' })
+      .select('id');
+    expect(issues).toHaveLength(2);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('出库单 customerCode 为空：不阻塞，往来为空并按类型落 reason', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockOutPartner: 'none',
+    stockOutType: { billType: 0, outType: 'node.inventory.out.outTypeOption1' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_out']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const doc = await db('stock_docs').first<{ partner_id: string | null; reason: string }>('partner_id', 'reason');
+    expect(doc).toEqual({ partner_id: null, reason: 'internal_use' });
+    const blocking = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_REQUIRED_EMPTY' })
+      .select('id');
+    expect(blocking).toHaveLength(0);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('出库类型查不到：落 other_out 并记非阻塞 issue', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockOutPartner: 'none',
+    stockOutType: { billType: 4, outType: 'node.inventory.out.outTypeOption6' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_out']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const doc = await db('stock_docs').first<{ partner_id: string | null; reason: string }>('partner_id', 'reason');
+    expect(doc).toEqual({ partner_id: null, reason: 'other_out' });
+    const issues = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_VALUE_UNMAPPED', field: 'outType' })
+      .select('id');
+    expect(issues).toHaveLength(1);
+  } finally {
+    await removeFixture(fixture);
   }
 }, TIMEOUT);
 

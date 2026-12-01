@@ -335,8 +335,16 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       }),
       async (context) => {
         await authorizeBoms(context, 'view');
+        // RS-ITM-020：配件行的基准采购价跟 items.viewPurchasePrice 走；没有该动作时键不出现。
+        const priceDecision = await context.get('authz').authorize({
+          resource: { type: 'composite', id: 'items' },
+          action: 'viewPurchasePrice',
+        });
         const row = await withBomErrors(context, async () =>
-          await reader.detail(context.req.param('id')));
+          await reader.detail(
+            context.req.param('id'),
+            priceDecision.effect !== 'deny',
+          ));
         if (row === undefined) throw bomRuleError(context, 'bom-not-found');
         return context.json(row);
       },

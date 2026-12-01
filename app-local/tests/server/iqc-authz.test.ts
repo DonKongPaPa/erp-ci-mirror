@@ -164,3 +164,26 @@ test('IQC 端点反向断言：无授权的角色先被 403，不会先回 422/4
   expect((await keeper.session.fetch('/inspections/receivable-options', { method: 'GET' })).status)
     .toBe(200);
 });
+
+/** R-070 第三批复刻（RS-IQC-009）：OQC 与自由质检单默认不做，端点不存在。 */
+test('RS-IQC-009 反向：OQC 与自由质检单没有端点', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  for (const path of ['/oqc-inspections', '/free-inspections']) {
+    for (const method of ['GET', 'POST']) {
+      const response = await admin.fetch(path, {
+        method,
+        ...(method === 'POST'
+          ? {
+              headers: {
+                'content-type': 'application/json',
+                origin: 'http://localhost',
+                'Idempotency-Key': `r070-${path}-${method}`,
+              },
+              body: '{}',
+            }
+          : {}),
+      });
+      expect([404, 405], `${method} ${path} 不该存在`).toContain(response.status);
+    }
+  }
+});

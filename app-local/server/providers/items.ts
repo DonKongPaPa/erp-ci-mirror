@@ -534,7 +534,8 @@ function pageOf<T>(
 
 function matches(row: Record<string, unknown>, q: string | undefined): boolean {
   if (q === undefined) return true;
-  return ['code', 'name', 'spec', 'legacyCode'].some((field) => {
+  // RS-ITM-003：旧系统的关键字搜索含商品条码；同一条记录只走一次 OR，不会重复出行。
+  return ['code', 'name', 'spec', 'legacyCode', 'barcode'].some((field) => {
     const value = row[field];
     return typeof value === 'string' && value.toLowerCase().includes(q.toLowerCase());
   });

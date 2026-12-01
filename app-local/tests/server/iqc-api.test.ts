@@ -296,3 +296,55 @@ test('IQC 页面片：order-options 按 view 授权并回可检行与已占余�
     '仓管只有 receiveView，拿不到选单数据源',
   ).toBe(403);
 }, 30_000);
+
+/**
+ * R-070 第三批复刻（RS-IQC-005）：列表行多物品概要与新建人，两者都读时联表算。
+ * 物品概要只回编码/名称/规格/单位，新建人只回标识与姓名；全文没有邮箱、手机号与单价。
+ */
+test('IQC 列表：物品概要与新建人只回窄形状，备注原样回读', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'iqclistcol', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const itemId = await createItem(connection);
+  const item = await connection.repository<Row>('items').findOne({ filter: { id: itemId } });
+  const creator = await connection.repository<Row>('user').findOne({ filter: { id: inspector.id } });
+  const order = await submittedPurchase(admin, itemId);
+  const created = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    remark: '编造的列表备注',
+    lines: [line(itemId)],
+  }));
+  expect(created.status, `建检验单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+
+  const listed = await inspector.session.fetch(
+    `/inspections?purchaseOrderId=${encodeURIComponent(String(order.id))}`,
+    { method: 'GET' },
+  );
+  expect(listed.status, `读列表失败：${await listed.clone().text()}`).toBe(200);
+  const body = await jsonOf(listed);
+  const row = (body.items as Row[]).find((entry) => entry.id === id);
+  expect(row, '列表里应当有刚建的那张单').toBeDefined();
+  expect(row?.remark).toBe('编造的列表备注');
+  const itemSummary = row?.itemSummary as Row[];
+  expect(itemSummary).toHaveLength(1);
+  expect(Object.keys(itemSummary[0]!).sort()).toEqual([
+    'code', 'name', 'spec', 'unitCode',
+  ]);
+  expect(itemSummary[0]).toMatchObject({
+    code: item?.code,
+    name: item?.name,
+    spec: item?.spec ?? null,
+    unitCode: item?.unitCode,
+  });
+  const createdBy = row?.createdBy as Row;
+  expect(Object.keys(createdBy).sort()).toEqual(['name', 'userId']);
+  expect(createdBy).toMatchObject({ userId: inspector.id, name: creator?.name });
+
+  const text = JSON.stringify(body);
+  for (const forbidden of ['email', 'phone', 'mobile', 'price', 'createdById']) {
+    expect(text, `列表全文不该出现 ${forbidden}`).not.toContain(forbidden);
+  }
+}, 30_000);

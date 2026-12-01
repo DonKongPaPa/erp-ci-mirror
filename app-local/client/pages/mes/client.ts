@@ -30,6 +30,10 @@ export interface SettingsRow {
   readonly active?: boolean;
   readonly createdAt?: string;
   readonly updatedAt?: string;
+  /** RS-MFG-001/002/005：只有工作中心 / 工序 / 工艺流程的列表行带新建人摘要。 */
+  readonly createdBy?: { readonly userId: string; readonly name: string } | null;
+  /** RS-MFG-005：工艺流程列表的工序数量。 */
+  readonly stepCount?: number;
 }
 
 export interface RuleRow {
@@ -43,6 +47,19 @@ export interface PriceRow {
   readonly id: string;
   readonly itemId: string;
   readonly operationId: string;
+  /** RS-MFG-009：读时联出的物料与工序摘要；取不到时为 null。 */
+  readonly item?: {
+    readonly id: string;
+    readonly code: string;
+    readonly name: string;
+    readonly spec: string | null;
+    readonly unitCode: string;
+  } | null;
+  readonly operation?: {
+    readonly id: string;
+    readonly code: string;
+    readonly name: string;
+  } | null;
   /** 没有 priceView 时服务端整键去掉，不是 null。 */
   readonly unitPrice?: number | null;
   readonly note: string | null;

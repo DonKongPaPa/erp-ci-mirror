@@ -10,6 +10,7 @@ import { expect } from 'vitest';
 import { createAppTest } from '../helpers/test-app.js';
 import { createItem } from '../helpers/inventory.js';
 import {
+  createEmployee,
   createOrder,
   get,
   jsonOf,
@@ -127,4 +128,63 @@ test('风险反向：不存在的文件 404，超过 10 个 400，任何响应�
     expect(text).not.toContain('storageKey');
     expect(text).not.toContain('createdById');
   }
+}, TIMEOUT);
+
+/**
+ * R-070 第三批复刻（RS-IQC-008）：检验单附件上传过建/改动作，取内容过 inspectionOrders.view。
+ * 只有建动作的人能上传并绑定，但取不到内容；只有窄读的仓管也取不到。
+ */
+test('绑定到检验单：建/改动作可上传，内容按 inspectionOrders.view 读', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const order = await createOrder(admin, 'purchase', { lines: [{ itemId: item, qty: 2 }] });
+  expect((await admin.fetch(`/purchase-orders/${String(order.id)}/submit`, write())).status)
+    .toBe(200);
+
+  const creator = await makeRoleUser(admin, testApp, 'r070filecreator', [
+    { resource: { type: 'composite', id: 'inspectionOrders' }, actions: [{ action: 'create' }] },
+  ]);
+  await createEmployee(connection, creator.id);
+  const uploaded = await upload(creator.session, 'inspection.pdf');
+  expect(uploaded.status, `上传失败：${await uploaded.clone().text()}`).toBe(201);
+  const file = await jsonOf(uploaded);
+  const created = await creator.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    fileIds: [String(file.id)],
+    lines: [{
+      itemId: item, inspectionTypeCode: 'full', receivedQty: 2, inspectionQty: 2,
+      qualifiedQty: 2, samplingQty: 0, samplingQualifiedQty: 0,
+    }],
+  }));
+  expect(created.status, `建带附件检验单失败：${await created.clone().text()}`).toBe(201);
+  expect((await jsonOf(created)).files).toHaveLength(1);
+  const stored = await connection.repository<Row>('docFiles')
+    .findOne({ filter: { id: file.id } });
+  expect(stored?.ownerType).toBe('inspection');
+
+  // 上传人只有建动作：附件已绑定，读内容仍要 view。
+  expect(
+    (await creator.session.fetch(`/doc-files/${String(file.id)}/content`, get())).status,
+    '没有 inspectionOrders.view 取不到内容',
+  ).toBe(403);
+
+  const viewer = await makeRoleUser(admin, testApp, 'r070fileviewer', [
+    { resource: { type: 'composite', id: 'inspectionOrders' }, actions: [{ action: 'view' }] },
+  ]);
+  expect(
+    (await viewer.session.fetch(`/doc-files/${String(file.id)}/content`, get())).status,
+  ).toBe(200);
+
+  const keeper = await makeRoleUser(admin, testApp, 'r070filekeeper', [
+    {
+      resource: { type: 'composite', id: 'inspectionOrders' },
+      actions: [{ action: 'receiveView' }, { action: 'fqcReceiveView' }],
+    },
+  ]);
+  expect(
+    (await keeper.session.fetch(`/doc-files/${String(file.id)}/content`, get())).status,
+    '仓管只有窄读，取不到整张检验单的附件',
+  ).toBe(403);
 }, TIMEOUT);

@@ -36,6 +36,7 @@ import { PendingButton } from '#components/pending-button';
 import { RouteChildPage } from '#components/route-child-page';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
+import { Checkbox } from '#components/ui/checkbox';
 import { FieldGroup } from '#components/ui/field';
 import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
@@ -233,6 +234,8 @@ function TransferForm({
   const [error, setError] = useState<string>();
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
+  // R-071 条目 7：新建默认勾选「连续新建」，保存后留在新单表单，不跳详情。
+  const [continuous, setContinuous] = useState(!editing);
   // 和订单、出入库表单同一套离开守卫：保存成功后先清未保存状态、放行离开，再导航。
   const leave = usePageLeave(touched && !saved, busy);
 
@@ -293,6 +296,21 @@ function TransferForm({
           : t('transfer.toasts.created', { docNo: saved.docNo }),
       });
       setSaved(true);
+      if (!editing && continuous) {
+        // R-071 条目 7：连续新建留在本页，换一张干净的表单；
+        // 调入 / 调出仓库与经办人保留，日期回到当天。
+        const fresh = emptyTransferForm(today());
+        setValues({
+          ...fresh,
+          transferInWarehouseId: values.transferInWarehouseId,
+          transferOutWarehouseId: values.transferOutWarehouseId,
+          handlerUserId: values.handlerUserId,
+        });
+        setErrors({});
+        setTouched(false);
+        setSaved(false);
+        return;
+      }
       // 放行这一次的离开，否则慢请求下「未保存」守卫会把成功后的导航挡住。
       leave.allow();
       await navigate(
@@ -368,6 +386,16 @@ function TransferForm({
             <Alert variant='destructive'>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
+          ) : null}
+          {!editing ? (
+            <label className='flex items-center gap-2 text-sm'>
+              <Checkbox
+                aria-label={t('transfer.fields.continuousCreate')}
+                checked={continuous}
+                onCheckedChange={(next) => setContinuous(next === true)}
+              />
+              {t('transfer.fields.continuousCreate')}
+            </label>
           ) : null}
           <DetailSection title={t('transfer.form.header')}>
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>

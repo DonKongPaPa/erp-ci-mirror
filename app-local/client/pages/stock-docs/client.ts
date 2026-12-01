@@ -41,6 +41,10 @@ export interface StockDocLine {
   /** 空串表示没有批号。 */
   readonly batchNo: string;
   readonly qty: number;
+  /** R-071 条目 3：单位关系 / 基本单位数量 / 辅助单位，只记录。 */
+  readonly unitRelation?: string | null;
+  readonly baseQty?: number | null;
+  readonly auxUnit?: string | null;
   readonly taxIncludedPrice?: number | null;
   readonly taxExcludedPrice?: number | null;
   readonly taxRate?: number | null;
@@ -99,6 +103,11 @@ export interface StockDoc {
   readonly takerUserId?: string | null;
   readonly taker?: PersonSummary | null;
   readonly takerDepartment?: DepartmentSummary | null;
+  /** R-071 条目 3：出库单表头的物流与销售方；销售员只回标识与姓名。 */
+  readonly logisticsCompany?: string | null;
+  readonly logisticsNo?: string | null;
+  readonly sellerName?: string | null;
+  readonly salesperson?: PersonSummary | null;
   readonly discountAmount?: number | null;
   readonly totalQty?: number | null;
   readonly taxIncludedTotal?: number | null;
@@ -115,6 +124,10 @@ export interface StockLineInput {
   readonly batchNo?: string;
   /** 大于 0，小数最多四位。 */
   readonly qty: number;
+  /** R-071 条目 3：单位关系 / 基本单位数量 / 辅助单位，只记录。 */
+  readonly unitRelation?: string | null;
+  readonly baseQty?: number | null;
+  readonly auxUnit?: string | null;
   /** R-070：带检验单建采购入库时指到检验明细行；普通入库不传。 */
   readonly inspectionLineId?: string;
   /** R-070 加片二：带 FQC 建完工入库时指到检验明细行；普通入库不传。 */
@@ -139,6 +152,11 @@ export interface StockWriteFields {
   readonly handlerUserId?: string | null;
   readonly takerDepartmentId?: string | null;
   readonly takerUserId?: string | null;
+  /** R-071 条目 3：出库单表头的物流与销售方文本快照与销售员账号。 */
+  readonly logisticsCompany?: string | null;
+  readonly logisticsNo?: string | null;
+  readonly sellerName?: string | null;
+  readonly salespersonUserId?: string | null;
   readonly discountAmount?: number | null;
   readonly fileIds?: readonly string[];
 }
@@ -206,6 +224,10 @@ function writeFields(input: StockWriteFields): Record<string, unknown> {
     handlerUserId: input.handlerUserId,
     takerDepartmentId: input.takerDepartmentId,
     takerUserId: input.takerUserId,
+    logisticsCompany: input.logisticsCompany,
+    logisticsNo: input.logisticsNo,
+    sellerName: input.sellerName,
+    salespersonUserId: input.salespersonUserId,
     discountAmount: input.discountAmount,
     fileIds: input.fileIds,
   });
@@ -223,6 +245,9 @@ function lineFields(line: StockLineInput): Record<string, unknown> {
       ? { fqcInspectionLineId: line.fqcInspectionLineId }
       : {}),
     ...optional({
+      unitRelation: line.unitRelation,
+      baseQty: line.baseQty,
+      auxUnit: line.auxUnit,
       taxIncludedPrice: line.taxIncludedPrice,
       taxExcludedPrice: line.taxExcludedPrice,
       taxRate: line.taxRate,

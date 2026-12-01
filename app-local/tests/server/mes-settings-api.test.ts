@@ -265,3 +265,119 @@ test('字段校验修复: 工价 0 接受，负工价被 422 拒绝且不落库'
     `/operation-prices?itemId=${itemId}&operationId=${operationId}`, get());
   expect((await jsonOf(after)).total).toBe(0);
 });
+
+test('RS-MFG-001/002/005: 列表行回新建人摘要，工艺流程回工序数量', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const owner = {
+    userId: String(admin.user.id),
+    name: String(admin.user.name ?? admin.user.id),
+  };
+  const center = await createWorkCenter(admin);
+  const first = await createOperation(admin);
+  const second = await createOperation(admin);
+
+  const centersBody = await jsonOf(await admin.fetch('/work-centers?active=all', get()));
+  const centerRow = (centersBody.items as Row[]).find((row) => row.id === center.id)!;
+  expect(centerRow.createdBy).toEqual(owner);
+  expect(typeof centerRow.createdAt).toBe('string');
+  expect(centerRow).not.toHaveProperty('createdById');
+
+  const operationsBody = await jsonOf(
+    await admin.fetch('/operations?active=all', get()),
+  );
+  const operationRow = (operationsBody.items as Row[]).find(
+    (row) => row.id === first.id,
+  )!;
+  expect(operationRow.createdBy).toEqual(owner);
+  expect(operationRow).not.toHaveProperty('createdById');
+
+  const routeResponse = await admin.fetch('/process-routes', write({
+    name: '汇总工艺',
+    productId: randomUUID(),
+  }));
+  expect(routeResponse.status, `建工艺失败：${await routeResponse.clone().text()}`)
+    .toBe(201);
+  const route = await jsonOf(routeResponse);
+  for (const [index, operation] of [first, second].entries()) {
+    await connection.query.insertInto('process_route_steps').values({
+      id: randomUUID(),
+      routeId: String(route.id),
+      operationId: String(operation.id),
+      stepNo: index + 1,
+      note: null,
+    }).execute();
+  }
+  const routesBody = await jsonOf(
+    await admin.fetch('/process-routes?active=all', get()),
+  );
+  const routeRow = (routesBody.items as Row[]).find(
+    (row) => row.id === route.id,
+  )!;
+  expect(routeRow.stepCount).toBe(2);
+  expect(routeRow.createdBy).toEqual(owner);
+  expect(routeRow.createdAt).toBeDefined();
+});
+
+test('RS-MFG-009: 工价列表回物料与工序摘要，价格仍按 priceView 裁', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const production = await makeRoleUser(admin, testApp, 'r023price', 'production');
+  const unit = unique('U');
+  expect((await admin.fetch('/units', write({ code: unit, name: '单位' }))).status)
+    .toBe(201);
+  const item = await jsonOf(await admin.fetch('/items', write({
+    name: unique('工价物料'),
+    itemType: 'material',
+    unitCode: unit,
+  })));
+  const operation = await createOperation(admin);
+  const saved = await admin.fetch('/operation-prices', write({
+    itemId: String(item.id),
+    operationId: String(operation.id),
+    unitPrice: 9.5,
+  }));
+  expect(saved.status, `建工价失败：${await saved.clone().text()}`).toBe(201);
+
+  const adminBody = await jsonOf(
+    await admin.fetch(
+      `/operation-prices?itemId=${String(item.id)}&operationId=${String(operation.id)}`,
+      get(),
+    ),
+  );
+  const adminRow = (adminBody.items as Row[]).find(
+    (row) =>
+      row.itemId === String(item.id) &&
+      row.operationId === String(operation.id),
+  )!;
+  expect(adminRow.item).toEqual({
+    id: String(item.id),
+    code: String(item.code),
+    name: String(item.name),
+    spec: null,
+    unitCode: unit,
+  });
+  expect(adminRow.operation).toEqual({
+    id: String(operation.id),
+    code: String(operation.code),
+    name: '测试工序',
+  });
+  expect(adminRow.unitPrice).toBe(9.5);
+
+  const productionBody = await jsonOf(
+    await production.fetch(
+      `/operation-prices?itemId=${String(item.id)}&operationId=${String(operation.id)}`,
+      get(),
+    ),
+  );
+  const productionRow = (productionBody.items as Row[]).find(
+    (row) =>
+      row.itemId === String(item.id) &&
+      row.operationId === String(operation.id),
+  )!;
+  expect(productionRow.item).toMatchObject({ id: String(item.id) });
+  expect(productionRow.operation).toMatchObject({ id: String(operation.id) });
+  expect(productionRow).not.toHaveProperty('unitPrice');
+});

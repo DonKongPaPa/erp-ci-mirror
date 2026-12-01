@@ -285,3 +285,31 @@ test('拒绝：字段不适用、码占用、码不可改、日期倒挂、空 P
   expect((await jsonOf(stopped)).status).toBe('inactive');
   expect((await listEntries(admin, 'tax_rate', code)).items).toHaveLength(0);
 });
+
+/** R-070 第三批复刻（RS-IQC-010）：质检项与质检清单只建字典结构，初始为空、可建可停用。 */
+test('RS-IQC-010：质检项与质检清单两类字典在、初始为空、可建可停用', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const types = await jsonOf(await admin.fetch('/biz-dict/types', get()));
+  const labels = new Map(
+    (types.items as Row[]).map((row) => [String(row.dictType), String(row.label)]),
+  );
+  expect(labels.get('quality_item')).toBe('质检项');
+  expect(labels.get('quality_checklist')).toBe('质检清单');
+
+  for (const dictType of ['quality_item', 'quality_checklist'] as const) {
+    const before = await listEntries(admin, dictType);
+    expect(Number(before.total), `${dictType} 初始为空`).toBe(0);
+    const row = await createEntry(admin, {
+      dictType, code: unique('QI'), name: '编造的质检取值',
+    });
+    expect(row).toMatchObject({ dictType, status: 'active' });
+    const stopped = await admin.fetch(
+      `/biz-dict/entries/${String(row.id)}`,
+      write({ status: 'inactive' }, 'PATCH'),
+    );
+    expect(stopped.status).toBe(200);
+    expect((await jsonOf(stopped)).status).toBe('inactive');
+  }
+});

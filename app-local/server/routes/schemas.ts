@@ -1278,6 +1278,7 @@ export const BomLineSchema = z.object({
   childBomId: z.string().nullable(),
   note: z.string().nullable(),
   // 七个键，不含两个基准价：它们是 items 上另一把锁管的列。
+  // RS-ITM-020：基准采购价只在持有 items.viewPurchasePrice 时出现，键是可选的。
   item: z.object({
     id: z.string(),
     code: z.string(),
@@ -1286,6 +1287,7 @@ export const BomLineSchema = z.object({
     unitCode: z.string(),
     brand: z.string().nullable(),
     manufacturerModel: z.string().nullable(),
+    basePurchasePrice: z.number().nullable().optional(),
   }),
 });
 

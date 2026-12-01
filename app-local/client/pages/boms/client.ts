@@ -20,6 +20,8 @@ export interface BomItemSummary {
 export interface BomLineItem extends BomItemSummary {
   readonly brand: string | null;
   readonly manufacturerModel: string | null;
+  /** RS-ITM-020：只在持有 items.viewPurchasePrice 时出现；没有该动作时键不存在。 */
+  readonly basePurchasePrice?: number | null;
 }
 
 export interface BomLine {
@@ -132,6 +134,9 @@ export interface UpdateBomInput {
   readonly operations?: readonly BomOperationInput[];
 }
 
+/** RS-ITM-022：旧系统一阶到四阶，外加全部；后端本来就接受 1–32 与 all。 */
+export type BomExplodeLevel = '1' | '2' | '3' | '4' | 'all';
+
 export interface ExplodeNode {
   readonly nodeId: string;
   readonly parentNodeId: string | null;
@@ -220,7 +225,11 @@ export class BomsClient {
     });
   }
 
-  explode(productId: string, asOf: string, levels: '1' | 'all'): Promise<ExplodeResult> {
+  explode(
+    productId: string,
+    asOf: string,
+    levels: BomExplodeLevel,
+  ): Promise<ExplodeResult> {
     const query = searchOf({ productId, asOf, levels });
     return this.api.request<ExplodeResult>({ path: `boms/explode?${query}` });
   }

@@ -28,6 +28,10 @@ export interface LineFormValues {
   readonly warehouseId: string;
   readonly batchNo: string;
   readonly qty: string;
+  /** R-071 条目 3：单位关系 / 基本单位数量 / 辅助单位，只记录。 */
+  readonly unitRelation: string;
+  readonly baseQty: string;
+  readonly auxUnit: string;
   /** R-070：从检验单选行时记下检验明细 id，普通入库是空串。 */
   readonly inspectionLineId: string;
   /** R-070 加片二：从 FQC 选行时记下检验明细 id，普通入库是空串。 */
@@ -57,6 +61,11 @@ export interface DocFormValues {
   readonly handlerUserId: string;
   readonly takerDepartmentId: string;
   readonly takerUserId: string;
+  /** R-071 条目 3：出库单表头的物流与销售方；销售员存账号标识。 */
+  readonly logisticsCompany: string;
+  readonly logisticsNo: string;
+  readonly sellerName: string;
+  readonly salespersonUserId: string;
   readonly discountAmount: string;
   readonly fileIds: readonly string[];
   /** 带来源的单：从订单选择时带入，与明细一起保存；端点据此校验行与数量。 */
@@ -81,6 +90,9 @@ export const emptyLine = (): LineFormValues => ({
   warehouseId: '',
   batchNo: '',
   qty: '',
+  unitRelation: '',
+  baseQty: '',
+  auxUnit: '',
   inspectionLineId: '',
   fqcInspectionLineId: '',
   fqcRemainQty: '',
@@ -103,6 +115,10 @@ const blank = {
   handlerUserId: '',
   takerDepartmentId: '',
   takerUserId: '',
+  logisticsCompany: '',
+  logisticsNo: '',
+  sellerName: '',
+  salespersonUserId: '',
   discountAmount: '',
   fileIds: [],
   sourceType: null,
@@ -132,6 +148,12 @@ export const formOf = (doc: StockDoc): DocFormValues => ({
     warehouseId: line.warehouseId,
     batchNo: line.batchNo,
     qty: String(line.qty),
+    unitRelation: line.unitRelation ?? '',
+    baseQty:
+      line.baseQty === null || line.baseQty === undefined
+        ? ''
+        : String(line.baseQty),
+    auxUnit: line.auxUnit ?? '',
     inspectionLineId: '',
     fqcInspectionLineId: '',
     fqcRemainQty: '',
@@ -158,6 +180,10 @@ export const formOf = (doc: StockDoc): DocFormValues => ({
   handlerUserId: doc.handlerUserId ?? '',
   takerDepartmentId: doc.takerDepartmentId ?? '',
   takerUserId: doc.takerUserId ?? '',
+  logisticsCompany: doc.logisticsCompany ?? '',
+  logisticsNo: doc.logisticsNo ?? '',
+  sellerName: doc.sellerName ?? '',
+  salespersonUserId: doc.salesperson?.userId ?? '',
   discountAmount:
     doc.discountAmount === null || doc.discountAmount === undefined
       ? ''
@@ -173,9 +199,14 @@ export const formOf = (doc: StockDoc): DocFormValues => ({
     doc.docDate !== undefined ||
     doc.partnerId !== undefined ||
     doc.projectCode !== undefined ||
+    doc.logisticsCompany !== undefined ||
+    doc.salesperson !== undefined ||
     doc.discountAmount !== undefined ||
     doc.lines.some(
-      (line) => line.taxIncludedPrice !== undefined || line.taxRate !== undefined,
+      (line) =>
+        line.taxIncludedPrice !== undefined ||
+        line.taxRate !== undefined ||
+        line.unitRelation !== undefined,
     ) ||
     (doc.files?.length ?? 0) > 0,
 });
@@ -218,6 +249,11 @@ export interface DocInput {
   readonly handlerUserId?: string | null;
   readonly takerDepartmentId?: string | null;
   readonly takerUserId?: string | null;
+  /** R-071 条目 3：出库单表头的物流与销售方；销售员是账号标识。 */
+  readonly logisticsCompany?: string | null;
+  readonly logisticsNo?: string | null;
+  readonly sellerName?: string | null;
+  readonly salespersonUserId?: string | null;
   readonly discountAmount?: number | null;
   readonly fileIds?: readonly string[];
   readonly lines: readonly StockLineInput[];
@@ -277,6 +313,10 @@ export function inputOf(values: DocFormValues, selectable?: SelectableRefs): Doc
     handlerUserId: person(values.handlerUserId),
     takerDepartmentId: department(values.takerDepartmentId),
     takerUserId: person(values.takerUserId),
+    logisticsCompany: text(values.logisticsCompany, clear),
+    logisticsNo: text(values.logisticsNo, clear),
+    sellerName: text(values.sellerName, clear),
+    salespersonUserId: person(values.salespersonUserId),
     ...((values.discountAmount ?? '').trim()
       ? { discountAmount: Number(values.discountAmount) }
       : {}),
@@ -289,6 +329,15 @@ export function inputOf(values: DocFormValues, selectable?: SelectableRefs): Doc
         warehouseId: line.warehouseId,
         batchNo: line.batchNo.trim(),
         qty: parseQty(line.qty) ?? 0,
+        ...((line.unitRelation ?? '').trim()
+          ? { unitRelation: line.unitRelation.trim() }
+          : clear ? { unitRelation: null } : {}),
+        ...((line.baseQty ?? '').trim()
+          ? { baseQty: Number(line.baseQty) }
+          : clear ? { baseQty: null } : {}),
+        ...((line.auxUnit ?? '').trim()
+          ? { auxUnit: line.auxUnit.trim() }
+          : clear ? { auxUnit: null } : {}),
         ...((line.inspectionLineId ?? '').trim()
           ? { inspectionLineId: line.inspectionLineId.trim() }
           : {}),
@@ -322,6 +371,7 @@ const MAX = {
   remark: 1000,
   batchNo: 64,
   note: 500,
+  unitText: 32,
 } as const;
 
 /**
@@ -365,6 +415,12 @@ export function validateDocForm(values: DocFormValues, t: Translate): FieldError
     }
     if ([...line.batchNo.trim()].length > MAX.batchNo)
       errors[`${prefix}batchNo`] = t('stockDocs.errors.batchTooLong');
+    if ([...line.unitRelation.trim()].length > MAX.unitText)
+      errors[`${prefix}unitRelation`] = t('stockDocs.errors.auxTooLong');
+    if ([...line.auxUnit.trim()].length > MAX.unitText)
+      errors[`${prefix}auxUnit`] = t('stockDocs.errors.auxTooLong');
+    if ((line.baseQty ?? '').trim() && parseDecimal(line.baseQty) === undefined)
+      errors[`${prefix}baseQty`] = t('orderDocs.errors.priceInvalid');
     if ((line.taxRate ?? '').trim()) {
       const rate = parseDecimal(line.taxRate);
       if (rate === undefined || rate < 0 || rate > 100)

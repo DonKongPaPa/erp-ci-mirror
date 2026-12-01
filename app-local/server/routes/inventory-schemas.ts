@@ -35,6 +35,11 @@ const headerExtras = {
   handlerUserId: z.string().min(1).max(64).nullable().optional(),
   takerDepartmentId: z.string().min(1).max(64).nullable().optional(),
   takerUserId: z.string().min(1).max(64).nullable().optional(),
+  // R-071 条目 3：出库单表头的物流与销售方文本快照；销售员必须是在职员工。
+  logisticsCompany: z.string().max(128).nullable().optional(),
+  logisticsNo: z.string().max(64).nullable().optional(),
+  sellerName: z.string().max(128).nullable().optional(),
+  salespersonUserId: z.string().min(1).max(64).nullable().optional(),
   discountAmount: z.number().optional(),
   fileIds: FileIdsSchema,
   // R-070：可选挂点。不带这个键的建单请求逐字节照旧。
@@ -82,6 +87,10 @@ export const StockLineBody = z.object({
   inspectionLineId: z.string().min(1).max(64).optional(),
   // R-070 加片二：只对带 fqcInspectionId 的完工入库生效，服务端校验后不落明细列。
   fqcInspectionLineId: z.string().min(1).max(64).optional(),
+  // R-071 条目 3：单位关系 / 基本单位数量 / 辅助单位，只记录，不参与数量与金额。
+  unitRelation: z.string().max(32).nullable().optional(),
+  baseQty: z.number().nullable().optional(),
+  auxUnit: z.string().max(32).nullable().optional(),
   taxIncludedPrice: z.number().nullable().optional(),
   taxExcludedPrice: z.number().nullable().optional(),
   taxRate: z.number().nullable().optional(),
@@ -209,6 +218,10 @@ const StockDocLineSchema = z.object({
   warehouseId: z.string(),
   batchNo: z.string(),
   qty: z.number(),
+  // R-071 条目 3：单位关系 / 基本单位数量 / 辅助单位，只记录。
+  unitRelation: z.string().nullable().optional(),
+  baseQty: z.number().nullable().optional(),
+  auxUnit: z.string().nullable().optional(),
   productionDate: z.string().nullable().optional(),
   expiryDate: z.string().nullable().optional(),
   note: z.string().nullable().optional(),
@@ -253,6 +266,11 @@ const StockDocSchema = z.object({
   taker: z.object({ userId: z.string(), name: z.string() }).nullable().optional(),
   takerDepartment: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   partner: z.object({ id: z.string(), code: z.string(), name: z.string() }).nullable().optional(),
+  // R-071 条目 3：出库单表头的物流与销售方；销售员只回标识与姓名。
+  logisticsCompany: z.string().nullable().optional(),
+  logisticsNo: z.string().nullable().optional(),
+  sellerName: z.string().nullable().optional(),
+  salesperson: z.object({ userId: z.string(), name: z.string() }).nullable().optional(),
   totalQty: z.number().nullable().optional(),
   stocktakingId: z.string().optional(),
   transferDocId: z.string().optional(),

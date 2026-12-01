@@ -753,3 +753,125 @@ test('出库列表行带去重后的仓库，按 customerId 过滤；无 stockPr
     expect(narrowRow, `${key} 不该出现`).not.toHaveProperty(key);
   }
 }, 30_000);
+
+test('R-071 条目 3：出库单物流与销售员、明细辅助单位原样回读；过账只按 qty 改库存', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const warehouse = await createWarehouse(admin);
+  const wh = String(warehouse.id);
+  const itemId = await createItem(connection);
+  const departmentId = await createDepartment(connection);
+  const staffName = unique('auxsales');
+  const createdUser = await admin.fetch('/users', write({
+    name: staffName, username: staffName,
+    email: `${staffName.toLowerCase()}@example.test`,
+    password: 'R071-aux-123!', roleScopes: { app: ['warehouse'] },
+  }));
+  expect(createdUser.status, `建销售员失败：${await createdUser.clone().text()}`).toBe(201);
+  const staffId = String(((await jsonOf(createdUser)).data as Row | undefined)?.id);
+  expect(staffId, '前置：销售员 id').toBeTruthy();
+  await createEmployee(connection, staffId);
+  const inbound = await createInbound(admin, itemId, wh, 100);
+  expect((await admin.fetch(`/stock-docs/${String(inbound.id)}/post`, write())).status).toBe(200);
+
+  const created = await admin.fetch('/stock-docs', write({
+    docType: 'out',
+    reason: 'internal_use',
+    takerDepartmentId: departmentId,
+    takerUserId: staffId,
+    logisticsCompany: '测试物流',
+    logisticsNo: 'WL-0001',
+    sellerName: '测试销售方',
+    salespersonUserId: staffId,
+    lines: [{
+      itemId, warehouseId: wh, qty: 2,
+      unitRelation: '1箱=12瓶', baseQty: 24.5, auxUnit: '箱',
+    }],
+  }));
+  expect(created.status, `建出库单失败：${await created.clone().text()}`).toBe(201);
+  const doc = await jsonOf(created);
+  expect(doc).toMatchObject({
+    logisticsCompany: '测试物流',
+    logisticsNo: 'WL-0001',
+    sellerName: '测试销售方',
+  });
+  // 销售员只回标识与姓名，不回手机号、邮箱这类联系信息。
+  expect(doc.salesperson).toMatchObject({ userId: staffId });
+  expect(Object.keys(doc.salesperson as Row).sort()).toEqual(['name', 'userId']);
+  const line: Row = (doc.lines as Row[])[0]!;
+  expect(line).toMatchObject({
+    unitRelation: '1箱=12瓶', baseQty: 24.5, auxUnit: '箱',
+  });
+  expect(String(line.id)).toBeTruthy();
+
+  const detail = await jsonOf(await admin.fetch(`/stock-docs/${String(doc.id)}`, get()));
+  expect(detail).toMatchObject({
+    logisticsCompany: '测试物流',
+    logisticsNo: 'WL-0001',
+    sellerName: '测试销售方',
+  });
+  expect(detail.salesperson).toMatchObject({ userId: staffId });
+  expect((detail.lines as Row[])[0]).toMatchObject({
+    unitRelation: '1箱=12瓶', baseQty: 24.5, auxUnit: '箱',
+  });
+
+  // 改草稿走整单替换：新列也要跟着写回，不能只在新建路径生效。
+  const patched = await admin.fetch(`/stock-docs/${String(doc.id)}`, write({
+    logisticsNo: 'WL-0002',
+    sellerName: '改后销售方',
+    lines: [{
+      itemId, warehouseId: wh, qty: 2,
+      unitRelation: '1件=6瓶', baseQty: 12, auxUnit: '件',
+    }],
+  }, 'PATCH'));
+  expect(patched.status, `改草稿失败：${await patched.clone().text()}`).toBe(200);
+  const patchedBody = await jsonOf(patched);
+  expect(patchedBody).toMatchObject({
+    logisticsCompany: '测试物流',
+    logisticsNo: 'WL-0002',
+    sellerName: '改后销售方',
+  });
+  expect((patchedBody.lines as Row[])[0]).toMatchObject({
+    unitRelation: '1件=6瓶', baseQty: 12, auxUnit: '件',
+  });
+
+  const posted = await admin.fetch(`/stock-docs/${String(doc.id)}/post`, write());
+  expect(posted.status, `过账失败：${await posted.clone().text()}`).toBe(200);
+  // baseQty 只是记录：现存量只按行 qty（2）变化，不受 24.5 / 12 影响。
+  expect(await balanceOf(connection, itemId, wh)).toBe(98);
+  const transactions = await connection.repository<Row>('stockTransactions')
+    .findMany({ filter: { docId: doc.id } });
+  expect(transactions).toHaveLength(1);
+  expect(Number(transactions[0]?.qtyDelta)).toBe(-2);
+}, 30_000);
+
+test('R-071 条目 3：销售员不是在职员工，建单与改草稿都回 422 STOCK_PERSON_INVALID', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const warehouse = await createWarehouse(admin);
+  const wh = String(warehouse.id);
+  const itemId = await createItem(connection);
+  const leftId = unique('LEFTSELL');
+  await createEmployee(connection, leftId, 'left');
+
+  const rejected = await admin.fetch('/stock-docs', write({
+    docType: 'out', reason: 'other_out', salespersonUserId: leftId,
+    lines: [{ itemId, warehouseId: wh, qty: 1 }],
+  }));
+  expect(rejected.status, `离职销售员应当被拒：${await rejected.clone().text()}`).toBe(422);
+  expect((await jsonOf(rejected)).error?.reason).toBe('STOCK_PERSON_INVALID');
+
+  const draft = await jsonOf(await admin.fetch('/stock-docs', write({
+    docType: 'out', reason: 'other_out',
+    lines: [{ itemId, warehouseId: wh, qty: 1 }],
+  })));
+  const patched = await admin.fetch(`/stock-docs/${String(draft.id)}`, write({
+    salespersonUserId: leftId,
+    lines: [{ itemId, warehouseId: wh, qty: 1 }],
+  }, 'PATCH'));
+  expect(patched.status, `改草稿时离职销售员也应当被拒：${await patched.clone().text()}`).toBe(422);
+  expect((await jsonOf(patched)).error?.reason).toBe('STOCK_PERSON_INVALID');
+}, 30_000);
+

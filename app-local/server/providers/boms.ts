@@ -212,6 +212,8 @@ export interface BomLineView {
     readonly unitCode: string;
     readonly brand: string | null;
     readonly manufacturerModel: string | null;
+    /** RS-ITM-020：只在持有 items.viewPurchasePrice 时出现；没有该动作时键不出现。 */
+    readonly basePurchasePrice?: number | null;
   };
 }
 
@@ -339,7 +341,7 @@ export interface BomStore {
 
 export interface BomsReader extends BomStore {
   list(query: BomQuery): Promise<{ readonly items: readonly BomView[]; readonly total: number }>;
-  detail(id: string): Promise<BomView | undefined>;
+  detail(id: string, showPurchasePrice?: boolean): Promise<BomView | undefined>;
 }
 
 export interface BomsMutations {
@@ -360,7 +362,11 @@ export function brief(header: BomHeader): BomBrief {
   };
 }
 
-function lineView(line: BomLineRecord, item: BomItem): BomLineView {
+function lineView(
+  line: BomLineRecord,
+  item: BomItem,
+  showPurchasePrice = false,
+): BomLineView {
   return {
     id: line.id,
     lineNo: line.lineNo,
@@ -377,6 +383,14 @@ function lineView(line: BomLineRecord, item: BomItem): BomLineView {
       unitCode: item.unitCode,
       brand: item.brand,
       manufacturerModel: item.manufacturerModel,
+      ...(showPurchasePrice
+        ? {
+            basePurchasePrice:
+              item.basePurchasePrice === null || item.basePurchasePrice === undefined
+                ? null
+                : Number(item.basePurchasePrice),
+          }
+        : {}),
     },
   };
 }
@@ -502,12 +516,20 @@ export class DatabaseBomsReader implements BomsReader {
     return { items, total: rows.length };
   }
 
-  public async detail(id: string): Promise<BomView | undefined> {
+  public async detail(
+    id: string,
+    showPurchasePrice = false,
+  ): Promise<BomView | undefined> {
     const header = await this.header(id);
-    return header === undefined ? undefined : await this.view(header);
+    return header === undefined
+      ? undefined
+      : await this.view(header, showPurchasePrice);
   }
 
-  private async view(header: BomHeader): Promise<BomView> {
+  private async view(
+    header: BomHeader,
+    showPurchasePrice = false,
+  ): Promise<BomView> {
     const product = await this.item(header.productId);
     if (product === undefined) return fail('product-invalid');
     const lines = await this.lines(header.id);
@@ -533,7 +555,8 @@ export class DatabaseBomsReader implements BomsReader {
       remark: header.remark,
       createdAt: isoTime(header.createdAt),
       updatedAt: isoTime(header.updatedAt),
-      lines: lines.map((line, index) => lineView(line, items[index])),
+      lines: lines.map((line, index) =>
+        lineView(line, items[index], showPurchasePrice)),
       operations: await Promise.all(
         operations.map(async (operation) => await this.operationView(operation)),
       ),

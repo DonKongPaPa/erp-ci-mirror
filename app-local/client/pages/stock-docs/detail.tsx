@@ -258,6 +258,25 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
           </span>
         ),
       },
+      {
+        id: 'unitRelation',
+        header: t('stockDocs.columns.unitRelation'),
+        cell: ({ row }) => row.original.unitRelation || DASH,
+      },
+      {
+        id: 'baseQty',
+        header: t('stockDocs.columns.baseQty'),
+        cell: ({ row }) => (
+          row.original.baseQty === null || row.original.baseQty === undefined
+            ? DASH
+            : <span className={NUMBER}>{formatQty(row.original.baseQty, locale)}</span>
+        ),
+      },
+      {
+        id: 'auxUnit',
+        header: t('stockDocs.columns.auxUnit'),
+        cell: ({ row }) => row.original.auxUnit || DASH,
+      },
     ];
     if (priceView.can) {
       columns.push(
@@ -409,7 +428,13 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
       wide: true,
     },
     ...(def.kind === 'out'
-      ? [{ label: t('stockDocs.fields.customerOrderNo'), value: doc.customerOrderNo }]
+      ? [
+          { label: t('stockDocs.fields.customerOrderNo'), value: doc.customerOrderNo },
+          { label: t('stockDocs.fields.logisticsCompany'), value: doc.logisticsCompany },
+          { label: t('stockDocs.fields.logisticsNo'), value: doc.logisticsNo },
+          { label: t('stockDocs.fields.sellerName'), value: doc.sellerName },
+          { label: t('stockDocs.fields.salesperson'), value: doc.salesperson?.name },
+        ]
       : []),
     {
       label: t('stockDocs.fields.project'),

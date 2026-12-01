@@ -27,10 +27,11 @@ import type { ExplodeResult, ExplodeTotal } from './client.js';
 import { moneyText, qtyText } from './format.js';
 
 /**
- * 「展开结构」弹窗：按选定日期出树，单层（levels=1）与多层（levels=all）可切。
+ * 「展开结构」弹窗：按选定日期出树，层级 1 / 2 / 3 / 4 / 全部可切。
  * 服务端是唯一的递归实现，成环时整次 422、不返回半棵树 —— 这里清空树、只给提示。
  * 金额键由服务端按 `items.viewPurchasePrice` 裁掉：totals 行没有键就不画那一列。
  */
+const LEVELS = ['1', '2', '3', '4', 'all'] as const;
 export function ExplodeDialog({
   productId,
   defaultAsOf,
@@ -43,7 +44,7 @@ export function ExplodeDialog({
   const { t } = useTranslation();
   const { locale } = useLocale();
   const [asOf, setAsOf] = useState(defaultAsOf);
-  const [levels, setLevels] = useState<'1' | 'all'>('1');
+  const [levels, setLevels] = useState<(typeof LEVELS)[number]>('1');
   // 服务端是唯一的递归实现：日期或层级一变就换一条查询重新取，不用自己存半棵树。
   const path = asOf
     ? `boms/explode?${new URLSearchParams({ productId, asOf, levels }).toString()}`
@@ -86,14 +87,22 @@ export function ExplodeDialog({
             <Label>{t('boms.explode.levels')}</Label>
             <Select
               value={levels}
-              onValueChange={(value) => setLevels(value === 'all' ? 'all' : '1')}
+              onValueChange={(value) => {
+                const next = LEVELS.find((level) => level === value);
+                if (next !== undefined) setLevels(next);
+              }}
             >
               <SelectTrigger aria-label={t('boms.explode.levels')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value='1'>{t('boms.explode.singleLevel')}</SelectItem>
-                <SelectItem value='all'>{t('boms.explode.allLevels')}</SelectItem>
+                {LEVELS.map((level) => (
+                  <SelectItem key={level} value={level}>
+                    {level === 'all'
+                      ? t('boms.explode.allLevels')
+                      : t('boms.explode.levelCount', { count: level })}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

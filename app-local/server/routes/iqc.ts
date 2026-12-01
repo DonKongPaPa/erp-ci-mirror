@@ -134,6 +134,14 @@ const summary = z.object({
   supplier: supplier.nullable(), inspector: person.nullable(),
   remark: z.string(), createdAt: z.string(), updatedAt: z.string(),
 });
+// 列表专属回包：物品概要与新建人读时联表算，详情与写端点沿用原形状。
+const itemSummary = z.object({
+  code: z.string(), name: z.string(), spec: z.string().nullable(), unitCode: z.string(),
+});
+const listItem = summary.extend({
+  itemSummary: z.array(itemSummary),
+  createdBy: person.nullable(),
+});
 const InspectionSchema = summary.extend({
   lines: z.array(line),
   files: z.array(z.object({
@@ -146,7 +154,7 @@ const InspectionDetailSchema = InspectionSchema.extend({
   referencedBy: z.array(InspectionReferenceSchema),
 });
 const InspectionListSchema = z.object({
-  items: z.array(summary), total: z.number(), page: z.number(), pageSize: z.number(),
+  items: z.array(listItem), total: z.number(), page: z.number(), pageSize: z.number(),
 });
 const receivableLine = z.object({
   inspectionLineId: z.string(), itemId: z.string(), warehouseId: z.string(),

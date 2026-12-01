@@ -2,6 +2,7 @@ import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useMemo, type ReactElement } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { FormDialog } from '#components/erp/form-dialog';
 import { FormRoute, RecordRoute } from '#components/erp/form-route';
@@ -27,9 +28,15 @@ export default function CategoryNewPage(): ReactElement {
   const api = useApiClient();
   const toaster = useToaster();
   const client = useMemo(() => new ItemsClient(api), [api]);
+  const [params] = useSearchParams();
   const manage = useCan({ resource: ITEMS_RESOURCE, action: 'manage' });
   const dictionaries = useItemDictionaries(manage.can, manage.isPending);
   const title = t('items.categories.newTitle');
+  const initialValues = {
+    ...EMPTY_CATEGORY_FORM,
+    // RS-ITM-017：从类目行的「新建子类目」进来时，上级分类预先选中当前类目。
+    parentId: params.get('parentId') ?? '',
+  };
   return (
     <FormRoute title={title} pending={manage.isPending} allowed={manage.can}>
       <RecordRoute title={title} record={dictionaries}>
@@ -37,7 +44,7 @@ export default function CategoryNewPage(): ReactElement {
           <FormDialog
             title={title}
             submitLabel={t('erp.actions.create')}
-            initialValues={EMPTY_CATEGORY_FORM}
+            initialValues={initialValues}
             validate={(values) => validateCategory(values, t, true)}
             fieldErrors={categoryFieldErrors}
             blockSubmitOn={['code']}

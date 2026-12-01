@@ -179,6 +179,8 @@ const zhCN: AppServerResource = {
       customer_level: '客户级别',
       follow_up_status: '跟进状态',
       delivery_address: '交付地址',
+      quality_item: '质检项',
+      quality_checklist: '质检清单',
     },
     errors: {
       typeInvalid: '未知的字典类型：{{reason}}。',

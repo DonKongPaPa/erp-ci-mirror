@@ -30,6 +30,7 @@ import {
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
 import { PartnerFilter } from '#components/erp/partner-filter';
+import { LongTextPreview } from '#components/long-text';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { Button } from '#components/ui/button';
@@ -109,7 +110,6 @@ export default function InspectionsPage(): ReactElement {
     return () => controller.abort();
   }, [client, view.can]);
 
-  const writable = update.can || complete.can || voiding.can;
   const applied = [
     list.filters.status,
     list.filters.scene,
@@ -191,6 +191,14 @@ export default function InspectionsPage(): ReactElement {
                     onClick: () => setVoidRow(one),
                   }
                 : null,
+              // 完成后的单据只有查看；不提供删除。
+              one.status !== 'pending'
+                ? {
+                    key: 'view',
+                    label: t('inspections.actions.view'),
+                    render: <Link to={to(one)} />,
+                  }
+                : null,
             ]}
           />
         );
@@ -234,11 +242,41 @@ export default function InspectionsPage(): ReactElement {
         cell: ({ row }) => row.original.inspector?.name ?? <Dash />,
       },
       {
+        id: 'itemSummary',
+        header: t('inspections.fields.itemSummary'),
+        cell: ({ row }) => {
+          const items = row.original.itemSummary ?? [];
+          if (items.length === 0) return <Dash />;
+          return (
+            <span className='break-words'>
+              {items.map((item) => `${item.code} ${item.name}`).join('、')}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'createdBy',
+        header: t('inspections.fields.createdBy'),
+        cell: ({ row }) => row.original.createdBy?.name ?? <Dash />,
+      },
+      {
+        id: 'remark',
+        header: t('inspections.fields.remark'),
+        cell: ({ row }) =>
+          row.original.remark ? (
+            <LongTextPreview label={t('inspections.fields.remark')} lines={2}>
+              {row.original.remark}
+            </LongTextPreview>
+          ) : (
+            <Dash />
+          ),
+      },
+      {
         id: 'status',
         header: t('erp.fields.status'),
         cell: ({ row }) => <InspectionStatusBadge status={row.original.status} />,
       },
-      ...(writable ? [actions] : []),
+      actions,
     ];
   }, [
     t,
@@ -246,7 +284,6 @@ export default function InspectionsPage(): ReactElement {
     update.can,
     complete.can,
     voiding.can,
-    writable,
     busyId,
   ]);
 
@@ -279,7 +316,7 @@ export default function InspectionsPage(): ReactElement {
       <DataTable<InspectionSummary>
         columns={
           skeleton
-            ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), writable)
+            ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), true)
             : columns
         }
         data={skeleton ? skeletonRows<InspectionSummary>(SKELETON_ROW_COUNT) : list.rows}

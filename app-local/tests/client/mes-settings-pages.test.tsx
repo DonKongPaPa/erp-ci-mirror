@@ -74,6 +74,7 @@ const WORK_CENTER = {
   managerUserId: 'u1',
   workerCount: 12,
   active: true,
+  createdBy: { userId: 'u9', name: 'Sample creator' },
   createdAt: AT,
   updatedAt: AT,
 };
@@ -92,6 +93,7 @@ const OPERATION = {
   previousReportLimit: '2',
   displayStatus: 'active',
   active: true,
+  createdBy: { userId: 'u9', name: 'Sample creator' },
   createdAt: AT,
   updatedAt: AT,
 };
@@ -101,6 +103,8 @@ const ROUTE_ROW = {
   name: 'Sample process route',
   productId: 'item1',
   active: true,
+  createdBy: { userId: 'u9', name: 'Sample creator' },
+  stepCount: 2,
   createdAt: AT,
   updatedAt: AT,
 };
@@ -121,6 +125,11 @@ const PRICE = {
   id: 'p1',
   itemId: 'item1',
   operationId: 'op1',
+  item: {
+    id: 'item1', code: 'M001', name: 'Sample material',
+    spec: null, unitCode: 'KG',
+  },
+  operation: { id: 'op1', code: 'OP-01', name: 'Sample operation' },
   unitPrice: 12.34,
   note: 'Sample price note',
   updatedAt: AT,
@@ -527,9 +536,31 @@ describe('MES settings specifics', () => {
     }, WAIT);
   });
 
+  it('列表显示新建人与新建时间（工作中心 / 工序 / 工艺流程）', async () => {
+    await renderAt('/mes/work-centers', reader);
+    expect(await screen.findByText('Sample creator', {}, WAIT)).toBeVisible();
+    expect(
+      screen.getAllByRole('columnheader', { name: L.fields.createdAt }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('工艺流程列表显示工序数量', async () => {
+    await renderAt('/mes/process-routes', reader);
+    expect(
+      await screen.findByRole('columnheader', { name: L.fields.stepCount }, WAIT),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole('columnheader', { name: L.fields.createdBy }, WAIT),
+    ).toBeVisible();
+    expect(await screen.findByText('2', {}, WAIT)).toBeVisible();
+  });
+
   it('hides the unit price column and never asks for prices without priceView', async () => {
     await renderAt('/mes/operation-prices', reader);
-    expect(await screen.findByText('item1', {}, WAIT)).toBeVisible();
+    // RS-MFG-009：列表显示物料与工序的编号和名称，不画裸标识。
+    expect(await screen.findByText('M001 Sample material', {}, WAIT)).toBeVisible();
+    expect(screen.getByText('OP-01 Sample operation')).toBeVisible();
+    expect(screen.queryByText('item1')).toBeNull();
     expect(
       screen.queryByRole('columnheader', { name: L.fields.unitPrice }),
     ).toBeNull();

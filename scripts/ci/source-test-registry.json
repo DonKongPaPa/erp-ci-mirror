@@ -100,6 +100,11 @@
       "id": "confirmationsList",
       "sources": ["app-local/server/dev-tools/confirmations-validation.mjs"],
       "tests": ["tests/project/confirmations-list-validation.test.ts"]
+    },
+    {
+      "id": "rowActionIcons",
+      "sources": ["app-local/client/lib/row-action-icons.ts", "app-local/client/lib/action-icons.ts", "app-local/client/lib/page-icons.ts"],
+      "tests": ["tests/client/navigation-icons.test.tsx"]
     }
   ]
 }

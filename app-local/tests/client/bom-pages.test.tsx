@@ -442,6 +442,36 @@ describe('R-019 波 2 BOM 页面', () => {
     expect(screen.getByText(/12\.50/u)).toBeVisible();
   });
 
+  it('配件行基准采购价：持有 items.viewPurchasePrice 时显示', async () => {
+    handlers = {
+      ...handlers,
+      'GET boms/b1': () => rawBom({
+        operations: [],
+        lines: [bomLine({
+          item: { ...ITEM_SUMMARY(STEEL), basePurchasePrice: 12.5 },
+        })],
+      }),
+    };
+    await renderAt('/boms/b1', admin);
+    expect(await screen.findByText(L.fields.basePurchasePrice, {}, WAIT)).toBeVisible();
+    expect(screen.getByText(/12\.50/u)).toBeVisible();
+  });
+
+  it('配件行基准采购价：craft 没有该动作时不画列', async () => {
+    handlers = {
+      ...handlers,
+      'GET boms/b1': () => rawBom({
+        operations: [],
+        lines: [bomLine({
+          item: { ...ITEM_SUMMARY(STEEL), basePurchasePrice: 12.5 },
+        })],
+      }),
+    };
+    await renderAt('/boms/b1', craft);
+    expect(await screen.findByText('BOM-20261128-0001', {}, WAIT)).toBeVisible();
+    expect(screen.queryByText(L.fields.basePurchasePrice)).toBeNull();
+  });
+
   it.each([
     [admin, true, true, true, true],
     [craft, false, false, false, true],
@@ -508,6 +538,33 @@ describe('R-019 波 2 BOM 页面', () => {
     expect(await screen.findByText(new RegExp(BOLT.name), {}, WAIT)).toBeVisible();
     expect(screen.getAllByTestId('bom-node')).toHaveLength(2);
     expect(dialog).toBeInTheDocument();
+  });
+
+  it('展开层级有 1/2/3/4/全部五档，选 2 只请求两阶，导出按钮不出现', async () => {
+    const user = userEvent.setup();
+    await renderAt('/boms/b1', admin);
+    await user.click(await screen.findByRole('button', { name: L.actions.explode }, WAIT));
+    await screen.findByRole('dialog', { name: L.explode.title }, WAIT);
+    await user.click(await screen.findByRole('combobox', { name: L.explode.levels }, WAIT));
+    for (const count of ['1', '2', '3', '4']) {
+      expect(
+        await screen.findByRole(
+          'option',
+          { name: L.explode.levelCount.replace('{{count}}', count) },
+          WAIT,
+        ),
+      ).toBeVisible();
+    }
+    expect(await screen.findByRole('option', { name: L.explode.allLevels }, WAIT))
+      .toBeVisible();
+    await user.click(screen.getByRole('option', {
+      name: L.explode.levelCount.replace('{{count}}', '2'),
+    }));
+    await waitFor(
+      () => expect(calls('GET', 'boms/explode').at(-1)?.query?.levels).toBe('2'),
+      WAIT,
+    );
+    expect(screen.queryByRole('button', { name: /export/iu })).toBeNull();
   });
 
   it('展开结构有价格键时画金额列；成环则整次失败并给出提示', async () => {

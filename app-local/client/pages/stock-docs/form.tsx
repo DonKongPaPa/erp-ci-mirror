@@ -61,6 +61,7 @@ import {
 } from '#components/ui/table';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
+import { Checkbox } from '#components/ui/checkbox';
 import {
   Field,
   FieldDescription,
@@ -310,6 +311,8 @@ function StockDocForm({
   const [error, setError] = useState<string>();
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
+  // R-071 条目 7：新建默认勾选「连续新建」，保存后留在同类新单表单，不跳详情。
+  const [continuous, setContinuous] = useState(doc === undefined);
   // 和订单编辑同一套离开守卫：保存成功后先把这一份标成已保存，再去详情，不再问「放弃修改」。
   const leave = usePageLeave(touched && !saved, busy);
   // 出库单的每一行旁边带现存量：填的数量超过它就标红（过账时以服务端的判断为准）。
@@ -549,6 +552,21 @@ function StockDocForm({
           : await client.update(doc.id, body);
       toaster.show({ type: 'success', title: t('stockDocs.savedToast') });
       setSaved(true);
+      if (doc === undefined && continuous) {
+        // R-071 条目 7：连续新建留在本页，换一张干净的表单；
+        // 单据类型（本页固定）、仓库（取上一张第一行的仓库）与经办人保留。
+        const warehouseId = values.lines[0]?.warehouseId ?? '';
+        const fresh = emptyForm(values.reason);
+        setValues({
+          ...fresh,
+          handlerUserId: values.handlerUserId,
+          lines: [{ ...emptyLine(), warehouseId }],
+        });
+        setErrors({});
+        setTouched(false);
+        setSaved(false);
+        return;
+      }
       // 先放行这一次的离开，再导航；否则表单还认为有未保存的更改。
       leave.allow();
       // 保存成功：到这张单的页面，地址栏里列表的搜索与筛选带过去。
@@ -657,6 +675,16 @@ function StockDocForm({
             <AlertDescription>{t('stockDocs.lookupDenied')}</AlertDescription>
           </Alert>
         ) : null}
+        {doc === undefined ? (
+          <label className='flex items-center gap-2 text-sm'>
+            <Checkbox
+              aria-label={t('stockDocs.fields.continuousCreate')}
+              checked={continuous}
+              onCheckedChange={(next) => setContinuous(next === true)}
+            />
+            {t('stockDocs.fields.continuousCreate')}
+          </label>
+        ) : null}
         <DocumentSection title={t('stockDocs.header')}>
           <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-3'>
             <DocField
@@ -760,18 +788,78 @@ function StockDocForm({
               />
             </DocField>
             {def.kind === 'out' ? (
-              <DocField
-                id={idOf('customerOrderNo')}
-                label={t('stockDocs.fields.customerOrderNo')}
-              >
-                <Input
+              <>
+                <DocField
                   id={idOf('customerOrderNo')}
-                  autoComplete='off'
-                  maxLength={64}
-                  value={values.customerOrderNo}
-                  onChange={(event) => setHeader('customerOrderNo', event.target.value)}
-                />
-              </DocField>
+                  label={t('stockDocs.fields.customerOrderNo')}
+                >
+                  <Input
+                    id={idOf('customerOrderNo')}
+                    autoComplete='off'
+                    maxLength={64}
+                    value={values.customerOrderNo}
+                    onChange={(event) => setHeader('customerOrderNo', event.target.value)}
+                  />
+                </DocField>
+                {/* R-071 条目 3：出库单表头的物流与销售方；修订本上「销售方」不是往来档案。 */}
+                <DocField
+                  id={idOf('logisticsCompany')}
+                  label={t('stockDocs.fields.logisticsCompany')}
+                >
+                  <Input
+                    id={idOf('logisticsCompany')}
+                    autoComplete='off'
+                    maxLength={128}
+                    value={values.logisticsCompany}
+                    onChange={(event) => setHeader('logisticsCompany', event.target.value)}
+                  />
+                </DocField>
+                <DocField
+                  id={idOf('logisticsNo')}
+                  label={t('stockDocs.fields.logisticsNo')}
+                >
+                  <Input
+                    id={idOf('logisticsNo')}
+                    autoComplete='off'
+                    maxLength={64}
+                    value={values.logisticsNo}
+                    onChange={(event) => setHeader('logisticsNo', event.target.value)}
+                  />
+                </DocField>
+                <DocField
+                  id={idOf('sellerName')}
+                  label={t('stockDocs.fields.sellerName')}
+                >
+                  <Input
+                    id={idOf('sellerName')}
+                    autoComplete='off'
+                    maxLength={128}
+                    value={values.sellerName}
+                    onChange={(event) => setHeader('sellerName', event.target.value)}
+                  />
+                </DocField>
+                <DocField
+                  id={idOf('salespersonUserId')}
+                  label={t('stockDocs.fields.salesperson')}
+                >
+                  <Select
+                    items={personItems}
+                    value={values.salespersonUserId || null}
+                    onValueChange={(next) => setHeader('salespersonUserId', next ?? '')}
+                  >
+                    <SelectTrigger id={idOf('salespersonUserId')} className='w-full'>
+                      <SelectValue placeholder={t('orderDocs.form.choose')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {personItems.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </DocField>
+              </>
             ) : null}
             <DocField
               id={idOf('projectCode')}
@@ -998,6 +1086,9 @@ function StockDocForm({
                       *
                     </span>
                   </TableHead>
+                  <TableHead>{t('stockDocs.columns.unitRelation')}</TableHead>
+                  <TableHead>{t('stockDocs.columns.baseQty')}</TableHead>
+                  <TableHead>{t('stockDocs.columns.auxUnit')}</TableHead>
                   <TableHead>{t('stockDocs.columns.taxRate')}</TableHead>
                   <TableHead>{t('stockDocs.columns.productionDate')}</TableHead>
                   <TableHead>{t('stockDocs.columns.expiryDate')}</TableHead>
@@ -1110,6 +1201,45 @@ function StockDocForm({
                           onChange={(value) => setLine(index, 'qty', value)}
                         />
                         <LineError message={errors[`${prefix}qty`]} />
+                      </TableCell>
+                      <TableCell data-label={t('stockDocs.columns.unitRelation')}>
+                        <Input
+                          id={idOf(`${prefix}unitRelation`)}
+                          maxLength={32}
+                          aria-label={t('stockDocs.lineUnitRelation', { row })}
+                          aria-invalid={Boolean(errors[`${prefix}unitRelation`])}
+                          value={line.unitRelation}
+                          onChange={(event) =>
+                            setLine(index, 'unitRelation', event.target.value)
+                          }
+                        />
+                        <LineError message={errors[`${prefix}unitRelation`]} />
+                      </TableCell>
+                      <TableCell data-label={t('stockDocs.columns.baseQty')}>
+                        <NumberField
+                          id={idOf(`${prefix}baseQty`)}
+                          label={t('stockDocs.lineBaseQty', { row })}
+                          className={cn('w-28 text-right', NUMBER)}
+                          min={0}
+                          step={1}
+                          precision={4}
+                          value={line.baseQty}
+                          onChange={(value) => setLine(index, 'baseQty', value)}
+                        />
+                        <LineError message={errors[`${prefix}baseQty`]} />
+                      </TableCell>
+                      <TableCell data-label={t('stockDocs.columns.auxUnit')}>
+                        <Input
+                          id={idOf(`${prefix}auxUnit`)}
+                          maxLength={32}
+                          aria-label={t('stockDocs.lineAuxUnit', { row })}
+                          aria-invalid={Boolean(errors[`${prefix}auxUnit`])}
+                          value={line.auxUnit}
+                          onChange={(event) =>
+                            setLine(index, 'auxUnit', event.target.value)
+                          }
+                        />
+                        <LineError message={errors[`${prefix}auxUnit`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.taxRate')}>
                         <NumberField

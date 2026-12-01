@@ -183,6 +183,8 @@ const enUS = {
       customer_level: 'Customer level',
       follow_up_status: 'Follow-up status',
       delivery_address: 'Delivery address',
+      quality_item: 'Quality item',
+      quality_checklist: 'Quality checklist',
     },
     errors: {
       typeInvalid: 'Unknown dictionary type: {{reason}}.',

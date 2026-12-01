@@ -189,6 +189,10 @@ export interface StockDocLineRecord {
   readonly note: string | null;
   /** 退料入库行指向原领料行；其它原因留空。 */
   readonly issueLineId?: string | null;
+  /** R-071 条目 3：单位关系 / 基本单位数量 / 辅助单位，只记录，不参与数量与金额。 */
+  readonly unitRelation: string | null;
+  readonly baseQty: number | null;
+  readonly auxUnit: string | null;
   readonly taxRate: number | null;
   /** 价格与金额只在持有 stockPriceView 时出现。 */
   readonly taxIncludedPrice?: number | null;
@@ -229,6 +233,11 @@ export interface StockDocRecord {
   readonly taker: PersonRef | null;
   readonly takerDepartment: DepartmentRef | null;
   readonly partner: PartnerRef | null;
+  /** R-071 条目 3：出库单表头的物流与销售方文本快照；销售员只回标识与姓名。 */
+  readonly logisticsCompany: string | null;
+  readonly logisticsNo: string | null;
+  readonly sellerName: string | null;
+  readonly salesperson: PersonRef | null;
   readonly totalQty: number | null;
   /** 价格与金额只在持有 stockPriceView 时出现。 */
   readonly discountAmount?: number;
@@ -336,6 +345,10 @@ export interface StockLineInput {
   readonly warehouseId: string;
   readonly batchNo?: string;
   readonly qty: number;
+  /** R-071 条目 3：录单时的人工记录，不参与数量与金额。 */
+  readonly unitRelation?: string | null;
+  readonly baseQty?: number | null;
+  readonly auxUnit?: string | null;
   readonly taxIncludedPrice?: number | null;
   readonly taxExcludedPrice?: number | null;
   readonly taxRate?: number | null;
@@ -360,6 +373,11 @@ interface DocExtraInput {
   readonly handlerUserId?: string | null;
   readonly takerDepartmentId?: string | null;
   readonly takerUserId?: string | null;
+  /** R-071 条目 3：出库单表头的物流与销售方文本快照；销售员必须是在职员工。 */
+  readonly logisticsCompany?: string | null;
+  readonly logisticsNo?: string | null;
+  readonly sellerName?: string | null;
+  readonly salespersonUserId?: string | null;
   readonly discountAmount?: number;
   readonly fileIds?: readonly string[];
   readonly stocktakingId?: string;
@@ -532,6 +550,10 @@ interface DocRow {
   handler_user_id: string | null;
   taker_department_id: string | null;
   taker_user_id: string | null;
+  logistics_company: string | null;
+  logistics_no: string | null;
+  seller_name: string | null;
+  salesperson_user_id: string | null;
   discount_amount: string | number;
   total_qty: string | number | null;
   tax_included_total: string | number | null;
@@ -559,6 +581,9 @@ interface LineRow {
   expiry_date: string | Date | null;
   note: string | null;
   issue_line_id: string | null;
+  unit_relation: string | null;
+  base_qty: string | number | null;
+  aux_unit: string | null;
   tax_rate: string | number | null;
   tax_included_price: string | number | null;
   tax_excluded_price: string | number | null;
@@ -630,6 +655,9 @@ function lineView(row: LineRow, withPrice: boolean): StockDocLineRecord {
     ...(row.issue_line_id === null || row.issue_line_id === undefined
       ? {}
       : { issueLineId: row.issue_line_id }),
+    unitRelation: row.unit_relation ?? null,
+    baseQty: nullableNum(row.base_qty),
+    auxUnit: row.aux_unit ?? null,
     taxRate: nullableNum(row.tax_rate),
     ...(withPrice
       ? {
@@ -648,7 +676,11 @@ async function refsOf(knex: Knex, rows: readonly DocRow[]): Promise<Refs> {
   const ids = (pick: (row: DocRow) => string | null): string[] =>
     [...new Set(rows.map(pick).filter((id): id is string => typeof id === 'string' && id !== ''))];
   const handlerIds = [
-    ...new Set([...ids((row) => row.handler_user_id), ...ids((row) => row.taker_user_id)]),
+    ...new Set([
+      ...ids((row) => row.handler_user_id),
+      ...ids((row) => row.taker_user_id),
+      ...ids((row) => row.salesperson_user_id),
+    ]),
   ];
   // R-096：往来单位列没有类型，按原因判侧（退货不能按 doc_type）：
   // 采购入库 / 采购退货 / 委外回厂入库（other_in）/ 委外领料出库（other_out）→ 供应商；
@@ -740,6 +772,10 @@ function docView(
       const map = side === null ? refs.partners.fallback : refs.partners[side];
       return map.get(row.partner_id ?? '') ?? null;
     })(),
+    logisticsCompany: row.logistics_company ?? null,
+    logisticsNo: row.logistics_no ?? null,
+    sellerName: row.seller_name ?? null,
+    salesperson: refs.handlers.get(row.salesperson_user_id ?? '') ?? null,
     totalQty: nullableNum(row.total_qty),
     ...(row.stocktaking_id === null ? {} : { stocktakingId: row.stocktaking_id }),
     ...(row.transfer_doc_id === null ? {} : { transferDocId: row.transfer_doc_id }),
@@ -918,7 +954,11 @@ function validateLines(lines: readonly StockLineInput[]): void {
       !Number.isFinite(line.qty) ||
       line.qty <= 0 ||
       (line.batchNo ?? '').length > 64 ||
-      (line.note ?? '').length > 500
+      (line.note ?? '').length > 500 ||
+      (line.unitRelation ?? '').length > 32 ||
+      (line.auxUnit ?? '').length > 32 ||
+      (line.baseQty !== undefined && line.baseQty !== null &&
+        !Number.isFinite(line.baseQty))
     ) {
       return fail('line-invalid');
     }
@@ -1471,6 +1511,10 @@ export class DatabaseStockMutations implements StockMutations {
       if (input.takerDepartmentId !== undefined && input.takerDepartmentId !== null) {
         await requireDepartment(knex, input.takerDepartmentId);
       }
+      // R-071 条目 3：销售员必须是在职员工（422 STOCK_PERSON_INVALID）。
+      if (input.salespersonUserId !== undefined && input.salespersonUserId !== null) {
+        await requireActivePerson(knex, input.salespersonUserId);
+      }
       const amounts = computedAmounts(input.lines);
       const totals = headerTotals(amounts, input.discountAmount ?? 0);
       const now = new Date();
@@ -1499,6 +1543,10 @@ export class DatabaseStockMutations implements StockMutations {
         handler_user_id: handlerUserId,
         taker_department_id: input.takerDepartmentId ?? null,
         taker_user_id: input.takerUserId ?? null,
+        logistics_company: input.logisticsCompany ?? null,
+        logistics_no: input.logisticsNo ?? null,
+        seller_name: input.sellerName ?? null,
+        salesperson_user_id: input.salespersonUserId ?? null,
         discount_amount: totals.discountAmount,
         total_qty: totals.totalQty,
         tax_included_total: totals.taxIncludedTotal,
@@ -1624,6 +1672,10 @@ export class DatabaseStockMutations implements StockMutations {
       if (input.takerDepartmentId !== undefined && input.takerDepartmentId !== null) {
         await requireDepartment(knex, input.takerDepartmentId);
       }
+      // R-071 条目 3：销售员必须是在职员工（422 STOCK_PERSON_INVALID）。
+      if (input.salespersonUserId !== undefined && input.salespersonUserId !== null) {
+        await requireActivePerson(knex, input.salespersonUserId);
+      }
       await knex('stock_docs').where({ id }).update({
         ...(input.reason === undefined ? {} : { reason: input.reason }),
         ...(input.remark === undefined ? {} : { remark: input.remark }),
@@ -1639,6 +1691,10 @@ export class DatabaseStockMutations implements StockMutations {
         ...(input.handlerUserId === undefined ? {} : { handler_user_id: input.handlerUserId }),
         ...(input.takerDepartmentId === undefined ? {} : { taker_department_id: input.takerDepartmentId }),
         ...(input.takerUserId === undefined ? {} : { taker_user_id: input.takerUserId }),
+        ...(input.logisticsCompany === undefined ? {} : { logistics_company: input.logisticsCompany }),
+        ...(input.logisticsNo === undefined ? {} : { logistics_no: input.logisticsNo }),
+        ...(input.sellerName === undefined ? {} : { seller_name: input.sellerName }),
+        ...(input.salespersonUserId === undefined ? {} : { salesperson_user_id: input.salespersonUserId }),
         updated_at: new Date(),
       });
       await knex('stock_doc_lines').where({ doc_id: id }).delete();
@@ -1900,6 +1956,9 @@ export class DatabaseStockMutations implements StockMutations {
         expiry_date: line.expiryDate ?? null,
         note: line.note ?? null,
         issue_line_id: line.issueLineId ?? null,
+        unit_relation: line.unitRelation ?? null,
+        base_qty: line.baseQty ?? null,
+        aux_unit: line.auxUnit ?? null,
       });
     }
   }
@@ -1913,6 +1972,9 @@ export class DatabaseStockMutations implements StockMutations {
       warehouseId: row.warehouse_id,
       batchNo: row.batch_no,
       qty: num(row.qty),
+      unitRelation: row.unit_relation ?? null,
+      baseQty: nullableNum(row.base_qty),
+      auxUnit: row.aux_unit ?? null,
       taxIncludedPrice: nullableNum(row.tax_included_price),
       taxExcludedPrice: nullableNum(row.tax_excluded_price),
       taxRate: nullableNum(row.tax_rate),

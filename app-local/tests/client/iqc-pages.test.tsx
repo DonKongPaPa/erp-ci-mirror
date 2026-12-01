@@ -20,6 +20,7 @@ import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
+import { createApplicationRoutes } from '../../client/routes.js';
 import InspectionDetailPage from '../../client/pages/inspections/detail.js';
 import InspectionEditPage from '../../client/pages/inspections/edit.js';
 import InspectionsPage from '../../client/pages/inspections/index.js';
@@ -49,6 +50,10 @@ const ITEM = {
 const SUPPLIER = { id: 's1', code: 'SU1', name: 'Sample Vendor' };
 const ORDER = { id: 'po1', orderNo: 'CG-20261128-0001', orderDate: '2026-11-28' };
 const INSPECTOR = { userId: 'u1', name: 'Sample Inspector' };
+const CREATOR = { userId: 'u2', name: 'Sample Creator' };
+const ITEM_SUMMARY = [{
+  code: ITEM.code, name: ITEM.name, spec: ITEM.spec, unitCode: ITEM.unitCode,
+}];
 
 const LINE = {
   id: 'l1', itemId: ITEM.id, item: ITEM, purchaseQty: 10,
@@ -64,6 +69,7 @@ function rawInspection(overrides: Raw = {}): Raw {
     id: 'ins1', docNo: 'JY-20261128-0001', inspectionDate: '2026-11-28',
     status: 'pending', purchaseOrder: ORDER, supplier: SUPPLIER,
     inspector: INSPECTOR, remark: 'Sample remark', createdAt: NOW, updatedAt: NOW,
+    itemSummary: ITEM_SUMMARY, createdBy: CREATOR,
     lines: [LINE], files: [],
     ...overrides,
   };
@@ -99,6 +105,11 @@ const manager: AuthorizationSnapshot = {
 const buyer: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [grant('inspectionOrders', ['view'])],
+};
+/** 同时持建改完成与作废的会话：只用于列表行末三动作的显隐断言。 */
+const fullWriter: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [grant('inspectionOrders', ['view', 'create', 'update', 'complete', 'void'])],
 };
 
 let permissions: AuthorizationSnapshot;
@@ -483,5 +494,70 @@ describe('R-070 来料检验页面', () => {
     expect(
       screen.queryByRole('button', { name: L.actions.new }),
     ).not.toBeInTheDocument();
+  });
+
+  it('列表出现物品概要、新建人、备注三列，pending 行末是修改/完成/作废', async () => {
+    const user = userEvent.setup();
+    await renderAt('/inspections', fullWriter);
+
+    expect(await screen.findByText('JY-20261128-0001', {}, WAIT)).toBeVisible();
+    // 物品概要显示该单明细的编码与名称；新建人只显示姓名；备注原样回显。
+    expect(screen.getByText(`${ITEM.code} ${ITEM.name}`)).toBeVisible();
+    expect(screen.getByText(CREATOR.name)).toBeVisible();
+    expect(screen.getByText('Sample remark')).toBeVisible();
+
+    await user.click(
+      screen.getByRole('button', {
+        name: L.actionsFor.replace('{{name}}', 'JY-20261128-0001'),
+      }),
+    );
+    expect(
+      await screen.findByRole('menuitem', { name: L.actions.edit }, WAIT),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('menuitem', { name: L.actions.complete }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('menuitem', { name: L.actions.void }),
+    ).toBeVisible();
+    const labels = screen.getAllByRole('menuitem').map((item) => item.textContent ?? '');
+    expect(labels.some((label) => /delete|删除/iu.test(label)), '不提供删除').toBe(false);
+  });
+
+  it('passed 的行末只有查看，没有写动作与删除', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET inspections': () => page(summary({ status: 'passed' })),
+    };
+    await renderAt('/inspections', inspector);
+
+    expect(await screen.findByText('JY-20261128-0001', {}, WAIT)).toBeVisible();
+    await user.click(
+      screen.getByRole('button', {
+        name: L.actionsFor.replace('{{name}}', 'JY-20261128-0001'),
+      }),
+    );
+    expect(
+      await screen.findByRole('menuitem', { name: L.actions.view }, WAIT),
+    ).toHaveAttribute('href', '/inspections/ins1');
+    const labels = screen.getAllByRole('menuitem').map((item) => item.textContent ?? '');
+    expect(labels).toEqual([L.actions.view]);
+    expect(labels.some((label) => /delete|删除/iu.test(label)), '不提供删除').toBe(false);
+  });
+
+  it('RS-IQC-009：路由里没有 OQC 与自由质检单入口', () => {
+    const walk = (routes: readonly any[]): any[] =>
+      routes.flatMap((route) => [route, ...walk(route.children ?? [])]);
+    const routes = walk(
+      createApplicationRoutes().flatMap((contribution) => contribution.routes ?? []),
+    );
+    expect(
+      routes.filter((route) =>
+        /oqc|free.?inspection/iu.test(
+          `${String(route.name ?? '')} ${String(route.path ?? '')}`,
+        ),
+      ),
+    ).toEqual([]);
   });
 });

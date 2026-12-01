@@ -10964,6 +10964,22 @@ exports[`业务表结构与入库快照一致 1`] = `
   },
   "stockDocLines": {
     "columns": {
+      "aux_unit": {
+        "character_maximum_length": 32,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "base_qty": {
+        "character_maximum_length": null,
+        "column_default": null,
+        "data_type": "numeric",
+        "is_nullable": "YES",
+        "numeric_precision": 18,
+        "numeric_scale": 4,
+      },
       "batch_no": {
         "character_maximum_length": 64,
         "column_default": "''::character varying",
@@ -11083,6 +11099,14 @@ exports[`业务表结构与入库快照一致 1`] = `
         "is_nullable": "YES",
         "numeric_precision": 5,
         "numeric_scale": 2,
+      },
+      "unit_relation": {
+        "character_maximum_length": 32,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
       },
       "warehouse_id": {
         "character_maximum_length": 64,
@@ -11234,6 +11258,22 @@ exports[`业务表结构与入库快照一致 1`] = `
         "numeric_precision": null,
         "numeric_scale": null,
       },
+      "logistics_company": {
+        "character_maximum_length": 128,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "logistics_no": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
       "material_return_id": {
         "character_maximum_length": 64,
         "column_default": null,
@@ -11324,6 +11364,22 @@ exports[`业务表结构与入库快照一致 1`] = `
       },
       "return_doc_id": {
         "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "salesperson_user_id": {
+        "character_maximum_length": 64,
+        "column_default": null,
+        "data_type": "character varying",
+        "is_nullable": "YES",
+        "numeric_precision": null,
+        "numeric_scale": null,
+      },
+      "seller_name": {
+        "character_maximum_length": 128,
         "column_default": null,
         "data_type": "character varying",
         "is_nullable": "YES",

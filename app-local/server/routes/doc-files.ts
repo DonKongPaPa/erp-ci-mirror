@@ -50,6 +50,8 @@ const WRITE_CHECKS: readonly Check[] = [
   { resource: 'invoiceReceipts', actions: ['create', 'update', 'confirm', 'void'] },
   // R-066：请款单上传先过建/改动作。
   { resource: 'financeRequests', actions: ['create', 'update'] },
+  // R-070 第三批复刻：检验单的附件随建/改动作上传。
+  { resource: 'inspectionOrders', actions: ['create', 'update'] },
 ];
 // 往来单位附件随它自己的片来做，读取要按侧裁（客户/供应商不能互相放行）。
 const READ_CHECKS: Readonly<Record<string, readonly Check[]>> = {
@@ -64,6 +66,8 @@ const READ_CHECKS: Readonly<Record<string, readonly Check[]>> = {
   expense_claim: [{ resource: 'financeRequests', actions: ['view', 'convert'] }],
   // R-071 第 4 条：客户附件按客户档案的读动作放行；供应商附件仍随它自己的片。
   customer: [{ resource: 'customers', actions: ['view'] }],
+  // R-070 第三批复刻：检验单附件按检验单的读动作放行（质量、采购与 root）。
+  inspection: [{ resource: 'inspectionOrders', actions: ['view'] }],
 };
 
 async function may(context: DocContext, checks: readonly Check[]): Promise<boolean> {

@@ -97,11 +97,22 @@ export interface InspectionOrder {
   readonly files: readonly InspectionFile[];
 }
 
-/** 列表行不带明细、附件与详情专属的两段摘要。 */
+/** 列表的物品概要：只回编码、名称、规格、单位，不带单价与供应商联系人。 */
+export interface InspectionItemSummary {
+  readonly code: string;
+  readonly name: string;
+  readonly spec: string | null;
+  readonly unitCode: string;
+}
+
+/** 列表行不带明细、附件与详情专属的两段摘要；物品概要与新建人只出现在列表。 */
 export type InspectionSummary = Omit<
   InspectionOrder,
   'lines' | 'files' | 'workOrderOperation' | 'referencedBy'
->;
+> & {
+  readonly itemSummary: readonly InspectionItemSummary[];
+  readonly createdBy: PersonSummary | null;
+};
 
 export interface InspectionListQuery {
   readonly status?: InspectionStatus;

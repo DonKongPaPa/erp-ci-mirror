@@ -30,14 +30,16 @@ const NEW_TYPES = [
   'delivery_address',
 ] as const;
 
-test('26 个类型可读且标签非空，#618 的 13 个新类型均在其中', async ({ testApp }) => {
+test('28 个类型可读且标签非空，#618 的 13 个新类型均在其中', async ({ testApp }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const response = await admin.fetch('/biz-dict/types', get());
   expect(response.status).toBe(200);
   const body = await jsonOf(response);
   expect((body.items as Row[]).map((row) => row.dictType)).toEqual([...BIZ_DICT_TYPES]);
-  expect(BIZ_DICT_TYPES).toHaveLength(26);
+  expect(BIZ_DICT_TYPES).toHaveLength(28);
   for (const type of NEW_TYPES) expect(BIZ_DICT_TYPES).toContain(type);
+  // R-070 第三批复刻：质检项与质检清单只建结构，类型必须在白名单里。
+  expect(BIZ_DICT_TYPES).toEqual(expect.arrayContaining(['quality_item', 'quality_checklist']));
   for (const row of body.items as Row[]) {
     expect(String(row.label).length, `${String(row.dictType)} 的标签不能为空`).toBeGreaterThan(0);
     expect(String(row.label), `${String(row.dictType)} 的标签不能只是码`).not.toBe(row.dictType);

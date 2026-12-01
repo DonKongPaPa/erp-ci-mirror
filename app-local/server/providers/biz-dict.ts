@@ -51,6 +51,9 @@ export const BIZ_DICT_TYPES = [
   'customer_level',
   'follow_up_status',
   'delivery_address',
+  // R-070 第三批复刻：质检项与质检清单只建字典结构，不录初始值。
+  'quality_item',
+  'quality_checklist',
 ] as const;
 
 export type BizDictType = (typeof BIZ_DICT_TYPES)[number];

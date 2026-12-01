@@ -286,6 +286,50 @@ describe('R-020 调拨单页面', () => {
     );
   });
 
+  it('R-071 条目 7：连续新建默认勾选，保存后留在本页并保留两个仓库', async () => {
+    const user = userEvent.setup();
+    let created = 0;
+    handlers = {
+      ...handlers,
+      'GET items': () => page({ ...ITEM, spec: 'SPEC-A', categoryCode: 'CAT-01', barcode: 'BC-0001' }),
+      'POST transfers': () => {
+        created += 1;
+        return rawTransfer({ id: 't9', docNo: 'DB-20261127-0002' });
+      },
+      'GET transfers/t9': () => rawTransfer({ id: 't9', docNo: 'DB-20261127-0002' }),
+    };
+    await renderAt('/transfers/new', warehouse);
+
+    const continuous = await screen.findByRole(
+      'checkbox', { name: L.fields.continuousCreate }, WAIT,
+    );
+    expect(continuous).toBeChecked();
+
+    await choose(user, L.fields.warehouseIn, WAREHOUSE_IN.name);
+    await choose(user, L.fields.warehouseOut, WAREHOUSE_OUT.name);
+    await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM.code} ${ITEM.name}`);
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: L.fields.qtyLine.replace('{{n}}', '1') }, WAIT),
+      { target: { value: '10' } },
+    );
+    await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT));
+
+    await waitFor(() => expect(created).toBe(1), WAIT);
+    // 不跳详情：仍在新建页，两个仓库保留，明细换回空行。
+    expect(await screen.findByRole('heading', { name: L.newTitle }, WAIT)).toBeVisible();
+    await waitFor(() => {
+      expect(
+        screen.getByRole('combobox', { name: L.fields.warehouseIn }).textContent,
+      ).toContain(WAREHOUSE_IN.name);
+      expect(
+        screen.getByRole('combobox', { name: L.fields.warehouseOut }).textContent,
+      ).toContain(WAREHOUSE_OUT.name);
+      expect(
+        screen.getByRole('combobox', { name: L.fields.itemLine.replace('{{n}}', '1') }).textContent,
+      ).not.toContain(ITEM.code);
+    }, WAIT);
+  });
+
   it('申请数量框带物料单位与步长，负号被拦、超小数位出红字且提交值仍是数字', async () => {
     const user = userEvent.setup();
     const stored: Raw = {};
@@ -339,6 +383,10 @@ describe('R-020 调拨单页面', () => {
       'GET transfers/t-slow': () => saved,
     };
     await renderAt('/transfers/new', warehouse);
+    // R-071 条目 7 之后默认连续新建；这条验的是保存后的导航，先取消勾选。
+    await user.click(
+      await screen.findByRole('checkbox', { name: L.fields.continuousCreate }, WAIT),
+    );
     await choose(user, L.fields.warehouseIn, WAREHOUSE_IN.name);
     await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM.code} ${ITEM.name}`);
     fireEvent.change(

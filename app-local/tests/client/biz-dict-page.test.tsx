@@ -452,4 +452,23 @@ describe('R-072 业务字典页', () => {
     await waitFor(() => expect(create).toBeEnabled(), WAIT);
     expect(calls('POST')).toHaveLength(0);
   });
+
+  it('RS-IQC-010：质检项与质检清单两个页签在，初始为空并显示无数据文案', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'biz-dict/types')
+        return { items: types };
+      if (call.method === 'GET' && call.path === 'biz-dict/entries')
+        return page();
+      return notFound();
+    };
+    await renderAt('/biz-dict?type=quality_item', manager);
+
+    expect(
+      await screen.findByRole('tab', { name: 'Sample quality_item' }, WAIT),
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(
+      screen.getByRole('tab', { name: 'Sample quality_checklist' }),
+    ).toBeVisible();
+    expect(await screen.findByText(copy.bizDict.empty, {}, WAIT)).toBeVisible();
+  });
 });

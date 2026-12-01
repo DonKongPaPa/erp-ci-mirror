@@ -79,6 +79,7 @@ export type DocIssueCode =
   | 'LEGACY_CODE_DUPLICATE'
   | 'LEGACY_REF_NOT_FOUND'
   | 'LEGACY_STATUS_UNMAPPED'
+  | 'LEGACY_VALUE_UNMAPPED'
   | 'LEGACY_OPTIONAL_REF_NOT_FOUND'
   | 'LEGACY_VALUE_TRUNCATED'
   | 'LEGACY_QTY_OVERFLOW'
@@ -109,12 +110,26 @@ const MESSAGE: Readonly<Record<DocIssueCode, string>> = {
   LEGACY_CODE_DUPLICATE: '同一批导出件里单号 / 行序重复',
   LEGACY_REF_NOT_FOUND: '引用的客户 / 供应商 / 物料 / 仓库对不上',
   LEGACY_STATUS_UNMAPPED: '旧状态映射不上新状态',
+  LEGACY_VALUE_UNMAPPED: '单据类型映射不上新原因，按其他入库 / 其他出库处理',
   LEGACY_OPTIONAL_REF_NOT_FOUND: '可选引用（仓库等）对不上，留空',
   LEGACY_VALUE_TRUNCATED: '超长文本已截断到目标列宽',
   LEGACY_QTY_OVERFLOW: '已发生数量超过订购数量，原样迁入',
   LEGACY_DOC_DETAIL_MISMATCH: '明细回包与列表行对不上',
   LEGACY_DOC_LINES_MISSING: '明细未导出，单据头已迁、行待补',
   LEGACY_LINK_ENDPOINT_MISSING: '关联的一端在对照表里找不到，边不落库',
+};
+
+/** 入库类型：5=生产入库、0=采购入库；1 未在探查材料里查到，走 other_in + issue。 */
+const STOCK_IN_TYPE_REASON: Readonly<Record<string, string>> = {
+  '0': 'purchase_receipt',
+  '5': 'production_receipt',
+};
+/** 出库类型：option1 / billType 0=内部领用，option3 / billType 2=销售出库；其余走 other_out + issue。 */
+const STOCK_OUT_TYPE_REASON: Readonly<Record<string, string>> = {
+  'node.inventory.out.outTypeOption1': 'internal_use',
+  'node.inventory.out.outTypeOption3': 'sales_issue',
+  '0': 'internal_use',
+  '2': 'sales_issue',
 };
 
 export type LegacyDocRow = Readonly<Record<string, unknown>>;
@@ -470,6 +485,62 @@ async function resolveWarehouse(db: Knex, value: string): Promise<string | null>
   return row?.id ?? null;
 }
 
+/**
+ * 行级仓库：先按行上的值解析仓库主数据，解析得到就用行仓库；
+ * 解析不到（trial-02 的 `enterWarehouseCode` / `outWarehouseCode` 实际是父单号）
+ * 回退单头仓库，并记一条非阻塞 issue。单头也没有仓库时才按原规则挡行。
+ */
+async function resolveLineWarehouse(
+  options: PrepareOptions,
+  lineContext: Context,
+  line: LegacyDocRow,
+  domain: LegacyDocDomain,
+  headWarehouseId: string | null,
+): Promise<string | null> {
+  if (domain !== 'stock_in' && domain !== 'stock_out') return headWarehouseId;
+  const raw = domain === 'stock_in' ? line.enterWarehouseCode : line.outWarehouseCode;
+  const value = text(lineContext, raw, 'warehouseCode', 128);
+  if (value === null) return headWarehouseId;
+  if (options.db === null) return '__unchecked__';
+  const resolved = await resolveWarehouse(options.db, value);
+  if (resolved !== null) return resolved;
+  issue(lineContext, 'LEGACY_OPTIONAL_REF_NOT_FOUND', 'warehouseCode');
+  if (headWarehouseId !== null) return headWarehouseId;
+  issue(lineContext, 'LEGACY_REF_NOT_FOUND', 'warehouseCode');
+  return null;
+}
+
+/**
+ * 出入库原因：往来侧优先（客户 / 供应商），其次按旧单据类型映射；
+ * 类型查不到时落 other_in / other_out 并记非阻塞 issue。
+ */
+function stockReason(
+  context: Context,
+  domain: 'stock_in' | 'stock_out',
+  partnerSide: 'customer' | 'supplier' | null,
+  head: LegacyDocRow,
+  hasOrder: boolean,
+): string {
+  if (domain === 'stock_in') {
+    if (partnerSide === 'customer') return 'sales_return';
+    const enter = rawText(head.enterType)?.trim() ?? '';
+    const bill = rawText(head.billType)?.trim() ?? '';
+    const mapped = STOCK_IN_TYPE_REASON[enter] ?? STOCK_IN_TYPE_REASON[bill];
+    if (mapped !== undefined) return mapped;
+    if (enter === '' && bill === '') return hasOrder ? 'purchase_receipt' : 'other_in';
+    issue(context, 'LEGACY_VALUE_UNMAPPED', 'enterType');
+    return 'other_in';
+  }
+  if (partnerSide === 'supplier') return 'purchase_return';
+  const out = rawText(head.outType)?.trim() ?? '';
+  const bill = rawText(head.billType)?.trim() ?? '';
+  const mapped = STOCK_OUT_TYPE_REASON[out] ?? STOCK_OUT_TYPE_REASON[bill];
+  if (mapped !== undefined) return mapped;
+  if (out === '' && bill === '') return hasOrder ? 'sales_issue' : 'other_out';
+  issue(context, 'LEGACY_VALUE_UNMAPPED', 'outType');
+  return 'other_out';
+}
+
 // ---------------------------------------------------------------------------
 // 计划结构
 // ---------------------------------------------------------------------------
@@ -550,15 +621,48 @@ async function prepareDoc(
     updated_at: timestampValue(context, head.updatedTime, 'updatedTime', options.batchStartedAt),
   };
 
-  const partnerCode = domain === 'purchase_order' || domain === 'stock_in'
-    ? text(context, head.supplierCode ?? head.customerCode, 'supplierCode', 64)
-    : text(context, head.customerNo ?? head.customerCode ?? head.fkCustomerNo, 'customerNo', 64);
+  let partnerSide: 'customer' | 'supplier' | null = null;
+  let partnerCode: string | null = null;
+  let partnerField = '';
+  if (domain === 'purchase_order') {
+    partnerSide = 'supplier';
+    partnerField = 'supplierCode';
+    partnerCode = text(context, head.supplierCode, 'supplierCode', 64);
+  } else if (domain === 'sales_order') {
+    partnerSide = 'customer';
+    partnerField = 'customerNo';
+    partnerCode = text(context, head.customerNo ?? head.customerCode ?? head.fkCustomerNo, 'customerNo', 64);
+  } else if (domain === 'stock_in') {
+    const supplierCode = text(context, head.supplierCode, 'supplierCode', 64);
+    const customerCode = text(context, head.customerCode ?? head.customerNo ?? head.fkCustomerNo, 'customerCode', 64);
+    if (supplierCode !== null) {
+      partnerSide = 'supplier';
+      partnerField = 'supplierCode';
+      partnerCode = supplierCode;
+    } else if (customerCode !== null) {
+      partnerSide = 'customer';
+      partnerField = 'customerCode';
+      partnerCode = customerCode;
+    }
+  } else {
+    const customerCode = text(context, head.customerNo ?? head.customerCode ?? head.fkCustomerNo, 'customerNo', 64);
+    const supplierCode = text(context, head.supplierCode, 'supplierCode', 64);
+    if (customerCode !== null) {
+      partnerSide = 'customer';
+      partnerField = 'customerNo';
+      partnerCode = customerCode;
+    } else if (supplierCode !== null) {
+      partnerSide = 'supplier';
+      partnerField = 'supplierCode';
+      partnerCode = supplierCode;
+    }
+  }
   let partnerId: string | null = null;
-  if (partnerCode !== null) {
+  if (partnerCode !== null && partnerSide !== null) {
     if (options.db === null) partnerId = '__unchecked__';
     else {
-      partnerId = await resolvePartner(options.db, domain === 'purchase_order' || domain === 'stock_in' ? 'supplier' : 'customer', partnerCode);
-      if (partnerId === null) issue(context, 'LEGACY_REF_NOT_FOUND', domain === 'purchase_order' || domain === 'stock_in' ? 'supplierCode' : 'customerNo');
+      partnerId = await resolvePartner(options.db, partnerSide, partnerCode);
+      if (partnerId === null) issue(context, 'LEGACY_REF_NOT_FOUND', partnerField);
     }
   }
 
@@ -644,9 +748,13 @@ async function prepareDoc(
     const hasSo = text(context, head.fkSaleOrderBillNo, 'fkSaleOrderBillNo', 64) !== null;
     record.doc_no = key;
     record.doc_type = domain === 'stock_in' ? 'in' : 'out';
-    record.reason = domain === 'stock_in'
-      ? (hasPo ? 'purchase_receipt' : 'other_in')
-      : (hasSo ? 'sales_issue' : 'other_out');
+    record.reason = stockReason(
+      context,
+      domain === 'stock_in' ? 'stock_in' : 'stock_out',
+      partnerSide,
+      head,
+      domain === 'stock_in' ? hasPo : hasSo,
+    );
     record.status = 'posted';
     record.remark = text(context, head.prodAbstract ?? head.remarks, 'remark', 1000) ?? '';
     record.source_type = null;
@@ -691,15 +799,7 @@ async function prepareDoc(
         if (itemId === null) issue(lineContext, 'LEGACY_REF_NOT_FOUND', 'itemCode');
       }
     }
-    let lineWarehouseId = warehouseId;
-    const lineWarehouse = text(lineContext, domain === 'stock_in' ? line.enterWarehouseCode : line.outWarehouseCode, 'warehouseCode', 128);
-    if (lineWarehouse !== null) {
-      if (options.db === null) lineWarehouseId = '__unchecked__';
-      else {
-        lineWarehouseId = await resolveWarehouse(options.db, lineWarehouse);
-        if (lineWarehouseId === null) issue(lineContext, 'LEGACY_REF_NOT_FOUND', 'warehouseCode');
-      }
-    }
+    const lineWarehouseId = await resolveLineWarehouse(options, lineContext, line, domain, warehouseId);
     if (lineContext.blocked || itemId === null || qty === null) continue;
     const lineRecord: Record<string, unknown> = {
       id: randomUUID(),
@@ -757,8 +857,9 @@ async function buildPatchLines(
   let headWarehouseId: string | null = null;
   if (domain === 'stock_in' || domain === 'stock_out') {
     if (options.db !== null) {
-      const head = await options.db('stock_docs').where({ id: headId }).first<{ warehouse_id: string | null }>('warehouse_id');
-      headWarehouseId = head?.warehouse_id ?? null;
+      const head = { ...doc.listRow, ...(doc.detail ?? {}) };
+      const headWarehouse = rawText(head.warehouseName)?.trim() ?? '';
+      if (headWarehouse !== '') headWarehouseId = await resolveWarehouse(options.db, headWarehouse);
     }
   }
   let blocked = false;
@@ -781,15 +882,7 @@ async function buildPatchLines(
         if (itemId === null) issue(lineContext, 'LEGACY_REF_NOT_FOUND', 'itemCode');
       }
     }
-    let lineWarehouseId = headWarehouseId;
-    const lineWarehouse = text(lineContext, domain === 'stock_in' ? line.enterWarehouseCode : line.outWarehouseCode, 'warehouseCode', 128);
-    if (lineWarehouse !== null) {
-      if (options.db === null) lineWarehouseId = '__unchecked__';
-      else {
-        lineWarehouseId = await resolveWarehouse(options.db, lineWarehouse);
-        if (lineWarehouseId === null) issue(lineContext, 'LEGACY_REF_NOT_FOUND', 'warehouseCode');
-      }
-    }
+    const lineWarehouseId = await resolveLineWarehouse(options, lineContext, line, domain, headWarehouseId);
     if (lineContext.blocked || itemId === null || qty === null) {
       blocked = true;
       continue;
