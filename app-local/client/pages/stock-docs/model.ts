@@ -16,6 +16,10 @@ export const STOCK_DOC_LIST_KEYS = [
   'reason',
   'partnerId',
   'projectCode',
+  'warehouseId',
+  'itemId',
+  'sourceType',
+  'sourceId',
   'dateField',
   ...TABLE_URL_KEYS,
 ] as const;

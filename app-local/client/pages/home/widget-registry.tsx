@@ -14,7 +14,7 @@ import {
 export const WIDGET_RENDERERS: Readonly<Record<WidgetId, ComponentType<WidgetProps>>> = {
   quickActions: QuickActionsWidget,
   myTasks: MyTasksWidget,
-  deliveryReminders: () => <DeliveryReminders />,
+  deliveryReminders: (props) => <DeliveryReminders {...props} />,
   favoriteReports: FavoriteReportsWidget,
   inventoryShortcuts: InventoryShortcutsWidget,
 };

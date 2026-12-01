@@ -294,6 +294,13 @@ describe('app client routes', () => {
       { name: 'quotationNew', authorizedAs: 'quotations' },
       { name: 'quotation', authorizedAs: 'quotations' },
       { name: 'quotationEdit', authorizedAs: 'quotations' },
+      // R-022 复刻补齐第 7 条：报价参数与报价公式各一页，弹窗继承各自的页面授权。
+      { name: 'quotationParams', authorizedAs: 'quotationParams' },
+      { name: 'quotationParamNew', authorizedAs: 'quotationParams' },
+      { name: 'quotationParamEdit', authorizedAs: 'quotationParams' },
+      { name: 'quotationFormulas', authorizedAs: 'quotationFormulas' },
+      { name: 'quotationFormulaNew', authorizedAs: 'quotationFormulas' },
+      { name: 'quotationFormulaEdit', authorizedAs: 'quotationFormulas' },
       // R-064：订单总台账是一张独立的页面，页面授权 id 固定为 orderLedger。
       { name: 'orderLedger', authorizedAs: 'orderLedger' },
       // R-072：业务字典维护页，页面授权 `bizDict` 只给 root；两个对话框继承它。
@@ -584,6 +591,13 @@ describe('app client routes', () => {
       { name: 'quotationNew', authorizedAs: 'quotations' },
       { name: 'quotation', authorizedAs: 'quotations' },
       { name: 'quotationEdit', authorizedAs: 'quotations' },
+      // R-022 复刻补齐第 7 条：报价参数与报价公式各一页，弹窗继承各自的页面授权。
+      { name: 'quotationParams', authorizedAs: 'quotationParams' },
+      { name: 'quotationParamNew', authorizedAs: 'quotationParams' },
+      { name: 'quotationParamEdit', authorizedAs: 'quotationParams' },
+      { name: 'quotationFormulas', authorizedAs: 'quotationFormulas' },
+      { name: 'quotationFormulaNew', authorizedAs: 'quotationFormulas' },
+      { name: 'quotationFormulaEdit', authorizedAs: 'quotationFormulas' },
       // R-064：订单总台账是一张独立的页面，页面授权 id 固定为 orderLedger。
       { name: 'orderLedger', authorizedAs: 'orderLedger' },
       // R-072：业务字典维护页，页面授权 `bizDict` 只给 root；两个对话框继承它。

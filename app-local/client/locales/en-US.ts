@@ -71,6 +71,8 @@ const enUS = {
     financeRequests: 'Payment requests & expense claims',
     salesOrders: 'Sales orders',
     quotations: 'Quotations',
+    quotationParams: 'Quotation parameters',
+    quotationFormulas: 'Quotation formulas',
     orderLedger: 'Order ledger',
     reports: 'Report center',
     operationLogs: 'Operation logs',
@@ -1303,6 +1305,7 @@ const enUS = {
         belowMin: 'Below minimum',
         aboveMax: 'Above maximum',
         normal: 'Normal',
+        negative: 'Negative stock',
       },
       displayStatus: 'Display status',
       displayStatusValue: { active: 'Shown', inactive: 'Hidden' },
@@ -1915,6 +1918,31 @@ const enUS = {
       remaining: 'Not shipped',
       doneWord: 'shipped',
     },
+    // R-022 replica 4: list columns, six filters and the footer totals.
+    fields: {
+      customer: 'Customer',
+      currencyCode: 'Currency',
+      taxIncludedTotal: 'Pre-discount total',
+      payableTotal: 'Post-discount total',
+      paidAmount: 'Received',
+      invoicedAmount: 'Invoiced',
+    },
+    filters: {
+      handler: 'Salesperson',
+      item: 'Item',
+      receiptStatus: 'Outbound status',
+      invoiceStatus: 'Invoice status',
+      settlement: 'Settlement',
+      currency: 'Currency',
+    },
+    receiptStatus: { none: 'Not shipped', partial: 'Partially shipped', done: 'Fully shipped' },
+    invoiceStatus: { none: 'Not invoiced', partial: 'Partially invoiced', done: 'Fully invoiced' },
+    currency: { CNY: 'Chinese yuan (CNY)' },
+    footer: {
+      pageTotal: 'This page: {{amount}}',
+      allTotal: 'All matching orders: {{amount}}',
+      count: '{{count}} orders',
+    },
     statusBar: {
       draft:
         'Draft. The lines can still be changed. They lock once the order is confirmed; only then can an outbound document be created.',
@@ -2043,7 +2071,80 @@ const enUS = {
       estimatedCost: 'Estimated cost',
     },
   },
-  // R-022 波 2：报价单页面。字段照旧系统「报价单」的原字，合计由服务端算、页面只回显。
+  // R-022 replica 7: the quotation parameters page.
+  quotationParams: {
+    title: 'Quotation parameters',
+    description: 'Maintain the parameters used for quotation calculations: unit, input mode and bounds.',
+    searchLabel: 'Search parameter names',
+    empty: 'No quotation parameters yet',
+    actions: { new: 'New parameter' },
+    fields: {
+      name: 'Parameter name',
+      unit: 'Unit',
+      inputMode: 'Input mode',
+      minValue: 'Minimum',
+      maxValue: 'Maximum',
+      rangeHint: 'Optional; the minimum must not exceed the maximum, up to four decimals.',
+      createdAt: 'Created at',
+      updatedAt: 'Updated at',
+    },
+    inputModes: { manual: 'Manual input', auto: 'Automatic calculation' },
+    form: {
+      newTitle: 'New quotation parameter',
+      editTitle: 'Edit quotation parameter',
+      description: 'Name, unit and input mode are required; the input mode defaults to manual.',
+      editDescription: 'Parameter {{name}}; changes apply immediately.',
+    },
+    createdToast: 'Created quotation parameter "{{name}}"',
+    savedToast: 'Saved quotation parameter "{{name}}"',
+    errors: {
+      invalidName: 'The parameter name is at most {{max}} characters.',
+      invalidUnit: 'The unit is at most {{max}} characters.',
+      invalidNumber: 'Use at most four decimal places.',
+      invalidRange: 'The minimum must not exceed the maximum.',
+    },
+  },
+  // R-022 replica 7: the quotation formulas page; formulas are stored and previewed, never executed.
+  quotationFormulas: {
+    title: 'Quotation formulas',
+    description: 'Maintain the formulas used for quotation calculations; this version stores and previews them without executing anything.',
+    searchLabel: 'Search formula names',
+    empty: 'No quotation formulas yet',
+    actions: { new: 'New formula' },
+    fields: {
+      name: 'Formula name',
+      item: 'Item',
+      resultCode: 'Result',
+      resultCodeHint: 'The legacy values were not captured; enter text for now.',
+      decimalPlaces: 'Decimal places',
+      decimalPlacesHint: 'The legacy values were not captured; enter text for now.',
+      expression: 'Formula',
+      expressionHint: 'Stored as text only; never executed.',
+      remark: 'Remark',
+      preview: 'Formula preview',
+      createdAt: 'Created at',
+      updatedAt: 'Updated at',
+    },
+    filters: { item: 'Item' },
+    emptyPreview: 'No formula has been entered yet.',
+    previewHint: 'Read-only preview: nothing is evaluated here and no quotation is touched.',
+    form: {
+      newTitle: 'New quotation formula',
+      editTitle: 'Edit quotation formula',
+      description: 'Name, result and decimal places are required; the item is optional.',
+      editDescription: 'Formula {{name}}; changes apply immediately.',
+    },
+    createdToast: 'Created quotation formula "{{name}}"',
+    savedToast: 'Saved quotation formula "{{name}}"',
+    errors: {
+      invalidName: 'The formula name is at most {{max}} characters.',
+      invalidResultCode: 'The result is at most {{max}} characters.',
+      invalidDecimalPlaces: 'The decimal places are at most {{max}} characters.',
+      invalidExpression: 'The formula is at most {{max}} characters.',
+      invalidRemark: 'The remark is at most {{max}} characters.',
+    },
+  },
+  // R-022 wave 2: the quotation page. Fields follow the legacy quotation wording; totals come from the server.
   quotations: {
     title: 'Quotations',
     description:
@@ -2253,6 +2354,12 @@ const enUS = {
     dueToday: 'Due today',
     overdueDays: 'Overdue by {{days}} day(s)',
     open: 'Open order',
+    ignore: 'Ignore',
+    ignoredCount: '{{count}} ignored',
+    restore: 'Restore',
+    allIgnored: 'All reminders are ignored.',
+    ignoreLimit:
+      'You have ignored the maximum {{count}} reminders. Restore some before ignoring more.',
   },
   // R-086 首页工作台：部件、常用入口与调整面板。
   dashboard: {
@@ -2293,6 +2400,14 @@ const enUS = {
       empty: 'No favorite reports yet. Set them in the report center.',
       open: 'Open the report center',
     },
+    // R-086 第三批复刻：库存状态入口与头部审批入口。
+    inventory: {
+      belowMin: 'Below minimum',
+      aboveMax: 'Above maximum',
+      negative: 'Negative stock',
+    },
+    approvalEntry: 'Approvals',
+    approvalPending: 'Approvals, {{count}} waiting',
   },
   // R-012: the department maintenance page. Rejections say what to do next, not just what failed.
   // R-020 仓库页（《基座ERP前端设计》3.3）。仓库不设详情：字段太少，列表里已经看全。
@@ -2407,16 +2522,34 @@ const enUS = {
     source: {
       purchase_order: 'From purchase order',
       sales_order: 'From sales order',
+      outsourcingOrder: 'From outsourcing order',
+      productionIssue: 'From material issue',
+      materialReturn: 'From material return',
+      workOrder: 'From work order',
       manual: 'Entered manually',
     },
     status: { draft: 'Draft', posted: 'Posted', void: 'Void' },
     searchLabel: 'Search by document number or remark',
-    filters: { status: 'Status', from: 'Created from', to: 'Created to' },
+    filters: {
+      status: 'Status',
+      from: 'Created from',
+      to: 'Created to',
+      warehouse: 'Warehouse',
+      item: 'Item',
+      sourceType: 'Source type',
+      sourceId: 'Source document',
+      sourceIdHint: 'Enter the source document id',
+      sourceIdPick: 'Select a source document',
+      clearSource: 'Clear the source document',
+    },
     empty: 'No documents yet',
     noLines: 'No lines',
     columns: {
       docNo: 'Document',
       typeAndSource: 'Type and source',
+      receivedFrom: 'Received from',
+      issuedTo: 'Issued to',
+      itemSummary: 'Item summary',
       createdAt: 'Created',
       item: 'Item',
       warehouse: 'Warehouse',
@@ -2505,6 +2638,12 @@ const enUS = {
     pickOrderHint:
       'Only orders with a quantity still outstanding are listed. No prices or remarks are shown.',
     pickOrderSearch: 'Search by order number',
+    // R-071 条目 5：订单选择器的结构化筛选。
+    pickOrderNo: 'Order number',
+    pickItemCode: 'Item code',
+    pickItemName: 'Item name',
+    pickSpec: 'Specification',
+    pickStatus: 'Status',
     noOrdersToPick: 'No orders with an outstanding quantity',
     // R-070：采购入库从检验单选择，只拿窄读；「已占用」以尚可入库数量显示。
     pickInspection: 'Select an inspection',
@@ -2992,6 +3131,16 @@ const enUS = {
         submit: 'Submit order reviews',
         confirm: 'Confirm delivery dates',
         void: 'Void order reviews',
+      },
+    },
+    // R-022 replica 7: quotation parameters and formulas share one resource with three actions and no delete.
+    quotationConfigs: {
+      title: 'Quotation parameters and formulas',
+      tables: { params: 'Quotation parameters', formulas: 'Quotation formulas' },
+      actions: {
+        view: 'View quotation parameters and formulas',
+        create: 'Create quotation parameters and formulas',
+        update: 'Update quotation parameters and formulas',
       },
     },
     // R-014: customers and suppliers are two business resources with three actions each and no delete.

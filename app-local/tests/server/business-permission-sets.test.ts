@@ -155,6 +155,9 @@ import customerFinanceLedgerSeed, {
 import {
   contactRecordGrants,
 } from '../../database/main/seeds/202611300013_seed_contact_record_grants.js';
+import {
+  quotationConfigGrants,
+} from '../../database/main/seeds/202612010021_seed_quotation_config_grants.js';
 import customersPageGrantsSeed, {
   CUSTOMERS_PAGE_TARGETS,
   customersPageGrant,
@@ -949,6 +952,10 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   // R-071 第 3 条：新种子只给销售补联系记录资源与三个页面授权。
   '202611300013_seed_contact_record_grants': {
     sales: [...contactRecordGrants],
+  },
+  // R-022 复刻补齐第 7 条：新种子只给销售补报价参数与公式资源与两页授权。
+  '202612010021_seed_quotation_config_grants': {
+    sales: [...quotationConfigGrants],
   },
 };
 

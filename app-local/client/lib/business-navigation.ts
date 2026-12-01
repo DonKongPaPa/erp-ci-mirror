@@ -48,7 +48,7 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
     titleKey: 'navigation.businessSales',
     // 首选 ReceiptText 与第一个子页「销售订单」重复；取调研给的备选。
     icon: Handshake,
-    pages: ['salesOrders', 'quotations', 'orderLedger', 'contactRecords', 'followUps', 'contactRecordReports'],
+    pages: ['salesOrders', 'quotations', 'quotationParams', 'quotationFormulas', 'orderLedger', 'contactRecords', 'followUps', 'contactRecordReports'],
   },
   {
     name: 'businessFinance',

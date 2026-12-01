@@ -60,6 +60,13 @@ export interface StockDocLine {
 export type StockDocSummary = Omit<StockDoc, 'lines'> & {
   /** R-022 第 8 条：只有列表行带——该单明细涉及的仓库，去重。 */
   readonly warehouses?: readonly { readonly id: string; readonly name: string }[];
+  /** R-071 条目 4：列表行的物品概要四键数组，按物料编码排序、同一物料只出现一次。 */
+  readonly itemSummary?: readonly {
+    readonly code: string;
+    readonly name: string;
+    readonly spec: string | null;
+    readonly unitCode: string;
+  }[];
 };
 
 /** 一张单据，与 R-020 加片的 `StockDoc` 对应。建单人、过账人的标识不显示。 */
@@ -197,6 +204,11 @@ export interface StockDocListQuery {
   readonly projectCode?: string;
   readonly handlerUserId?: string;
   readonly takerDepartmentId?: string;
+  /** R-071 条目 4：按明细仓库 / 物料与来源单据筛。 */
+  readonly warehouseId?: string;
+  readonly itemId?: string;
+  readonly sourceType?: string;
+  readonly sourceId?: string;
   /** 带时区的 ISO 时间串，按创建时间过滤，含端点。 */
   readonly from?: string;
   readonly to?: string;

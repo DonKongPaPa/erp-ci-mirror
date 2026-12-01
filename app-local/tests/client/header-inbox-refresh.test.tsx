@@ -1,8 +1,12 @@
-import { realtimeClientToken } from '@nocobase/app-client';
+import { apiClientToken, realtimeClientToken } from '@nocobase/app-client';
 import {
   AuthenticationProvider,
   authenticationClientToken,
 } from '@nocobase/app-plugin-authentication/client';
+import {
+  AuthorizationClient,
+  authorizationClientToken,
+} from '@nocobase/app-plugin-authorization/client';
 import {
   answerApi,
   renderWithApp,
@@ -70,6 +74,12 @@ async function renderHeader(api: ReturnType<typeof vi.fn>) {
             data: { user: { id: 'user-1' }, session: { id: 'session-1' } },
           }),
         });
+        // R-086 第三批复刻：头部多了审批入口，用真实授权客户端与一份空快照。
+        app.container.singleton(
+          authorizationClientToken,
+          (resolver) =>
+            new AuthorizationClient(resolver.resolve(apiClientToken)),
+        );
         // Keep the inbox hooks real while replacing the transport with a
         // subscription we can trigger by hand.
         const realtime = app.container.resolve(realtimeClientToken);
@@ -95,9 +105,11 @@ async function renderHeader(api: ReturnType<typeof vi.fn>) {
 it('refreshes the header badge and tab title when the inbox pushes a change', async () => {
   let count = 1;
   const api = vi.fn(({ path }: ApiCall) =>
-    path === unreadCountPath
-      ? { data: { count } }
-      : new Response(null, { status: 404 }),
+    path === 'authorization/permissions'
+      ? { data: { unrestricted: true, permissions: [] } }
+      : path === unreadCountPath
+        ? { data: { count } }
+        : new Response(null, { status: 404 }),
   );
   await renderHeader(api);
 

@@ -72,6 +72,10 @@ import {
   quotations as quotationsResource,
 } from '../quotation-resources.js';
 import {
+  QUOTATION_CONFIG_COLLECTIONS,
+  quotationConfigs as quotationConfigsResource,
+} from '../quotation-config-resources.js';
+import {
   ORDER_REVIEW_COLLECTIONS,
   orderReviews as orderReviewsResource,
 } from '../order-review-resources.js';
@@ -172,6 +176,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       ...ORDER_COLLECTIONS,
       // R-022 复刻波 1：报价单头与明细两张表。
       ...QUOTATION_COLLECTIONS,
+      // R-022 复刻补齐第 7 条：报价参数与报价公式两张表。
+      ...QUOTATION_CONFIG_COLLECTIONS,
       ...DOC_FILE_COLLECTIONS,
       ...FINANCE_COLLECTIONS,
       ...RECONCILIATION_COLLECTIONS,
@@ -229,6 +235,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     authz.compositeResources.define(salesOrdersResource);
     // R-022 复刻波 1：报价单资源六个动作，只声明、不做页面目录。
     authz.compositeResources.define(quotationsResource);
+    // R-022 复刻补齐第 7 条：报价参数与公式三个动作，只声明、不做页面目录。
+    authz.compositeResources.define(quotationConfigsResource);
     // R-072：字典与两个收窄的选项资源只声明，不做 ui.place —— 本片没有页面。
     authz.compositeResources.define(bizDictResource);
     authz.compositeResources.define(bizOptionsResource);

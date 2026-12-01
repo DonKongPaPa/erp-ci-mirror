@@ -154,6 +154,34 @@ test('IQC 正向：建单带出采购行，完成后三个数量由服务端算�
   expect(Number(stored?.returnQty)).toBe(3);
 });
 
+test('IQC 详情原样回读检验损耗与留样数量', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'iqcloss', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const itemId = await createItem(connection);
+  const order = await submittedPurchase(admin, itemId);
+
+  const created = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    lines: [line(itemId, { lossQty: 1, retainedQty: 0.5 })],
+  }));
+  expect(created.status, `建检验单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+
+  // 详情端点（不是建单响应）要把两个键回读出来 —— 详情页不渲染是客户端缺列，不是端点丢字段。
+  const detail = await inspector.session.fetch(`/inspections/${id}`);
+  expect(detail.status).toBe(200);
+  const first = ((await jsonOf(detail)).lines as Row[])[0]!;
+  expect(Number(first.lossQty)).toBe(1);
+  expect(Number(first.retainedQty)).toBe(0.5);
+
+  const stored = await connection.repository<Row>('inspectionLines').findOne({
+    filter: { orderId: id },
+  });
+  expect(Number(stored?.lossQty)).toBe(1);
+  expect(Number(stored?.retainedQty)).toBe(0.5);
+});
+
 test('IQC 规则拒绝：数量非法、同物料重复、收货超额、非 pending 改与完成', async ({
   testApp, connection,
 }) => {

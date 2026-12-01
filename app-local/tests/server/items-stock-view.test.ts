@@ -80,6 +80,7 @@ test('R-019 复刻补齐：当前库存按 stockView 裁列，库存状况与展
 
   const low = await createItem(admin, unitCode, { stockMin: 5, stockMax: 10, status: 'active' });
   const zero = await createItem(admin, unitCode, { stockMin: 0, stockMax: 100, status: 'active' });
+  const negative = await createItem(admin, unitCode, { stockMin: 0, stockMax: 100, status: 'active' });
   const hidden = await createItem(admin, unitCode, { stockMin: 0, stockMax: 100 });
   const deactivated = await admin.fetch(
     `/items/${String(hidden.id)}`,
@@ -90,6 +91,10 @@ test('R-019 复刻补齐：当前库存按 stockView 裁列，库存状况与展
   const warehouseId = randomUUID();
   await connection.query.insertInto('stock_balances').values({
     item_id: String(low.id), warehouse_id: warehouseId, batch_no: '', qty: 3,
+  }).execute();
+  // R-086 第三批复刻：负库存单独一档；正常业务不会产生，直接写一条余额造出该形状。
+  await connection.query.insertInto('stock_balances').values({
+    item_id: String(negative.id), warehouse_id: randomUUID(), batch_no: '', qty: -2,
   }).execute();
 
   // 无库存读权限：craft 有 items.view，回包里两个键都不出现。
@@ -122,6 +127,10 @@ test('R-019 复刻补齐：当前库存按 stockView 裁列，库存状况与展
   const byId = new Map(rows.map((row) => [String(row.id), row]));
   expect(byId.get(String(low.id))).toMatchObject({ currentStock: 3, stockStatus: 'belowMin' });
   expect(byId.get(String(zero.id))).toMatchObject({ currentStock: 0, stockStatus: 'normal' });
+  expect(byId.get(String(negative.id))).toMatchObject({
+    currentStock: -2,
+    stockStatus: 'negative',
+  });
   expect(byId.has(String(hidden.id))).toBe(true);
 
   // 两个筛选与旧 status 参数并存。
@@ -130,6 +139,13 @@ test('R-019 复刻补齐：当前库存按 stockView 裁列，库存状况与展
   const belowRows = (await jsonOf(below)).items ?? [];
   expect(belowRows.map((row) => String(row.id))).toContain(String(low.id));
   expect(belowRows.map((row) => String(row.id))).not.toContain(String(hidden.id));
+
+  const negativeRows = (await jsonOf(
+    await admin.fetch('/items?stockStatus=negative&pageSize=100', get()),
+  )).items ?? [];
+  expect(negativeRows.map((row) => String(row.id))).toContain(String(negative.id));
+  expect(negativeRows.map((row) => String(row.id))).not.toContain(String(low.id));
+  expect(negativeRows.map((row) => String(row.id))).not.toContain(String(zero.id));
 
   const inactive = await admin.fetch('/items?displayStatus=inactive&pageSize=100', get());
   await expectStatus(inactive, 200);

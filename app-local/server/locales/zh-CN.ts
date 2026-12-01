@@ -111,6 +111,16 @@ const zhCN: AppServerResource = {
       personInvalid: '销售员不是在职员工。',
     },
   },
+  // R-022 复刻补齐第 7 条：报价参数与公式的规则码文案。
+  quotationConfigs: {
+    errors: {
+      paramNotFound: '这个报价参数不存在。',
+      formulaNotFound: '这个报价公式不存在。',
+      paramNameTaken: '已经有同名的报价参数了。',
+      paramRangeInvalid: '最小值不能大于最大值。',
+      formulaItemInvalid: '公式选择的物品不存在或已停用。',
+    },
+  },
   employees: {
     errors: {
       'target-user-not-found': '这个账号不存在。',

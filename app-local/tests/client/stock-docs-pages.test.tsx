@@ -272,6 +272,14 @@ describe('R-020 入库单', () => {
     };
     const view = await renderAt('/inbound-orders/new', keeper);
     await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    // 条目 7 起新建页默认勾选「连续新建」；这条用例验的是保存后进详情，先取消勾选。
+    await userEvent.click(
+      await screen.findByRole(
+        'checkbox',
+        { name: 'Create another after saving' },
+        WAIT,
+      ),
+    );
 
     await userEvent.click(
       await screen.findByRole('combobox', { name: 'Item, line 1' }, WAIT),
@@ -648,6 +656,14 @@ describe('R-020 入库单', () => {
     };
     await renderAt('/inbound-orders/new', priced);
     await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    // 条目 7 起新建页默认勾选「连续新建」；这条用例验的是详情回显，先取消勾选。
+    await userEvent.click(
+      await screen.findByRole(
+        'checkbox',
+        { name: 'Create another after saving' },
+        WAIT,
+      ),
+    );
     await userEvent.click(await screen.findByRole('combobox', { name: 'Item, line 1' }, WAIT));
     await userEvent.click(await screen.findByRole('option', { name: 'M001 Sample Sheet Metal' }, WAIT));
     await userEvent.click(await screen.findByRole('combobox', { name: 'Warehouse, line 1' }, WAIT));
@@ -1333,6 +1349,197 @@ describe('换原因后的往来单位字段与标签', () => {
   });
 });
 
+describe('R-071 条目 5：订单选择器的结构化筛选', () => {
+  it('筛选项齐全，列有供应商与物品摘要，应用后带进请求', async () => {
+    const pickerKeeper: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        ...keeper.permissions,
+        permission('purchaseOrders', ['receive']),
+      ],
+    };
+    const narrow = {
+      id: 'o1',
+      orderNo: 'CG-20261201-0001',
+      orderDate: '2026-12-01',
+      status: 'ordered',
+      warehouseId: null,
+      latestDeliveryDate: null,
+      contactName: null,
+      contactPhone: null,
+      supplier: { id: 's1', code: 'SU001', name: 'Sample Supplier' },
+      itemSummary: [
+        { code: 'M001', name: 'Sample Sheet Metal', spec: '1.5mm', unitCode: 'KG' },
+      ],
+      lines: [
+        {
+          id: 'ol1', orderId: 'o1', itemId: 'i1', qty: 5, remainingQty: 5,
+          deliveryDate: null,
+          item: { id: 'i1', code: 'M001', name: 'Sample Sheet Metal', spec: '1.5mm', unitCode: 'KG' },
+        },
+      ],
+    };
+    answer = (call) => {
+      if (call.method === 'GET' && call.path.startsWith('purchase-orders/receivable')) {
+        return pageOf([narrow]);
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', pickerKeeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+
+    // 筛选项齐全：关键字、单号、供应商、物品编号、物品名称、规格、状态。
+    expect(within(dialog).getByRole('textbox', { name: 'Search by order number' })).toBeVisible();
+    expect(within(dialog).getByRole('textbox', { name: 'Order number' })).toBeVisible();
+    expect(within(dialog).getByRole('combobox', { name: 'Supplier' })).toBeVisible();
+    expect(within(dialog).getByRole('textbox', { name: 'Item code' })).toBeVisible();
+    expect(within(dialog).getByRole('textbox', { name: 'Item name' })).toBeVisible();
+    expect(within(dialog).getByRole('textbox', { name: 'Specification' })).toBeVisible();
+    expect(within(dialog).getByRole('combobox', { name: 'Status' })).toBeVisible();
+
+    // 行上有供应商与物品概要。
+    expect(await within(dialog).findByText('CG-20261201-0001', {}, WAIT)).toBeVisible();
+    expect(within(dialog).getByText('Sample Supplier')).toBeVisible();
+    expect(within(dialog).getByText('M001 Sample Sheet Metal')).toBeVisible();
+
+    await user.type(within(dialog).getByRole('textbox', { name: 'Item code' }), 'M001');
+    await user.click(within(dialog).getByRole('button', { name: 'Filters' }));
+    await waitFor(
+      () => {
+        const requests = api.mock.calls
+          .map(([call]) => call)
+          .filter((call) => call.path.startsWith('purchase-orders/receivable'));
+        expect(requests.at(-1)?.query).toMatchObject({ itemCode: 'M001' });
+      },
+      WAIT,
+    );
+  });
+});
+
+describe('R-071 条目 4：出入库列表的入库方、物品摘要、金额与筛选', () => {
+  const listed = () =>
+    doc({
+      partner: { id: 's1', code: 'SU001', name: 'Sample Supplier' },
+      itemSummary: [
+        { code: 'M001', name: 'Sample Sheet Metal', spec: '1.5mm', unitCode: 'KG' },
+      ],
+      payableTotal: 120,
+    });
+
+  it('持价格动作的会话看到入库方、物品摘要与金额列', async () => {
+    const pricedKeeper: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [...keeper.permissions, permission('inventory', ['stockPriceView'])],
+    };
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'stock-docs'
+        ? pageOf([listed()])
+        : lookups(call);
+    await renderAt('/inbound-orders', pricedKeeper);
+
+    expect(await screen.findByText('Sample Supplier', {}, WAIT)).toBeVisible();
+    expect(screen.getByText('M001 Sample Sheet Metal')).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Received from' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Item summary' })).toBeVisible();
+    expect(await screen.findByText('120', {}, WAIT)).toBeVisible();
+  });
+
+  it('没有价格动作的会话没有任何金额列', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'stock-docs'
+        ? pageOf([listed()])
+        : lookups(call);
+    await renderAt('/inbound-orders', viewer);
+
+    expect(await screen.findByText('Sample Supplier', {}, WAIT)).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Item summary' })).toBeVisible();
+    expect(screen.queryByText('120')).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Payable amount' })).toBeNull();
+  });
+
+  it('仓库、物料、来源类型与上游单据四个筛选都写进请求', async () => {
+    const filterKeeper: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        ...keeper.permissions,
+        permission('purchaseOrders', ['receive']),
+      ],
+    };
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'stock-docs') {
+        return pageOf([listed()]);
+      }
+      if (call.method === 'GET' && call.path.startsWith('purchase-orders/receivable')) {
+        return pageOf([{
+          id: 'order-1',
+          orderNo: 'CG-20261201-0001',
+          orderDate: '2026-12-01',
+          status: 'ordered',
+          warehouseId: null,
+          latestDeliveryDate: null,
+          contactName: null,
+          contactPhone: null,
+          supplier: { id: 's1', code: 'SU001', name: 'Sample Supplier' },
+          itemSummary: [],
+          lines: [{
+            id: 'ol1', orderId: 'order-1', itemId: 'i1', qty: 5, remainingQty: 5,
+            deliveryDate: null,
+            item: { id: 'i1', code: 'M001', name: 'Sample Sheet Metal', spec: '1.5mm', unitCode: 'KG' },
+          }],
+        }]);
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders', filterKeeper);
+    await screen.findByText('Sample Supplier', {}, WAIT);
+
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+
+    await user.click(await screen.findByRole('combobox', { name: 'Warehouse' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Sample Warehouse' }, WAIT));
+    await waitFor(
+      () =>
+        expect(calls('GET', 'stock-docs').at(-1)?.query).toMatchObject({
+          docType: 'in',
+          warehouseId: 'w1',
+        }),
+      WAIT,
+    );
+
+    await user.click(screen.getByRole('combobox', { name: 'Item' }));
+    await user.click(await screen.findByRole('option', { name: 'M001 Sample Sheet Metal' }, WAIT));
+    await waitFor(
+      () => expect(calls('GET', 'stock-docs').at(-1)?.query).toMatchObject({ itemId: 'i1' }),
+      WAIT,
+    );
+
+    await user.click(screen.getByRole('combobox', { name: 'Source type' }));
+    await user.click(await screen.findByRole('option', { name: 'From purchase order' }, WAIT));
+    await waitFor(
+      () =>
+        expect(calls('GET', 'stock-docs').at(-1)?.query).toMatchObject({
+          sourceType: 'purchase_order',
+        }),
+      WAIT,
+    );
+
+    // 上游单据用订单选择器，不填内部 id。
+    await user.click(screen.getByRole('button', { name: 'Select a source document' }));
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Select order CG-20261201-0001' }, WAIT),
+    );
+    await waitFor(
+      () => expect(calls('GET', 'stock-docs').at(-1)?.query).toMatchObject({ sourceId: 'order-1' }),
+      WAIT,
+    );
+  });
+});
 describe('R-071 条目 3：出库单物流与销售员、明细辅助单位', () => {
   it('出库单表头能录物流与销售方，明细能录单位关系、基本单位数量与辅助单位', async () => {
     const auxKeeper: AuthorizationSnapshot = {
@@ -1466,4 +1673,3 @@ describe('R-071 条目 3：出库单物流与销售员、明细辅助单位', ()
     expect(screen.getByText('carton')).toBeVisible();
   });
 });
-

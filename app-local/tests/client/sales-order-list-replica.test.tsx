@@ -1,0 +1,265 @@
+import { apiClientToken } from '@nocobase/app-client';
+import {
+  AuthenticationProvider,
+  authenticationClientToken,
+} from '@nocobase/app-plugin-authentication/client';
+import {
+  AuthorizationClient,
+  authorizationClientToken,
+  type AuthorizationSnapshot,
+} from '@nocobase/app-plugin-authorization/client';
+import {
+  answerApi,
+  renderWithApp,
+  type ApiCall,
+} from '@nocobase/app-testing/client';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import enUS from '../../client/locales/en-US.js';
+import SalesOrdersPage from '../../client/pages/sales-orders/index.js';
+
+import packageMetadata from '../../package.json' with { type: 'json' };
+
+/**
+ * R-022 复刻补齐第 4 条：销售订单列表的新列、六个筛选与页脚合计。
+ * 真实的应用 hook 与路由容器，只把 HTTP 换成夹具；示例数据一律编造。
+ */
+const T = 15_000;
+const WAIT = { timeout: T };
+const manager: AuthorizationSnapshot = { unrestricted: true, permissions: [] };
+const viewOnly: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    { resource: { type: 'composite', id: 'salesOrders' }, actions: ['view'] },
+    { resource: { type: 'page', id: 'salesOrders' }, actions: ['access'] },
+  ],
+};
+
+const copy = { salesOrders: enUS.salesOrders };
+
+const order = (overrides: Record<string, unknown> = {}) => ({
+  id: 'so1',
+  orderNo: 'XS-20261201-0001',
+  orderDate: '2026-12-01',
+  status: 'draft',
+  remark: 'Sample remark',
+  submittedAt: null,
+  createdAt: '2026-12-01T02:00:00.000Z',
+  updatedAt: '2026-12-01T02:00:00.000Z',
+  sourceSystem: null,
+  sourceKey: null,
+  warehouseId: null,
+  contactName: null,
+  contactPhone: null,
+  deliveryAddress: null,
+  settlementCode: null,
+  projectCode: null,
+  handlerUserId: null,
+  // handler 只在详情回；列表行的夹具照契约不带这个键（R-022 返工）。
+  totalQty: 2,
+  latestDeliveryDate: null,
+  customerId: 'c1',
+  customer: { id: 'c1', code: 'CU-1', name: 'Sample customer', status: 'active' },
+  customerOrderNo: null,
+  quotationId: null,
+  currencyCode: 'CNY',
+  receiptStatus: 'none',
+  invoiceStatus: 'none',
+  taxIncludedTotal: 22.6,
+  payableTotal: 22.6,
+  paidAmount: 0,
+  invoicedAmount: 0,
+  discountAmount: 0,
+  taxExcludedTotal: 20,
+  taxTotal: 2.6,
+  receivedAmount: 0,
+  itemSummary: [
+    { code: 'ITEM-1', name: 'Sample item', spec: null, unitCode: 'PCS' },
+  ],
+  ...overrides,
+});
+
+const page = (...items: Record<string, unknown>[]) => ({
+  items,
+  total: items.length,
+  page: 1,
+  pageSize: 20,
+});
+
+let permissions: AuthorizationSnapshot;
+let answer: (call: ApiCall) => unknown;
+const api = vi.fn((call: ApiCall) =>
+  call.path === 'authorization/permissions'
+    ? { data: permissions }
+    : answer(call),
+);
+const getSession = vi.fn(async () => ({ data: null }));
+
+async function renderAt(route: string, grants: AuthorizationSnapshot) {
+  permissions = grants;
+  return renderWithApp(
+    <AuthenticationProvider>
+      <Routes>
+        <Route path='/sales-orders' element={<SalesOrdersPage />} />
+      </Routes>
+    </AuthenticationProvider>,
+    {
+      route,
+      namespace: packageMetadata.name,
+      namespaces: { [packageMetadata.name]: { ...enUS, ...copy } },
+      fetch: answerApi(api),
+      services: (app) => {
+        app.container.instance(authenticationClientToken, { getSession });
+        app.container.singleton(
+          authorizationClientToken,
+          (resolver) =>
+            new AuthorizationClient(resolver.resolve(apiClientToken)),
+        );
+      },
+    },
+  );
+}
+
+const calls = (method: string) =>
+  api.mock.calls.map(([call]) => call).filter((call) => call.method === method);
+const notFound = () => new Response(null, { status: 404 });
+
+beforeEach(() => {
+  api.mockClear();
+  getSession.mockClear();
+  answer = notFound;
+});
+
+describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
+  it('renders the customer, amounts, currency and the page / all totals for a priced session', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: 22.6, allTotal: 22.6, count: 1 };
+      if (call.method === 'GET')
+        return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders', manager);
+
+    expect(await screen.findByText('XS-20261201-0001', {}, WAIT)).toBeInTheDocument();
+    expect(screen.getByText('Sample customer')).toBeInTheDocument();
+    expect(screen.getByText('CU-1')).toBeInTheDocument();
+    // 七个新列里有六个是表头；物品概况是既有的列。
+    for (const header of [
+      copy.salesOrders.fields.customer,
+      copy.salesOrders.fields.taxIncludedTotal,
+      copy.salesOrders.fields.payableTotal,
+      copy.salesOrders.fields.paidAmount,
+      copy.salesOrders.fields.invoicedAmount,
+      copy.salesOrders.fields.currencyCode,
+    ]) {
+      expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument();
+    }
+    expect(screen.getByText('CNY')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('sales-order-totals')).toHaveTextContent('This page: 22.60');
+      expect(screen.getByTestId('sales-order-totals')).toHaveTextContent('All matching orders: 22.60');
+    }, WAIT);
+    const summary = calls('GET').find((call) => call.path === 'sales-orders/summary');
+    expect(summary).toBeDefined();
+  });
+
+  it('hides every money column and the totals line from a session without viewPrice', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order({
+        taxIncludedTotal: undefined,
+        payableTotal: undefined,
+        paidAmount: undefined,
+        invoicedAmount: undefined,
+      }));
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders', viewOnly);
+    expect(await screen.findByText('XS-20261201-0001', {}, WAIT)).toBeInTheDocument();
+    expect(screen.getByText('Sample customer')).toBeInTheDocument();
+    expect(screen.getByText('CNY')).toBeInTheDocument();
+    for (const header of [
+      copy.salesOrders.fields.taxIncludedTotal,
+      copy.salesOrders.fields.payableTotal,
+      copy.salesOrders.fields.paidAmount,
+      copy.salesOrders.fields.invoicedAmount,
+    ]) {
+      expect(screen.queryByRole('columnheader', { name: header })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByTestId('sales-order-totals')).not.toBeInTheDocument();
+    expect(calls('GET').some((call) => call.path === 'sales-orders/summary')).toBe(false);
+  });
+
+  it('restores stacked filters from the URL and sends the same filters to list and summary', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: 22.6, allTotal: 22.6, count: 1 };
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt(
+      '/sales-orders?receiptStatus=done&invoiceStatus=partial&itemId=i1&currencyCode=CNY&settlementCode=SET&handlerUserId=u1',
+      manager,
+    );
+    await screen.findByText('XS-20261201-0001', {}, WAIT);
+    const listCall = calls('GET').find((call) => call.path === 'sales-orders');
+    expect(listCall?.query).toMatchObject({
+      receiptStatus: 'done',
+      invoiceStatus: 'partial',
+      itemId: 'i1',
+      currencyCode: 'CNY',
+      settlementCode: 'SET',
+      handlerUserId: 'u1',
+      page: '1',
+    });
+    const summaryCall = calls('GET').find((call) => call.path === 'sales-orders/summary');
+    expect(summaryCall?.query).toMatchObject({
+      receiptStatus: 'done',
+      invoiceStatus: 'partial',
+      itemId: 'i1',
+      currencyCode: 'CNY',
+      settlementCode: 'SET',
+      handlerUserId: 'u1',
+    });
+    // 有筛选生效时筛选面板默认展开，当前值看得见。
+    expect(screen.getByRole('combobox', {
+      name: copy.salesOrders.filters.receiptStatus,
+    })).toHaveTextContent(copy.salesOrders.receiptStatus.done);
+  });
+
+  it('applies a filter from the panel to the URL and resets the page', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: 22.6, allTotal: 22.6, count: 1 };
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders?page=2', manager);
+    await screen.findByText('XS-20261201-0001', {}, WAIT);
+    await userEvent.click(
+      await screen.findByRole('button', { name: /filter/i }, WAIT),
+    );
+    const receipt = await screen.findByRole('combobox', {
+      name: copy.salesOrders.filters.receiptStatus,
+    }, WAIT);
+    await userEvent.click(receipt);
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: copy.salesOrders.receiptStatus.done,
+      }, WAIT),
+    );
+    await waitFor(() => {
+      const last = calls('GET')
+        .filter((call) => call.path === 'sales-orders')
+        .at(-1);
+      expect(last?.query).toMatchObject({ receiptStatus: 'done', page: '1' });
+    }, WAIT);
+  });
+});

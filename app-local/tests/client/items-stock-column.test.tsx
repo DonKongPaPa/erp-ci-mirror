@@ -15,7 +15,7 @@ import {
 } from '@nocobase/app-testing/client';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
@@ -54,12 +54,26 @@ const api = vi.fn((call: ApiCall) =>
 );
 const getSession = vi.fn(async () => ({ data: null }));
 
+/** 断言「地址栏」与页面是同一份状态：只改 URL 不改界面的缺陷会在这里露出来。 */
+function LocationProbe() {
+  const { search } = useLocation();
+  return <output data-testid='location-search'>{search}</output>;
+}
+
 async function renderItems(grants: AuthorizationSnapshot) {
   permissions = grants;
   return renderWithApp(
     <AuthenticationProvider>
       <Routes>
-        <Route path='/items' element={<ItemsPage />} />
+        <Route
+          path='/items'
+          element={
+            <>
+              <ItemsPage />
+              <LocationProbe />
+            </>
+          }
+        />
       </Routes>
     </AuthenticationProvider>,
     {
@@ -104,6 +118,44 @@ it('R-019 复刻补齐：有库存读权限时看到当前库存列，并能按�
       .map(([call]) => call as ApiCall)
       .find((call) => call.method === 'GET' && call.path === 'items' && call.query?.stockStatus === 'belowMin');
     expect(itemCall, '库存状况筛选应写进 GET 查询串').toBeDefined();
+  }, WAIT);
+  // 控件回显、地址栏与请求一致（缺陷 D1：只写地址栏，控件仍显示「全部」）。
+  await waitFor(
+    () => expect(combo).toHaveTextContent('Below minimum'),
+    WAIT,
+  );
+  await waitFor(
+    () =>
+      expect(screen.getByTestId('location-search')).toHaveTextContent(
+        'stockStatus=belowMin',
+      ),
+    WAIT,
+  );
+  // 展示状态与「含已停用」也走同一个键 → 响应式路径，一并钉住。
+  const display = await screen.findByRole(
+    'combobox',
+    { name: 'Display status' },
+    WAIT,
+  );
+  await user.click(display);
+  await user.click(await screen.findByRole('option', { name: 'Hidden' }, WAIT));
+  await waitFor(
+    () =>
+      expect(screen.getByTestId('location-search')).toHaveTextContent(
+        'displayStatus=inactive',
+      ),
+    WAIT,
+  );
+  await waitFor(() => {
+    const itemCall = api.mock.calls
+      .map(([call]) => call as ApiCall)
+      .find(
+        (call) =>
+          call.method === 'GET' &&
+          call.path === 'items' &&
+          call.query?.displayStatus === 'inactive',
+      );
+    expect(itemCall, '展示状态筛选应写进 GET 查询串').toBeDefined();
   }, WAIT);
 });
 

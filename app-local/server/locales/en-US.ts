@@ -115,6 +115,16 @@ const enUS = {
       personInvalid: 'The salesperson is not an active employee.',
     },
   },
+  // R-022 replica 7: quotation parameter and formula rule messages.
+  quotationConfigs: {
+    errors: {
+      paramNotFound: 'That quotation parameter does not exist.',
+      formulaNotFound: 'That quotation formula does not exist.',
+      paramNameTaken: 'A quotation parameter with that name already exists.',
+      paramRangeInvalid: 'The minimum must not exceed the maximum.',
+      formulaItemInvalid: 'The item chosen by the formula does not exist or is inactive.',
+    },
+  },
   employees: {
     errors: {
       'target-user-not-found': 'That account does not exist.',

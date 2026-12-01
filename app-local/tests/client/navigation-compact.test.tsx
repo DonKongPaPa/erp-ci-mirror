@@ -294,4 +294,72 @@ describe('compact navigation height (R-085 加片)', () => {
       if (originalScroll) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScroll);
     }
   });
+
+  it('settles instead of measuring itself into a render loop (defect D1)', async () => {
+    const originalClient = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'clientHeight',
+    );
+    const originalScroll = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'scrollHeight',
+    );
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get() {
+        return (this as HTMLElement).classList.contains('app-navigation')
+          ? 200
+          : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get() {
+        const element = this as HTMLElement;
+        if (!element.classList.contains('app-navigation')) return 0;
+        // 当前组展开就超出可用高度、收起就放得下。旧实现把这份读数直接喂回「要不要收起当前组」，
+        // 每一量都翻一次；同步更新把调度器占满，路由的地址栏更新（页签、筛选）因此提交不了。
+        return element.querySelector('nav [aria-expanded="true"]')
+          ? 260
+          : 180;
+      },
+    });
+    try {
+      render(
+        <MemoryRouter>
+          <SidebarPreferenceProvider value={sidebarPreference}>
+            <AppSidebarProvider>
+              <AppSidebar label='Navigation'>
+                <NavigationMenu
+                  items={items}
+                  label='Menu'
+                  selectedKey={pageKey('BetaOne')}
+                />
+              </AppSidebar>
+            </AppSidebarProvider>
+          </SidebarPreferenceProvider>
+        </MemoryRouter>,
+        { wrapper: I18n },
+      );
+      await waitFor(() => collapsed('Beta'));
+      // 等一拍再断言：振荡的实现会在这里变回展开，或已经因最大更新深度报错。
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      collapsed('Beta');
+      collapsed('Alpha');
+      collapsed('Gamma');
+    } finally {
+      if (originalClient)
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'clientHeight',
+          originalClient,
+        );
+      if (originalScroll)
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'scrollHeight',
+          originalScroll,
+        );
+    }
+  });
 });

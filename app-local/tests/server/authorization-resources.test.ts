@@ -1363,6 +1363,9 @@ test('R-013: booting the authorization resources provider twice registers once',
     // R-022 复刻波 1：报价单头与明细两张表。
     'quotations',
     'quotationLines',
+    // R-022 复刻补齐第 7 条：报价参数与报价公式两张表。
+    'quotationParams',
+    'quotationFormulas',
     // R-021 加片：单据附件通用表。
     'docFiles',
     // R-065：支出与到票各两张表。
@@ -1543,6 +1546,25 @@ test('R-065: 采购与销售各有自己的窄 financeView，不是借同一份�
   expect(actionsOf('purchaseOrders')).toContain('financeView');
   // R-065 复刻波 2：销售侧的 financeView 是自己声明的窄动作，不是借采购授权。
   expect(actionsOf('salesOrders')).toContain('financeView');
+});
+
+/** R-022 复刻补齐第 7 条：报价参数与公式一个资源、三个动作，没有删除与页面目录。 */
+test('R-022 replica 7: registers quotationConfigs with view / create / update and no delete', async ({
+  app,
+}) => {
+  const authz = app.container.resolve(authorizationToken);
+  const actionsOf = (id: string): readonly string[] =>
+    authz.compositeResources.list()
+      .find((resource) => resource.name === id)
+      ?.actions.map((action) => action.name)
+      .sort() ?? [];
+  expect(actionsOf('quotationConfigs')).toEqual(['create', 'update', 'view']);
+  for (const table of ['quotationParams', 'quotationFormulas']) {
+    const definition = authz.database.collections.list().find((entry) => entry.name === table);
+    expect(definition, `${table} 没有登记`).toBeDefined();
+    expect(definition?.actions, `${table} 不该登记删除`).toEqual(['read', 'create', 'update']);
+  }
+  expect(authz.ui.placementOf({ type: 'composite', id: 'quotationConfigs' })).toBeUndefined();
 });
 
 /** R-070 IQC 与加片二：七个动作逐一登记，两张表不登记删除，不进角色编辑器目录。 */

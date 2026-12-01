@@ -207,4 +207,30 @@ describe('检验单详情场景与挂点', () => {
     await renderAt('/inspections/ins-iqc', unrestricted);
     expect(await screen.findByText('PO-0001', {}, WAIT)).toBeVisible();
   });
+
+  it('回读检验损耗与留样数量（RS-IQC-003 详情原样回读）', async () => {
+    handlers = {
+      ...handlers,
+      'GET inspections/ins-iqc': () => ({
+        ...iqc, lines: [line({ lossQty: 1, retainedQty: 0.5 })], files: [],
+      }),
+    };
+    await renderAt('/inspections/ins-iqc', unrestricted);
+
+    // 先等到明细表真的渲染出来，再断言两列表头与带值单元格。
+    expect(
+      await screen.findByRole(
+        'columnheader',
+        { name: text('inspections.fields.lossQty') },
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('columnheader', {
+        name: text('inspections.fields.retainedQty'),
+      }),
+    ).toBeVisible();
+    expect(screen.getByTestId('detail-loss-0')).toHaveTextContent('1');
+    expect(screen.getByTestId('detail-retained-0')).toHaveTextContent('0.5');
+  });
 });

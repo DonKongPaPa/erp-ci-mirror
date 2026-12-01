@@ -43,7 +43,9 @@ import {
   Receipt,
   ReceiptText,
   RotateCcw,
+  Ruler,
   ScanLine,
+  Sigma,
   Sparkles,
   ScrollText,
   Route,
@@ -95,6 +97,9 @@ export const PAGE_ICONS: Readonly<Record<string, LucideIcon>> = {
   inspections: ShieldCheck,
   salesOrders: ReceiptText,
   quotations: BadgePercent,
+  // R-022 复刻补齐第 7 条：报价参数与报价公式各用一个不重复的图标。
+  quotationParams: Ruler,
+  quotationFormulas: Sigma,
   orderLedger: TableProperties,
   // R-071 第 3 条：联系记录三页沿用路由登记的图标；三者的图标与既有页面不重复（见导航图标测试）。
   contactRecords: MessageSquareText,

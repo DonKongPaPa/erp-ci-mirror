@@ -29,7 +29,7 @@ export interface Item {
   readonly purchaseLeadDays: number | null;
   /** 复刻补齐 第 1 条：无 inventory:stockView 时服务端不回这两个键。 */
   readonly currentStock?: number;
-  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal';
+  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal' | 'negative';
   readonly note: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -136,7 +136,7 @@ export interface ItemListQuery {
   readonly status?: ItemStatus;
   readonly itemType?: ItemType;
   readonly categoryCode?: string;
-  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal';
+  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal' | 'negative';
   readonly displayStatus?: 'active' | 'inactive';
   readonly page?: number;
   readonly pageSize?: number;

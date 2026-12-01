@@ -128,6 +128,9 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // R-096 复刻补齐（第二批）：销售补客户详情开票 / 收款窄读的新种子，排在 202611300011 之后；随本片入库后不可改。
   '202612010001_seed_customer_finance_ledger_grant.ts':
     'a0ad0e82a968877488ddf8e0471f69421517aa656d2ade8f2a0bb81e6399675e',
+  // R-022 复刻补齐第 7 条：销售补报价参数与公式授权的新种子，排在 202612010020 之后；随本片入库后不可改。
+  '202612010021_seed_quotation_config_grants.ts':
+    'a9c31413c15727099fbe2b6009e1762b4460ac741891953e0204827efb93e956',
 };
 
 const RULE =

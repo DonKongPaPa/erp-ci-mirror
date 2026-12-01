@@ -167,6 +167,24 @@ export default function InspectionDetailPage(): ReactElement {
         cell: ({ row }) => number(row.original.samplingQualifiedQty, locale),
       },
       {
+        id: 'lossQty',
+        header: t('inspections.fields.lossQty'),
+        cell: ({ row }) => (
+          <span data-testid={`detail-loss-${row.index}`} className='tabular-nums'>
+            {number(row.original.lossQty, locale)}
+          </span>
+        ),
+      },
+      {
+        id: 'retainedQty',
+        header: t('inspections.fields.retainedQty'),
+        cell: ({ row }) => (
+          <span data-testid={`detail-retained-${row.index}`} className='tabular-nums'>
+            {number(row.original.retainedQty, locale)}
+          </span>
+        ),
+      },
+      {
         id: 'releasableQty',
         header: t('inspections.fields.releasableQty'),
         cell: ({ row }) => (

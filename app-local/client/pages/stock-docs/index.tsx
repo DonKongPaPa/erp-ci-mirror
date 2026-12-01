@@ -28,16 +28,26 @@ import { LegacySourceBadge } from '#components/erp/legacy-docs';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { StatusBadge } from '#components/status-badge';
-import { dateInputValue, endOfDay, formatDateTime, startOfDay } from '../stock/format.js';
+import { dateInputValue, endOfDay, formatDateTime, formatQty, startOfDay } from '../stock/format.js';
 import { DateField } from '#components/erp/date-field';
+import { Button } from '#components/ui/button';
+import { ITEMS_RESOURCE, itemLabel, useInventoryLookup } from '../stock/lookup.js';
 
 import { StockDocsClient, type StockDocSummary } from './client.js';
 import type { StockKind } from './kind.js';
 import { isNotDraft } from './model.js';
+import { OrderPickerDialog } from './order-picker.js';
+import type { NarrowOrder } from '../orders/client.js';
 import { INVENTORY_RESOURCE } from '../warehouses/page-id.js';
 
 const detailLink = (def: StockKind, doc: StockDocSummary): string =>
   `${def.base}/${encodeURIComponent(doc.id)}`;
+
+/** 端点的来源单据类型（建单只允许前两种，过滤放开到六种）。 */
+const sourceTypeOptions = [
+  'purchase_order', 'sales_order', 'outsourcingOrder',
+  'productionIssue', 'materialReturn', 'workOrder',
+] as const;
 
 /**
  * 入库单、出库单的列表（`/inbound-orders`、`/outbound-orders`，R-020）：搜索（单号或备注），
@@ -54,16 +64,23 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
   const view = useCan({ resource: INVENTORY_RESOURCE, action: 'stockView' });
   const write = useCan({ resource: INVENTORY_RESOURCE, action: 'stockWrite' });
   const voiding = useCan({ resource: INVENTORY_RESOURCE, action: 'stockVoid' });
+  const priceView = useCan({ resource: INVENTORY_RESOURCE, action: 'stockPriceView' });
+  const itemsView = useCan({ resource: ITEMS_RESOURCE, action: 'view' });
+  const warehouseView = useCan({ resource: INVENTORY_RESOURCE, action: 'warehouseView' });
+  const lookup = useInventoryLookup({ items: itemsView.can, warehouses: warehouseView.can });
   const canWrite = write.can;
   const canVoid = voiding.can;
   const list = useEntityList<StockDocSummary>({
     path: 'stock-docs',
     fixed: { docType: def.kind },
-    filterKeys: ['status', 'from', 'to'],
+    filterKeys: ['status', 'from', 'to', 'warehouseId', 'itemId', 'sourceType', 'sourceId'],
     enabled: view.can,
     pending: view.isPending,
   });
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // R-071 条目 4：上游单据用订单选择器，不让人填内部 id。
+  const [pickingSource, setPickingSource] = useState(false);
+  const [pickedSource, setPickedSource] = useState('');
   const [voidTarget, setVoidTarget] = useState<StockDocSummary>();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
@@ -171,6 +188,26 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
         ),
       },
       {
+        id: 'partner',
+        header: t(def.kind === 'in' ? 'stockDocs.columns.receivedFrom' : 'stockDocs.columns.issuedTo'),
+        cell: ({ row }) => row.original.partner?.name ?? row.original.partnerId ?? '—',
+      },
+      {
+        id: 'itemSummary',
+        header: t('stockDocs.columns.itemSummary'),
+        cell: ({ row }) => {
+          const items = row.original.itemSummary ?? [];
+          if (items.length === 0) return '—';
+          const names = items.slice(0, 3).map((one) => `${one.code} ${one.name}`);
+          return (
+            <span title={items.map((one) => `${one.code} ${one.name}`).join('\n')}>
+              {names.join('、')}
+              {items.length > 3 ? ` +${items.length - 3}` : ''}
+            </span>
+          );
+        },
+      },
+      {
         id: 'createdAt',
         header: t('stockDocs.columns.createdAt'),
         cell: ({ row }) => (
@@ -179,6 +216,19 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
           </span>
         ),
       },
+      ...(priceView.can
+        ? [{
+            id: 'payableTotal',
+            header: t(`${def.kind === 'in' ? 'purchaseOrders' : 'salesOrders'}.payableLabel`),
+            cell: ({ row }: CellContext<StockDocSummary, unknown>) => (
+              <span className='tabular-nums'>
+                {row.original.payableTotal === null || row.original.payableTotal === undefined
+                  ? '—'
+                  : formatQty(row.original.payableTotal, locale)}
+              </span>
+            ),
+          } satisfies ColumnDef<StockDocSummary>]
+        : []),
       {
         id: 'status',
         header: t('erp.fields.status'),
@@ -194,7 +244,7 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
       // 没有任何写权限的人整列操作都不画。
       ...(canWrite || canVoid ? [actions] : []),
     ];
-  }, [t, locale, def, canWrite, canVoid, location.search]);
+  }, [t, locale, def, canWrite, canVoid, priceView.can, location.search]);
 
   const statusOptions = useMemo(
     () =>
@@ -276,6 +326,60 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
                 options={statusOptions}
                 onChange={(value) => list.setFilter('status', value)}
               />
+              <SelectFilter
+                label={t('stockDocs.filters.warehouse')}
+                value={list.filters.warehouseId ?? ''}
+                options={lookup.warehouses.map((one) => ({
+                  value: one.id,
+                  label: one.name,
+                }))}
+                onChange={(value) => list.setFilter('warehouseId', value)}
+              />
+              <SelectFilter
+                label={t('stockDocs.filters.item')}
+                value={list.filters.itemId ?? ''}
+                options={lookup.items.map((one) => ({
+                  value: one.id,
+                  label: itemLabel(one),
+                }))}
+                onChange={(value) => list.setFilter('itemId', value)}
+              />
+              <SelectFilter
+                label={t('stockDocs.filters.sourceType')}
+                value={list.filters.sourceType ?? ''}
+                options={sourceTypeOptions.map((one) => ({
+                  value: one,
+                  label: t(`stockDocs.source.${one}`),
+                }))}
+                onChange={(value) => list.setFilter('sourceType', value)}
+              />
+              <div className='flex w-48 flex-col gap-1.5'>
+                <span className='text-sm font-medium'>
+                  {t('stockDocs.filters.sourceId')}
+                </span>
+                <Button
+                  type='button'
+                  variant='outline'
+                  className='justify-start overflow-hidden'
+                  onClick={() => setPickingSource(true)}
+                >
+                  {pickedSource || t('stockDocs.filters.sourceIdPick')}
+                </Button>
+                {list.filters.sourceId ? (
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    onClick={() => {
+                      list.setFilter('sourceId', '');
+                      list.setFilter('sourceType', '');
+                      setPickedSource('');
+                    }}
+                  >
+                    {t('stockDocs.filters.clearSource')}
+                  </Button>
+                ) : null}
+              </div>
               <DateFilter
                 label={t('stockDocs.filters.from')}
                 value={dateInputValue(list.filters.from ?? '')}
@@ -301,6 +405,19 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
         onCancel={() => setVoidTarget(undefined)}
         onConfirm={(reason) => {
           if (voidTarget) void runRef.current(voidTarget, reason);
+        }}
+      />
+      <OrderPickerDialog
+        def={def}
+        open={pickingSource}
+        onOpenChange={setPickingSource}
+        onPick={(order: NarrowOrder) => {
+          list.setFilter(
+            'sourceType',
+            def.kind === 'in' ? 'purchase_order' : 'sales_order',
+          );
+          list.setFilter('sourceId', order.id);
+          setPickedSource(order.orderNo);
         }}
       />
       {/* 新建、详情（及其上的编辑）从这里出来。 */}

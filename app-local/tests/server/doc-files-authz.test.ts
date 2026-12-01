@@ -135,7 +135,7 @@ test('风险反向：不存在的文件 404，超过 10 个 400，任何响应�
  * 只有建动作的人能上传并绑定，但取不到内容；只有窄读的仓管也取不到。
  */
 test('绑定到检验单：建/改动作可上传，内容按 inspectionOrders.view 读', async ({
-  testApp, connection,
+  testApp, app, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const item = await createItem(connection);
@@ -146,6 +146,10 @@ test('绑定到检验单：建/改动作可上传，内容按 inspectionOrders.v
   const creator = await makeRoleUser(admin, testApp, 'r070filecreator', [
     { resource: { type: 'composite', id: 'inspectionOrders' }, actions: [{ action: 'create' }] },
   ]);
+  // 撤掉基线 staff：staff 自带别的单据写动作，留着会让 WRITE_CHECKS 的检验单条目
+  // 失去判别性（删掉 inspectionOrders 写检查，上传照样绿）。撤掉后只剩 create。
+  await app.container.resolve(authorizationToken)
+    .permissionSets.revoke(`user:${creator.id}:staff`);
   await createEmployee(connection, creator.id);
   const uploaded = await upload(creator.session, 'inspection.pdf');
   expect(uploaded.status, `上传失败：${await uploaded.clone().text()}`).toBe(201);

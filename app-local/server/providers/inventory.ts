@@ -261,7 +261,17 @@ export interface StockDocRecord {
   /** R-070 加片二：带 FQC 建的完工入库单才带这个键；明细不写检验列。 */
   readonly fqcInspectionId?: string;
   readonly files?: readonly DocFileView[];
+  /** R-071 条目 4：列表行由明细联物料拼出的物品概要；详情与行上没有这个键。 */
+  readonly itemSummary?: readonly ItemSummary[];
   readonly lines: readonly StockDocLineRecord[];
+}
+
+/** R-071 跨域口径：列表的物品概要是四键数组，不带价格与联系方式。 */
+export interface ItemSummary {
+  readonly code: string;
+  readonly name: string;
+  readonly spec: string | null;
+  readonly unitCode: string;
 }
 
 export interface BalanceRecord {
@@ -312,6 +322,11 @@ export interface DocListQuery extends PageQuery {
   readonly stocktakingId?: string;
   readonly transferDocId?: string;
   readonly returnDocId?: string;
+  /** R-071 条目 4：按明细所在的仓库 / 物料筛单据（有任一行相符即命中）。 */
+  readonly warehouseId?: string;
+  readonly itemId?: string;
+  readonly sourceType?: SourceType;
+  readonly sourceId?: string;
 }
 export interface BalanceListQuery extends PageQuery {
   readonly itemId?: string;
@@ -838,6 +853,58 @@ async function warehousesOf(
   return byDoc;
 }
 
+interface ItemSummaryRow {
+  id: string;
+  code: string;
+  name: string;
+  spec: string | null;
+  unit_code: string;
+}
+
+/**
+ * R-071 条目 4：列表行的物品概要，由明细行联 `items` 拼出（只读，不落库）。
+ * 四键数组，按物料编码排序、同一物料在单内只出现一次；不带价格。
+ */
+async function itemSummariesOf(
+  knex: Knex, rows: readonly DocRow[],
+): Promise<Map<string, ItemSummary[]>> {
+  const byDoc = new Map<string, ItemSummary[]>();
+  if (rows.length === 0) return byDoc;
+  const lines = await knex<{ doc_id: string; item_id: string }>('stock_doc_lines')
+    .select('doc_id', 'item_id')
+    .whereIn('doc_id', rows.map((row) => row.id))
+    .distinct();
+  const itemIds = [...new Set(lines.map((line) => line.item_id))];
+  const items = itemIds.length === 0
+    ? []
+    : await knex<ItemSummaryRow>('items')
+      .select('id', 'code', 'name', 'spec', 'unit_code')
+      .whereIn('id', itemIds)
+      .orderBy('code', 'asc');
+  const idsByDoc = new Map<string, Set<string>>();
+  for (const line of lines) {
+    const set = idsByDoc.get(line.doc_id) ?? new Set<string>();
+    set.add(line.item_id);
+    idsByDoc.set(line.doc_id, set);
+  }
+  for (const row of rows) {
+    const ids = idsByDoc.get(row.id);
+    if (ids === undefined) {
+      byDoc.set(row.id, []);
+      continue;
+    }
+    byDoc.set(row.id, items
+      .filter((item) => ids.has(item.id))
+      .map((item) => ({
+        code: item.code,
+        name: item.name,
+        spec: item.spec,
+        unitCode: item.unit_code,
+      })));
+  }
+  return byDoc;
+}
+
 function docSummaryView(row: DocRow, refs: Refs, withPrice: boolean): Omit<StockDocRecord, 'lines'> {
   const { lines: _lines, ...summary } = docView(row, [], refs, withPrice);
   return summary;
@@ -1261,6 +1328,25 @@ export class DatabaseStockReader implements StockReader {
       if (query.stocktakingId !== undefined) void builder.where('stocktaking_id', query.stocktakingId);
       if (query.transferDocId !== undefined) void builder.where('transfer_doc_id', query.transferDocId);
       if (query.returnDocId !== undefined) void builder.where('return_doc_id', query.returnDocId);
+      // R-071 条目 4：仓库 / 物料按明细筛单据；来源单据直接比头上的两列。
+      if (query.warehouseId !== undefined) {
+        void builder.whereExists(
+          knex('stock_doc_lines')
+            .select(knex.raw('1'))
+            .whereRaw('stock_doc_lines.doc_id = stock_docs.id')
+            .where('stock_doc_lines.warehouse_id', query.warehouseId),
+        );
+      }
+      if (query.itemId !== undefined) {
+        void builder.whereExists(
+          knex('stock_doc_lines')
+            .select(knex.raw('1'))
+            .whereRaw('stock_doc_lines.doc_id = stock_docs.id')
+            .where('stock_doc_lines.item_id', query.itemId),
+        );
+      }
+      if (query.sourceType !== undefined) void builder.where('source_type', query.sourceType);
+      if (query.sourceId !== undefined) void builder.where('source_id', query.sourceId);
     });
     const total = await countOf(base);
     const rows = (await base
@@ -1270,10 +1356,12 @@ export class DatabaseStockReader implements StockReader {
       .offset((query.page - 1) * query.pageSize)) as DocRow[];
     const refs = await refsOf(knex, rows);
     const warehouses = await warehousesOf(knex, rows);
+    const itemSummaries = await itemSummariesOf(knex, rows);
     return {
       items: rows.map((row) => ({
         ...docSummaryView(row, refs, withPrice),
         warehouses: warehouses.get(row.id) ?? [],
+        itemSummary: itemSummaries.get(row.id) ?? [],
       })),
       total,
     };

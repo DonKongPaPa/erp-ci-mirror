@@ -96,6 +96,8 @@ const ADDED = [
   'customers', 'suppliers',
   // R-023 复刻补齐 第 4 条：工作时间设置只有写登记（创建 / 更新），没有单据详情端点。
   'workTimeSetting',
+  // R-022 复刻补齐第 7 条：报价参数与公式只有写登记，读取按 quotationConfigs.view 判。
+  'quotationParams', 'quotationFormulas',
 ];
 
 interface ColumnInfo {

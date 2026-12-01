@@ -25,6 +25,7 @@ import { apiRoutes as financeRequestRoutes } from './finance-requests.js';
 import { apiRoutes as orderReviewRoutes } from './order-reviews.js';
 import { apiRoutes as salesOrderRoutes } from './sales-orders.js';
 import { apiRoutes as quotationRoutes } from './quotations.js';
+import { apiRoutes as quotationConfigRoutes } from './quotation-configs.js';
 import { apiRoutes as itemRoutes } from './items.js';
 import { apiRoutes as bomRoutes } from './boms.js';
 import { apiRoutes as materialShortageRoutes } from './material-shortages.js';
@@ -85,6 +86,8 @@ const routes: readonly AppRouteContribution<Application>[] = [
   salesOrderRoutes,
   // R-022 复刻波 1：报价单七条端点；路径不与订单冲突。
   quotationRoutes,
+  // R-022 复刻补齐第 7 条：报价参数与公式的七条端点；路径不与报价单冲突。
+  quotationConfigRoutes,
   itemRoutes,
   bomRoutes,
   // R-019 波 3 加片二：缺料查询六条端点；静态段由 Hono 先于 /:id 区分。

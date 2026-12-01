@@ -8,14 +8,29 @@ import { errorText } from '#components/erp/messages';
 import { Button } from '#components/ui/button';
 
 import type { ReminderRow } from '../order-ledger/model.js';
+import {
+  MAX_IGNORED_REMINDERS,
+  canAddIgnoredReminder,
+  reminderKey,
+} from './dashboard-config.js';
 
 const DAYS = [7, 14, 30] as const;
+
+export interface DeliveryRemindersProps {
+  /** R-086 第三批复刻（RS-HOM-009）：被忽略的提醒键；没有账户偏好时不传。 */
+  readonly ignoredReminders?: readonly string[];
+  readonly onIgnoredRemindersChange?: (next: readonly string[]) => void;
+}
 
 /**
  * R-064 首页「订单交付提醒」：只读窄端点，默认 7 天、块内可改 7/14/30。
  * 只有持 salesOrders.ledgerView 的会话看得到；超期与基准日全由服务端算，这里不比日期。
+ * R-086 第三批复刻：行末可忽略，忽略状态存账户偏好，换浏览器仍保持。
  */
-export function DeliveryReminders(): ReactElement | null {
+export function DeliveryReminders({
+  ignoredReminders = [],
+  onIgnoredRemindersChange,
+}: DeliveryRemindersProps = {}): ReactElement | null {
   const { t } = useTranslation();
   const api = useApiClient();
   const access = useCan({
@@ -54,6 +69,31 @@ export function DeliveryReminders(): ReactElement | null {
   const items = current ? result.items : [];
   const error = current ? result.error : undefined;
   const loading = current === false;
+  // R-086 第三批复刻：忽略状态来自账户偏好；没有偏好时不画忽略入口。
+  const canIgnore = onIgnoredRemindersChange !== undefined;
+  const [showIgnored, setShowIgnored] = useState(false);
+  const [limitReached, setLimitReached] = useState(false);
+  const ignored = new Set(ignoredReminders);
+  const visibleItems = items.filter(
+    (row) => !ignored.has(reminderKey('sales', row.salesOrderId)),
+  );
+  const ignoreOne = (row: ReminderRow): void => {
+    const key = reminderKey('sales', row.salesOrderId);
+    if (ignored.has(key)) return;
+    // 上限与偏好值的 4096 字节对齐；到顶时不静默，给一行可见提示。
+    if (!canAddIgnoredReminder(ignoredReminders, key)) {
+      setLimitReached(true);
+      return;
+    }
+    setLimitReached(false);
+    onIgnoredRemindersChange?.([...ignoredReminders, key]);
+  };
+  const restoreOne = (ignoredKey: string): void => {
+    setLimitReached(false);
+    onIgnoredRemindersChange?.(
+      ignoredReminders.filter((entry) => entry !== ignoredKey),
+    );
+  };
 
   // 权限还没落定或没有授权时什么都不画：不把端点返回的 403 暴露成一块空清单。
   if (access.isPending || !access.can) return null;
@@ -104,6 +144,11 @@ export function DeliveryReminders(): ReactElement | null {
           {errorText(error, t)}
         </p>
       ) : null}
+      {limitReached ? (
+        <p role='alert' className='text-sm text-destructive'>
+          {t('homeDelivery.ignoreLimit', { count: MAX_IGNORED_REMINDERS })}
+        </p>
+      ) : null}
       <ul data-testid='home-delivery-reminders-list' className='flex flex-col divide-y divide-border'>
         {loading ? <li role='status'>{t('status.loading')}</li> : null}
         {!loading && items.length === 0 ? (
@@ -111,8 +156,16 @@ export function DeliveryReminders(): ReactElement | null {
             {t('homeDelivery.empty')}
           </li>
         ) : null}
-        {items.map((row) => (
-          <li key={`${row.salesOrderId}-${row.scope}`} className='py-2'>
+        {!loading && items.length > 0 && visibleItems.length === 0 ? (
+          <li className='text-sm text-muted-foreground'>
+            {t('homeDelivery.allIgnored')}
+          </li>
+        ) : null}
+        {visibleItems.map((row) => (
+          <li
+            key={`${row.salesOrderId}-${row.scope}`}
+            className='flex flex-wrap items-center justify-between gap-2 py-2'
+          >
             <Link
               to={`/sales-orders/${encodeURIComponent(row.salesOrderId)}`}
               aria-label={`${t('homeDelivery.open')} ${row.orderNo}`}
@@ -132,9 +185,58 @@ export function DeliveryReminders(): ReactElement | null {
                     : t('homeDelivery.overdueDays', { days: row.overdueDays })}
               </span>
             </Link>
+            {canIgnore ? (
+              <Button
+                size='sm'
+                variant='ghost'
+                onClick={() => ignoreOne(row)}
+              >
+                {t('homeDelivery.ignore')}
+              </Button>
+            ) : null}
           </li>
         ))}
       </ul>
+      {canIgnore && ignoredReminders.length > 0 ? (
+        <div className='flex flex-col gap-1 border-t border-border pt-2'>
+          <Button
+            size='sm'
+            variant='ghost'
+            className='self-start'
+            aria-expanded={showIgnored}
+            onClick={() => setShowIgnored(!showIgnored)}
+          >
+            {t('homeDelivery.ignoredCount', { count: ignoredReminders.length })}
+          </Button>
+          {showIgnored ? (
+            <ul className='flex flex-col divide-y divide-border'>
+              {ignoredReminders.map((ignoredKey) => {
+                const row = items.find(
+                  (entry) =>
+                    reminderKey('sales', entry.salesOrderId) === ignoredKey,
+                );
+                return (
+                  <li
+                    key={ignoredKey}
+                    className='flex flex-wrap items-center justify-between gap-2 py-2 text-sm'
+                  >
+                    <span className='text-muted-foreground'>
+                      {row?.orderNo ?? ignoredKey}
+                    </span>
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      onClick={() => restoreOne(ignoredKey)}
+                    >
+                      {t('homeDelivery.restore')}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

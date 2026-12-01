@@ -70,6 +70,10 @@ export interface OrderHeaderFields {
   /** R-065 第二片：销售订单详情的已收金额，服务端按已确认收入记录重算。 */
   readonly receivedAmount?: number | null;
   readonly invoicedAmount?: number | null;
+  /** R-022 复刻补齐第 4 条：销售订单的币种与两个窄状态；采购侧没有这几个键。 */
+  readonly currencyCode?: string | null;
+  readonly receiptStatus?: 'none' | 'partial' | 'done';
+  readonly invoiceStatus?: 'none' | 'partial' | 'done';
   readonly files?: readonly DocFile[];
 }
 
@@ -172,6 +176,12 @@ export interface OrderListQuery {
   readonly deliveryFrom?: string;
   readonly deliveryTo?: string;
   readonly customerOrderNo?: string;
+  /** R-022 复刻补齐第 4 条：销售订单的六个新筛选。 */
+  readonly itemId?: string;
+  readonly receiptStatus?: 'none' | 'partial' | 'done';
+  readonly invoiceStatus?: 'none' | 'partial' | 'done';
+  readonly settlementCode?: string;
+  readonly currencyCode?: string;
   readonly page?: number;
   readonly pageSize?: number;
 }
@@ -263,6 +273,13 @@ export interface NarrowOrder {
     readonly contactName?: string | null;
     readonly phone?: string | null;
   } | null;
+  /** R-071 条目 5：仍有剩余的行的物品概要四键数组。 */
+  readonly itemSummary?: readonly {
+    readonly code: string;
+    readonly name: string;
+    readonly spec: string | null;
+    readonly unitCode: string;
+  }[];
   readonly lines: readonly NarrowOrderLine[];
 }
 
@@ -306,6 +323,9 @@ export function toOrder(def: OrderKindDef, raw: OrderResponse): Order {
       paidAmount: raw.paidAmount,
       receivedAmount: raw.receivedAmount,
       invoicedAmount: raw.invoicedAmount,
+      currencyCode: raw.currencyCode,
+      receiptStatus: raw.receiptStatus,
+      invoiceStatus: raw.invoiceStatus,
       files: raw.files,
     }),
     id: raw.id,
@@ -420,7 +440,17 @@ export class OrdersClient {
 
   /** 仓管从待收、待发的订单里选一张：窄形状，里面没有价格与备注。 */
   receivable(
-    query: { q?: string; partnerId?: string; page?: number; pageSize?: number } = {},
+    query: {
+      q?: string;
+      partnerId?: string;
+      status?: string;
+      orderNo?: string;
+      itemCode?: string;
+      itemName?: string;
+      spec?: string;
+      page?: number;
+      pageSize?: number;
+    } = {},
   ): Promise<EntityPage<NarrowOrder>> {
     const search = new URLSearchParams();
     const segment = this.def.id === 'purchase' ? 'receivable' : 'shippable';
@@ -428,6 +458,11 @@ export class OrdersClient {
     for (const [name, value] of Object.entries({
       q: query.q,
       [key]: query.partnerId,
+      status: query.status,
+      orderNo: query.orderNo,
+      itemCode: query.itemCode,
+      itemName: query.itemName,
+      spec: query.spec,
       page: query.page,
       pageSize: query.pageSize,
     })) {

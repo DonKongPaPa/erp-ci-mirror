@@ -49,7 +49,7 @@ const BUSINESS_TABLES = [
   'businessEntities', 'customers', 'suppliers', 'contacts', 'customerAddresses',
   'processRouteSteps', 'processRoutes', 'productUnits',
   'purchaseOrderLines', 'purchaseOrders', 'purchaseRequestLines',
-  'purchaseRequests', 'quotationLines', 'quotations', 'receivableRecons',
+  'purchaseRequests', 'quotationFormulas', 'quotationLines', 'quotationParams', 'quotations', 'receivableRecons',
   'reconSnapshotLines', 'reportDefinitions', 'reportExportTraces',
   'reportFavorites', 'reportRules', 'returnDocLines', 'returnDocs',
   'saleInvoiceRecordLines', 'saleInvoiceRecords', 'salesOrderLines',

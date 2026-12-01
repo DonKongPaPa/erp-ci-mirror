@@ -592,6 +592,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           takerDepartmentId: query.takerDepartmentId,
           stocktakingId: query.stocktakingId,
           transferDocId: query.transferDocId,
+          warehouseId: query.warehouseId,
+          itemId: query.itemId,
+          sourceType: query.sourceType,
+          sourceId: query.sourceId,
           page: query.page,
           pageSize: query.pageSize,
         }, withPrice);

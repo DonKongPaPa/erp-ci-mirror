@@ -14,8 +14,10 @@ import {
   createWarehouse,
   get,
   jsonOf,
+  makeRoleUser,
   unique,
   write,
+  type Row,
 } from '../helpers/orders.js';
 import { upgradeR020Receive } from '../../cli/authz/upgrade-r020-receive.js';
 import { upgradeR021Price } from '../../cli/authz/upgrade-r021-price.js';
@@ -271,4 +273,43 @@ test('仓管收货动作单独声明；升级命令只补 warehouse 且不重写
   expect(report.unchanged).toEqual(['warehouse']);
   expect(JSON.stringify((await authz.permissionSets.get('warehouse'))!.grants)).toBe(before);
   expect((await authz.permissionSets.get('purchase'))!.revision).toBeDefined();
+}, TIMEOUT);
+
+
+test('R-022 第 4 条：只持 view 的会话看不到金额键，summary 只回条数；没有 view 的 403', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  await createOrder(admin, 'sales', {
+    lines: [{ itemId: item, qty: 1, price: 10, taxRate: 13 }],
+  });
+  const viewer = await makeRoleUser(admin, testApp, 'r022listview', [{
+    resource: { type: 'composite', id: 'salesOrders' },
+    actions: [{ action: 'view' }],
+  }]);
+  const listed = await jsonOf(await viewer.session.fetch('/sales-orders', get()));
+  expect(listed.items?.length, '有 view 就能读列表').toBeGreaterThan(0);
+  for (const row of listed.items ?? []) {
+    const keys = Object.keys(row);
+    for (const priceKey of [
+      'discountAmount', 'taxIncludedTotal', 'taxExcludedTotal', 'taxTotal',
+      'payableTotal', 'paidAmount', 'invoicedAmount', 'receivedAmount',
+    ]) {
+      expect(keys, `${priceKey} 不该在没有 viewPrice 时出现`).not.toContain(priceKey);
+    }
+    // 不给价格的会话仍能看到币种、两个窄状态与客户三列。
+    expect(row).toMatchObject({ currencyCode: 'CNY', receiptStatus: 'none', invoiceStatus: 'none' });
+    expect(Object.keys((row.customer ?? {}) as Row).sort()).toEqual(['code', 'id', 'name']);
+  }
+
+  const summary = await viewer.session.fetch('/sales-orders/summary', get());
+  expect(summary.status).toBe(200);
+  const summaryBody = await jsonOf(summary);
+  expect(Object.keys(summaryBody).sort()).toEqual(['count']);
+  expect(summaryBody.count).toBeGreaterThan(0);
+
+  const outsider = await makeUser(admin, testApp, 'r022listnone', []);
+  expect((await outsider.fetch('/sales-orders/summary', get())).status).toBe(403);
+  expect((await outsider.fetch('/sales-orders', get())).status).toBe(403);
 }, TIMEOUT);

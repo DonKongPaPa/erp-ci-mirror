@@ -15,7 +15,7 @@ import {
   type ApiCall,
 } from '@nocobase/app-testing/client';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
@@ -107,12 +107,26 @@ const api = vi.fn((call: ApiCall) =>
 );
 const getSession = vi.fn(async () => ({ data: null }));
 
+/** 断言「地址栏」与页面是同一份状态：只改 URL 不改界面的缺陷会在这里露出来。 */
+function LocationProbe() {
+  const { search } = useLocation();
+  return <output data-testid='location-search'>{search}</output>;
+}
+
 async function renderAt(route: string, grants: AuthorizationSnapshot) {
   permissions = grants;
   return renderWithApp(
     <AuthenticationProvider>
       <Routes>
-        <Route path='/stock' element={<StockPage />} />
+        <Route
+          path='/stock'
+          element={
+            <>
+              <StockPage />
+              <LocationProbe />
+            </>
+          }
+        />
       </Routes>
     </AuthenticationProvider>,
     {
@@ -204,6 +218,51 @@ describe('R-020 库存查询', () => {
     expect(gets('stock/transactions').map((call) => call.query)).toEqual([
       { page: '1', pageSize: '20' },
     ]);
+    // 点页签后地址栏、选中态、数据三者一起变（缺陷 D1：只有地址栏变过）。
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('location-search')).toHaveTextContent(
+          'view=ledger',
+        ),
+      WAIT,
+    );
+  });
+
+  it('switches to the stock detail tab: request, selected tab and URL all follow', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'stock/detail')
+        return pageOf([]);
+      if (call.method === 'GET' && call.path === 'items')
+        return pageOf([item]);
+      if (call.method === 'GET' && call.path === 'warehouses')
+        return pageOf([warehouse]);
+      if (call.method === 'GET' && call.path === 'item-categories')
+        return { items: [] };
+      return notFound();
+    };
+    await renderAt('/stock', keeper);
+    await screen.findByRole('tab', { name: 'On hand' }, WAIT);
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Stock detail' }));
+
+    expect(
+      await screen.findByRole(
+        'tab',
+        { name: 'Stock detail', selected: true },
+        WAIT,
+      ),
+    ).toBeVisible();
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('location-search')).toHaveTextContent(
+          'view=detail',
+        ),
+      WAIT,
+    );
+    await waitFor(
+      () => expect(gets('stock/detail').length).toBeGreaterThan(0),
+      WAIT,
+    );
   });
 
   it('narrows the ledger by warehouse from the expanded filter row', async () => {

@@ -135,6 +135,14 @@ export const DocListQuery = z.object({
   stocktakingId: z.string().min(1).max(64).optional(),
   transferDocId: z.string().min(1).max(64).optional(),
   returnDocId: z.string().min(1).max(64).optional(),
+  // R-071 条目 4：仓库 / 物料按明细筛单据；来源单据类型放开到六种（过滤用，不建单）。
+  warehouseId: z.string().min(1).max(64).optional(),
+  itemId: z.string().min(1).max(64).optional(),
+  sourceType: z.enum([
+    'purchase_order', 'sales_order', 'outsourcingOrder',
+    'productionIssue', 'materialReturn', 'workOrder',
+  ]).optional(),
+  sourceId: z.string().min(1).max(64).optional(),
   dateField: z.literal('docDate').optional(),
   q: z.string().min(1).max(128).optional(),
   from: isoDate.optional(),
@@ -319,8 +327,15 @@ const paged = <T extends z.ZodTypeAny>(item: T) =>
 export const WarehouseListSchema = paged(WarehouseSchema);
 export const StockDocSchemaOut = StockDocSchema;
 /** R-022 第 8 条：列表行比详情多一个仓库数组（该单明细涉及的仓库，去重）。 */
+/** R-071 条目 4：列表行还带物品概要四键数组（由明细联物料拼出，只读）。 */
 export const StockDocListSchema = paged(StockDocSchema.omit({ lines: true }).extend({
   warehouses: z.array(z.object({ id: z.string(), name: z.string() })),
+  itemSummary: z.array(z.object({
+    code: z.string(),
+    name: z.string(),
+    spec: z.string().nullable(),
+    unitCode: z.string(),
+  })),
 }));
 export const BalanceListSchema = paged(BalanceSchema);
 export const StockDetailListSchema = paged(StockDetailRowSchema);

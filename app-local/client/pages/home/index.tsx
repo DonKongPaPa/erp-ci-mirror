@@ -8,8 +8,10 @@ import { type ReactElement } from 'react';
 
 import {
   DEFAULT_ROLE,
+  IGNORED_REMINDERS_KEY,
   PREFERENCE_KEY,
   parseDashboardPreference,
+  parseIgnoredReminders,
 } from './dashboard-config.js';
 import { Dashboard } from './dashboard.js';
 import { useDashboardRole } from './use-dashboard-role.js';
@@ -42,11 +44,18 @@ function PreferenceDashboard({
     // 原样交给解析函数校验：不合法的偏好一律按没有覆盖处理，不把越权的编号带进页面。
     parse: (raw) => raw,
   });
+  // R-086 第三批复刻：被忽略的提醒与部件偏好分开存，互不影响。
+  const [ignored, setIgnored] = useUserPreference<readonly string[]>(
+    IGNORED_REMINDERS_KEY,
+    { defaultValue: [], parse: parseIgnoredReminders },
+  );
   const preference = parseDashboardPreference(value);
   return (
     <Dashboard
       roleKey={roleKey}
       preference={preference}
+      ignoredReminders={ignored}
+      onIgnoredRemindersChange={setIgnored}
       // 「恢复默认」写成 widgets:null，解析时按没有覆盖处理。
       onChange={(next) =>
         setValue(next === undefined ? { widgets: null } : next)

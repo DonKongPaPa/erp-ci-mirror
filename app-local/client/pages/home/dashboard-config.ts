@@ -14,6 +14,9 @@ import {
   ReceiptText,
   ShieldCheck,
   ShoppingCart,
+  TrendingDown,
+  TrendingUp,
+  TriangleAlert,
   Truck,
   Wallet,
   type LucideIcon,
@@ -169,6 +172,10 @@ export const INVENTORY_SHORTCUTS: readonly InventoryShortcut[] = [
   { id: 'stock', path: '/stock', titleKey: 'navigation.stock', icon: Boxes, requirement: page('stock') },
   { id: 'stocktakings', path: '/stocktakings', titleKey: 'navigation.stocktakings', icon: ClipboardList, requirement: page('stocktakings') },
   { id: 'transfers', path: '/transfers', titleKey: 'navigation.transfers', icon: ArrowLeftRight, requirement: page('transfers') },
+  // R-086 第三批复刻（RS-HOM-003）：库存状态入口，跳物品列表并把筛选写进 URL。
+  { id: 'stockBelowMin', path: '/items?stockStatus=belowMin', titleKey: 'dashboard.inventory.belowMin', icon: TrendingDown, requirement: page('items') },
+  { id: 'stockAboveMax', path: '/items?stockStatus=aboveMax', titleKey: 'dashboard.inventory.aboveMax', icon: TrendingUp, requirement: page('items') },
+  { id: 'stockNegative', path: '/items?stockStatus=negative', titleKey: 'dashboard.inventory.negative', icon: TriangleAlert, requirement: page('items') },
 ];
 
 export interface WidgetState {
@@ -183,6 +190,56 @@ export interface DashboardPreference {
 /** 偏好值很短，写一条容量断言（R-086 待补查第 5 条）。 */
 export const PREFERENCE_KEY = 'dashboard.widgets';
 export const MAX_PREFERENCE_BYTES = 4096;
+
+/**
+ * R-086 第三批复刻（RS-HOM-009）：被忽略的提醒，按来源 + 单据 id 记，存框架偏好。
+ * 键必须匹配服务端 `^[a-z][a-z0-9._-]{0,99}$`（只收小写、点、连字符与下划线），
+ * 所以用连字符而不是驼峰。
+ */
+export const IGNORED_REMINDERS_KEY = 'dashboard.ignored-reminders';
+/**
+ * 偏好值上限 4096 字节（服务端 `MAX_USER_PREFERENCE_BYTES`）。一个键最长是
+ * `delivery:sales:` + 64 字符单据 id = 79 字符，写进 JSON 再加引号与逗号约 82 字节；
+ * 条数上限按最坏情况与 4096 对齐，写入前还会按实际字节数再核一次。
+ */
+const MAX_REMINDER_KEY_BYTES = 82;
+export const MAX_IGNORED_REMINDERS = Math.floor(
+  MAX_PREFERENCE_BYTES / MAX_REMINDER_KEY_BYTES,
+);
+const REMINDER_KEY_PATTERN = /^delivery:(?:sales|purchase):[A-Za-z0-9_-]{1,64}$/u;
+
+export function reminderKey(kind: 'sales' | 'purchase', orderId: string): string {
+  return `delivery:${kind}:${orderId}`;
+}
+
+/** 还能不能再忽略一条：条数与 JSON 字节都不超上限；已忽略的键重复点击不占额度。 */
+export function canAddIgnoredReminder(
+  current: readonly string[],
+  nextKey: string,
+): boolean {
+  if (current.includes(nextKey)) return true;
+  const next = [...current, nextKey];
+  if (next.length > MAX_IGNORED_REMINDERS) return false;
+  return (
+    new TextEncoder().encode(JSON.stringify(next)).length <=
+    MAX_PREFERENCE_BYTES
+  );
+}
+
+/** 只收设计声明的形状；不合法的整份按没有覆盖处理，不把未知键带进页面。 */
+export function parseIgnoredReminders(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const values = raw.filter(
+    (value): value is string =>
+      typeof value === 'string' && REMINDER_KEY_PATTERN.test(value),
+  );
+  if (values.length !== raw.length) return undefined;
+  if (new Set(values).size !== values.length) return undefined;
+  if (values.length > MAX_IGNORED_REMINDERS) return undefined;
+  if (new TextEncoder().encode(JSON.stringify(values)).length > MAX_PREFERENCE_BYTES)
+    return undefined;
+  return values;
+}
 
 function isWidgetState(value: unknown): value is WidgetState {
   if (!value || typeof value !== 'object') return false;

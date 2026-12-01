@@ -140,7 +140,7 @@ test('规则码：往来单位与物料校验、重复物料、空明细、空 P
   expect((await jsonOf(missing)).error?.reason).toBe('ORDER_NOT_FOUND');
 }, TIMEOUT);
 
-test('列表过滤与详情形状：列表不带明细与客户，详情带', async ({ testApp, connection }) => {
+test('列表过滤与详情形状：列表不带明细但带客户三列，详情带客户四列', async ({ testApp, connection }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const item = await createItem(connection);
   const customer = await createPartner(admin, { isCustomer: true });
@@ -153,7 +153,11 @@ test('列表过滤与详情形状：列表不带明细与客户，详情带', as
   ));
   expect(list.items?.map((row) => String(row.id))).toContain(String(order.id));
   expect(list).toMatchObject({ page: 1, pageSize: 5 });
-  expect(list.items?.some((row) => 'lines' in row || 'customer' in row)).toBe(false);
+  expect(list.items?.some((row) => 'lines' in row)).toBe(false);
+  // R-022 复刻补齐第 4 条：销售列表行带客户摘要，但只要三个键。
+  expect(list.items?.every((row) =>
+    Object.keys((row.customer ?? {}) as Row).sort().join(',') === 'code,id,name',
+  )).toBe(true);
   const detail = await jsonOf(await admin.fetch(`${PATH}/${String(order.id)}`, get()));
   expect(detail.lines).toHaveLength(1);
   expect(detail.customer).toMatchObject({ id: customer.id });
@@ -415,3 +419,171 @@ test('经办人缺省：非员工建单留空且能改草稿；在职员工取�
   expect(rejected.status, `显式离职员工应当被拒：${await rejected.clone().text()}`).toBe(422);
   expect((await jsonOf(rejected)).error?.reason).toBe('ORDER_PERSON_INVALID');
 }, TIMEOUT);
+
+test('R-022 第 4 条：列表补客户 / 金额 / 币种与两个窄状态，旧列不丢', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const order = await createOrder(admin, 'sales', {
+    lines: [{ itemId: item, qty: 2, price: 10, taxRate: 13 }],
+  });
+  const listed = await jsonOf(await admin.fetch(
+    `${PATH}?q=${encodeURIComponent(String(order.orderNo))}`, get(),
+  ));
+  const row = (listed.items as Row[]).find((entry) => entry.id === order.id);
+  expect(row, '列表里要找到刚建的订单').toBeDefined();
+  expect(row).toMatchObject({
+    orderNo: order.orderNo,
+    orderDate: '2026-11-27',
+    status: 'draft',
+    // R-022 复刻补齐第 4 条：新列。
+    currencyCode: 'CNY',
+    receiptStatus: 'none',
+    invoiceStatus: 'none',
+    paidAmount: 0,
+    invoicedAmount: 0,
+  });
+  expect(row?.taxIncludedTotal).toBe(20);
+  expect(row?.payableTotal).toBe(20);
+  expect(Object.keys((row?.customer ?? {}) as Row).sort()).toEqual(['code', 'id', 'name']);
+  expect(row?.itemSummary).toEqual([
+    { code: expect.any(String), name: '测试物料', spec: null, unitCode: 'PCS' },
+  ]);
+  expect(Object.keys(row ?? {})).not.toContain('createdById');
+  expect(Object.keys(row ?? {})).not.toContain('lines');
+  // 返工（契约：handler 只在详情回，列表不回）：列表行没有 handler 键，详情仍有。
+  expect(Object.keys(row ?? {}), '列表行不该回 handler').not.toContain('handler');
+  const detailRow = await jsonOf(await admin.fetch(`${PATH}/${String(order.id)}`, get()));
+  expect(detailRow, '详情仍要回 handler').toHaveProperty('handler');
+}, TIMEOUT);
+
+test('R-022 第 4 条：六个筛选叠加生效，itemId 只看含该物品的订单', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const knex = await connection.client<import('knex').Knex>();
+  const itemA = await createItem(connection);
+  const itemB = await createItem(connection);
+  const settlement = unique('SET');
+  await createDictEntry(connection, 'settlement', settlement);
+  const handlerId = unique('HANDLER');
+  const a = await createOrder(admin, 'sales', {
+    settlementCode: settlement,
+    lines: [{ itemId: itemA, qty: 2, price: 10, taxRate: 13 }],
+  });
+  const b = await createOrder(admin, 'sales', {
+    lines: [{ itemId: itemB, qty: 2, price: 10, taxRate: 13 }],
+  });
+  // 出库与开票直接改库：本片只读投影，不重跑库存与财务链路。
+  await knex('sales_order_lines').where({ order_id: a.id }).update({ shipped_qty: 2 });
+  await knex('sales_orders').where({ id: a.id }).update({
+    invoiced_amount: a.payableTotal,
+    handler_user_id: handlerId,
+  });
+  await knex('sales_order_lines').where({ order_id: b.id }).update({ shipped_qty: 1 });
+  await knex('sales_orders').where({ id: b.id }).update({ invoiced_amount: 1 });
+
+  const ids = async (query: string): Promise<string[]> => {
+    const body = await jsonOf(await admin.fetch(`${PATH}?${query}&pageSize=100`, get()));
+    return (body.items as Row[]).map((row) => String(row.id));
+  };
+  expect(await ids(`itemId=${itemA}`)).toEqual([String(a.id)]);
+  expect(await ids(`itemId=${itemB}`)).toEqual([String(b.id)]);
+  expect(await ids(`itemId=${itemA}&receiptStatus=done`)).toEqual([String(a.id)]);
+  expect(await ids(`itemId=${itemB}&receiptStatus=partial`)).toEqual([String(b.id)]);
+  expect(await ids(`itemId=${itemB}&receiptStatus=done`)).toEqual([]);
+  expect(await ids(`itemId=${itemB}&receiptStatus=none`)).toEqual([]);
+  expect(await ids(`itemId=${itemA}&invoiceStatus=done`)).toEqual([String(a.id)]);
+  expect(await ids(`itemId=${itemB}&invoiceStatus=partial`)).toEqual([String(b.id)]);
+  expect(await ids(`itemId=${itemA}&invoiceStatus=none`)).toEqual([]);
+  expect(await ids(`itemId=${itemA}&settlementCode=${settlement}`)).toEqual([String(a.id)]);
+  expect(await ids(`itemId=${itemB}&settlementCode=${settlement}`)).toEqual([]);
+  expect(await ids(`itemId=${itemA}&currencyCode=CNY`)).toEqual([String(a.id)]);
+  expect(await ids(`itemId=${itemA}&handlerUserId=${handlerId}`)).toEqual([String(a.id)]);
+  expect(await ids(`itemId=${itemB}&handlerUserId=${handlerId}`)).toEqual([]);
+
+  const listed = await jsonOf(await admin.fetch(
+    `${PATH}?itemId=${itemA}&pageSize=100`, get(),
+  ));
+  expect((listed.items as Row[])[0]).toMatchObject({
+    receiptStatus: 'done', invoiceStatus: 'done',
+  });
+}, TIMEOUT);
+
+test('R-022 第 4 条：summary 按当前筛选回本页 / 全部合计与条数，采购侧没有这个端点', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const customer = await createPartner(admin, { isCustomer: true });
+  const first = await createOrder(admin, 'sales', {
+    customerId: customer.id,
+    lines: [{ itemId: item, qty: 1, price: 10, taxRate: 0 }],
+  });
+  const second = await createOrder(admin, 'sales', {
+    customerId: customer.id,
+    lines: [{ itemId: item, qty: 1, price: 20, taxRate: 0 }],
+  });
+  expect(first.payableTotal).toBe(10);
+  expect(second.payableTotal).toBe(20);
+
+  const summary = await jsonOf(await admin.fetch(
+    `${PATH}/summary?customerId=${customer.id}&pageSize=1`, get(),
+  ));
+  expect(summary).toMatchObject({ count: 2, allTotal: 30, pageTotal: 20 });
+
+  const narrowed = await jsonOf(await admin.fetch(
+    `${PATH}/summary?customerId=${customer.id}&receiptStatus=done`, get(),
+  ));
+  expect(narrowed).toMatchObject({ count: 0, allTotal: 0 });
+
+  const purchaseSummary = await admin.fetch('/purchase-orders/summary', get());
+  expect(purchaseSummary.status, '采购侧不提供 summary').toBe(404);
+}, TIMEOUT);
+test('R-071 条目 5：待发货窄读按单号、客户、物品与状态收敛，带物品概要', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const customerA = await createPartner(admin, { isCustomer: true });
+  const customerB = await createPartner(admin, { isCustomer: true });
+  const itemA = await createItem(connection);
+  const itemB = await createItem(connection);
+  const itemCodeA = String(
+    (await connection.repository<Row>('items').findOne({ filter: { id: itemA } }))?.code,
+  );
+  const orderA = await createOrder(admin, 'sales', {
+    customerId: customerA.id, lines: [{ itemId: itemA, qty: 4 }],
+  });
+  const orderB = await createOrder(admin, 'sales', {
+    customerId: customerB.id, lines: [{ itemId: itemB, qty: 6 }],
+  });
+  for (const order of [orderA, orderB]) {
+    expect((await admin.fetch(`${PATH}/${String(order.id)}/submit`, write())).status).toBe(200);
+  }
+
+  const ids = async (query: string): Promise<string[]> => {
+    const page = await jsonOf(await admin.fetch(`${PATH}/shippable?page=1&pageSize=50&${query}`, get()));
+    return (page.items ?? []).map((row) => String(row.id));
+  };
+
+  expect(await ids(`orderNo=${encodeURIComponent(String(orderA.orderNo))}`)).toEqual([String(orderA.id)]);
+  expect(await ids(`customerId=${encodeURIComponent(String(customerA.id))}`)).toEqual([String(orderA.id)]);
+  expect(await ids(`itemCode=${encodeURIComponent(itemCodeA)}`)).toEqual([String(orderA.id)]);
+  expect(await ids('spec=NO-SUCH-SPEC')).toEqual([]);
+  expect(await ids('status=shipped')).toEqual([]);
+
+  const page = await jsonOf(await admin.fetch(
+    `${PATH}/shippable?itemCode=${encodeURIComponent(itemCodeA)}&page=1&pageSize=50`, get(),
+  ));
+  const row: Row = (page.items ?? [])[0]!;
+  expect(row.customer).toMatchObject({ id: customerA.id, code: customerA.code, name: customerA.name });
+  const summary = row.itemSummary as Row[];
+  expect(summary).toHaveLength(1);
+  expect(Object.keys(summary[0]!).sort()).toEqual(['code', 'name', 'spec', 'unitCode']);
+  expect(summary[0]).toMatchObject({ code: itemCodeA });
+
+  const { session: denied } = await makeRoleUser(admin, testApp, 'narrowshipdeny', []);
+  expect((await denied.fetch(`${PATH}/shippable?page=1&pageSize=5`, get())).status).toBe(403);
+}, TIMEOUT);
+

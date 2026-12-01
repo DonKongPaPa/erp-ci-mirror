@@ -4,6 +4,7 @@ import {
   createContext,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -114,11 +115,28 @@ export function NavigationMenu({
   const [measured, setMeasured] = useState<NavigationMeasurement | undefined>(
     measurement,
   );
+  // 内容高度既是这个判定的输入，又是它的输出：当前组展开时量到「放不下」，收起来再量就
+  // 「放得下」，于是又展开 —— 每帧来回，同步更新把 React 的调度器占满，路由的
+  // `startTransition`（换页签、改筛选只写地址栏）永远提交不了：地址变了、界面不动。
+  // 菜单与页面的组合不变时记住见到过的最大高度，只拿它和可用高度比，测量因此收敛。
+  // 菜单（登录身份、权限）或当前页变了，键就对不上，读数自动归零、重新量。
+  const itemsSignature = useMemo(
+    () =>
+      items
+        .map((item) => `${routeKey(item.route)}:${item.children.length}`)
+        .join('|'),
+    [items],
+  );
+  const floorKey = `${itemsSignature}\u0000${selectedKey ?? ''}`;
+  const [floorState, setFloorState] = useState({ key: floorKey, height: 0 });
+  const contentFloor = floorState.key === floorKey ? floorState.height : 0;
   const active = measured ?? readNavigationMeasurement(items);
+  const contentHeight = measurement?.contentHeight ?? contentFloor;
   // 图标态与手机抽屉保留原有行为；紧凑态只作用于展开的桌面菜单。
   const compact =
     !isMobile && state !== 'collapsed' && isCompactNavigation(active);
-  const deeper = compact && needsDeeperCollapse(active);
+  const deeper =
+    compact && needsDeeperCollapse({ ...active, contentHeight });
   const { expandedKey, setExpanded, reset } = useCompactNavigation({
     compact,
     collapsedAll: deeper,
@@ -131,11 +149,17 @@ export function NavigationMenu({
     const container = navRef.current?.parentElement ?? null;
     const read = () => {
       const next = readNavigationMeasurement(items, container);
+      setFloorState((previous) => ({
+        key: floorKey,
+        height:
+          previous.key === floorKey
+            ? Math.max(previous.height, next.contentHeight ?? 0)
+            : (next.contentHeight ?? 0),
+      }));
       setMeasured((previous) =>
         previous &&
         previous.availableHeight === next.availableHeight &&
-        previous.expandedHeight === next.expandedHeight &&
-        previous.contentHeight === next.contentHeight
+        previous.expandedHeight === next.expandedHeight
           ? previous
           : next,
       );
@@ -152,7 +176,13 @@ export function NavigationMenu({
       observer?.disconnect();
       window.removeEventListener('resize', read);
     };
-  }, [items, measurement, compact, expandedKey]);
+  }, [items, measurement, compact, expandedKey, floorKey]);
+
+  // 「恢复默认」也清掉本次记下的最大高度，让当前组按放不放得下重新决定。
+  const resetNavigation = () => {
+    setFloorState({ key: floorKey, height: 0 });
+    reset();
+  };
 
   // A group already divided into `section`s by the navigation stays one collapsible entry over them.
   // 紧凑态下顶层的组改成一次只开一个的可折叠项，页面由「组 → 页」两下到达。
@@ -180,7 +210,7 @@ export function NavigationMenu({
             <Button
               size='sm'
               variant='ghost'
-              onClick={reset}
+              onClick={resetNavigation}
               className='w-full justify-start text-xs text-sidebar-foreground/70'
             >
               {t('navigation.resetCompact', {

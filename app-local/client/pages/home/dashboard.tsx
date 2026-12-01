@@ -30,6 +30,9 @@ export interface DashboardProps {
   readonly preference?: DashboardPreference;
   /** 调整后回写偏好；undefined 表示恢复角色默认。 */
   readonly onChange?: (next: DashboardPreference | undefined) => void;
+  /** R-086 第三批复刻：被忽略的提醒与回写；只在有账户偏好时传入。 */
+  readonly ignoredReminders?: readonly string[];
+  readonly onIgnoredRemindersChange?: (next: readonly string[]) => void;
 }
 
 /**
@@ -76,6 +79,8 @@ export function Dashboard({
   roleKey,
   preference,
   onChange,
+  ignoredReminders,
+  onIgnoredRemindersChange,
 }: DashboardProps): ReactElement {
   const { t, i18n } = useTranslation();
   const [adjustOpen, setAdjustOpen] = useState(false);
@@ -149,6 +154,8 @@ export function Dashboard({
                       <Renderer
                         roleKey={activeRole}
                         mergedInventory={unit.mergedInventory}
+                        ignoredReminders={ignoredReminders}
+                        onIgnoredRemindersChange={onIgnoredRemindersChange}
                       />
                     </CollapsibleContent>
                   </Collapsible>

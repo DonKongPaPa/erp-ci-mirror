@@ -987,7 +987,8 @@ export const ItemListQuery = z.object({
   brand: z.string().min(1).max(64).optional(),
   includeSubcategories,
   // 复刻补齐 第 1 条：库存状况按余额与上下限派生；展示状态是 status 的别名。
-  stockStatus: z.enum(['belowMin', 'aboveMax', 'normal']).optional(),
+  // R-086 第三批复刻：负库存单独一档。
+  stockStatus: z.enum(['belowMin', 'aboveMax', 'normal', 'negative']).optional(),
   displayStatus: itemStatus.optional(),
 });
 export type ItemListQueryInput = z.infer<typeof ItemListQuery>;
@@ -1047,7 +1048,7 @@ export const ItemSchema = z.object({
   purchaseLeadDays: z.number().int().nullable(),
   // 复刻补齐 第 1 条：两个键只在持有 inventory:stockView 时由端点放出。
   currentStock: z.number().optional(),
-  stockStatus: z.enum(['belowMin', 'aboveMax', 'normal']).optional(),
+  stockStatus: z.enum(['belowMin', 'aboveMax', 'normal', 'negative']).optional(),
 });
 
 /** 复刻补齐 第 2 条：物品详情的四段往来摘要；没授权的段是空数组，不是 403。 */

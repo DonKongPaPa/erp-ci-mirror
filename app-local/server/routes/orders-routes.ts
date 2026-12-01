@@ -50,10 +50,13 @@ import {
   CreateSalesOrderBody,
   PurchaseOrderListQuery,
   PurchaseOrderListSchema,
+  PurchaseOrderNarrowQuery,
   PurchaseOrderSchemaOut,
+  OrderSummarySchema,
   ReceivableOrderListSchema,
   SalesOrderListQuery,
   SalesOrderListSchema,
+  SalesOrderNarrowQuery,
   SalesOrderSchemaOut,
   ShippableOrderListSchema,
   UpdatePurchaseOrderBody,
@@ -262,6 +265,12 @@ interface ListQuery {
   handlerUserId?: string;
   deliveryFrom?: string;
   deliveryTo?: string;
+  /** R-022 复刻补齐第 4 条：销售订单的六个新筛选。 */
+  itemId?: string;
+  receiptStatus?: 'none' | 'partial' | 'done';
+  invoiceStatus?: 'none' | 'partial' | 'done';
+  settlementCode?: string;
+  currencyCode?: string;
   page: number;
   pageSize: number;
 }
@@ -302,6 +311,7 @@ export function createOrderApiRoutes(
   const issueSuffix = purchase ? 'create-receipt' : 'create-issue';
   const tag = purchase ? 'Purchase orders' : 'Sales orders';
   const listQuery = purchase ? PurchaseOrderListQuery : SalesOrderListQuery;
+  const narrowQuery = purchase ? PurchaseOrderNarrowQuery : SalesOrderNarrowQuery;
   const createBody = purchase ? CreatePurchaseOrderBody : CreateSalesOrderBody;
   const updateBody = purchase ? UpdatePurchaseOrderBody : UpdateSalesOrderBody;
   const issueBody = purchase ? CreateReceiptBody : CreateIssueBody;
@@ -316,6 +326,29 @@ export function createOrderApiRoutes(
     const reader = app.container.resolve(orderReaderToken);
     const mutations = app.container.resolve(orderMutationsToken);
     const database = app.container.resolve(databaseManagerToken);
+
+    /** 列表与页脚合计共用同一份查询入参；销售才带第 4 条的六个新筛选。 */
+    const listInput = (query: ListQuery) => ({
+      ...(query.status === undefined ? {} : { status: query.status as OrderStatus }),
+      q: query.q,
+      partnerId: purchase ? query.supplierId : query.customerId,
+      from: query.from,
+      to: query.to,
+      dateField: query.dateField,
+      projectCode: query.projectCode,
+      handlerUserId: query.handlerUserId,
+      deliveryFrom: query.deliveryFrom,
+      deliveryTo: query.deliveryTo,
+      ...(purchase ? {} : {
+        itemId: query.itemId,
+        receiptStatus: query.receiptStatus,
+        invoiceStatus: query.invoiceStatus,
+        settlementCode: query.settlementCode,
+        currencyCode: query.currencyCode,
+      }),
+      page: query.page,
+      pageSize: query.pageSize,
+    });
 
     for (const route of [base, `${base}/*`]) {
       router.use(route, auth.required(), authz.middleware());
@@ -343,23 +376,41 @@ export function createOrderApiRoutes(
         await authorizeOrder(context, resourceId, 'view');
         const withPrice = await hasAction(context, resourceId, 'viewPrice');
         const query = context.req.valid('query') as ListQuery;
-        const result = await reader.list(kind, {
-          ...(query.status === undefined ? {} : { status: query.status as OrderStatus }),
-          q: query.q,
-          partnerId: purchase ? query.supplierId : query.customerId,
-          from: query.from,
-          to: query.to,
-          dateField: query.dateField,
-          projectCode: query.projectCode,
-          handlerUserId: query.handlerUserId,
-          deliveryFrom: query.deliveryFrom,
-          deliveryTo: query.deliveryTo,
-          page: query.page,
-          pageSize: query.pageSize,
-        }, withPrice);
+        const result = await reader.list(kind, listInput(query), withPrice);
         return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },
     );
+
+    if (!purchase) {
+      // R-022 复刻补齐第 4 条：页脚本页合计 / 全部合计；先于 /:id 注册，静态段不会被当成订单 id。
+      router.get(
+        `${base}/summary`,
+        describeRoute({
+          tags: [tag],
+          summary: 'Totals for the current sales order list filters',
+          description: 'Requires salesOrders.view. pageTotal is the current page, allTotal every matching order. Without salesOrders.viewPrice neither amount key is returned; count is always returned.',
+          operationId: 'summarizeSalesOrders',
+          responses: {
+            '200': objectResponse(OrderSummarySchema, 'Count and the two totals'),
+            '401': apiErrorResponse(401),
+            '403': apiErrorResponse(403),
+            '500': apiErrorResponse(500),
+          },
+        }),
+        async (context, next) => {
+          await authorizeOrder(context, resourceId, 'view');
+          await next();
+        },
+        apiValidator('query', listQuery),
+        async (context) => {
+          await authorizeOrder(context, resourceId, 'view');
+          const withPrice = await hasAction(context, resourceId, 'viewPrice');
+          const query = context.req.valid('query') as ListQuery;
+          const result = await reader.summary(kind, listInput(query), withPrice);
+          return context.json(result);
+        },
+      );
+    }
 
     // 先于 /:id 注册：否则 "receivable" / "shippable" 会被当成订单 id。
     router.get(
@@ -383,7 +434,7 @@ export function createOrderApiRoutes(
         if (decision.effect === 'deny') await authorizeOrder(context, resourceId, 'view');
         await next();
       },
-      apiValidator('query', listQuery),
+      apiValidator('query', narrowQuery),
       async (context) => {
         const narrowAction: OrderAction = purchase ? 'receive' : 'ship';
         const decision = await context.get('authz').authorize({
@@ -391,10 +442,17 @@ export function createOrderApiRoutes(
           action: narrowAction,
         });
         if (decision.effect === 'deny') await authorizeOrder(context, resourceId, 'view');
-        const query = context.req.valid('query') as ListQuery;
+        const query = context.req.valid('query') as ListQuery & {
+          orderNo?: string; itemCode?: string; itemName?: string; spec?: string;
+        };
         const result = await reader.receivable(kind, {
           q: query.q,
           partnerId: purchase ? query.supplierId : query.customerId,
+          status: query.status as OrderStatus | undefined,
+          orderNo: query.orderNo,
+          itemCode: query.itemCode,
+          itemName: query.itemName,
+          spec: query.spec,
           page: query.page,
           pageSize: query.pageSize,
         });

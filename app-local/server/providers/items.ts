@@ -95,7 +95,7 @@ export interface ItemRecord {
   readonly inspectionRequired: boolean;
   // 复刻补齐 第 1 条：读时按 stockBalances 汇总，不在库里存；由端点按 stockView 裁。
   readonly currentStock?: number;
-  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal';
+  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal' | 'negative';
 }
 
 export interface UnitRecord {
@@ -134,14 +134,16 @@ export interface ItemQuery extends DictionaryQuery {
   readonly categoryCode?: string;
   readonly brand?: string;
   readonly includeSubcategories?: boolean;
-  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal';
+  readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal' | 'negative';
   /** 既有 status 参数的别名，两种写法并存。 */
   readonly displayStatus?: string;
 }
 
-type StockStatus = 'belowMin' | 'aboveMax' | 'normal';
+type StockStatus = 'belowMin' | 'aboveMax' | 'normal' | 'negative';
 
 function derivedStatus(row: ItemRecord, qty: number): StockStatus {
+  // R-086 第三批复刻（RS-HOM-003）：负库存单独一档，正常业务下不会出现。
+  if (qty < 0) return 'negative';
   const min = row.stockMin === null || row.stockMin === undefined ? null : Number(row.stockMin);
   const max = row.stockMax === null || row.stockMax === undefined ? null : Number(row.stockMax);
   if (min !== null && qty < min) return 'belowMin';

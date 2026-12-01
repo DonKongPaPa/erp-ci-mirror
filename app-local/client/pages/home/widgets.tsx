@@ -32,6 +32,9 @@ export interface WidgetProps {
   readonly roleKey: string;
   /** 「库存快捷入口」并入本块的按钮网格显示（编号与调整面板仍是两行，只是显示合成一块）。 */
   readonly mergedInventory?: boolean;
+  /** R-086 第三批复刻：被忽略的提醒与回写；没有账户偏好时不传。 */
+  readonly ignoredReminders?: readonly string[];
+  readonly onIgnoredRemindersChange?: (next: readonly string[]) => void;
 }
 
 /** 显示条件这道门不过就不挂载部件，里面数据端点也就不会发请求。 */

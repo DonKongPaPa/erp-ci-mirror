@@ -68,7 +68,22 @@ export const SalesOrderListQuery = z.object({
   ...commonList,
   status: salesStatus.optional(),
   customerId: id.optional(),
+  // R-022 复刻补齐第 4 条：销售订单列表的六个新筛选，可叠加。
+  itemId: id.optional(),
+  receiptStatus: z.enum(['none', 'partial', 'done']).optional(),
+  invoiceStatus: z.enum(['none', 'partial', 'done']).optional(),
+  settlementCode: id.optional(),
+  currencyCode: id.optional(),
 });
+/** R-071 条目 5：仓管选单的窄读多四个按物料筛的键；普通列表端点不声明它们。 */
+const narrowExtras = {
+  orderNo: z.string().min(1).max(64).optional(),
+  itemCode: z.string().min(1).max(64).optional(),
+  itemName: z.string().min(1).max(128).optional(),
+  spec: z.string().min(1).max(128).optional(),
+} as const;
+export const PurchaseOrderNarrowQuery = PurchaseOrderListQuery.extend(narrowExtras);
+export const SalesOrderNarrowQuery = SalesOrderListQuery.extend(narrowExtras);
 
 export const CreatePurchaseOrderBody = z.object({
   supplierId: id,
@@ -177,6 +192,8 @@ const salesOrder = z.object({
   status: salesStatus,
   customerId: z.string(),
   customerOrderNo: z.string().nullable().optional(),
+  // R-022 复刻补齐第 4 条：币种只留一枚列；老单据没有值就是 null。
+  currencyCode: z.string().nullable().optional(),
   customer: partnerSummary.nullable(),
   // R-022 复刻波 1：报价转出的订单才有值；空值是 null，老客户端形状不变。
   quotationId: z.string().nullable(),
@@ -196,13 +213,28 @@ const orderItemSummary = z.object({
   code: z.string(), name: z.string(), spec: z.string().nullable(), unitCode: z.string(),
 });
 export const PurchaseOrderListSchema = paged(
-  purchaseOrder.omit({ lines: true, supplier: true })
+  purchaseOrder.omit({ lines: true, supplier: true, handler: true })
     .extend({ itemSummary: z.array(orderItemSummary) }),
 );
+// R-022 复刻补齐第 4 条返工：handler 只在详情回，两个列表行的形状都不带这个键。
 export const SalesOrderListSchema = paged(
-  salesOrder.omit({ lines: true, customer: true })
-    .extend({ itemSummary: z.array(orderItemSummary) }),
+  salesOrder.omit({ lines: true, customer: true, handler: true })
+    .extend({
+      itemSummary: z.array(orderItemSummary),
+      // R-022 复刻补齐第 4 条：列表行只回客户的三个键；两个窄状态与币种一并带上。
+      customer: z.object({ id: z.string(), code: z.string(), name: z.string() }).nullable(),
+      currencyCode: z.string().nullable(),
+      receiptStatus: z.enum(['none', 'partial', 'done']),
+      invoiceStatus: z.enum(['none', 'partial', 'done']),
+    }),
 );
+
+/** R-022 复刻补齐第 4 条：页脚合计只回这三个数；没有 viewPrice 时两个金额键不出现。 */
+export const OrderSummarySchema = z.object({
+  pageTotal: z.number().optional(),
+  allTotal: z.number().optional(),
+  count: z.number(),
+});
 
 
 /** 仓管窄形状：明确列出允许出现的键，价格、备注、经办人、项目、优惠都不在里头。 */
@@ -226,6 +258,7 @@ const narrowOrder = z.object({
   contactName: z.string().nullable(), contactPhone: z.string().nullable(),
   supplier: narrowPartner.nullable().optional(),
   customer: narrowPartner.nullable().optional(),
+  itemSummary: z.array(orderItemSummary),
   lines: z.array(narrowLine),
 });
 export const ReceivableOrderListSchema = paged(narrowOrder);

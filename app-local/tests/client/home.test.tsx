@@ -40,6 +40,14 @@ const restricted: AuthorizationSnapshot = {
   ],
 };
 const root: AuthorizationSnapshot = { unrestricted: true, permissions: [] };
+/** R-086 第三批复刻：库存状态入口要 page stock（部件显示条件）与 page items（入口条件）。 */
+const stockReader: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    { resource: { type: 'page', id: 'stock' }, actions: ['access'] },
+    { resource: { type: 'page', id: 'items' }, actions: ['access'] },
+  ],
+};
 
 const calls: ApiCall[] = [];
 let permissions: AuthorizationSnapshot;
@@ -209,6 +217,51 @@ describe('home workbench (R-086)', () => {
       screen.queryByRole('link', { name: enUS.dashboard.quick.orderReview }),
     ).not.toBeInTheDocument();
     expect(calls.some((call) => call.path.includes('order-ledger'))).toBe(false);
+  });
+
+  it('RS-HOM-003：库存状态三个入口带 URL 筛选，没 page items 时不出现', async () => {
+    const preference = {
+      widgets: [{ id: 'inventoryShortcuts' as const, collapsed: false }],
+    };
+    const first = await renderControlledDashboard(
+      stockReader,
+      <Dashboard roleKey='warehouse' preference={preference} />,
+    );
+    expect(
+      await screen.findByRole(
+        'link',
+        { name: enUS.dashboard.inventory.belowMin },
+        WAIT,
+      ),
+    ).toHaveAttribute('href', '/items?stockStatus=belowMin');
+    expect(
+      screen.getByRole('link', { name: enUS.dashboard.inventory.aboveMax }),
+    ).toHaveAttribute('href', '/items?stockStatus=aboveMax');
+    expect(
+      screen.getByRole('link', { name: enUS.dashboard.inventory.negative }),
+    ).toHaveAttribute('href', '/items?stockStatus=negative');
+    first.unmount();
+
+    // 只有 page stock（部件显示条件过）但没有 page items：三个入口都不画。
+    const noItems = await renderControlledDashboard(
+      {
+        unrestricted: false,
+        permissions: [
+          { resource: { type: 'page', id: 'stock' }, actions: ['access'] },
+        ],
+      },
+      <Dashboard roleKey='warehouse' preference={preference} />,
+    );
+    expect(
+      await screen.findByTestId('inventory-shortcuts-grid', {}, WAIT),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('link', { name: enUS.dashboard.inventory.belowMin }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: enUS.dashboard.inventory.negative }),
+    ).not.toBeInTheDocument();
+    noItems.unmount();
   });
 
   it('drops preference entries the role does not allow and widgets whose condition is denied', async () => {

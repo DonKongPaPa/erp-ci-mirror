@@ -469,3 +469,145 @@ test('经办人缺省：非员工建单留空且能改草稿；在职员工取�
   expect(rejected.status, `显式离职员工应当被拒：${await rejected.clone().text()}`).toBe(422);
   expect((await jsonOf(rejected)).error?.reason).toBe('ORDER_PERSON_INVALID');
 }, TIMEOUT);
+
+test('R-071 条目 5：待收货窄读按单号、供应商、物品与状态收敛，带物品概要', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const supplierA = await createPartner(admin, { isSupplier: true });
+  const supplierB = await createPartner(admin, { isSupplier: true });
+  const itemA = await createItem(connection);
+  const itemB = await createItem(connection);
+  const itemCodeA = String(
+    (await connection.repository<Row>('items').findOne({ filter: { id: itemA } }))?.code,
+  );
+  const orderA = await createOrder(admin, 'purchase', {
+    supplierId: supplierA.id, lines: [{ itemId: itemA, qty: 10 }],
+  });
+  const orderB = await createOrder(admin, 'purchase', {
+    supplierId: supplierB.id, lines: [{ itemId: itemB, qty: 5 }],
+  });
+  for (const order of [orderA, orderB]) {
+    expect((await admin.fetch(`${PATH}/${String(order.id)}/submit`, write())).status).toBe(200);
+  }
+
+  const ids = async (query: string): Promise<string[]> => {
+    const page = await jsonOf(await admin.fetch(`${PATH}/receivable?page=1&pageSize=50&${query}`, get()));
+    return (page.items ?? []).map((row) => String(row.id));
+  };
+
+  expect(await ids(`orderNo=${encodeURIComponent(String(orderA.orderNo))}`)).toEqual([String(orderA.id)]);
+  expect(await ids(`supplierId=${encodeURIComponent(String(supplierA.id))}`)).toEqual([String(orderA.id)]);
+  expect(await ids(`itemCode=${encodeURIComponent(itemCodeA)}`)).toEqual([String(orderA.id)]);
+  // 物料名称相同（夹具同名）时两张单都命中；用不存在的规格收敛到空。
+  expect(await ids('spec=NO-SUCH-SPEC')).toEqual([]);
+  // 窄读只列可收状态；已收完的状态不和它取交集。
+  expect(await ids('status=received')).toEqual([]);
+
+  const page = await jsonOf(await admin.fetch(
+    `${PATH}/receivable?itemCode=${encodeURIComponent(itemCodeA)}&page=1&pageSize=50`, get(),
+  ));
+  const row: Row = (page.items ?? [])[0]!;
+  expect(row.supplier).toMatchObject({ id: supplierA.id, code: supplierA.code, name: supplierA.name });
+  const summary = row.itemSummary as Row[];
+  expect(summary).toHaveLength(1);
+  expect(Object.keys(summary[0]!).sort()).toEqual(['code', 'name', 'spec', 'unitCode']);
+  expect(summary[0]).toMatchObject({ code: itemCodeA });
+  // 窄读形状没有价格、金额、备注与经办人。
+  const text = JSON.stringify(page);
+  for (const forbidden of ['"price"', '"taxRate"', '"remark"', '"handler', '"discountAmount"']) {
+    expect(text, `窄读不该带 ${forbidden}`).not.toContain(forbidden);
+  }
+
+  // 既没有 receive 也没有 view 的会话：403。
+  const { session: denied } = await makeRoleUser(admin, testApp, 'narrowdeny', []);
+  expect((await denied.fetch(`${PATH}/receivable?page=1&pageSize=5`, get())).status).toBe(403);
+}, TIMEOUT);
+
+test('R-071 条目 5：同名不同规格的物品在窄读里能区分', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const supplierA = await createPartner(admin, { isSupplier: true });
+  const supplierB = await createPartner(admin, { isSupplier: true });
+  const itemA = await createItem(connection);
+  const itemB = await createItem(connection);
+  // 两个物料钉成同一个唯一名称、不同规格：同名分不出来，规格与编码分得开。
+  // 名称带随机词干，别的批次订单同名也不混进来。
+  const sameName = unique('同名物料');
+  await connection.query.updateTable('items')
+    .set({ name: sameName, spec: 'SPEC-A' }).where('id', '=', itemA).execute();
+  await connection.query.updateTable('items')
+    .set({ name: sameName, spec: 'SPEC-B' }).where('id', '=', itemB).execute();
+  const itemCodeA = String(
+    (await connection.repository<Row>('items').findOne({ filter: { id: itemA } }))?.code,
+  );
+  const itemCodeB = String(
+    (await connection.repository<Row>('items').findOne({ filter: { id: itemB } }))?.code,
+  );
+  const orderA = await createOrder(admin, 'purchase', {
+    supplierId: supplierA.id,
+    lines: [{ itemId: itemA, qty: 10 }, { itemId: itemB, qty: 5 }],
+  });
+  const orderB = await createOrder(admin, 'purchase', {
+    supplierId: supplierB.id, lines: [{ itemId: itemA, qty: 4 }],
+  });
+  for (const order of [orderA, orderB]) {
+    expect((await admin.fetch(`${PATH}/${String(order.id)}/submit`, write())).status).toBe(200);
+  }
+
+  const ids = async (query: string): Promise<string[]> => {
+    const page = await jsonOf(await admin.fetch(`${PATH}/receivable?page=1&pageSize=50&${query}`, get()));
+    return (page.items ?? []).map((row) => String(row.id));
+  };
+
+  // 只按名称筛：同名分不出，两张单都命中。
+  expect((await ids(`itemName=${encodeURIComponent(sameName)}`)).sort())
+    .toEqual([String(orderA.id), String(orderB.id)].sort());
+  // 名称 + 规格收敛到对应那张单：SPEC-B 只在 orderA 有未收完的行。
+  expect(await ids(`itemName=${encodeURIComponent(sameName)}&spec=${encodeURIComponent('SPEC-B')}`))
+    .toEqual([String(orderA.id)]);
+  // 回包里同名物品的两条概要靠编码与规格区分。
+  const page = await jsonOf(await admin.fetch(
+    `${PATH}/receivable?orderNo=${encodeURIComponent(String(orderA.orderNo))}&page=1&pageSize=50`, get(),
+  ));
+  const summary = ((page.items ?? [])[0] as Row).itemSummary as Row[];
+  expect(summary).toHaveLength(2);
+  expect(summary.find((one) => one.spec === 'SPEC-A'))
+    .toMatchObject({ code: itemCodeA, name: sameName, unitCode: 'PCS' });
+  expect(summary.find((one) => one.spec === 'SPEC-B'))
+    .toMatchObject({ code: itemCodeB, name: sameName, unitCode: 'PCS' });
+}, TIMEOUT);
+
+test('R-071 条目 5：物品概要按物料编码升序、同单去重（与条目 4 同一口径）', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const supplier = await createPartner(admin, { isSupplier: true });
+  // 编码钉成同词干 + A/B/C 后缀，创建顺序故意与编码序相反；概要仍要按编码升序。
+  const stem = unique('S071SORT');
+  const itemC = await createItem(connection);
+  const itemA = await createItem(connection);
+  const itemB = await createItem(connection);
+  await connection.query.updateTable('items')
+    .set({ code: `${stem}C` }).where('id', '=', itemC).execute();
+  await connection.query.updateTable('items')
+    .set({ code: `${stem}A` }).where('id', '=', itemA).execute();
+  await connection.query.updateTable('items')
+    .set({ code: `${stem}B` }).where('id', '=', itemB).execute();
+  const order = await createOrder(admin, 'purchase', {
+    supplierId: supplier.id,
+    lines: [
+      { itemId: itemC, qty: 1 }, { itemId: itemA, qty: 1 }, { itemId: itemB, qty: 1 },
+    ],
+  });
+  expect((await admin.fetch(`${PATH}/${String(order.id)}/submit`, write())).status).toBe(200);
+
+  const page = await jsonOf(await admin.fetch(
+    `${PATH}/receivable?orderNo=${encodeURIComponent(String(order.orderNo))}&page=1&pageSize=50`, get(),
+  ));
+  const summary = ((page.items ?? [])[0] as Row).itemSummary as Row[];
+  // 同一物料在一单内只出现一次（服务端拒绝一单重复物料行），概要按编码升序。
+  expect(summary.map((one) => one.code)).toEqual([`${stem}A`, `${stem}B`, `${stem}C`]);
+}, TIMEOUT);
+

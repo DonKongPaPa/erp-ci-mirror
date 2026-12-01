@@ -17,6 +17,8 @@ import { REPORTS_PAGE_ID } from './pages/reports/page-id.js';
 import { OUTSOURCING_ORDERS_PAGE_ID } from './pages/outsourcing-orders/page-id.js';
 import { SALES_ORDERS_PAGE_ID } from './pages/sales-orders/page-id.js';
 import { QUOTATIONS_PAGE_ID } from './pages/quotations/page-id.js';
+import { QUOTATION_PARAMS_PAGE_ID } from './pages/quotation-params/page-id.js';
+import { QUOTATION_FORMULAS_PAGE_ID } from './pages/quotation-formulas/page-id.js';
 import { ORDER_LEDGER_PAGE_ID } from './pages/order-ledger/page-id.js';
 import { CUSTOMERS_PAGE_ID } from './pages/customers/page-id.js';
 import {
@@ -92,7 +94,9 @@ import {
   ReceiptText,
   RotateCcw,
   Route,
+  Ruler,
   ScanLine,
+  Sigma,
   Sparkles,
   ShieldAlert,
   SlidersHorizontal,
@@ -953,6 +957,61 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
             componentLoader: () => import('./pages/quotations/edit.js'),
           },
         ],
+      },
+    ],
+  },
+  {
+    // R-022 复刻补齐第 7 条：报价参数与报价公式各一页，页面授权分别给销售与 root；
+    // 打开之后读写由 `quotationConfigs` 业务资源的三个动作决定。两个新建 / 编辑弹窗继承各页授权。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: QUOTATION_PARAMS_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'navigation.quotationParams' },
+    componentLoader: () => import('./pages/quotation-params/index.js'),
+    name: 'quotationParams',
+    navigation: { title: 'navigation.quotationParams', icon: Ruler },
+    path: '/quotation-params',
+    children: [
+      {
+        componentLoader: () => import('./pages/quotation-params/new.js'),
+        name: 'quotationParamNew',
+        path: 'new',
+        presentation: { kind: 'dialog', title: 'quotationParams.form.newTitle' },
+      },
+      {
+        componentLoader: () => import('./pages/quotation-params/edit.js'),
+        name: 'quotationParamEdit',
+        path: ':paramId/edit',
+        presentation: { kind: 'dialog', title: 'quotationParams.form.editTitle' },
+      },
+    ],
+  },
+  {
+    // R-022 复刻补齐第 7 条：报价公式页；编辑弹窗里同时给出只读的公式预览与附件。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: QUOTATION_FORMULAS_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'navigation.quotationFormulas' },
+    componentLoader: () => import('./pages/quotation-formulas/index.js'),
+    name: 'quotationFormulas',
+    navigation: { title: 'navigation.quotationFormulas', icon: Sigma },
+    path: '/quotation-formulas',
+    children: [
+      {
+        componentLoader: () => import('./pages/quotation-formulas/new.js'),
+        name: 'quotationFormulaNew',
+        path: 'new',
+        presentation: { kind: 'dialog', title: 'quotationFormulas.form.newTitle' },
+      },
+      {
+        componentLoader: () => import('./pages/quotation-formulas/edit.js'),
+        name: 'quotationFormulaEdit',
+        path: ':formulaId/edit',
+        presentation: { kind: 'dialog', title: 'quotationFormulas.form.editTitle' },
       },
     ],
   },

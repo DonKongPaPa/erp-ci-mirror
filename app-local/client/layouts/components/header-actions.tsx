@@ -6,6 +6,7 @@ import type { ReactElement } from 'react';
 
 import { inboxBadge, useDocumentTitleBadge } from '#components/inbox-badge';
 import { InboxButton } from '#components/inbox-button';
+import { ApprovalButton } from '#components/approval-button';
 import { TooltipProvider } from '#components/ui/tooltip';
 
 import { UserMenu } from './user-menu.js';
@@ -22,6 +23,7 @@ export function HeaderActions(): ReactElement {
   return (
     <TooltipProvider>
       <div className='flex shrink-0 items-center gap-2'>
+        <ApprovalButton />
         <InboxButton badge={badge} />
         <UserMenu />
       </div>

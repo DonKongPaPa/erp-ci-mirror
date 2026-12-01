@@ -124,6 +124,8 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['PATCH', '/api/purchase-requests/:id'],
   ['PATCH', '/api/purchase-returns/:id'],
   ['PATCH', '/api/quality/feedbacks/:feedbackId'],
+  ['PATCH', '/api/quotation-formulas/:id'],
+  ['PATCH', '/api/quotation-params/:id'],
   ['PATCH', '/api/quotations/:id'],
   ['PATCH', '/api/receivable-recons/:id'],
   ['PATCH', '/api/report-rules/:code'],
@@ -361,6 +363,8 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/quality/screenings/:screeningId/review'],
   ['POST', '/api/quality/tickets/:ticketId/assignee'],
   ['POST', '/api/quality/tickets/:ticketId/transitions'],
+  ['POST', '/api/quotation-formulas'],
+  ['POST', '/api/quotation-params'],
   ['POST', '/api/quotations'],
   ['POST', '/api/quotations/:id/confirm'],
   ['POST', '/api/quotations/:id/create-sales-order'],
@@ -1042,6 +1046,24 @@ const CUSTOMER_CONTACT_RECORD_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   )],
 ]);
 
+/** R-022 复刻补齐第 7 条：报价参数与公式四条写端点，各用自己的 docType。 */
+const QUOTATION_CONFIG_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/quotation-params', wiredRow(
+    'quotationParams', 'create', ['name', 'unit', 'inputMode', 'minValue', 'maxValue'], [],
+  )],
+  ['PATCH /api/quotation-params/:id', wiredRow(
+    'quotationParams', 'update', ['name', 'unit', 'inputMode', 'minValue', 'maxValue'], [],
+  )],
+  ['POST /api/quotation-formulas', wiredRow(
+    'quotationFormulas', 'create',
+    ['name', 'itemId', 'resultCode', 'decimalPlaces', 'expression', 'remark'], [],
+  )],
+  ['PATCH /api/quotation-formulas/:id', wiredRow(
+    'quotationFormulas', 'update',
+    ['name', 'itemId', 'resultCode', 'decimalPlaces', 'expression', 'remark'], [],
+  )],
+]);
+
 const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   FINANCE_WIRED,
   STOCK_WIRED,
@@ -1059,6 +1081,7 @@ const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   SUPPLIERS_WIRED,
   REPL_WORK_TIME_WIRED,
   CUSTOMER_CONTACT_RECORD_WIRED,
+  QUOTATION_CONFIG_WIRED,
 ];
 
 /** 各批次表的行数，顺序同 WIRED_BATCHES；守门测试用它查同一个端点被两批接入。 */

@@ -292,6 +292,8 @@ export function ItemList({
     { value: 'belowMin', label: t('items.filters.stockStatusValue.belowMin') },
     { value: 'aboveMax', label: t('items.filters.stockStatusValue.aboveMax') },
     { value: 'normal', label: t('items.filters.stockStatusValue.normal') },
+    // R-086 第三批复刻：负库存单独一档，正常业务下为空列表。
+    { value: 'negative', label: t('items.filters.stockStatusValue.negative') },
   ];
   const displayOptions: readonly FilterOption[] = [
     { value: 'active', label: t('items.filters.displayStatusValue.active') },

@@ -1,6 +1,6 @@
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
@@ -24,10 +24,12 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
+import { dictChoices, useDictEntries, useOptionPage } from '#components/erp/options';
 import { LegacySourceBadge } from '#components/erp/legacy-docs';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
+import { useListData } from '#hooks/use-list-data';
 
 import {
   OrdersClient,
@@ -37,6 +39,7 @@ import {
 } from './client.js';
 import { Dash, DateFilter, OrderStatusBadge } from './fields.js';
 import type { OrderKindDef } from './kinds.js';
+import { formatAmount } from './model.js';
 import { useReferencePage, type PartnerOption } from './reference.js';
 
 /**
@@ -50,18 +53,25 @@ export function OrderListPage({
   readonly def: OrderKindDef;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
   const location = useLocation();
   const client = useMemo(() => new OrdersClient(api, def), [api, def]);
+  const sales = def.id === 'sales';
   const partnerKey = def.id === 'purchase' ? 'supplierId' : 'customerId';
   const view = useCan({ resource: def.resource, action: 'view' });
   const create = useCan({ resource: def.resource, action: 'create' });
   const update = useCan({ resource: def.resource, action: 'update' });
   const cancel = useCan({ resource: def.resource, action: 'cancel' });
   const make = useCan({ resource: def.resource, action: def.makeAction });
+  const price = useCan({ resource: def.resource, action: 'viewPrice' });
   const partnerView = useCan({
     resource: def.partnerResource,
+    action: 'view',
+  });
+  const dictView = useCan({
+    resource: { type: 'composite', id: 'bizDict' },
     action: 'view',
   });
   // 没有任何写权限的人整列操作都不画（设计 2.7）。
@@ -70,10 +80,39 @@ export function OrderListPage({
   // 端点回的是原始订单；列表行和详情一样过 toOrder，状态徽标才认得 received / shipped。
   const list = useEntityList<OrderResponse>({
     path: def.api,
-    filterKeys: [partnerKey, 'status', 'from', 'to'],
+    filterKeys: sales
+      ? [
+        partnerKey, 'status', 'from', 'to',
+        // R-022 复刻补齐第 4 条：六个新筛选，可叠加。
+        'handlerUserId', 'itemId', 'receiptStatus', 'invoiceStatus',
+        'settlementCode', 'currencyCode',
+      ]
+      : [partnerKey, 'status', 'from', 'to'],
     enabled: view.can,
     pending: view.isPending,
   });
+  const summary = useListData<{ pageTotal?: number; allTotal?: number; count: number }>(
+    sales
+      ? list.requestPath.replace(`${def.api}?`, `${def.api}/summary?`)
+      : '',
+    {
+      active:
+        sales &&
+        view.can &&
+        price.can &&
+        !view.isPending &&
+        !price.isPending,
+    },
+  );
+  const people = useOptionPage<{ readonly userId: string; readonly name: string | null }>(
+    'person-options',
+    sales && view.can,
+    20,
+  );
+  const items = useOptionPage<{
+    readonly id: string; readonly code?: string; readonly name?: string;
+  }>('items', sales && view.can);
+  const settlements = useDictEntries('settlement', sales && dictView.can);
   const rows = useMemo(
     () => list.rows.map((raw) => toOrder(def, raw)),
     [list.rows, def],
@@ -88,6 +127,16 @@ export function OrderListPage({
     list.filters[partnerKey],
     list.filters.from,
     list.filters.to,
+    ...(sales
+      ? [
+        list.filters.handlerUserId,
+        list.filters.itemId,
+        list.filters.receiptStatus,
+        list.filters.invoiceStatus,
+        list.filters.settlementCode,
+        list.filters.currencyCode,
+      ]
+      : []),
   ].filter(Boolean).length;
   // 默认收起；有筛选生效时点「筛选」也不收起，当前值一直看得见（T1.2）。
   const showFilters = expanded || applied > 0;
@@ -130,6 +179,10 @@ export function OrderListPage({
       pathname: [base(order), ...segments].join('/'),
       search,
     });
+    const money = (value: number | null | undefined): ReactElement =>
+      value === null || value === undefined ? <Dash /> : (
+        <span className='tabular-nums'>{formatAmount(value, locale)}</span>
+      );
     const actions: ColumnDef<Order> = {
       id: 'actions',
       header: () => <span className='sr-only'>{t('erp.fields.actions')}</span>,
@@ -187,6 +240,22 @@ export function OrderListPage({
           <span className='tabular-nums'>{row.original.orderDate}</span>
         ),
       },
+      // R-022 复刻补齐第 4 条：销售列表补客户；采购列表的供应商仍只在详情回。
+      ...(sales
+        ? [{
+          id: 'customer',
+          header: t('salesOrders.fields.customer'),
+          cell: ({ row }: CellContext<Order, unknown>) =>
+            row.original.partner === null ? <Dash /> : (
+              <span className='flex min-w-0 flex-col'>
+                <span className='font-medium tabular-nums'>
+                  {row.original.partner.code}
+                </span>
+                <span className='wrap-anywhere'>{row.original.partner.name}</span>
+              </span>
+            ),
+        }]
+        : []),
       {
         id: 'itemSummary',
         header: t('orderDocs.fields.itemSummary'),
@@ -210,6 +279,46 @@ export function OrderListPage({
         header: t('orderDocs.fields.project'),
         cell: ({ row }) => row.original.projectLabel ?? row.original.projectCode ?? <Dash />,
       },
+      // R-022 复刻补齐第 4 条：优惠前后金额、已收、已开票只在有 viewPrice 时出现。
+      ...(sales && price.can
+        ? [
+          {
+            id: 'taxIncludedTotal',
+            header: t('salesOrders.fields.taxIncludedTotal'),
+            cell: ({ row }: CellContext<Order, unknown>) =>
+              money(row.original.taxIncludedTotal),
+          },
+          {
+            id: 'payableTotal',
+            header: t('salesOrders.fields.payableTotal'),
+            cell: ({ row }: CellContext<Order, unknown>) =>
+              money(row.original.payableTotal),
+          },
+          {
+            id: 'paidAmount',
+            header: t('salesOrders.fields.paidAmount'),
+            cell: ({ row }: CellContext<Order, unknown>) =>
+              money(row.original.paidAmount),
+          },
+          {
+            id: 'invoicedAmount',
+            header: t('salesOrders.fields.invoicedAmount'),
+            cell: ({ row }: CellContext<Order, unknown>) =>
+              money(row.original.invoicedAmount),
+          },
+        ]
+        : []),
+      ...(sales
+        ? [{
+          id: 'currencyCode',
+          header: t('salesOrders.fields.currencyCode'),
+          cell: ({ row }: CellContext<Order, unknown>) =>
+            row.original.currencyCode === null ||
+            row.original.currencyCode === undefined
+              ? <Dash />
+              : row.original.currencyCode,
+        }]
+        : []),
       {
         id: 'status',
         header: t('erp.fields.status'),
@@ -225,11 +334,14 @@ export function OrderListPage({
   }, [
     t,
     def,
+    locale,
     location.search,
     update.can,
     cancel.can,
     make.can,
     writable,
+    sales,
+    price.can,
     setCancelling,
   ]);
 
@@ -322,10 +434,97 @@ export function OrderListPage({
                 onFrom={(iso) => list.setFilter('from', iso)}
                 onTo={(iso) => list.setFilter('to', iso)}
               />
+              {/* R-022 复刻补齐第 4 条：销售的六个新筛选；采购侧不画、查询串也不带。 */}
+              {sales ? (
+                <>
+                  <SelectFilter
+                    label={t('salesOrders.filters.handler')}
+                    value={list.filters.handlerUserId ?? ''}
+                    options={(people.items ?? []).map((person) => ({
+                      value: person.userId,
+                      label: person.name ?? person.userId,
+                    }))}
+                    onChange={(value) => list.setFilter('handlerUserId', value)}
+                  />
+                  <SelectFilter
+                    label={t('salesOrders.filters.item')}
+                    value={list.filters.itemId ?? ''}
+                    options={(items.items ?? []).map((item) => ({
+                      value: item.id,
+                      label: item.code
+                        ? `${item.code} ${item.name ?? ''}`
+                        : item.name ?? item.id,
+                    }))}
+                    onChange={(value) => list.setFilter('itemId', value)}
+                  />
+                  <SelectFilter
+                    label={t('salesOrders.filters.receiptStatus')}
+                    value={list.filters.receiptStatus ?? ''}
+                    options={(['none', 'partial', 'done'] as const).map((status) => ({
+                      value: status,
+                      label: t(`salesOrders.receiptStatus.${status}`),
+                    }))}
+                    onChange={(value) => list.setFilter('receiptStatus', value)}
+                  />
+                  <SelectFilter
+                    label={t('salesOrders.filters.invoiceStatus')}
+                    value={list.filters.invoiceStatus ?? ''}
+                    options={(['none', 'partial', 'done'] as const).map((status) => ({
+                      value: status,
+                      label: t(`salesOrders.invoiceStatus.${status}`),
+                    }))}
+                    onChange={(value) => list.setFilter('invoiceStatus', value)}
+                  />
+                  {dictView.can ? (
+                    <SelectFilter
+                      label={t('salesOrders.filters.settlement')}
+                      value={list.filters.settlementCode ?? ''}
+                      options={dictChoices(settlements.items)}
+                      onChange={(value) => list.setFilter('settlementCode', value)}
+                    />
+                  ) : null}
+                  <SelectFilter
+                    label={t('salesOrders.filters.currency')}
+                    value={list.filters.currencyCode ?? ''}
+                    options={[{
+                      value: 'CNY',
+                      label: t('salesOrders.currency.CNY'),
+                    }]}
+                    onChange={(value) => list.setFilter('currencyCode', value)}
+                  />
+                </>
+              ) : null}
             </FilterRow>
           ) : undefined
         }
       />
+      {/* R-022 复刻补齐第 4 条：本页合计 / 全部合计随筛选变化；没有 viewPrice 时整行不画。 */}
+      {sales && price.can ? (
+        <div
+          data-testid='sales-order-totals'
+          className='flex flex-wrap items-center justify-end gap-x-6 gap-y-2 text-sm text-muted-foreground'
+        >
+          <span>
+            {t('salesOrders.footer.pageTotal', {
+              amount: summary.data?.pageTotal === undefined
+                ? '—'
+                : formatAmount(summary.data.pageTotal, locale),
+            })}
+          </span>
+          <span>
+            {t('salesOrders.footer.allTotal', {
+              amount: summary.data?.allTotal === undefined
+                ? '—'
+                : formatAmount(summary.data.allTotal, locale),
+            })}
+          </span>
+          <span>
+            {t('salesOrders.footer.count', {
+              count: summary.data?.count ?? list.total,
+            })}
+          </span>
+        </div>
+      ) : null}
       {/* 草稿放弃没有业务后果，直接确认；已提交订单取消走共享对话框，原因必填。 */}
       <ConfirmDialog
         open={cancelling?.status === 'draft'}

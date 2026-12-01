@@ -151,11 +151,14 @@ export interface OrderHeaderView {
   /** D-077：来源请购单的单据号；没有来源的订单响应里没有这个键。 */
   readonly purchaseRequestDocNo?: string;
   readonly handlerUserId: string | null;
-  readonly handler: PersonRef | null;
   /** R-022 复刻波 1：报价转出的订单才有值；老订单是 null。 */
   readonly quotationId?: string | null;
   readonly totalQty: number | null;
   readonly latestDeliveryDate: string | null;
+  /** R-022 复刻补齐第 4 条：销售订单的币种与两个窄状态；采购侧没有这几个键。 */
+  readonly currencyCode?: string | null;
+  readonly receiptStatus?: ReceiptStatus;
+  readonly invoiceStatus?: InvoiceStatus;
   /** 以下键只在持有 viewPrice 时出现。 */
   readonly discountAmount?: number;
   readonly taxIncludedTotal?: number | null;
@@ -171,6 +174,8 @@ export interface OrderHeaderView {
 export interface PurchaseOrderRecord extends OrderHeaderView {
   readonly supplierId: string;
   readonly supplier: PartnerSummary | null;
+  /** R-022 复刻补齐第 4 条返工：handler 只在详情回，列表不回（契约）。 */
+  readonly handler: PersonRef | null;
   readonly lines: readonly OrderLineView[];
   readonly files?: readonly DocFileView[];
   readonly legacyLinks?: readonly LegacyDocLinkView[];
@@ -178,6 +183,8 @@ export interface PurchaseOrderRecord extends OrderHeaderView {
 export interface SalesOrderRecord extends OrderHeaderView {
   readonly customerId: string;
   readonly customer: PartnerSummary | null;
+  /** R-022 复刻补齐第 4 条返工：handler 只在详情回，列表不回（契约）。 */
+  readonly handler: PersonRef | null;
   readonly lines: readonly OrderLineView[];
   readonly files?: readonly DocFileView[];
   readonly legacyLinks?: readonly LegacyDocLinkView[];
@@ -194,7 +201,16 @@ export interface OrderItemSummary {
 /** 列表行不带明细，只带去重后的物品概要。 */
 export type OrderSummary = OrderHeaderView & {
   readonly itemSummary: readonly OrderItemSummary[];
+  /** R-022 复刻补齐第 4 条：销售列表行的客户摘要只回三列；采购侧没有这个键。 */
+  readonly customer?: { readonly id: string; readonly code: string; readonly name: string } | null;
 };
+
+/** R-022 复刻补齐第 4 条：页脚的本页合计 / 全部合计；没有 viewPrice 时只回 count。 */
+export interface OrderListSummary {
+  readonly pageTotal?: number;
+  readonly allTotal?: number;
+  readonly count: number;
+}
 
 export interface PageQuery {
   readonly page: number;
@@ -211,7 +227,22 @@ export interface OrderListQuery extends PageQuery {
   readonly handlerUserId?: string;
   readonly deliveryFrom?: string;
   readonly deliveryTo?: string;
+  /** R-022 复刻补齐第 4 条：下列筛选只在销售订单上生效，采购侧不传。 */
+  readonly itemId?: string;
+  readonly receiptStatus?: ReceiptStatus;
+  readonly invoiceStatus?: InvoiceStatus;
+  readonly settlementCode?: string;
+  readonly currencyCode?: string;
+  /** R-071 条目 5：仓管选单的窄读筛选；普通列表端点不读这四个键。 */
+  readonly orderNo?: string;
+  readonly itemCode?: string;
+  readonly itemName?: string;
+  readonly spec?: string;
 }
+
+/** R-022 复刻补齐第 4 条：按已出库数量与已开票金额算出的两个窄状态。 */
+export type ReceiptStatus = 'none' | 'partial' | 'done';
+export type InvoiceStatus = 'none' | 'partial' | 'done';
 export interface Page<T> {
   readonly items: readonly T[];
   readonly total: number;
@@ -243,6 +274,8 @@ export interface NarrowOrder {
   readonly contactPhone: string | null;
   readonly supplier?: NarrowPartner | null;
   readonly customer?: NarrowPartner | null;
+  /** R-071 条目 5：列表的物品概要四键数组，由仍有剩余的行联物料拼出。 */
+  readonly itemSummary: readonly OrderItemSummary[];
   readonly lines: readonly NarrowOrderLine[];
 }
 interface NarrowItemRow {
@@ -413,6 +446,7 @@ interface HeaderRow {
   purchase_request_id: string | null;
   handler_user_id: string | null;
   quotation_id?: string | null;
+  currency_code?: string | null;
   discount_amount: string | number;
   total_qty: string | number | null;
   tax_included_total: string | number | null;
@@ -488,10 +522,64 @@ async function itemSummariesOf(
   return map;
 }
 
+/**
+ * R-022 复刻补齐第 4 条：每单的已出库状态，按明细的 shipped_qty 与 qty 汇总。
+ * 全部行都发完是 done，任何一行发过是 partial，其余是 none。
+ */
+async function receiptStatusesOf(
+  knex: Knex,
+  lineTable: string,
+  orderIds: readonly string[],
+): Promise<Map<string, ReceiptStatus>> {
+  if (orderIds.length === 0) return new Map();
+  const rows = await knex<{
+    readonly order_id: string;
+    readonly qty: string | number | null;
+    readonly shipped: string | number | null;
+  }>(lineTable)
+    .select('order_id')
+    .sum({ qty: 'qty' })
+    .sum({ shipped: 'shipped_qty' })
+    .whereIn('order_id', [...orderIds])
+    .groupBy('order_id');
+  return new Map(rows.map((row) => {
+    const qty = Number(row.qty ?? 0);
+    const shipped = Number(row.shipped ?? 0);
+    const status: ReceiptStatus = shipped <= 0
+      ? 'none'
+      : shipped >= qty
+        ? 'done'
+        : 'partial';
+    return [row.order_id, status] as const;
+  }));
+}
+
+/** 已开票状态：0 是 none；达到优惠后金额是 done；其余（含总额未知）是 partial。 */
+function invoiceStatusOf(invoiced: number, payable: number | null): InvoiceStatus {
+  if (invoiced <= 0) return 'none';
+  if (payable !== null && payable > 0 && invoiced >= payable) return 'done';
+  return 'partial';
+}
+
+/** 列表客户摘要只回三列；名称从实体表取，编码从客户档案取（R-096 的拆表形状）。 */
+async function customerSummariesOf(
+  knex: Knex,
+  customerIds: readonly (string | null)[],
+): Promise<Map<string, { id: string; code: string; name: string }>> {
+  const ids = [...new Set(customerIds.filter(
+    (id): id is string => typeof id === 'string' && id !== '',
+  ))];
+  const map = new Map<string, { id: string; code: string; name: string }>();
+  for (const id of ids) {
+    const row = await partnerRef(knex, 'customers', id);
+    if (row !== undefined) map.set(id, { id: row.id, code: row.code, name: row.name });
+  }
+  return map;
+}
+
 function headerView(
   kind: OrderKind,
   row: HeaderRow,
-  handler: PersonRef | null,
   withPrice: boolean,
 ): OrderHeaderView {
   const common = {
@@ -501,8 +589,6 @@ function headerView(
     status: row.status as OrderStatus,
     remark: row.remark,
     submittedAt: iso(row.submitted_at),
-    paidAmount: num(row.paid_amount ?? 0),
-    invoicedAmount: num(row.invoiced_amount ?? 0),
     createdAt: String(iso(row.created_at)),
     updatedAt: String(iso(row.updated_at)),
     sourceSystem: row.source_system ?? null,
@@ -514,7 +600,6 @@ function headerView(
     settlementCode: row.settlement_code ?? null,
     projectCode: row.project_code ?? null,
     handlerUserId: row.handler_user_id ?? null,
-    handler,
     totalQty: row.total_qty === null || row.total_qty === undefined ? null : num(row.total_qty),
     latestDeliveryDate: row.latest_delivery_date === null || row.latest_delivery_date === undefined
       ? null
@@ -526,10 +611,13 @@ function headerView(
           taxExcludedTotal: row.tax_excluded_total === null || row.tax_excluded_total === undefined ? null : num(row.tax_excluded_total),
           taxTotal: row.tax_total === null || row.tax_total === undefined ? null : num(row.tax_total),
           payableTotal: row.payable_total === null || row.payable_total === undefined ? null : num(row.payable_total),
+          // 已收 / 已开票也是金额：没有 viewPrice 的会话看不到这两个键。
+          paidAmount: num(row.paid_amount ?? 0),
+          invoicedAmount: num(row.invoiced_amount ?? 0),
         }
       : {}),
   };
-  return kind === 'purchase'
+  const view = kind === 'purchase'
     ? {
       ...common,
       supplierId: row.supplier_id ?? '',
@@ -539,10 +627,15 @@ function headerView(
       ...common,
       customerId: row.customer_id ?? '',
       customerOrderNo: row.customer_order_no ?? null,
-      receivedAmount: num(row.received_amount ?? 0),
+      // R-022 复刻补齐第 4 条：币种只留一枚列，老单据没有值就是 null。
+      currencyCode: row.currency_code ?? null,
+      ...(withPrice ? { receivedAmount: num(row.received_amount ?? 0) } : {}),
       // R-022 复刻波 1：没有来源的空值保持 null，老客户端形状不变（多一个空键）。
       quotationId: row.quotation_id ?? null,
     };
+  // 没有 viewPrice 时 paidAmount / invoicedAmount / receivedAmount 不在对象里；
+  // 调用方按「键可能缺」处理，不能拿空值当 0。
+  return view as OrderHeaderView;
 }
 
 /** 只回账号标识与姓名；人员信息不进接口，邮箱、手机号一概不读。 */
@@ -738,6 +831,7 @@ async function issuedByItem(
 
 export interface OrderReader {
   list(kind: OrderKind, query: OrderListQuery, withPrice?: boolean): Promise<Page<OrderSummary>>;
+  summary(kind: OrderKind, query: OrderListQuery, withPrice?: boolean): Promise<OrderListSummary>;
   detail(kind: OrderKind, id: string, withPrice?: boolean): Promise<OrderRecord | undefined>;
   receivable(kind: OrderKind, query: OrderListQuery): Promise<Page<NarrowOrder>>;
 }
@@ -785,14 +879,10 @@ export class DatabaseOrderReader implements OrderReader {
     return await this.database.connection().client<Knex>();
   }
 
-  public async list(
-    kind: OrderKind,
-    query: OrderListQuery,
-    withPrice = false,
-  ): Promise<Page<OrderSummary>> {
+  /** 列表与页脚合计共用同一组筛选：任何一处改条件，两边一起变。 */
+  private listBase(knex: Knex, kind: OrderKind, query: OrderListQuery) {
     const config = CONFIG[kind];
-    const knex = await this.knex();
-    const base = knex<HeaderRow>(config.headerTable).modify((builder) => {
+    return knex<HeaderRow>(config.headerTable).modify((builder) => {
       if (query.status !== undefined) void builder.where('status', query.status);
       if (query.partnerId !== undefined) void builder.where(config.headerPartner, query.partnerId);
       if (query.q !== undefined && query.q !== '') {
@@ -816,7 +906,54 @@ export class DatabaseOrderReader implements OrderReader {
       if (query.handlerUserId !== undefined) void builder.where('handler_user_id', query.handlerUserId);
       if (query.deliveryFrom !== undefined) void builder.where('latest_delivery_date', '>=', query.deliveryFrom);
       if (query.deliveryTo !== undefined) void builder.where('latest_delivery_date', '<=', query.deliveryTo);
+      // R-022 复刻补齐第 4 条：下列筛选只给销售订单；采购侧不传、行为不变。
+      if (kind === 'sales') {
+        const line = config.lineTable;
+        const header = config.headerTable;
+        if (query.itemId !== undefined) {
+          void builder.whereIn(
+            'id',
+            knex(line).select('order_id').where('item_id', query.itemId),
+          );
+        }
+        if (query.receiptStatus === 'done') {
+          void builder.whereRaw(
+            `not exists (select 1 from ${line} l where l.order_id = ${header}.id and l.shipped_qty < l.qty)`,
+          );
+        } else if (query.receiptStatus === 'partial') {
+          void builder.whereRaw(
+            `exists (select 1 from ${line} l where l.order_id = ${header}.id and l.shipped_qty > 0) and exists (select 1 from ${line} l where l.order_id = ${header}.id and l.shipped_qty < l.qty)`,
+          );
+        } else if (query.receiptStatus === 'none') {
+          void builder.whereRaw(
+            `not exists (select 1 from ${line} l where l.order_id = ${header}.id and l.shipped_qty > 0)`,
+          );
+        }
+        if (query.invoiceStatus === 'done') {
+          void builder.whereRaw(
+            'invoiced_amount > 0 and payable_total is not null and payable_total > 0 and invoiced_amount >= payable_total',
+          );
+        } else if (query.invoiceStatus === 'partial') {
+          void builder.whereRaw(
+            'invoiced_amount > 0 and (payable_total is null or payable_total <= 0 or invoiced_amount < payable_total)',
+          );
+        } else if (query.invoiceStatus === 'none') {
+          void builder.whereRaw('coalesce(invoiced_amount, 0) <= 0');
+        }
+        if (query.settlementCode !== undefined) void builder.where('settlement_code', query.settlementCode);
+        if (query.currencyCode !== undefined) void builder.where('currency_code', query.currencyCode);
+      }
     });
+  }
+
+  public async list(
+    kind: OrderKind,
+    query: OrderListQuery,
+    withPrice = false,
+  ): Promise<Page<OrderSummary>> {
+    const config = CONFIG[kind];
+    const knex = await this.knex();
+    const base = this.listBase(knex, kind, query);
     const total = await countOf(base);
     const rows = (await base
       .clone()
@@ -824,20 +961,62 @@ export class DatabaseOrderReader implements OrderReader {
       .orderBy('id', 'asc')
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize)) as HeaderRow[];
-    const handlers = await handlersOf(knex, rows.map((row) => row.handler_user_id));
+    // R-022 复刻补齐第 4 条返工：列表行不回 handler（只在详情回），这里也不再查人员名。
     const summaries = await itemSummariesOf(knex, config.lineTable, rows.map((row) => row.id));
+    const receipt = kind === 'sales'
+      ? await receiptStatusesOf(knex, config.lineTable, rows.map((row) => row.id))
+      : new Map<string, ReceiptStatus>();
+    const customers = kind === 'sales'
+      ? await customerSummariesOf(knex, rows.map((row) => row.customer_id))
+      : new Map<string, { id: string; code: string; name: string }>();
     return {
-      items: rows.map((row) => ({
-        ...headerView(
-          kind,
-          row,
-          handlers.get(row.handler_user_id ?? '') ?? null,
-          withPrice,
-        ),
-        itemSummary: summaries.get(row.id) ?? [],
-      })),
+      items: rows.map((row) => {
+        const view = headerView(kind, row, withPrice);
+        const itemSummary = summaries.get(row.id) ?? [];
+        if (kind === 'purchase') return { ...view, itemSummary };
+        const invoiced = num(row.invoiced_amount ?? 0);
+        const payable = row.payable_total === null || row.payable_total === undefined
+          ? null
+          : num(row.payable_total);
+        return {
+          ...view,
+          customer: row.customer_id === null
+            ? null
+            : customers.get(row.customer_id) ?? null,
+          receiptStatus: receipt.get(row.id) ?? 'none',
+          invoiceStatus: invoiceStatusOf(invoiced, payable),
+          itemSummary,
+        };
+      }),
       total,
     };
+  }
+
+  public async summary(
+    kind: OrderKind,
+    query: OrderListQuery,
+    withPrice = false,
+  ): Promise<OrderListSummary> {
+    const knex = await this.knex();
+    const base = this.listBase(knex, kind, query);
+    const count = await countOf(base);
+    // 没有 viewPrice 时不回任何金额，只回条数；合计行也据此不画。
+    if (!withPrice) return { count };
+    const rows = (await base.clone().select('payable_total')) as unknown as {
+      payable_total: string | number | null;
+    }[];
+    const pageRows = (await base
+      .clone()
+      .select('payable_total')
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'asc')
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize)) as unknown as {
+        payable_total: string | number | null;
+      }[];
+    const sumOf = (list: readonly { payable_total: string | number | null }[]): number =>
+      list.reduce((sum, row) => sum + (row.payable_total === null ? 0 : num(row.payable_total)), 0);
+    return { pageTotal: sumOf(pageRows), allTotal: sumOf(rows), count };
   }
 
   public async detail(
@@ -859,6 +1038,11 @@ export class DatabaseOrderReader implements OrderReader {
     const base = knex<HeaderRow>(config.headerTable).modify((builder) => {
       void builder.whereIn('status', [...config.issuable]);
       if (query.partnerId !== undefined) void builder.where(config.headerPartner, query.partnerId);
+      // R-071 条目 5：单号单独按包含匹配；状态与可收/可发集合取交集（不在集合里的状态回空）。
+      if (query.orderNo !== undefined && query.orderNo !== '') {
+        void builder.whereILike('order_no', `%${query.orderNo}%`);
+      }
+      if (query.status !== undefined) void builder.where('status', query.status);
       if (query.q !== undefined && query.q !== '') {
         const term = query.q;
         void builder.where((inner) => {
@@ -887,12 +1071,35 @@ export class DatabaseOrderReader implements OrderReader {
         ? undefined
         : await partnerRef(knex, kind === 'purchase' ? 'suppliers' : 'customers', partnerId);
       const itemIds = [...new Set(open.map((line) => line.item_id))];
+      // 概要与行上物料同源；按编码升序取（与条目 4 列表概要同一口径），同单去重由 itemIds 的 Set 保证。
       const itemRows = (await knex('items')
-        .select('id', 'code', 'name', 'spec', 'unit_code').whereIn('id', itemIds)) as readonly NarrowItemRow[];
+        .select('id', 'code', 'name', 'spec', 'unit_code')
+        .whereIn('id', itemIds)
+        .orderBy('code', 'asc')) as readonly NarrowItemRow[];
       const byItem = new Map(itemRows.map((item) => [item.id, {
         id: item.id, code: item.code, name: item.name,
         spec: item.spec, unitCode: item.unit_code,
       }]));
+      // R-071 条目 5：物料编码 / 名称 / 规格按包含匹配，且只看仍有剩余的行；
+      // 命中任何一条未收完的行，这张单才进结果。行本身仍返回全部剩余行。
+      const matches = (term: string | undefined, value: string | null | undefined): boolean =>
+        term === undefined || term === '' ||
+        (value ?? '').toLowerCase().includes(term.toLowerCase());
+      const itemMatches = (item: NarrowOrderLine['item']): boolean =>
+        matches(query.itemCode, item.code) &&
+        matches(query.itemName, item.name) &&
+        matches(query.spec, item.spec);
+      const hasItemFilter = [query.itemCode, query.itemName, query.spec]
+        .some((term) => term !== undefined && term !== '');
+      if (hasItemFilter && !open.some((line) => {
+        const item = byItem.get(line.item_id);
+        return item !== undefined && itemMatches(item);
+      })) continue;
+      const itemSummary: OrderItemSummary[] = itemRows
+        .filter((item) => open.some((line) => line.item_id === item.id))
+        .map((item) => ({
+          code: item.code, name: item.name, spec: item.spec, unitCode: item.unit_code,
+        }));
       const narrowLines: NarrowOrderLine[] = open
         .filter((line) => byItem.has(line.item_id))
         .map((line) => ({
@@ -927,6 +1134,7 @@ export class DatabaseOrderReader implements OrderReader {
             contactName: partner.contactName ?? null,
             phone: partner.phone ?? null,
           } : null }),
+        itemSummary,
         lines: narrowLines,
       };
       items.push(summary);
@@ -969,12 +1177,11 @@ async function readDetail(
     remainingOfLine(kind, line, issued),
     withPrice,
   ));
-  const summary = headerView(
-    kind,
-    row,
-    handlers.get(row.handler_user_id ?? '') ?? null,
-    withPrice,
-  );
+  const summary = {
+    ...headerView(kind, row, withPrice),
+    // handler 只在详情回（R-022 复刻补齐第 4 条的契约）；列表投影不带这个键。
+    handler: handlers.get(row.handler_user_id ?? '') ?? null,
+  };
   const fileViews = await docFiles.filesOf(knex, kind === 'purchase' ? 'purchase_order' : 'sales_order', id);
   const legacyLinks = await legacyLinksOf(
     knex,
@@ -1144,6 +1351,8 @@ export class DatabaseOrderMutations implements OrderMutations {
           ? {
             customer_order_no: input.customerOrderNo ?? null,
             quotation_id: input.quotationId ?? null,
+            // R-022 复刻补齐第 4 条：新建时服务端填 CNY；老单据不回填。
+            currency_code: 'CNY',
           }
           : {}),
         ...(kind === 'purchase'

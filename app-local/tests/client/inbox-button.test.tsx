@@ -41,4 +41,15 @@ describe('InboxButton hit area', () => {
     expect(badge).toHaveClass('text-xs');
     expect(badge.className).not.toMatch(/text-\[9px\]/);
   });
+
+  // R-086 第三批复刻（RS-HOM-011）：未读数口径 —— 0 条时不画角标，入口仍在。
+  it('shows no badge at zero unread and keeps the entry', async () => {
+    await renderBadge(0);
+    expect(screen.queryByTestId('nocobase-inbox-badge')).not.toBeInTheDocument();
+    expect(screen.getByTestId('nocobase-inbox-button')).toHaveAttribute(
+      'href',
+      '/inbox',
+    );
+    expect(screen.getByRole('link', { name: 'Inbox' })).toBeVisible();
+  });
 });

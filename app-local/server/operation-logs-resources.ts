@@ -421,6 +421,17 @@ export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocTyp
     collection: 'bizDictEntries', table: 'biz_dict_entries', useRecordAccess: false,
     notFoundReason: 'BIZ_DICT_NOT_FOUND', priceActions: [],
   },
+  // R-022 复刻补齐第 7 条：报价参数与公式的写记录按 quotationConfigs.view 判读。
+  quotationParams: {
+    docType: 'quotationParams', resource: 'quotationConfigs', action: 'view',
+    collection: 'quotationParams', table: 'quotation_params', useRecordAccess: false,
+    notFoundReason: 'QUOTATION_PARAM_NOT_FOUND', priceActions: [],
+  },
+  quotationFormulas: {
+    docType: 'quotationFormulas', resource: 'quotationConfigs', action: 'view',
+    collection: 'quotationFormulas', table: 'quotation_formulas', useRecordAccess: false,
+    notFoundReason: 'QUOTATION_FORMULA_NOT_FOUND', priceActions: [],
+  },
   processDocuments: {
     docType: 'processDocuments', resource: 'processDocuments', action: 'view',
     collection: 'processDocuments', table: 'process_documents', useRecordAccess: false,
