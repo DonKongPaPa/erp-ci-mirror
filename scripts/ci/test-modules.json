@@ -75,7 +75,62 @@
       "tests/server/codes.test.ts",
       "tests/cli/authz-export-import.test.ts",
       "tests/client/client-routes.test.ts",
-      "tests/client/settings-navigation.test.ts"
+      "tests/client/settings-navigation.test.ts",
+      "tests/server/operation-logs-api.test.ts",
+      "tests/server/operation-logs-authz.test.ts",
+      "tests/server/operation-logs-convert-dual.test.ts",
+      "tests/server/operation-logs-convert-trace-gaps.test.ts",
+      "tests/server/operation-logs-doc-types.test.ts",
+      "tests/server/operation-logs-fallback.test.ts",
+      "tests/server/operation-logs-finance.test.ts",
+      "tests/server/operation-logs-guard.test.ts",
+      "tests/server/operation-logs-hr.test.ts",
+      "tests/server/operation-logs-master-data.test.ts",
+      "tests/server/operation-logs-orders.test.ts",
+      "tests/server/operation-logs-production-docs.test.ts",
+      "tests/server/operation-logs-quality-mes.test.ts",
+      "tests/server/operation-logs-read-closing.test.ts",
+      "tests/server/operation-logs-requests.test.ts",
+      "tests/server/operation-logs-stock.test.ts",
+      "tests/server/operation-logs-upgrade.test.ts",
+      "tests/server/operation-logs-void-reason-finance.test.ts",
+      "tests/server/operation-logs-void-reason-production.test.ts"
+    ],
+    "ordersPages": [
+      "tests/client/currency-consistency.test.tsx",
+      "tests/client/finance-pages.test.tsx",
+      "tests/client/i18n-cell-display.test.tsx",
+      "tests/client/input-batch4-autofill.test.tsx",
+      "tests/client/item-id-prefill.test.tsx",
+      "tests/client/line-error-landing.test.tsx",
+      "tests/client/order-continuous-create.test.tsx",
+      "tests/client/order-date-filter.test.tsx",
+      "tests/client/orders-model.test.ts",
+      "tests/client/orders-pages.test.tsx",
+      "tests/client/reconciliation-pages.test.tsx",
+      "tests/client/validation-number-limits.test.ts",
+      "tests/client/work-order-material-pages.test.tsx"
+    ],
+    "clientLib": [
+      "tests/client/dashboard-config.test.ts",
+      "tests/client/format-text.test.ts",
+      "tests/client/header-hover.test.tsx",
+      "tests/client/material-shortage-registration.test.ts",
+      "tests/client/navigation-icons.test.tsx",
+      "tests/client/navigation-menu.test.tsx",
+      "tests/client/number-parse.test.ts",
+      "tests/client/orders-pages.test.tsx",
+      "tests/client/redact-recipients.test.ts",
+      "tests/client/refactor-entity-client.test.ts",
+      "tests/client/return-to.test.ts",
+      "tests/client/route-overlay.test.tsx",
+      "tests/client/scrollbar.test.ts",
+      "tests/client/setup-readiness.test.tsx",
+      "tests/client/work-order-material-pages.test.tsx",
+      "tests/client/work-order-pages.test.tsx"
+    ],
+    "orderServer": [
+      "tests/server/reports-second-batch.test.ts"
     ],
     "locale": [
       "tests/client/app-locale-coverage.test.ts",
@@ -93,6 +148,10 @@
     ],
     "pageTitles": [
       "tests/client/page-permission-titles.test.ts"
+    ],
+    "importSamples": [
+      "tests/server/import-tool.test.ts",
+      "tests/client/import-tool-page.test.tsx"
     ],
     "partnerPicker": [
       "tests/client/partner-search-select.test.tsx",
@@ -131,9 +190,21 @@
     "confirmationsList": [
       "tests/project/confirmations-list-valid.test.ts"
     ],
+    "acceptanceList": [
+      "tests/project/dev-acceptance-checklist.test.ts",
+      "tests/project/dev-tools-not-in-prod.test.ts",
+      "tests/project/deploy-dist-configs.test.ts"
+    ],
     "approvalTimeout": [
       "tests/database/r017-timeout.test.ts",
       "tests/database/r017-engine-concurrency.test.ts"
+    ],
+    "staticAssetDelivery": [
+      "tests/project/precompress-assets.test.ts",
+      "tests/project/vendor-chunks.test.ts",
+      "tests/project/compressed-assets.test.ts",
+      "tests/project/logo-assets.test.ts",
+      "tests/client/app-brand-images.test.tsx"
     ]
   },
   "rules": [
@@ -149,6 +220,7 @@
         "app-local/server/providers/index.ts",
         "app-local/server/routes/index.ts",
         "app-local/server/*-resources.ts",
+      "app-local/server/operation-log-registry.ts",
         "app-local/server/providers/authorization-resources.ts",
         "app-local/server/providers/codes.ts",
         "app-local/cli/authz/index.ts"
@@ -191,11 +263,24 @@
       "group": "confirmationsList"
     },
     {
+      "id": "acceptanceList",
+      "paths": ["HANDOFF/tasks/acceptance-checklist.json"],
+      "group": "acceptanceList"
+    },
+    {
       "id": "ciScripts",
       "paths": ["scripts/**", ".github/**"],
       "group": "ciScripts",
       "derive": "moduleTokens",
       "searchRoots": ["tests/project"]
+    },
+    {
+      "id": "orderServer",
+      "paths": [
+        "app-local/server/providers/orders.ts",
+        "app-local/server/routes/orders-routes.ts"
+      ],
+      "group": "orderServer"
     },
     {
       "id": "routesOrder",
@@ -227,6 +312,16 @@
       "group": "approvalTimeout"
     },
     {
+      "id": "ordersPages",
+      "paths": ["app-local/client/pages/orders/**"],
+      "group": "ordersPages"
+    },
+    {
+      "id": "clientLib",
+      "paths": ["app-local/client/lib/**"],
+      "group": "clientLib"
+    },
+    {
       "id": "serverModule",
       "paths": ["app-local/server/**", "app-local/shared/**"],
       "derive": "moduleTokens",
@@ -237,6 +332,20 @@
       "paths": ["app-local/client/pages/**", "app-local/client/extensions/**", "app-local/client/**"],
       "derive": "areaToken",
       "searchRoots": ["tests/client"]
+    },
+    {
+      "id": "importSamples",
+      "paths": ["app-local/public/import-samples/*.csv"],
+      "group": "importSamples"
+    },
+    {
+      "id": "staticAssetDelivery",
+      "paths": [
+        "app-local/vite.config.ts",
+        "app-local/public/assets/**",
+        "app-local/server/compressed-assets.ts"
+      ],
+      "group": "staticAssetDelivery"
     },
     {
       "id": "dependencyManifest",

@@ -140,7 +140,7 @@ const systemZhCN: SystemResource = {
   'auth.about': '关于此应用',
   'auth.platform': 'AI 原生应用平台',
   'auth.marketingTitleFirst': 'AI + NocoBase',
-  'auth.marketingTitleSecond': 'Build reliable business systems',
+  'auth.marketingTitleSecond': '构建可靠的业务系统',
   'auth.marketingDescription':
     '让 AI 在灵活的前端框架上构建体验，由 NocoBase 保障底层数据、权限与治理',
   'auth.frontend': 'AI 原生前端',
@@ -169,7 +169,7 @@ const systemZhCN: SystemResource = {
     '无法加载 {{packageName}} 的路由 {{label}}。',
   shell: {
     brandPartnership: 'AI + <brand>NocoBase</brand>',
-    buildReliableSystems: 'Build reliable business systems',
+    buildReliableSystems: '构建可靠的业务系统',
   },
   home: {
     platform: 'NocoBase · AI 原生应用平台',

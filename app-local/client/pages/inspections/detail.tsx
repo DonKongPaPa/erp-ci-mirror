@@ -1,3 +1,5 @@
+import { labelOrDash } from '../../lib/display-values.js';
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import {
   useApiClient,
   usePageBreadcrumb,
@@ -58,6 +60,7 @@ function number(value: number, locale: string): ReactNode {
  */
 export default function InspectionDetailPage(): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
@@ -143,12 +146,12 @@ export default function InspectionDetailPage(): ReactElement {
       {
         id: 'unit',
         header: t('inspections.fields.unit'),
-        cell: ({ row }) => row.original.item.unitCode || <Dash />,
+        cell: ({ row }) => unitName(dictionaries.data, row.original.item.unitCode) || <Dash />,
       },
       {
         id: 'workOrderOperation',
         header: t('inspections.fields.workOrderOperation'),
-        cell: ({ row }) => row.original.workOrderOperationId || <Dash />,
+        cell: ({ row }) => labelOrDash(row.original.workOrderOperationId),
       },
       { id: 'purchaseQty', header: t('inspections.fields.purchaseQty'), cell: ({ row }) => number(row.original.purchaseQty, locale) },
       { id: 'receivedQty', header: t('inspections.fields.receivedQty'), cell: ({ row }) => number(row.original.receivedQty, locale) },
@@ -194,7 +197,7 @@ export default function InspectionDetailPage(): ReactElement {
         ),
       },
     ],
-    [t, locale],
+    [ t, locale, dictionaries.data ],
   );
 
   let status: ReactNode;
@@ -247,6 +250,20 @@ export default function InspectionDetailPage(): ReactElement {
           : false,
         scene === 'fqc'
           ? { label: t('inspections.fields.stockDoc'), value: inspection.stockDoc?.docNo ?? '—' }
+          : false,
+        // R-117：OQC 挂的是销售出库单；单号可点到出库单详情，不带金额与联系人。
+        scene === 'oqc'
+          ? {
+              label: t('inspections.fields.salesOut'),
+              value: inspection.stockDoc ? (
+                <Link
+                  data-testid='inspection-oqc-source'
+                  to={`/outbound-orders/${encodeURIComponent(inspection.stockDoc.id)}`}
+                >
+                  {inspection.stockDoc.docNo}
+                </Link>
+              ) : <Dash />,
+            }
           : false,
         { label: t('inspections.fields.supplier'), value: inspection.supplier?.name ?? '—' },
         { label: t('inspections.fields.inspector'), value: inspection.inspector?.name ?? '—' },

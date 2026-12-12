@@ -307,8 +307,19 @@ function ReconFormView({
             {errors.sourceIds ? <p role='alert' className='text-sm text-destructive'>{errors.sourceIds}</p> : null}
             <ul className='divide-y'>
               {values.sourceIds.map((id) => (
-                <li key={id} className='flex items-center gap-2 py-2 text-sm'>
+                <li key={id} className='flex flex-wrap items-center gap-2 py-2 text-sm'>
                   <span className='tabular-nums'>{id}</span>
+                  <AmountField
+                    id={`${formId}-settled-${id}`}
+                    label={`${t('reconciliation.settledAmount')} ${id}`}
+                    value={values.settledAmounts[id] ?? ''}
+                    onChange={(value) => set('settledAmounts', { ...values.settledAmounts, [id]: value })}
+                    min={0}
+                    className='w-40'
+                  />
+                  {errors[`settled-${id}`]
+                    ? <span role='alert' className='text-sm text-destructive'>{errors[`settled-${id}`]}</span>
+                    : null}
                   <Button type='button' variant='ghost' size='sm' onClick={() => set('sourceIds', values.sourceIds.filter((one) => one !== id))}>
                     {t('reconciliation.removeSource')}
                   </Button>

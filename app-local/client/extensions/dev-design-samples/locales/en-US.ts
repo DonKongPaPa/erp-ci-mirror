@@ -13,6 +13,16 @@ export default {
       description:
         'Development only: compare suppliers for each BOM line while costing an order BOM; batch performance accumulates by batch and new suppliers sit in their own section. Sample data, never written.',
       demoBadge: 'Sample data, no writes',
+      itemPicker: {
+        ariaLabel: 'Material',
+        placeholder: 'Select material',
+        searchLabel: 'Search item code or name',
+        emptyLabel: 'No matching item',
+        loadingLabel: 'Loading items…',
+        errorLabel: 'Failed to load items',
+        retryLabel: 'Retry',
+        clearLabel: 'Clear material selection',
+      },
       bomLines: 'BOM lines',
       unquotedLines: 'Lines without quotes',
       estimatedSavings: 'Estimated savings',

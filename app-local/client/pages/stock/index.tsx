@@ -34,6 +34,7 @@ import {
   itemLabel,
   useInventoryLookup,
 } from './lookup.js';
+import { LookupTruncationNotice } from './lookup-notice.js';
 import { INVENTORY_RESOURCE } from '../warehouses/page-id.js';
 import StockDetailTab from './detail-tab.js';
 
@@ -119,14 +120,14 @@ export default function StockPage(): ReactElement {
       const found = lookup.item(row.itemId);
       return found
         ? { code: found.code, name: found.name, spec: found.spec, unit: found.unitCode }
-        : { code: row.itemId, name: '', spec: null, unit: '' };
+        : { code: t('stock.unknownItem'), name: '', spec: null, unit: '' };
     },
-    [lookup],
+    [lookup, t],
   );
   const warehouseOf = useCallback(
     (row: { readonly warehouseId: string }): string =>
-      lookup.warehouse(row.warehouseId)?.name ?? row.warehouseId,
-    [lookup],
+      lookup.warehouse(row.warehouseId)?.name ?? t('stock.unknownWarehouse'),
+    [lookup, t],
   );
   const balanceColumns = useMemo<ColumnDef<Balance>[]>(
     () => [
@@ -314,6 +315,7 @@ export default function StockPage(): ReactElement {
       description={t('stock.description')}
       tabs={tabsElement}
     >
+      <LookupTruncationNotice truncated={lookup.truncated} />
       {stockView.can && !lookup.pending && (!itemView.can || !warehouseView.can) ? (
         <p role='status' className='mb-3 text-sm text-muted-foreground'>
           {t('stock.lookupDenied')}

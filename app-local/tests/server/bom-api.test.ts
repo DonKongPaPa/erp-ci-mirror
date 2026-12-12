@@ -573,3 +573,49 @@ test('BOM 页面片: 列表按 status 筛选，页面拿得到停用单', async 
   );
   expect(afterInactive.total).toBe(1);
 }, TIMEOUT);
+
+test('RS-ITM-019：损耗率 0 与 1 通过，-0.01 与 1.01 在路由层被拒', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const unit = unique('U');
+  await expectStatus(
+    await admin.fetch('/units', write({ code: unit, name: '单位' })),
+    201,
+  );
+  const product = await createItem(admin, unit, 'product');
+  const material = await createItem(admin, unit, 'material');
+  const productId = String(product.id);
+  const itemId = String(material.id);
+
+  for (const lossRate of [-0.01, 1.01]) {
+    const response = await admin.fetch('/boms', write({
+      version: unique('V'),
+      productId,
+      effectiveFrom: '2026-01-01',
+      lines: [{ itemId, qty: 1, lossRate }],
+    }));
+    expect(
+      response.status,
+      `损耗率 ${lossRate} 应被拒：${await response.clone().text()}`,
+    ).toBe(400);
+    // 必须是路由 schema 先挡（INVALID_INPUT）；provider 的边界回 BOM_INVALID_INPUT，
+    // 只断言 400 的话删掉 schema 的 .min/.max 测试仍然绿，守不住这条。
+    expect((await jsonOf(response)).error?.reason).toBe('INVALID_INPUT');
+  }
+
+  const zero = await createBom(admin, {
+    version: unique('V'),
+    productId,
+    effectiveFrom: '2026-01-01',
+    lines: [{ itemId, qty: 1, lossRate: 0 }],
+  });
+  expect((zero.lines as Row[])[0]?.lossRate).toBe(0);
+  const one = await createBom(admin, {
+    version: unique('V'),
+    productId,
+    effectiveFrom: '2026-01-01',
+    lines: [{ itemId, qty: 1, lossRate: 1 }],
+  });
+  expect((one.lines as Row[])[0]?.lossRate).toBe(1);
+}, TIMEOUT);

@@ -9,7 +9,7 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import { PlusIcon } from 'lucide-react';
+import { PlusIcon, Search } from 'lucide-react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
@@ -50,7 +50,8 @@ import {
 } from './page-id.js';
 
 const STATUSES = ['pending', 'passed', 'partial', 'failed', 'void'] as const;
-const SCENES = ['iqc', 'ipqc', 'fqc'] as const;
+// R-117：OQC 出货检验与自由质检单沿用同一批端点，列表按 scene 区分。
+const SCENES = ['iqc', 'ipqc', 'fqc', 'oqc', 'free'] as const;
 
 /** 列表页的主操作：常规高度、左侧图标、可见焦点；地址栏的筛选条件照旧带到新建页。 */
 function NewInspectionLink({
@@ -305,12 +306,25 @@ export default function InspectionsPage(): ReactElement {
       title={t('inspections.title')}
       description={t('inspections.description')}
       actions={
-        create.can ? (
-          <NewInspectionLink
-            to={`/inspections/new${location.search}`}
-            label={t('inspections.actions.new')}
-          />
-        ) : undefined
+        <>
+          {/* R-071 检验侧条目 6：检验结果的查询入口；数据与页面授权都走 inspectionOrders.view。 */}
+          {view.can ? (
+            <Button
+              variant='outline'
+              nativeButton={false}
+              render={<Link to='/inspection-results' />}
+            >
+              <Search data-icon='inline-start' aria-hidden='true' />
+              {t('inspections.resultsLink')}
+            </Button>
+          ) : undefined}
+          {create.can ? (
+            <NewInspectionLink
+              to={`/inspections/new${location.search}`}
+              label={t('inspections.actions.new')}
+            />
+          ) : undefined}
+        </>
       }
     >
       <DataTable<InspectionSummary>

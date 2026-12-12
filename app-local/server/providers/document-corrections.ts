@@ -51,7 +51,9 @@ export type DocumentCorrectionRuleCode =
   | 'in-progress'
   | 'no-approver'
   | 'not-found'
-  | 'not-withdrawable';
+  | 'not-withdrawable'
+  | 'field-unsupported'
+  | 'field-type-mismatch';
 
 export class DocumentCorrectionRuleError extends Error {
   public constructor(
@@ -88,6 +90,70 @@ const DOC_NO_COLUMNS: readonly string[] = [
 ];
 
 const REQUEST_LOG_FIELDS = ['docType', 'docId', 'docNo', 'reason', 'status'] as const;
+
+/**
+ * 更正明细只收表头字段键：字母开头、只含字母数字下划线。带点、方括号、斜杠的
+ * 嵌套路径（`lines.0.qty`）一律拒绝 —— 后端白名单按一级键裁剪，嵌套路径取不到值。
+ */
+const FIELD_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/u;
+
+/** 明细里的值只能是标量；对象 / 数组不是「改前改后」能落库的形状。 */
+function isScalarValue(value: unknown): value is string | number | boolean | null {
+  return value === null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean';
+}
+
+/** 接口里的字段键是驼峰，数据库列是下划线（裸 knex 行同样如此）。 */
+function columnNameOf(fieldKey: string): string {
+  return fieldKey.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
+}
+
+/** 由 `format_type` 的结果归到四种值类型；未知列按任意标量处理。 */
+type FieldValueKind = 'number' | 'date' | 'boolean' | 'text' | 'any';
+
+function fieldValueKind(dataType: string | undefined): FieldValueKind {
+  if (dataType === undefined) return 'any';
+  const lower = dataType.toLowerCase();
+  if (lower === 'date' || lower.startsWith('timestamp')) return 'date';
+  if (lower === 'boolean') return 'boolean';
+  if (
+    lower.startsWith('numeric') ||
+    lower.startsWith('decimal') ||
+    lower === 'real' ||
+    lower === 'double precision' ||
+    lower.startsWith('integer') ||
+    lower.startsWith('bigint') ||
+    lower.startsWith('smallint')
+  ) {
+    return 'number';
+  }
+  return 'text';
+}
+
+/** 类型匹配：数字列收数字或数字串，日期列收可解析日期串，布尔列收布尔；其余收标量。 */
+function matchesFieldKind(value: unknown, kind: FieldValueKind): boolean {
+  if (value === undefined || value === null) return true;
+  if (!isScalarValue(value)) return false;
+  if (kind === 'number') {
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (typeof value === 'string') {
+      return value.trim() === '' || Number.isFinite(Number(value));
+    }
+    return false;
+  }
+  if (kind === 'date') {
+    if (typeof value !== 'string') return false;
+    return value.trim() === '' || !Number.isNaN(Date.parse(value));
+  }
+  if (kind === 'boolean') {
+    return typeof value === 'boolean' || value === 'true' || value === 'false';
+  }
+  return typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean';
+}
 
 interface CorrectionRow {
   id: string;
@@ -171,6 +237,9 @@ function parseDetails(value: string): unknown {
 }
 
 export class DocumentCorrectionService {
+  /** 表名 → 列名 → 物理类型；同一进程内表结构不变，按表缓存。 */
+  private readonly columnTypes = new Map<string, ReadonlyMap<string, string>>();
+
   public constructor(
     private readonly database: DatabaseManager,
     private readonly approvals: ApprovalsService,
@@ -215,6 +284,51 @@ export class DocumentCorrectionService {
     return null;
   }
 
+  /**
+   * 物理列类型走 `to_regclass`：它按当前 search_path 解析表名，与 knex 查单据用同一套
+   * 解析规则，测试的独立 schema 也适用。取不到表（例如字段不在表头）时按未知类型处理。
+   */
+  private async columnTypesOf(knex: Knex, table: string): Promise<ReadonlyMap<string, string>> {
+    const cached = this.columnTypes.get(table);
+    if (cached !== undefined) return cached;
+    type ColumnRow = { readonly column_name: string; readonly data_type: string };
+    const result = await knex.raw<{ rows?: readonly ColumnRow[] }>(
+      `select a.attname as column_name, format_type(a.atttypid, a.atttypmod) as data_type
+         from pg_attribute a
+        where a.attrelid = to_regclass(?) and a.attnum > 0 and not a.attisdropped`,
+      [table],
+    );
+    const rows: readonly ColumnRow[] = Array.isArray(result) ? result : (result.rows ?? []);
+    const map = new Map<string, string>(
+      rows.map((row): [string, string] => [row.column_name, row.data_type]),
+    );
+    this.columnTypes.set(table, map);
+    return map;
+  }
+
+  /**
+   * 明细的形状校验（设计「发起时的校验顺序」最后一步）：
+   * 字段键必须是该单据类型已登记的字段（写端点白名单或敏感字段，与 operation_logs
+   * 同一套），嵌套路径拒绝；before / after 必须是标量且与物理列类型匹配。
+   * 敏感字段的值仍由 `sanitizeChangeEntries` 裁成 `{ field, changed: true }`。
+   */
+  private assertDetailEntry(
+    entry: CorrectionDetailInput,
+    allowed: readonly string[],
+    types: ReadonlyMap<string, string>,
+  ): void {
+    const field = entry.field;
+    if (!FIELD_KEY_PATTERN.test(field) || !allowed.includes(field)) {
+      fail('field-unsupported', field);
+    }
+    // 先按原键找（少数列本来就是下划线），再按驼峰转下划线找。
+    const column = types.has(field) ? field : columnNameOf(field);
+    const kind = fieldValueKind(types.get(column));
+    if (!matchesFieldKind(entry.before, kind) || !matchesFieldKind(entry.after, kind)) {
+      fail('field-type-mismatch', field);
+    }
+  }
+
   private async userName(knex: Knex, userId: string): Promise<string> {
     const row = await knex<{ name: string | null }>('user')
       .select('name').where('id', userId).first();
@@ -251,10 +365,15 @@ export class DocumentCorrectionService {
         input.details.length === 0) {
       fail('in-progress', 'invalid-shape');
     }
+
+    const fields = this.fieldsFor(input.docType);
+    const allowedFields = [...fields.whitelist, ...fields.sensitiveFields];
+    const columnTypes = await this.columnTypesOf(knex, config.table);
     for (const entry of input.details) {
       if (typeof entry.field !== 'string' || entry.field.length === 0) {
         fail('in-progress', 'invalid-shape');
       }
+      this.assertDetailEntry(entry, allowedFields, columnTypes);
     }
 
     const approvers = FINANCE_DOC_TYPES.includes(input.docType)
@@ -262,7 +381,6 @@ export class DocumentCorrectionService {
       : await this.approvers.resolveApplicantDepartment(connection, actor.id);
     if (approvers.length === 0) fail('no-approver');
 
-    const fields = this.fieldsFor(input.docType);
     const details: readonly ChangeEntry[] = sanitizeChangeEntries(
       input.details.map((entry) => ({
         field: entry.field,

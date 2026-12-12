@@ -253,7 +253,7 @@ test('RS-MFG-003: 工序列表按工作中心与展示状态筛选，两项组�
   ).toEqual([String(gamma.id)]);
 });
 
-test('RS-MFG-004: 没有 maintain 的会话调两个批量端点 403，没有导入导出端点', async ({
+test('RS-MFG-004: 没有 maintain 的会话调两个批量端点与导入 403，导出按 view 放行', async ({
   testApp, app,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -269,13 +269,20 @@ test('RS-MFG-004: 没有 maintain 的会话调两个批量端点 403，没有导
     expect(response.status, `${path} 应当 403`).toBe(403);
   }
 
-  // 设计明确导入导出不做：运行时路由表里没有这两个端点。
+  // RS-MFG-004 整改：导入走 create/update 的 maintain，导出只读走 view；写请求先授权。
   expect(
     inspectApiRoutes(app)
       .map((entry) => entry.path)
-      .filter((path) => /\/operations\/(?:import|export)$/u.test(path)),
-  ).toEqual([]);
+      .filter((path) => /\/operations\/(?:import|export)$/u.test(path))
+      .sort(),
+  ).toEqual(['/api/operations/export', '/api/operations/import']);
+  const denied = await shop.fetch('/operations/import', write({
+    csv: '工序编号,工序名称\nOP-1,编造工序\n',
+  }));
+  expect(denied.status, '没有 maintain 不能导入').toBe(403);
 
-  // 参考：同一会话读得动工序列表，403 只来自没有 maintain。
+  // 参考：同一会话读得动工序列表，导出也随 view 放行。
   expect((await shop.fetch('/operations?active=all', get())).status).toBe(200);
+  const exported = await shop.fetch('/operations/export?active=all', get());
+  expect(exported.status, '导出只需要 view').toBe(200);
 });

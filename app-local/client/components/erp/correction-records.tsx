@@ -9,8 +9,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '#components/ui/tabs';
 import { useApprovedCorrections } from './correction-data.js';
 
 import {
+  correctionFieldLabel,
   type Correction,
   type CorrectionDetail,
+  type CorrectionFieldSpec,
   formatCorrectionTime,
   reasonSummary,
 } from './correction-shared.js';
@@ -45,11 +47,16 @@ export function CorrectionBadge({
   );
 }
 
-/** 明细：写了改前改后的照值显示；被白名单裁掉的只回「已修改」。 */
+/**
+ * 明细：字段显示中文标签（调用方给了字段清单时），写了改前改后的照值显示；
+ * 被白名单裁掉的只回「已修改」。拿不到清单时仍回落内部键，不凭空猜标签。
+ */
 export function CorrectionDetailList({
   details,
+  fields,
 }: {
   readonly details: readonly CorrectionDetail[];
+  readonly fields?: readonly CorrectionFieldSpec[];
 }): ReactElement {
   const { t } = useTranslation();
   if (details.length === 0)
@@ -61,7 +68,9 @@ export function CorrectionDetailList({
         const hasAfter = Object.hasOwn(entry, 'after');
         return (
           <li key={`${entry.field}:${entry.before ?? ''}:${entry.after ?? ''}`} className='wrap-anywhere'>
-            <span className='font-medium'>{entry.field}</span>
+            <span className='font-medium'>
+              {correctionFieldLabel(entry.field, fields)}
+            </span>
             {hasBefore || hasAfter ? (
               <span>
                 {': '}
@@ -84,10 +93,12 @@ export function CorrectionRecordsTab({
   list,
   items,
   path,
+  fields,
 }: {
   readonly list: ReturnType<typeof useApprovedCorrections>['list'];
   readonly items: readonly Correction[];
   readonly path: string;
+  readonly fields?: readonly CorrectionFieldSpec[];
 }): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
@@ -128,10 +139,12 @@ export function CorrectionRecordsTab({
       {
         id: 'details',
         header: t('documentCorrections.fields.details'),
-        cell: ({ row }) => <CorrectionDetailList details={row.original.details} />,
+        cell: ({ row }) => (
+          <CorrectionDetailList details={row.original.details} fields={fields} />
+        ),
       },
     ],
-    [t, locale],
+    [t, locale, fields],
   );
   const listState = resolveListState(
     {

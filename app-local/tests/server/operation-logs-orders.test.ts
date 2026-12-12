@@ -365,8 +365,16 @@ test('POST /purchase-orders/:id/create-receipt → create', async ({ testApp, co
     warehouseId: warehouse.id,
   }));
   expect(response.status, `生成入库单失败：${await response.clone().text()}`).toBe(201);
+  const stockDoc = await jsonOf(response);
   const added = addedRows(before, await logRows(connection));
-  expectLog(added, { docType: 'purchaseOrders', action: 'create', docId: String(order.id) });
+  const log = expectLog(added, { docType: 'purchaseOrders', action: 'create', docId: String(order.id) });
+  // 服务端在写日志时就把生成的库存单据号放进 changeSummary：前端不必拿 UUID 再查一次。
+  const summary = JSON.parse(String(log.changeSummary)) as {
+    changed: { field: string; after?: unknown }[];
+  };
+  const stockEntry = summary.changed.find((entry) => entry.field === 'stockDocId');
+  expect(stockEntry?.after).toBe(String(stockDoc.docNo));
+  expect(stockEntry?.after).not.toBe(String(stockDoc.id));
 }, TIMEOUT);
 
 // ---- 销售订单 5 条 ----

@@ -1,3 +1,4 @@
+// @pinned-source-test 本测试钉住下面 import 的 client 源文件；改这些源文件必须选到本测试。
 import {
   AuthenticationProvider,
   authenticationClientToken,
@@ -306,6 +307,8 @@ describe('R-070 来料检验页面', () => {
     expect(stored.created).toEqual({
       inspectionDate: '2026-11-28',
       purchaseOrderId: 'po1',
+      // #850（R-117）：新建 IQC 单带 scene，标识检验场景；仍逐字段精确比对。
+      scene: 'iqc',
       fileIds: [],
       lines: [{
         itemId: 'i1',

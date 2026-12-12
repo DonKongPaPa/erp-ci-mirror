@@ -1,6 +1,6 @@
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 
@@ -17,6 +17,7 @@ import {
 import { Input } from '#components/ui/input';
 
 import { FinanceClient, type PayableOrder } from './client.js';
+import { formatAmount } from '../orders/model.js';
 import { PURCHASE_ORDERS_RESOURCE } from '../purchase-orders/page-id.js';
 
 /** 选一张待付款的采购订单：窄形状，没有明细、单价、备注、经办人。 */
@@ -30,6 +31,7 @@ export function PayablePicker({
   readonly onPick: (order: PayableOrder) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const api = useApiClient();
   const client = useMemo(() => new FinanceClient(api), [api]);
   const financeView = useCan({
@@ -84,7 +86,10 @@ export function PayablePicker({
       {
         id: 'unpaid',
         header: t('finance.unpaidAmount'),
-        cell: ({ row }) => row.original.unpaidAmount ?? '—',
+        cell: ({ row }) =>
+          row.original.unpaidAmount === null
+            ? '—'
+            : <span className='tabular-nums'>{formatAmount(row.original.unpaidAmount, locale)}</span>,
       },
       {
         id: 'pick',
@@ -104,7 +109,7 @@ export function PayablePicker({
         ),
       },
     ],
-    [t, onPick, onOpenChange],
+    [t, locale, onPick, onOpenChange],
   );
 
   return (

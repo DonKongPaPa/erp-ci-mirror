@@ -27,6 +27,10 @@ export interface ContactRow {
   readonly phone: string;
   readonly email: string;
   readonly isPrimary: boolean;
+  readonly socialMediaType: string;
+  readonly socialAccount: string;
+  readonly department: string;
+  readonly decisionRole: string;
 }
 
 /** 自定义字段只存名称值对（R071-03 不做通用引擎，至多 10 组）。 */
@@ -52,6 +56,8 @@ export interface SupplierFormValues {
   readonly status: 'active' | 'inactive';
   // 复刻补齐（第三批，R-015）：法人姓名、自定义字段与附件整组 id。
   readonly legalPerson: string;
+  /** RS-PUR-012：绑定百卓账号的外部标识，纯文本记录，不校验、不联动。 */
+  readonly legacyAccount: string;
   readonly customFields: readonly CustomFieldRow[];
   readonly fileIds: readonly string[];
   readonly contacts: readonly ContactRow[];
@@ -62,7 +68,8 @@ let rowSequence = 0;
 export const nextRowKey = (): string => `row-${++rowSequence}`;
 
 export const contactRowOf = (
-  contact?: Pick<Contact, 'id' | 'name' | 'title' | 'phone' | 'email' | 'isPrimary'>,
+  contact?: Pick<Contact, 'id' | 'name' | 'title' | 'phone' | 'email' | 'isPrimary'
+    | 'socialMediaType' | 'socialAccount' | 'department' | 'decisionRole'>,
 ): ContactRow => ({
   key: contact?.id ?? nextRowKey(),
   ...(contact?.id === undefined ? {} : { id: contact.id }),
@@ -71,6 +78,10 @@ export const contactRowOf = (
   phone: contact?.phone ?? '',
   email: contact?.email ?? '',
   isPrimary: contact?.isPrimary ?? false,
+  socialMediaType: contact?.socialMediaType ?? '',
+  socialAccount: contact?.socialAccount ?? '',
+  department: contact?.department ?? '',
+  decisionRole: contact?.decisionRole ?? '',
 });
 
 export const customFieldRowOf = (field?: CustomField): CustomFieldRow => ({
@@ -94,6 +105,7 @@ export const emptySupplierForm = (): SupplierFormValues => ({
   note: '',
   status: 'active',
   legalPerson: '',
+  legacyAccount: '',
   customFields: [],
   fileIds: [],
   contacts: [],
@@ -114,6 +126,7 @@ export const supplierFormOf = (detail: SupplierDetail): SupplierFormValues => ({
   note: detail.note ?? '',
   status: detail.status,
   legalPerson: detail.legalPerson ?? '',
+  legacyAccount: detail.legacyAccount ?? '',
   customFields: (detail.customFields ?? []).map((field) => customFieldRowOf(field)),
   fileIds: (detail.files ?? []).map((file) => file.id),
   contacts: detail.contacts.map((contact) => contactRowOf(contact)),
@@ -136,10 +149,14 @@ export function validateSupplier(
     errors.customFields = t('suppliers.errors.customFieldRows');
   const contacts: Record<string, string> = {};
   for (const row of values.contacts) {
-    if (!row.name.trim()) contacts[row.key] = t('erp.form.required');
+    if (!row.name.trim()) {
+      contacts[`contacts.${row.key}.name`] = t('erp.form.required');
+    }
   }
-  if (Object.keys(contacts).length > 0)
+  if (Object.keys(contacts).length > 0) {
     errors.contacts = t('suppliers.errors.contactRows');
+    Object.assign(errors, contacts);
+  }
   return errors;
 }
 
@@ -158,6 +175,7 @@ export function createInputOf(values: SupplierFormValues): CreateSupplierInput {
     payeeBankName: optional(values.payeeBankName),
     payeeBankCode: optional(values.payeeBankCode),
     legalPerson: optional(values.legalPerson),
+    legacyAccount: optional(values.legacyAccount),
     customFields: values.customFields.length > 0
       ? values.customFields.map((row) => ({ name: row.name.trim(), value: row.value }))
       : null,
@@ -189,6 +207,7 @@ export function updateInputOf(
   text('payeeBankName', values.payeeBankName, original.payeeBankName);
   text('payeeBankCode', values.payeeBankCode, original.payeeBankCode);
   text('legalPerson', values.legalPerson, original.legalPerson);
+  text('legacyAccount', values.legacyAccount, original.legacyAccount);
   if (values.customFields.length > 0 || (original.customFields?.length ?? 0) > 0)
     result.customFields = values.customFields.length > 0
       ? values.customFields.map((row) => ({ name: row.name.trim(), value: row.value }))
@@ -204,6 +223,10 @@ export const contactInputOf = (row: ContactRow): ContactInput => ({
   phone: optional(row.phone),
   email: optional(row.email),
   isPrimary: row.isPrimary,
+  socialMediaType: optional(row.socialMediaType),
+  socialAccount: optional(row.socialAccount),
+  department: optional(row.department),
+  decisionRole: optional(row.decisionRole),
 });
 
 /** 服务端的规则码落到哪一项下面；提示用服务端翻好的那句话。 */

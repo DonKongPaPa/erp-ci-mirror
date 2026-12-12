@@ -212,6 +212,12 @@ it('lists a failed notification read-only and never shows recipients or message 
     name: enUS.notificationLogs.detailTitle,
   });
   expect(await within(dialog).findByText('inbox')).toBeVisible();
+  // 详情字段块渲染的是值：来源业务、整体状态、更新时间。
+  expect(within(dialog).getByText('approval · AP-001')).toBeVisible();
+  expect(
+    within(dialog).getAllByText(enUS.notificationLogs.statusLabel.failed)
+      .length,
+  ).toBeGreaterThan(0);
   expect(within(dialog).getByText(/in-app/)).toBeVisible();
   expect(
     within(dialog).getAllByText(enUS.notificationLogs.deliveryStatus.failed)

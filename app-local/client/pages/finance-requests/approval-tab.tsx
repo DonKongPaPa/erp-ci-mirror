@@ -63,23 +63,22 @@ function FinanceRequestApprovalContent({
   const amount = num(snap.amount);
 
   return (
-    <div data-testid='approval-finance-request' className='flex flex-col gap-4 text-sm'>
-      <div>
-        <Button
-          variant='outline'
-          size='sm'
-          nativeButton={false}
-          render={<Link to={`/finance-requests/${detail.dataKey}`} />}
-        >
-          {t('financeRequestDocs.actions.openRequest')}
-        </Button>
-      </div>
+    <div
+      data-testid='approval-finance-request'
+      className='flex flex-col gap-4 text-sm'
+    >
       <DetailFields
         layout='stack'
         fields={[
-          { label: t('financeRequestDocs.fields.docNo'), value: text(snap.docNo) },
+          {
+            label: t('financeRequestDocs.fields.docNo'),
+            value: text(snap.docNo),
+          },
           { label: t('financeRequestDocs.fields.docType'), value: docType },
-          { label: t('financeRequestDocs.fields.requestDate'), value: text(snap.requestDate) },
+          {
+            label: t('financeRequestDocs.fields.requestDate'),
+            value: text(snap.requestDate),
+          },
           {
             label: t('financeRequestDocs.fields.expenseType'),
             value: text(snap.expenseTypeLabel) || text(snap.expenseTypeCode),
@@ -88,15 +87,32 @@ function FinanceRequestApprovalContent({
             label: t('financeRequestDocs.fields.amount'),
             value: amount === null ? '' : formatAmount(amount, locale),
           },
-          { label: t('financeRequestDocs.fields.handler'), value: text(handler?.name) },
+          {
+            label: t('financeRequestDocs.fields.handler'),
+            value: text(handler?.name),
+          },
           {
             label: t('financeRequestDocs.fields.project'),
             value: text(snap.projectLabel) || text(snap.projectCode),
           },
-          { label: t('financeRequestDocs.fields.reason'), value: text(snap.reason) },
+          {
+            label: t('financeRequestDocs.fields.reason'),
+            value: text(snap.reason),
+          },
           { label: t('erp.docFiles.files'), value: String(files) },
         ]}
       />
+      {/* 操作在卡片右下角；打开的是预览抽屉（子路由浮层），不再整页跳走。 */}
+      <div className='flex justify-end'>
+        <Button
+          variant='outline'
+          size='sm'
+          nativeButton={false}
+          render={<Link to='preview' />}
+        >
+          {t('financeRequestDocs.actions.openRequest')}
+        </Button>
+      </div>
     </div>
   );
 }

@@ -355,3 +355,124 @@ test('R-096: 带旧 CU 码的供应商行按 partnerType 查供应商档案，�
   const entities = await connection.repository<Row>('businessEntities').findMany();
   expect(entities.some((row) => String(row.name) === supplierName)).toBe(false);
 });
+
+test('RS-INV-010 / 017: stockDocs 模板只建草稿单据，不过账、不写现存量', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const seedData = await seed(admin);
+  const knex = await knexOf(connection);
+  const beforeDocs = await countOf(connection, 'stock_docs');
+  const beforeBalances = await countOf(connection, 'stock_balances');
+  const beforeTransactions = await countOf(connection, 'stock_transactions');
+
+  const headers = ['docNo', 'docType', 'docDate', 'warehouseCode', 'itemCode', 'qty', 'remark'];
+  const rows = [
+    [unique('RK'), 'in', '2026-12-02', seedData.warehouse, seedData.itemCode, '3', '样例入库'],
+    [unique('CK'), 'out', '2026-12-02', seedData.warehouse, seedData.itemLegacy, '1', '样例出库'],
+  ];
+  const parsed = await parse(admin, 'stockDocs', csv(headers, rows));
+  expect(parsed.response.status).toBe(201);
+  const tried = await dry(admin, 'stockDocs', String(parsed.report.token));
+  expect(tried.response.status).toBe(200);
+  expect(tried.report.wouldCreate).toBe(2);
+  expect(tried.report.errorCount).toBe(0);
+  expect(await countOf(connection, 'stock_docs')).toBe(beforeDocs);
+
+  const done = await commit(admin, 'stockDocs', String(parsed.report.token));
+  expect(done.response.status).toBe(201);
+  expect(done.report.wouldCreate).toBe(2);
+  expect(await countOf(connection, 'stock_docs')).toBe(beforeDocs + 2);
+  // 只建草稿：数量不进现存量与流水。
+  expect(await countOf(connection, 'stock_balances')).toBe(beforeBalances);
+  expect(await countOf(connection, 'stock_transactions')).toBe(beforeTransactions);
+  const docs = await knex('stock_docs')
+    .select('doc_type', 'reason', 'status', 'remark')
+    .where('remark', 'like', '%样例%');
+  expect(docs).toHaveLength(2);
+  expect(docs.map((doc) => doc.reason).sort()).toEqual(['other_in', 'other_out']);
+  expect(docs.every((doc) => doc.status === 'draft')).toBe(true);
+  expect(docs.map((doc) => doc.doc_type).sort()).toEqual(['in', 'out']);
+});
+
+test('RS-INV-010 / 017: stockDocs 模板的非法单据类型与数量整批拒绝', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const seedData = await seed(admin);
+  const before = await countOf(connection, 'stock_docs');
+  const headers = ['docNo', 'docType', 'docDate', 'warehouseCode', 'itemCode', 'qty', 'remark'];
+  const parsed = await parse(admin, 'stockDocs', csv(headers, [
+    [unique('RK'), 'wrong', '2026-12-02', seedData.warehouse, seedData.itemCode, '2', '坏行'],
+  ]));
+  expect(parsed.response.status).toBe(201);
+  const tried = await dry(admin, 'stockDocs', String(parsed.report.token));
+  expect(tried.report.errorCount).toBe(1);
+  expect(tried.report.issues?.[0]?.code).toBe('IMPORT_VALUE_INVALID');
+  const done = await commit(admin, 'stockDocs', String(parsed.report.token));
+  expect(done.response.status).toBe(422);
+  expect(done.report.error?.reason).toBe('IMPORT_VALIDATION_FAILED');
+  expect(await countOf(connection, 'stock_docs')).toBe(before);
+});
+
+test('RS-ITM-023: boms 一行一个配件行，同一 docNo 合成一张 BOM，损耗率与物料编码一起落库', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const seedData = await seed(admin);
+  const productResponse = await admin.fetch('/items', json({
+    name: unique('导入成品'), itemType: 'product', unitCode: seedData.unit,
+  }));
+  expect(productResponse.status).toBe(201);
+  const product = (await productResponse.json()) as { code: string };
+  // 第二行按旧编码找物品：seed 只有一件物料，另一件另建，避免同一 BOM 重复物料。
+  const legacy = unique('BOMLG');
+  const secondResponse = await admin.fetch('/items', json({
+    name: unique('导入配件'), itemType: 'material',
+    unitCode: seedData.unit, legacyCode: legacy,
+  }));
+  expect(secondResponse.status).toBe(201);
+  const docNo = unique('BOMIN');
+  const headers = [
+    'docNo', 'version', 'productCode', 'effectiveFrom', 'effectiveTo',
+    'dailyOutput', 'groupCode', 'remark', 'itemCode', 'qty', 'lossRate', 'note',
+  ];
+  const rows = [
+    [docNo, 'A', product.code, '2026-12-04', '', '10', '', '导入 BOM', seedData.itemCode, '2', '0.1', '配件一'],
+    [docNo, 'A', product.code, '2026-12-04', '', '10', '', '导入 BOM', legacy, '3', '0', '配件二'],
+  ];
+  const beforeBoms = await countOf(connection, 'boms');
+  const beforeLines = await countOf(connection, 'bom_lines');
+
+  const parsed = await parse(admin, 'boms', csv(headers, rows));
+  expect(parsed.response.status).toBe(201);
+  expect(parsed.report.rowCount).toBe(2);
+  const tried = await dry(admin, 'boms', String(parsed.report.token));
+  expect(tried.response.status).toBe(200);
+  expect(tried.report.wouldCreate).toBe(1);
+  expect(tried.report.errorCount).toBe(0);
+  // 试运行不写库：一张 BOM 都没有多。
+  expect(await countOf(connection, 'boms')).toBe(beforeBoms);
+
+  const done = await commit(admin, 'boms', String(parsed.report.token));
+  expect(done.response.status).toBe(201);
+  expect(done.report.wouldCreate).toBe(1);
+  expect(await countOf(connection, 'boms')).toBe(beforeBoms + 1);
+  expect(await countOf(connection, 'bom_lines')).toBe(beforeLines + 2);
+  const knex = await knexOf(connection);
+  const bom = await knex('boms').where({ version: 'A' }).orderBy('created_at', 'desc').first() as
+    | { id: string; product_id: string; effective_from: string }
+    | undefined;
+  expect(bom?.product_id).toBe(((await knex('items').where({ code: product.code }).first()) as { id: string }).id);
+  const lines = await knex('bom_lines').where({ bom_id: bom?.id }).orderBy('line_no', 'asc') as readonly {
+    item_id: string; qty: string; loss_rate: string; note: string | null;
+  }[];
+  expect(lines.map((line) => Number(line.loss_rate))).toEqual([0.1, 0]);
+  expect(lines.map((line) => Number(line.qty))).toEqual([2, 3]);
+
+  // 同一成品同一版本再导：skip 不写，update 替换配件行。
+  const again = await parse(admin, 'boms', csv(headers, rows));
+  const skipped = await dry(admin, 'boms', String(again.report.token));
+  expect(skipped.report.wouldSkip).toBe(1);
+  expect(skipped.report.errorCount).toBe(0);
+  const updated = await commit(admin, 'boms', String(again.report.token), 'update');
+  expect(updated.response.status).toBe(201);
+  expect(updated.report.wouldUpdate).toBe(1);
+  expect(await countOf(connection, 'boms')).toBe(beforeBoms + 1);
+}, 30_000);

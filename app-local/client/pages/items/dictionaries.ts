@@ -64,6 +64,22 @@ export function categoryName(
 }
 
 /**
+ * 单据明细里的类目：分类字典带 `path`（从根到它自己）时拼「一级 / 二级 / 三级」；
+ * 没有层级数据时退回类目名；字典里对不出这个编码时退回编码本身，不露 id。
+ * 没有分类（`null`）返回 `null`，由格子画「—」。
+ */
+export function categoryPathName(
+  dictionaries: ItemDictionaries | undefined,
+  code: string | null,
+): string | null {
+  if (code === null) return null;
+  const category = dictionaries?.categories.find((entry) => entry.code === code);
+  if (category === undefined) return code;
+  const names = category.path?.map((step) => step.name) ?? [];
+  return names.length > 0 ? names.join(' / ') : category.name;
+}
+
+/**
  * 上级分类：显示名称；字典里对不出时显示 id 本身，不画成「没有上级」。
  */
 export function parentName(

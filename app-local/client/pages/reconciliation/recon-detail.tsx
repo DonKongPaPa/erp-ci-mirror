@@ -1,3 +1,5 @@
+import { firstLabel } from '../../lib/display-values.js';
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import {
   useApiClient, usePageBreadcrumb, useToaster,
 } from '@nocobase/app-client';
@@ -19,7 +21,10 @@ import { useRecord } from '#components/erp/record';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 
+import { dateTimeText } from '#lib/format';
+
 import { useAncestorSearch } from '../../routing/route-context.js';
+import { formatAmount } from '../orders/model.js';
 import { ReconciliationClient, type ReconRecord, type SnapshotLine } from './client.js';
 import { Dash, DocStatusBadge, ReconStatusBadge } from './fields.js';
 import type { ReconKind } from './kinds.js';
@@ -29,6 +34,7 @@ import { RECON_LIST_KEYS } from './page-id.js';
 /** 一张对账单：表头、只读快照、两列核销金额与核销状态、确认与作废。 */
 export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
@@ -79,13 +85,19 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
     }
   };
 
+  // 逐列只读明细：只展示快照里已有的键，不为凑旧系统的 14/18/26 列改快照结构。
   const columns = useMemo<ColumnDef<SnapshotLine>[]>(() => [
-    { id: 'source', header: t('reconciliation.sourceDoc'), cell: ({ row }) => row.original.sourceDocId },
-    { id: 'item', header: t('reconciliation.item'), cell: ({ row }) => `${row.original.item.code} ${row.original.item.name}` },
+    { id: 'source', header: t('reconciliation.sourceDoc'), cell: ({ row }) => firstLabel(row.original.sourceDocNo, row.original.sourceDocId) },
+    { id: 'itemCode', header: t('reconciliation.itemCode'), cell: ({ row }) => row.original.item.code },
+    { id: 'itemName', header: t('reconciliation.itemName'), cell: ({ row }) => row.original.item.name },
+    { id: 'spec', header: t('reconciliation.spec'), cell: ({ row }) => row.original.item.spec ?? <Dash /> },
+    { id: 'unit', header: t('reconciliation.unit'), cell: ({ row }) => unitName(dictionaries.data, row.original.item.unitCode) || <Dash /> },
     { id: 'qty', header: t('reconciliation.qty'), cell: ({ row }) => <span className='tabular-nums'>{row.original.qty}</span> },
-    { id: 'price', header: t('reconciliation.taxIncludedPrice'), cell: ({ row }) => <span className='tabular-nums'>{row.original.taxIncludedPrice ?? <Dash />}</span> },
-    { id: 'amount', header: t('reconciliation.taxIncludedAmount'), cell: ({ row }) => <span className='tabular-nums'>{row.original.taxIncludedAmount ?? <Dash />}</span> },
-  ], [t]);
+    { id: 'taxRate', header: t('reconciliation.taxRate'), cell: ({ row }) => <span className='tabular-nums'>{row.original.taxRate ?? <Dash />}</span> },
+    { id: 'price', header: t('reconciliation.taxIncludedPrice'), cell: ({ row }) => row.original.taxIncludedPrice === null || row.original.taxIncludedPrice === undefined ? <Dash /> : <span className='tabular-nums'>{formatAmount(row.original.taxIncludedPrice, locale)}</span> },
+    { id: 'amount', header: t('reconciliation.taxIncludedAmount'), cell: ({ row }) => row.original.taxIncludedAmount === null || row.original.taxIncludedAmount === undefined ? <Dash /> : <span className='tabular-nums'>{formatAmount(row.original.taxIncludedAmount, locale)}</span> },
+    { id: 'note', header: t('reconciliation.remark'), cell: ({ row }) => row.original.note || <Dash /> },
+  ], [ t, locale, dictionaries.data ]);
 
   if (!doc)
     return (
@@ -99,21 +111,64 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
 
   const fields: (DetailField | false)[] = [
     { label: t('reconciliation.reconDocNo'), value: doc.docNo },
-    { label: t('reconciliation.reconDate'), value: doc.reconDate },
+    {
+      label: t('reconciliation.reconDate'),
+      value: doc.reconDate,
+      fieldKey: 'reconDate',
+      fieldType: 'date' as const,
+      rawValue: doc.reconDate,
+    },
     { label: t('erp.fields.status'), value: <DocStatusBadge status={doc.status} /> },
-    { label: t('reconciliation.expectedPayDate'), value: doc.expectedPayDate },
+    {
+      label: t('reconciliation.expectedPayDate'),
+      value: doc.expectedPayDate,
+      fieldKey: 'expectedPayDate',
+      fieldType: 'date' as const,
+      rawValue: doc.expectedPayDate,
+    },
     { label: t(kind.partnerKind === 'customer' ? 'reconciliation.customer' : 'reconciliation.supplier'), value: (kind.partnerKind === 'customer' ? doc.customer : doc.supplier)?.name },
-    { label: t('reconciliation.contactName'), value: doc.contactName },
-    { label: t('reconciliation.phone'), value: doc.phone },
-    { label: t('reconciliation.periodAmount'), value: <span className='tabular-nums'>{doc.periodAmount}</span> },
-    { label: t('reconciliation.project'), value: doc.projectCode },
+    {
+      label: t('reconciliation.contactName'),
+      value: doc.contactName,
+      fieldKey: 'contactName',
+      fieldType: 'text' as const,
+      rawValue: doc.contactName,
+    },
+    {
+      label: t('reconciliation.phone'),
+      value: doc.phone,
+      fieldKey: 'phone',
+      fieldType: 'text' as const,
+      rawValue: doc.phone,
+    },
+    {
+      label: t('reconciliation.periodAmount'),
+      value: <span className='tabular-nums'>{formatAmount(doc.periodAmount, locale)}</span>,
+      fieldKey: 'periodAmount',
+      fieldType: 'number' as const,
+      rawValue: doc.periodAmount,
+    },
+    {
+      label: t('reconciliation.project'),
+      value: doc.projectCode,
+      fieldKey: 'projectCode',
+      fieldType: 'text' as const,
+      rawValue: doc.projectCode,
+    },
     { label: t('reconciliation.handler'), value: doc.handler?.name },
-    { label: t('erp.fields.note'), value: doc.remark, wide: true },
+    {
+      label: t('erp.fields.note'),
+      value: doc.remark,
+      wide: true,
+      fieldKey: 'remark',
+      fieldType: 'text' as const,
+      rawValue: doc.remark,
+    },
   ];
 
   const reconFields: (DetailField | false)[] = [
-    { label: t(kind.amountOneLabel), value: <span className='tabular-nums'>{doc[kind.amountOneKey] ?? 0}</span> },
-    { label: t(kind.amountTwoLabel), value: <span className='tabular-nums'>{doc[kind.amountTwoKey] ?? 0}</span> },
+    { label: t(kind.amountOneLabel), value: <span className='tabular-nums'>{formatAmount(doc[kind.amountOneKey] ?? 0, locale)}</span> },
+    { label: t(kind.amountTwoLabel), value: <span className='tabular-nums'>{formatAmount(doc[kind.amountTwoKey] ?? 0, locale)}</span> },
     { label: t('reconciliation.reconStatus'), value: <ReconStatusBadge status={doc.reconStatus} /> },
   ];
 
@@ -125,14 +180,13 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
         docType: kind.id === 'receivable' ? 'receivableRecons' : 'payableRecons',
         docId: doc.id,
         editable: doc.status === 'draft',
+        fields,
       }}
       status={
         doc.status === 'draft' ? <DocumentStatusBar>{t('reconciliation.draftStatus')}</DocumentStatusBar>
           : doc.status === 'confirmed' ? <DocumentStatusBar tone='info'>
             {t('reconciliation.confirmedStatus', {
-              time: doc.confirmedAt
-                ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(doc.confirmedAt))
-                : '',
+              time: doc.confirmedAt ? dateTimeText(doc.confirmedAt, locale) : '',
             })}
           </DocumentStatusBar>
             : <DocumentStatusBar>{t('reconciliation.voidStatus')}</DocumentStatusBar>

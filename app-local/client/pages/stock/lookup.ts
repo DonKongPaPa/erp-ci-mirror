@@ -32,7 +32,12 @@ interface Loaded<T> {
   readonly path: string;
   readonly rows?: readonly T[];
   readonly failed?: boolean;
+  /** 翻到 MAX_PAGES 还没有读完总数：名字可能对不出来，页面要照实提示。 */
+  readonly truncated?: boolean;
 }
+
+/** 哪一份目录撞到了 1000 条上限；`undefined` 表示两份都读全了。 */
+export type LookupTruncated = 'items' | 'warehouses' | 'both' | undefined;
 
 function useAll<T>(path: string, enabled: boolean): Loaded<T> {
   const api = useApiClient();
@@ -43,6 +48,8 @@ function useAll<T>(path: string, enabled: boolean): Loaded<T> {
     const run = async (): Promise<void> => {
       const rows: T[] = [];
       try {
+        let total = 0;
+        let exhausted = false;
         for (let page = 1; page <= MAX_PAGES; page += 1) {
           const query = new URLSearchParams({
             page: String(page),
@@ -52,11 +59,14 @@ function useAll<T>(path: string, enabled: boolean): Loaded<T> {
             path: `${path}?${query.toString()}`,
             signal: controller.signal,
           });
+          total = result.total;
           rows.push(...result.items);
           if (rows.length >= result.total || result.items.length === 0)
             break;
+          if (page === MAX_PAGES) exhausted = true;
         }
-        if (!controller.signal.aborted) setState({ path, rows });
+        if (!controller.signal.aborted)
+          setState({ path, rows, truncated: exhausted && rows.length < total });
       } catch {
         if (!controller.signal.aborted) setState({ path, failed: true });
       }
@@ -106,6 +116,16 @@ export function useInventoryLookup({
   const pending =
     loading(itemList, items) || loading(warehouseList, warehouses);
   const denied = Boolean(itemList.failed || warehouseList.failed);
+  const itemsTruncated = Boolean(itemList.truncated);
+  const warehousesTruncated = Boolean(warehouseList.truncated);
+  const truncated: LookupTruncated =
+    itemsTruncated && warehousesTruncated
+      ? 'both'
+      : itemsTruncated
+        ? 'items'
+        : warehousesTruncated
+          ? 'warehouses'
+          : undefined;
   const itemsAll = itemRows ?? EMPTY;
   const warehousesAll = warehouseRows ?? EMPTY;
   return useMemo(
@@ -120,7 +140,9 @@ export function useInventoryLookup({
       pending,
       /** 有一个列表没读下来（没有权限或请求失败）。 */
       denied,
+      /** 有目录翻满 10 页还没读完：部分标识可能对不出名字。 */
+      truncated,
     }),
-    [itemsAll, warehousesAll, item, warehouse, pending, denied],
+    [itemsAll, warehousesAll, item, warehouse, pending, denied, truncated],
   );
 }

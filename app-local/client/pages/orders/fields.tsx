@@ -1,37 +1,21 @@
+import {
+  Dash,
+  PageField,
+  CellField,
+  SelectField,
+} from '#components/erp/page-fields';
+
 import { useTranslation } from '@nocobase/i18n/client';
-import { type ReactElement, type ReactNode } from 'react';
+
+import { type ReactElement } from 'react';
 
 import { DateField } from '#components/erp/date-field';
 import { StatusBadge } from '#components/status-badge';
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-} from '#components/ui/field';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '#components/ui/select';
 
 import type { OrderKindDef } from './kinds.js';
 import { dateFromIso, dayEnd, dayStart, parseDate } from './model.js';
-import type { Choice } from './reference.js';
 import type { Order } from './client.js';
 import type { Item } from './reference.js';
-
-/**
- * 订单页面自己的一组字段构件。共用地基的 `FormField` 要放在 `FormDialog` 里才能用，
- * 单据的新建与编辑是盖在列表上的子页、明细是表格，所以这里照它的样子另写几个：
- * 标签在上面（表格里的时候只给读屏软件），错了标在控件下面。
- */
-
-export function Dash(): ReactElement {
-  return <span className='text-muted-foreground'>—</span>;
-}
 
 /** 状态徽标：草稿、已取消灰，进行中蓝，完成绿；没登记的状态照端点的值显示。 */
 export function OrderStatusBadge({
@@ -65,135 +49,6 @@ export function ItemCell({
         <span className='wrap-anywhere text-muted-foreground'>{item.spec}</span>
       ) : null}
     </span>
-  );
-}
-
-/** 一个可填的字段：标签在上面，必填的加星号，错了在下面标出来。 */
-export function PageField({
-  id,
-  label,
-  required,
-  error,
-  hint,
-  className,
-  children,
-}: {
-  readonly id: string;
-  readonly label: ReactNode;
-  readonly required?: boolean;
-  readonly error?: string;
-  readonly hint?: ReactNode;
-  readonly className?: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  return (
-    <Field className={className} data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={id}>
-        {label}
-        {required ? (
-          <span aria-hidden='true' className='text-destructive'>
-            *
-          </span>
-        ) : null}
-      </FieldLabel>
-      {children}
-      {error ? <FieldError>{error}</FieldError> : null}
-      {hint ? <FieldDescription>{hint}</FieldDescription> : null}
-    </Field>
-  );
-}
-
-/** 表格里的一格控件：错了标在控件下面。 */
-export function CellField({
-  invalid,
-  error,
-  children,
-}: {
-  readonly invalid: boolean;
-  readonly error?: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  return (
-    <Field
-      className='min-w-0'
-      data-invalid={invalid || error ? true : undefined}
-    >
-      {children}
-      {error ? <FieldError>{error}</FieldError> : null}
-    </Field>
-  );
-}
-
-/** 一个下拉选择。表格里用的时候 `hideLabel`：可见的标签是表头，读屏软件仍然听得到。 */
-export function SelectField({
-  id,
-  label,
-  hideLabel = false,
-  required,
-  error,
-  hint,
-  value,
-  onChange,
-  options,
-  placeholder,
-  disabled,
-  className,
-}: {
-  readonly id: string;
-  readonly label: string;
-  readonly hideLabel?: boolean;
-  readonly required?: boolean;
-  readonly error?: string;
-  readonly hint?: ReactNode;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly options: readonly Choice[];
-  readonly placeholder: string;
-  readonly disabled?: boolean;
-  readonly className?: string;
-}): ReactElement {
-  const items = options.map(({ value: key, label: text }) => ({
-    value: key,
-    label: text,
-  }));
-  return (
-    <Field className={className} data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={id} className={hideLabel ? 'sr-only' : undefined}>
-        {label}
-        {required ? (
-          <span aria-hidden='true' className='text-destructive'>
-            *
-          </span>
-        ) : null}
-      </FieldLabel>
-      <Select
-        items={items}
-        value={value || null}
-        onValueChange={(next) => onChange(next === null ? '' : String(next))}
-        disabled={disabled}
-      >
-        <SelectTrigger
-          id={id}
-          className='w-full'
-          aria-invalid={error ? true : undefined}
-        >
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map((option) => (
-            <SelectItem
-              key={option.value}
-              value={option.value}
-              disabled={option.disabled}
-            >
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {error ? <FieldError>{error}</FieldError> : null}
-      {hint ? <FieldDescription>{hint}</FieldDescription> : null}
-    </Field>
   );
 }
 
@@ -259,3 +114,5 @@ function DateInput({
     />
   );
 }
+
+export { Dash, PageField, CellField, SelectField };

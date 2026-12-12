@@ -29,13 +29,19 @@ import { Button } from '#components/ui/button';
 import { FieldGroup } from '#components/ui/field';
 import { Input } from '#components/ui/input';
 import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from '#components/ui/input-group';
+import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '#components/ui/select';
 import { Textarea } from '#components/ui/textarea';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { ReconciliationClient, type DocRecord, type PartnerRef, type ReceivableOrder, type ReconOption } from './client.js';
-import { ReconField } from './fields.js';
+import { Dash, ReconField } from './fields.js';
 import type { DocKind } from './kinds.js';
 import { RECEIVABLE_RECONS_RESOURCE, RECON_LIST_KEYS } from './page-id.js';
 import {
@@ -76,13 +82,18 @@ export function DocFormPage({ kind, editing }: {
   useEffect(() => {
     if (!presetOrderId) return;
     const controller = new AbortController();
-    void api.request<{ orderNo?: string; customerId?: string | null }>({
+    void api.request<{
+      orderNo?: string; customerId?: string | null;
+      payableTotal?: number | null; receivedAmount?: number; invoicedAmount?: number;
+    }>({
       path: `sales-orders/${encodeURIComponent(presetOrderId)}`, signal: controller.signal,
     })
       .then((order) => {
         if (!controller.signal.aborted) setOrderPreset(presetDocForm({
           customerId: order.customerId ?? presetCustomerId,
           salesOrderId: presetOrderId, upstreamNo: order.orderNo,
+          orderPayableAmount: order.payableTotal ?? null,
+          beforeAmount: kind.id === 'income' ? order.receivedAmount ?? null : order.invoicedAmount ?? null,
         }));
       })
       // 读不到订单（没有窄读、或订单不存在）就只带订单标识进表单，由表单里按标识补单号。
@@ -90,7 +101,7 @@ export function DocFormPage({ kind, editing }: {
         if (!controller.signal.aborted) setOrderPreset(presetDocForm({ customerId: presetCustomerId, salesOrderId: presetOrderId }));
       });
     return () => controller.abort();
-  }, [api, presetOrderId, presetCustomerId]);
+  }, [api, presetOrderId, presetCustomerId, kind.id]);
   const fresh = useMemo(() => orderPreset === undefined
     ? undefined
     : orderPreset ?? presetDocForm({ customerId: presetCustomerId }), [orderPreset, presetCustomerId]);
@@ -200,6 +211,9 @@ function DocForm({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string>();
   const [focus, setFocus] = useState<string>();
+  // RS-FIN-010：绑了单据后客户由单据带出，只读显示；选中的客户摘要在已加载的下拉里
+  // 可能找不到（不在前 100 个），补一条已知选项，避免只显示标识。
+  const [pickedPartner, setPickedPartner] = useState<PartnerRef | null>(null);
   const leave = usePageLeave(touched && !saved, busy);
 
   const set = <K extends keyof DocFormValues>(key: K, value: DocFormValues[K]): void => {
@@ -314,7 +328,7 @@ function DocForm({
   ]);
   const partnerChoices = withKnownChoices(
     (partners ?? []).map((one) => ({ value: one.id, label: `${one.code} ${one.name}` })),
-    [partnerChoiceFrom(record?.customer)],
+    [partnerChoiceFrom(record?.customer), partnerChoiceFrom(pickedPartner)],
   );
   const bindChoices = [
     { value: 'sales_order', label: t('reconciliation.bindSalesOrder') },
@@ -323,11 +337,14 @@ function DocForm({
   ];
   const boundSalesOrder = (order: ReceivableOrder): void => {
     setPickingOrder(false);
+    setPickedPartner(order.customer ?? null);
     setValues((old) => {
       const first = old.lines[0];
       const line = {
         key: first?.key ?? `new-${Date.now()}`,
         salesOrderId: order.id, receivableReconId: '', upstreamNo: order.orderNo,
+        orderPayableAmount: order.payableTotal ?? null,
+        beforeAmount: kind.id === 'income' ? order.receivedAmount : order.invoicedAmount,
         amount: first?.amount ?? '', note: first?.note ?? '',
       };
       return {
@@ -340,14 +357,21 @@ function DocForm({
   };
   const boundRecon = (option: ReconOption): void => {
     setPickingRecon(false);
+    setPickedPartner(option.customer ?? null);
     setValues((old) => {
       const first = old.lines[0];
       const line = {
         key: first?.key ?? `new-${Date.now()}`,
         salesOrderId: '', receivableReconId: option.id, upstreamNo: option.docNo,
+        orderPayableAmount: null, beforeAmount: null,
         amount: first?.amount ?? '', note: first?.note ?? '',
       };
-      return { ...old, lines: first ? [line, ...old.lines.slice(1)] : [line] };
+      return {
+        ...old,
+        lines: first ? [line, ...old.lines.slice(1)] : [line],
+        // RS-FIN-010：应收对账单的客户由上游单据带出；没有时清空，交给服务端按单据定。
+        customerId: option.customerId ?? '',
+      };
     });
     setTouched(true);
   };
@@ -430,9 +454,14 @@ function DocForm({
                   </SelectContent>
                 </Select>
               </ReconField>
-              {/* R-096 第二批：三种绑定方式下都能选客户；不绑单据时靠它把客户带上。 */}
+              {/* RS-FIN-010：绑了销售订单或应收对账单时，客户由单据带出并只读；不绑单据才可选。 */}
               <ReconField id={`${formId}-customerId`} label={t('reconciliation.customer')} error={errors.customerId}>
-                <Select items={partnerChoices} value={values.customerId || null} onValueChange={(next) => set('customerId', next ?? '')}>
+                <Select
+                  items={partnerChoices}
+                  value={values.customerId || null}
+                  disabled={values.bindMode !== 'none'}
+                  onValueChange={(next) => set('customerId', next ?? '')}
+                >
                   <SelectTrigger id={`${formId}-customerId`} className='w-full'><SelectValue placeholder={t('erp.partyPick.customer')} /></SelectTrigger>
                   <SelectContent>{partnerChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
                 </Select>
@@ -478,7 +507,7 @@ function DocForm({
               <p className='text-sm text-muted-foreground'>{t('reconciliation.linesHint')}</p>
               {errors.lines ? <p role='alert' className='text-sm text-destructive'>{errors.lines}</p> : null}
               {values.lines.map((line, index) => (
-                <FieldGroup key={line.key} className='grid gap-3 border-t pt-3 sm:grid-cols-3'>
+                <FieldGroup key={line.key} className='grid gap-3 border-t pt-3 sm:grid-cols-5'>
                   <ReconField id={`${formId}-line.${index}.id`} label={t('reconciliation.upstream')} required error={errors[`line.${index}.id`]}>
                     <Input
                       id={`${formId}-line.${index}.id`} readOnly
@@ -488,10 +517,27 @@ function DocForm({
                           : line.receivableReconId)}
                     />
                   </ReconField>
+                  {/* RS-FIN-010/011：只读的两列来自选择器，数值与选择器回的数一致，不随请求体发送。 */}
+                  <ReconField id={`${formId}-line.${index}.orderPayableAmount`} label={t('reconciliation.orderPayable')}>
+                    {line.orderPayableAmount === null
+                      ? <span className='text-sm text-muted-foreground'><Dash /></span>
+                      : <InputGroup>
+                          <InputGroupAddon align='inline-start'><InputGroupText>¥</InputGroupText></InputGroupAddon>
+                          <InputGroupInput id={`${formId}-line.${index}.orderPayableAmount`} readOnly value={line.orderPayableAmount} className='tabular-nums' />
+                        </InputGroup>}
+                  </ReconField>
+                  <ReconField id={`${formId}-line.${index}.beforeAmount`} label={t(kind.id === 'income' ? 'reconciliation.receivedBefore' : 'reconciliation.invoicedBefore')}>
+                    {line.beforeAmount === null
+                      ? <span className='text-sm text-muted-foreground'><Dash /></span>
+                      : <InputGroup>
+                          <InputGroupAddon align='inline-start'><InputGroupText>¥</InputGroupText></InputGroupAddon>
+                          <InputGroupInput id={`${formId}-line.${index}.beforeAmount`} readOnly value={line.beforeAmount} className='tabular-nums' />
+                        </InputGroup>}
+                  </ReconField>
                   <ReconField id={`${formId}-line.${index}.amount`} label={t(kind.id === 'income' ? 'reconciliation.incomeAmount' : 'reconciliation.invoiceAmount')} required error={errors[`line.${index}.amount`]}>
                     <AmountField id={`${formId}-line.${index}.amount`} label={t(kind.id === 'income' ? 'reconciliation.incomeAmount' : 'reconciliation.invoiceAmount')} value={line.amount} onChange={(value) => setLine(line.key, { amount: value })} min={0} />
                   </ReconField>
-                  <div className='flex min-w-0 items-end gap-2 sm:col-start-3'>
+                  <div className='flex min-w-0 items-end gap-2 sm:col-start-5'>
                     <ReconField id={`${formId}-line.${index}.note`} label={t('erp.fields.note')} className='min-w-0 flex-1'>
                       <Input id={`${formId}-line.${index}.note`} value={line.note} onChange={(event) => setLine(line.key, { note: event.target.value })} />
                     </ReconField>

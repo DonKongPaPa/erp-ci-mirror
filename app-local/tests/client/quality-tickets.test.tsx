@@ -442,6 +442,51 @@ describe('R-003 工单流转按钮', () => {
 });
 
 describe('R-003 工单详情', () => {
+  it('详情字段块：部门/经办人/创建/关闭/重开次数都渲染出值', async () => {
+    permissions = fqcGrant('view');
+    ticketsData = [
+      ticket({
+        assigneeName: 'Sample Assignee',
+        closedAt: '2026-11-25T09:00:00.000Z',
+        reopenCount: 2,
+      }),
+    ];
+    answer = (call) => {
+      if (call.path === `quality/tickets/${TICKET_ID}`)
+        return { data: detailOf(call2Ticket(call.path)) };
+      return defaultAnswer(call);
+    };
+    await renderQuality();
+
+    await userEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: enUS.quality.tickets.detail },
+        SLOW,
+      ),
+    );
+    const dialog = await screen.findByRole('dialog', {}, SLOW);
+    // 字段块渲染的是值，不只是容器。
+    expect(await within(dialog).findByText('Assembly', {}, SLOW)).toBeVisible();
+    expect(
+      within(dialog).getByText(enUS.quality.tickets.fields.department),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByText(enUS.quality.tickets.assigneeLabel),
+    ).toBeVisible();
+    expect(within(dialog).getByText('Sample Assignee')).toBeVisible();
+    expect(
+      within(dialog).getByText(enUS.quality.tickets.fields.created),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByText(enUS.quality.tickets.fields.closed),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByText(enUS.quality.tickets.fields.reopenCount),
+    ).toBeVisible();
+    expect(within(dialog).getByText('2')).toBeVisible();
+  });
+
   it('详情带确认记录与流转历史，页面上不出现账号 id', async () => {
     permissions = fqcGrant('view');
     ticketsData = [ticket()];

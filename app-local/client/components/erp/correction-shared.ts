@@ -1,3 +1,7 @@
+import { dateText } from '#lib/format';
+
+import type { DetailField } from './detail.js';
+
 /**
  * R-080 一期第二片：更正页面的端点形状与共用判定。
  *
@@ -23,6 +27,51 @@ export interface CorrectionDetail {
   readonly before?: string;
   readonly after?: string;
   readonly changed?: true;
+}
+
+/**
+ * 申请更正时可选择的表头字段：从单据详情的 `DetailField` 派生。
+ * 标签给人看（中文名），`fieldKey` 才是提交给服务端的键。
+ */
+export interface CorrectionFieldSpec {
+  readonly fieldKey: string;
+  readonly label: string;
+  readonly fieldType: 'text' | 'number' | 'date' | 'select';
+  /** 当前值；空值用空串，交给「改前」只读展示。 */
+  readonly rawValue: string | number | null;
+  readonly options?: readonly { readonly value: string; readonly label: string }[];
+}
+
+/**
+ * 只有同时给了 `fieldKey` 和 `rawValue` 的字段才进选择列表 —— 没有当前值就没法
+ * 自动带出「改前」，也不该让用户猜。类型与选项缺省按 text / 无选项处理。
+ */
+export function correctionFieldsOf(
+  fields: readonly (DetailField | false | null | undefined)[],
+): readonly CorrectionFieldSpec[] {
+  return fields
+    .filter((field): field is DetailField => Boolean(field))
+    .filter(
+      (field) =>
+        typeof field.fieldKey === 'string' &&
+        field.fieldKey.length > 0 &&
+        field.rawValue !== undefined,
+    )
+    .map((field) => ({
+      fieldKey: field.fieldKey as string,
+      label: field.label,
+      fieldType: field.fieldType ?? 'text',
+      rawValue: field.rawValue ?? null,
+      ...(field.fieldOptions === undefined ? {} : { options: field.fieldOptions }),
+    }));
+}
+
+/** 更正明细在界面上显示人看的标签；拿不到字段清单时回落内部键。 */
+export function correctionFieldLabel(
+  fieldKey: string,
+  fields: readonly CorrectionFieldSpec[] | undefined,
+): string {
+  return fields?.find((field) => field.fieldKey === fieldKey)?.label ?? fieldKey;
 }
 
 export interface Correction {
@@ -67,14 +116,7 @@ export function correctionStatusTone(
 }
 
 export function formatCorrectionTime(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return dateText(value, locale);
 }
 
 /** 长原因只取一行摘要，徽标的 title 用它 + 审批单号。 */

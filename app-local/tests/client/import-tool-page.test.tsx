@@ -23,7 +23,7 @@ import ImportsPage from '../../client/pages/settings/imports/index.js';
 
 import packageMetadata from '../../package.json' with { type: 'json' };
 
-/** R-068 验收5：五个页签、样例下载、上传、试运行报告、确认导入计数。页面文案来自应用语言包。 */
+/** R-068 验收5 + RS-INV-010 / 017 + RS-ITM-023：七个页签、样例下载、上传、试运行报告、确认导入计数。 */
 const T = 15_000;
 const WAIT = { timeout: T };
 const root: AuthorizationSnapshot = { unrestricted: true, permissions: [] };
@@ -114,14 +114,35 @@ beforeEach(() => {
 });
 
 describe('R-068 导入工具管理页', () => {
-  it('渲染五个页签与样例下载链接，样例是编造数据的 CSV', async () => {
+  it('渲染九个页签与样例下载链接，样例是编造数据的 CSV', async () => {
     await renderPage();
-    expect(await screen.findAllByRole('tab', {}, WAIT)).toHaveLength(5);
-    for (const name of ['物料', '往来单位', '仓库', '业务字典取值', '期初库存余额'])
+    expect(await screen.findAllByRole('tab', {}, WAIT)).toHaveLength(9);
+    for (const name of ['物料', '往来单位', '仓库', '业务字典取值', '期初库存余额', '出入库单（草稿）', '报价单（草稿）', 'BOM', '员工'])
       expect(await screen.findByRole('tab', { name }, WAIT)).toBeInTheDocument();
     const link = await screen.findByRole('link', { name: /下载样例/u }, WAIT);
     expect(link).toHaveAttribute('download', 'items.csv');
     expect(link.getAttribute('href') ?? '').toContain('import-samples/items.csv');
+
+    const quotations = await screen.findByRole('tab', { name: '报价单（草稿）' }, WAIT);
+    await waitFor(() => expect(quotations).toBeEnabled(), WAIT);
+    await userEvent.click(quotations);
+    await waitFor(
+      () => expect(screen.getByRole('link', { name: /下载样例/u })).toHaveAttribute('download', 'quotations.csv'),
+      WAIT,
+    );
+    expect(screen.getByRole('link', { name: /下载样例/u }).getAttribute('href') ?? '')
+      .toContain('import-samples/quotations.csv');
+
+    // RS-SET-002：员工页签带员工模板。
+    const staff = await screen.findByRole('tab', { name: '员工' }, WAIT);
+    await waitFor(() => expect(staff).toBeEnabled(), WAIT);
+    await userEvent.click(staff);
+    await waitFor(
+      () => expect(screen.getByRole('link', { name: /下载样例/u })).toHaveAttribute('download', 'staff.csv'),
+      WAIT,
+    );
+    expect(screen.getByRole('link', { name: /下载样例/u }).getAttribute('href') ?? '')
+      .toContain('import-samples/staff.csv');
   });
 
   it('上传、试运行、确认导入三步按顺序调用端点并展示行号与错误码', async () => {

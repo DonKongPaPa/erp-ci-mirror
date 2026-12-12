@@ -126,6 +126,8 @@ import { activeMemberIdsOf } from '../active-users.js';
 type FqcAction =
   | 'view'
   | 'handle'
+  // R-117：质量反馈第一道分流的窄动作，只给 oqc_manager（root 直通）。
+  | 'triage'
   | 'intake'
   | 'submit'
   | 'maintain'
@@ -151,6 +153,18 @@ const unprocessableResponse = {
 /** R-004：一问一答的请求体；空白与超长用各自的 code，校验器只保证是字符串。 */
 const AskBodySchema = z.object({ question: z.string() });
 /** OpenAPI 的形状声明；真正出网的字段由 AskResult 类型定死。 */
+/** R-117 分流端点回包：只回分流记录本身，不带初筛草稿的客户原文、姓名与联系方式。 */
+const TriageResultSchema = z.object({
+  id: z.string(),
+  screeningId: z.string(),
+  kind: z.literal('triage'),
+  category: z.string(),
+  severity: z.string(),
+  departmentId: z.string().nullable(),
+  actorId: z.string(),
+  createdAt: z.string(),
+});
+
 const AskResultSchema = z.object({
   answer: z.string(),
   ticketStats: z.unknown().optional(),
@@ -2751,6 +2765,125 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
               ...result.review,
               actorName: reviewNames.get(actorId) ?? UNKNOWN_ACTOR_NAME,
             },
+          },
+        });
+      },
+    );
+
+    /**
+     * R-117 第一道分流：OQC 负责人（窄动作 triage）确认类别/严重度并指定责任部门，
+     * 串在 review 与 dispatch 之间。草稿五列不改；只追加一条 kind='triage' 的确认记录，
+     * 把初筛的 reviewId 指过去；随后的 dispatch 沿用既有路径。
+     */
+    router.post(
+      '/quality/screenings/:screeningId/triage',
+      describeRoute({
+        tags: ['Quality'],
+        summary: 'Record the first-pass routing decision of the shipping-quality owner',
+        operationId: 'triageQualityScreening',
+        responses: {
+          '200': dataResponse(TriageResultSchema),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '422': unprocessableResponse,
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeFqc(context, 'triage');
+        await next();
+      },
+      apiValidator('json', ApproveScreeningBody),
+      async (context) => {
+        const screeningId = context.req.param('screeningId');
+        const body = context.req.valid('json');
+        const decision = await authorizeFqc(context, 'triage');
+        const actor = actorOf(context);
+        const actorId = actor.id;
+
+        const result = await database.connection().transaction(async (transaction) => {
+          const screenings = transaction
+            .repository('fqcScreenings')
+            .withPolicy(policyOf(decision, 'fqcScreenings'));
+          const reviews = transaction
+            .repository('fqcScreeningReviews')
+            .withPolicy(policyOf(decision, 'fqcScreeningReviews'));
+          const existing = await screenings.findOne({ filter: { id: screeningId } });
+          if (!existing) {
+            throw new ApiError({
+              status: 'NOT_FOUND',
+              reason: 'SCREENING_NOT_FOUND',
+              domain: 'quality',
+              message: `Screening ${screeningId} was not found.`,
+            });
+          }
+          const category = body.category ?? asText(existing.category);
+          const severity = body.severity ?? asText(existing.severity);
+          if (!category || !severity) {
+            throw new ApiError({
+              status: 'INVALID_ARGUMENT',
+              reason: 'SCREENING_DRAFT_INCOMPLETE',
+              domain: 'quality',
+              message:
+                'Neither the request nor the draft has a category and severity.',
+            });
+          }
+          const reviewId = randomUUID();
+          const reviewValues = {
+            id: reviewId,
+            screeningId,
+            kind: 'triage',
+            category,
+            severity,
+            departmentId: body.departmentId ?? null,
+            actorId,
+            createdAt: new Date(),
+          };
+          await reviews.createMany({ values: [reviewValues] });
+          await screenings.updateMany({
+            filter: { id: screeningId },
+            values: { reviewId, updatedAt: new Date() },
+          });
+          const row = await reviews.findOne({ filter: { id: reviewId } }) as unknown as {
+            id: string; screeningId: string; category: string; severity: string;
+            departmentId: string | null; actorId: string; createdAt: string | Date;
+          } | undefined;
+          if (!row) {
+            throw new ApiError({
+              status: 'INTERNAL',
+              reason: 'TRIAGE_NOT_WRITTEN',
+              domain: 'quality',
+              message: 'The triage record could not be read back.',
+            });
+          }
+          await recordOperation(await transaction.client<Knex>(), opActor(actor), {
+            docType: 'fqc', docId: screeningId, action: 'triage',
+            changeSummary: { changed: [
+              { field: 'kind', after: 'triage' },
+              { field: 'category', after: category },
+              { field: 'severity', after: severity },
+              ...(reviewValues.departmentId === null
+                ? []
+                : [{ field: 'departmentId', after: reviewValues.departmentId }]),
+            ] },
+            requestId: actor.requestId,
+            whitelist: ['kind', 'category', 'severity', 'departmentId'],
+            sensitiveFields: [],
+          });
+          return row;
+        });
+        return context.json({
+          data: {
+            id: String(result.id),
+            screeningId,
+            kind: 'triage',
+            category: String(result.category),
+            severity: String(result.severity),
+            departmentId: result.departmentId === null ? null : String(result.departmentId),
+            actorId: String(result.actorId),
+            createdAt: new Date(result.createdAt).toISOString(),
           },
         });
       },

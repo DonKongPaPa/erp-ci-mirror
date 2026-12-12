@@ -349,7 +349,8 @@ test('加片拒绝路径：单价、优惠、字典码、经办人四类规则�
   await reject({ lines: [{ itemId: item, qty: 1, price: 113, taxRate: 13 }], discountAmount: 200 }, 'ORDER_DISCOUNT_INVALID');
   await reject({ projectCode: 'PROJ-OFF' }, 'ORDER_DICT_CODE_INVALID');
   await reject({ projectCode: 'PROJ-NO-SUCH' }, 'ORDER_DICT_CODE_INVALID');
-  await reject({ handlerUserId: unique('NO-PERSON') }, 'ORDER_PERSON_INVALID');
+  // A 方案下经办人只能写登录人本人；这里用 root 自己的 id 走到「不是在职员工」那条。
+  await reject({ handlerUserId: admin.user.id }, 'ORDER_PERSON_INVALID');
 }, TIMEOUT);
 
 test('风险反向：只持 view 的会话读列表与详情都没有价格键；默认经办人是登录人', async ({
@@ -462,11 +463,19 @@ test('经办人缺省：非员工建单留空且能改草稿；在职员工取�
   expect(staffOrder.handler).toMatchObject({ userId });
   expect(staffOrder.handlerUserId).toBe(userId);
 
-  // 显式离职员工照旧 422。
-  const leftId = unique('LEFT');
+  // 显式把自己的 id 写成经办人，但本人已离职：仍是 ORDER_PERSON_INVALID。
+  const leftName = unique('r021left');
+  const leftPassword = 'R021-left-123!';
+  const leftCreated = await admin.fetch('/users', write({
+    name: leftName, username: leftName, email: `${leftName.toLowerCase()}@example.test`,
+    password: leftPassword, roleScopes: { app: ['purchase'] },
+  }));
+  expect(leftCreated.status, `建离职用户失败：${await leftCreated.clone().text()}`).toBe(201);
+  const leftId = String((await jsonOf(leftCreated)).data?.id);
   await createEmployee(connection, leftId, 'left');
-  const rejected = await admin.fetch(PATH, write({ ...base, handlerUserId: leftId }));
-  expect(rejected.status, `显式离职员工应当被拒：${await rejected.clone().text()}`).toBe(422);
+  const leftSession = await signIn(testApp, { username: leftName, password: leftPassword });
+  const rejected = await leftSession.fetch(PATH, write({ ...base, handlerUserId: leftId }));
+  expect(rejected.status, `离职员工把自己写成经办人应当被拒：${await rejected.clone().text()}`).toBe(422);
   expect((await jsonOf(rejected)).error?.reason).toBe('ORDER_PERSON_INVALID');
 }, TIMEOUT);
 
@@ -611,3 +620,46 @@ test('R-071 条目 5：物品概要按物料编码升序、同单去重（与条
   expect(summary.map((one) => one.code)).toEqual([`${stem}A`, `${stem}B`, `${stem}C`]);
 }, TIMEOUT);
 
+
+test('RS-SAL-005：采购订单明细同样新建与更新三列，原样回读', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const supplier = await createPartner(admin, { isSupplier: true });
+  const item = await createItem(connection);
+  const created = await createOrder(admin, 'purchase', {
+    supplierId: supplier.id,
+    orderDate: '2026-12-04',
+    lines: [{
+      itemId: item,
+      qty: 3,
+      price: 5,
+      unitRelation: '1托=10箱',
+      baseQty: 30,
+      auxUnit: '托',
+    }],
+  });
+  expect((created.lines as Row[])[0]).toMatchObject({
+    unitRelation: '1托=10箱',
+    baseQty: 30,
+    auxUnit: '托',
+  });
+  const id = String(created.id);
+  const replaced = await admin.fetch(`${PATH}/${id}`, write({
+    lines: [{
+      itemId: item,
+      qty: 3,
+      price: 5,
+      unitRelation: '1托=12箱',
+      baseQty: 36,
+      auxUnit: '托',
+    }],
+  }, 'PATCH'));
+  expect(replaced.status, `更新失败：${await replaced.clone().text()}`).toBe(200);
+  const updated = await jsonOf(replaced);
+  expect((updated.lines as Row[])[0]).toMatchObject({
+    unitRelation: '1托=12箱',
+    baseQty: 36,
+    auxUnit: '托',
+  });
+}, TIMEOUT);

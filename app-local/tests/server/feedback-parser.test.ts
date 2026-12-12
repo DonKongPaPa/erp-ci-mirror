@@ -19,6 +19,7 @@ import {
   validateTarget,
 } from '../../server/dev-tools/feedback.js';
 import {
+  FIXTURE_CHECKLIST,
   FIXTURE_ITEMS,
   FIXTURE_REGISTRY,
   FIXTURE_STATE,
@@ -165,18 +166,21 @@ describe('追加说明与处理状态', () => {
     ).toThrow(InvalidFeedback);
   });
 
-  it('「看过，没意见」按登记表 id 记一个时刻', () => {
-    const next = markSeen(FIXTURE_STATE, 'items', 't');
-    expect(next.seen.items).toBe('t');
-    expect(next.seen.shifts).toBe(FIXTURE_STATE.seen.shifts);
+  it('「看过，没意见」按清单编号记一个时刻', () => {
+    const next = markSeen(FIXTURE_STATE, 'RS-STK-001', 't');
+    expect(next.seen['RS-STK-001']).toBe('t');
+    expect(next.seen['RS-SAL-001']).toBe(FIXTURE_STATE.seen['RS-SAL-001']);
   });
 });
 
 describe('快照与待处理', () => {
   it('快照按编号排，五组计数与夹具一致', () => {
-    const snapshot = buildSnapshot(FIXTURE_REGISTRY, FIXTURE_STATE, 't');
+    const snapshot = buildSnapshot(FIXTURE_CHECKLIST, FIXTURE_STATE, 't');
     expect(snapshot.generatedAt).toBe('t');
-    expect(snapshot.registry).toHaveLength(3);
+    expect(snapshot.checklist).toHaveLength(FIXTURE_CHECKLIST.length);
+    expect(snapshot.checklist[0]?.criteria).toBe(
+      FIXTURE_CHECKLIST[0]?.criteria,
+    );
     expect(snapshot.items.map((item) => item.id)).toEqual([
       'FB-001',
       'FB-002',

@@ -59,6 +59,7 @@ export interface SnapshotLine {
   readonly reconId: string;
   readonly side: 'out' | 'return' | 'in';
   readonly sourceDocId: string;
+  readonly sourceDocNo: string;
   readonly itemId: string;
   readonly item: {
     readonly id: string; readonly code: string; readonly name: string;
@@ -68,6 +69,7 @@ export interface SnapshotLine {
   readonly taxRate: number | null;
   readonly taxIncludedPrice: number | null;
   readonly taxIncludedAmount: number | null;
+  readonly settledAmount: number | null;
   readonly note: string | null;
 }
 
@@ -120,6 +122,9 @@ export interface ReconOption {
   readonly docNo: string;
   readonly reconDate: string;
   readonly periodAmount: number;
+  /** RS-FIN-010：应收对账单的客户摘要，绑单时由它带出只读的客户框；应付侧没有。 */
+  readonly customerId?: string | null;
+  readonly customer?: PartnerRef | null;
   readonly reconciledIncomeAmount?: number;
   readonly reconciledInvoiceAmount?: number;
   readonly reconciledPaidAmount?: number;

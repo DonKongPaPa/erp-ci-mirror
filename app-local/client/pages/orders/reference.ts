@@ -1,3 +1,5 @@
+import type { ItemType } from '../items/client.js';
+
 export { useOptionPage as useReferencePage } from '#components/erp/options';
 
 /**
@@ -11,10 +13,18 @@ export interface Item {
   readonly code: string;
   readonly name: string;
   readonly spec: string | null;
-  readonly itemType: 'material' | 'product';
+  // RS-ITM-015：预填时把按 id 查到的物品并进下拉，它可能是服务类，沿用档案端的枚举。
+  readonly itemType: ItemType;
   readonly categoryCode: string | null;
   readonly barcode?: string | null;
+  /** RS-SAL-005：明细五列从物品主档联读；老接口形状里没有这三个键时按空值画「—」。 */
+  readonly englishName?: string | null;
+  readonly brand?: string | null;
+  readonly manufacturerModel?: string | null;
   readonly unitCode: string;
+  /** RS-SAL-005：基本单位数量按物品的辅助单位换算系数算；没有系数时按 1。 */
+  readonly auxUnitCode?: string | null;
+  readonly unitRatio?: number | null;
   readonly status: 'active' | 'inactive';
 }
 

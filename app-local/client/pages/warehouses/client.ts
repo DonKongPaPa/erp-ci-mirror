@@ -1,5 +1,4 @@
-import type { ApiClient } from '@nocobase/app-client';
-import type { EntityPage } from '#components/erp/list-state';
+import { createEntityClient } from '#lib/entity-client';
 
 export type WarehouseStatus = 'active' | 'inactive';
 
@@ -34,39 +33,9 @@ export interface WarehouseListQuery {
   readonly pageSize?: number;
 }
 
-/** R-020 的仓库三个端点。端点直接回一座仓库或一页，没有 `{ data }` 外层。 */
-export class WarehousesClient {
-  constructor(private readonly api: ApiClient) {}
-
-  list(query: WarehouseListQuery = {}): Promise<EntityPage<Warehouse>> {
-    const search = new URLSearchParams();
-    for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== '') search.set(key, String(value));
-    }
-    return this.api.request<EntityPage<Warehouse>>({
-      path: `warehouses?${search.toString()}`,
-    });
-  }
-
-  get(id: string): Promise<Warehouse> {
-    return this.api.request<Warehouse>({
-      path: `warehouses/${encodeURIComponent(id)}`,
-    });
-  }
-
-  create(input: WarehouseInput): Promise<Warehouse> {
-    return this.api.request<Warehouse>({
-      path: 'warehouses',
-      method: 'POST',
-      json: input,
-    });
-  }
-
-  update(id: string, input: WarehouseUpdate): Promise<Warehouse> {
-    return this.api.request<Warehouse>({
-      path: `warehouses/${encodeURIComponent(id)}`,
-      method: 'PATCH',
-      json: input,
-    });
-  }
-}
+/** R-020 的仓库三个端点，四个动作都在标准 CRUD 里；没有非标准动作。 */
+export class WarehousesClient extends createEntityClient<
+  Warehouse,
+  WarehouseInput,
+  WarehouseUpdate
+>('warehouses') {}

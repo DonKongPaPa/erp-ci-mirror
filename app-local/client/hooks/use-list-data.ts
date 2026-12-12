@@ -7,6 +7,11 @@ import {
 } from './use-data-changes.js';
 
 export interface ListDataOptions<T> {
+  /**
+   * Extra attempts after a failed read. Defaults to 0 so existing views keep
+   * their request counts; 401/403/404 are never retried.
+   */
+  retry?: number;
   keepPreviousData?: boolean;
   /** A covered view keeps its data, defers reads and reads again on return. */
   active?: boolean;
@@ -35,6 +40,61 @@ function removedError(path: string): ApiClientError {
   });
 }
 
+interface InFlightRead {
+  readonly promise: Promise<unknown>;
+  readonly controller: AbortController;
+  /** Views waiting on this read; the network request stops when none are left. */
+  subscribers: number;
+}
+
+/** One read per path at a time. Entries leave the map as soon as they settle. */
+const inflight = new Map<string, InFlightRead>();
+
+function retriable(error: unknown, retry: number, attempt: number): boolean {
+  if (attempt > retry) return false;
+  if (error instanceof ApiClientError && [401, 403, 404].includes(error.status))
+    return false;
+  return true;
+}
+
+function readInFlight<T>(
+  api: ReturnType<typeof useApiClient>,
+  path: string,
+  retry: number,
+): InFlightRead {
+  const existing = inflight.get(path);
+  if (existing) {
+    existing.subscribers += 1;
+    return existing;
+  }
+  const controller = new AbortController();
+  let attempt = 0;
+  const load = (): Promise<T> => {
+    attempt += 1;
+    return api.request<T>({ path, signal: controller.signal }).catch(
+      (error: unknown) => {
+        if (
+          controller.signal.aborted ||
+          !retriable(error, retry, attempt)
+        )
+          throw error;
+        return load();
+      },
+    );
+  };
+  const entry: InFlightRead = {
+    promise: load(),
+    controller,
+    subscribers: 1,
+  };
+  inflight.set(path, entry);
+  const forget = () => {
+    if (inflight.get(path) === entry) inflight.delete(path);
+  };
+  void entry.promise.then(forget, forget);
+  return entry;
+}
+
 /** A successful result belongs to one query and refresh generation only. */
 export function useListData<T>(
   path: string,
@@ -43,6 +103,7 @@ export function useListData<T>(
   const {
     keepPreviousData = false,
     active = true,
+    retry = 0,
     scopes,
     merge,
   } = typeof options === 'boolean' ? { keepPreviousData: options } : options;
@@ -65,7 +126,8 @@ export function useListData<T>(
     const request = new AbortController();
     controllerRef.current = request;
     const ticket = generationRef.current;
-    void api.request<T>({ path, signal: request.signal }).then(
+    const shared = readInFlight(api, path, retry);
+    void (shared.promise as Promise<T>).then(
       (data) => {
         if (!request.signal.aborted && ticket === generationRef.current)
           setResult({ path, key, data });
@@ -86,13 +148,24 @@ export function useListData<T>(
         }));
       },
     );
-    return () => request.abort();
-  }, [api, path, key, active]);
+    return () => {
+      request.abort();
+      shared.subscribers -= 1;
+      if (shared.subscribers === 0) {
+        shared.controller.abort();
+        if (inflight.get(path) === shared) inflight.delete(path);
+      }
+    };
+  }, [api, path, key, active, retry]);
   const invalidate = useCallback(() => {
     // Invalidate synchronously, before React commits the next request effect.
     generationRef.current += 1;
     controllerRef.current?.abort();
-  }, []);
+    // A generation change must never reuse the read that was just discarded.
+    // Other views still waiting on it keep their own subscription; the next
+    // effect after reload() starts a fresh shared read for this path.
+    inflight.delete(path);
+  }, [path]);
   const reload = useCallback(() => {
     invalidate();
     setRevision((value) => value + 1);

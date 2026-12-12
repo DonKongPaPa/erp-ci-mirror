@@ -4,6 +4,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { PlusIcon, SaveIcon, XIcon } from 'lucide-react';
 import {
   useEffect,
+  useId,
   useMemo,
   useState,
   type ReactElement,
@@ -44,6 +45,7 @@ import {
   type BomOperation,
   type BomOperationInput,
 } from './client.js';
+import { BIZ_DICT_RESOURCE } from '../biz-dict/page-id.js';
 import { itemChoices, useReferencePage, type Item } from '../orders/reference.js';
 import { BOMS_RESOURCE } from './page-id.js';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
@@ -73,6 +75,9 @@ interface LineDraft {
 const newLine = (key: string): LineDraft => ({
   key, itemId: '', qty: '', lossRate: '0', childBomId: '', note: '',
 });
+
+/** RS-ITM-024：Radix Select 不用空串做选项值，不分组时收 `null`、界面上用这个哨兵。 */
+const NO_GROUP = '__none__';
 
 interface OperationDraft {
   readonly key: string;
@@ -144,6 +149,7 @@ function Field({
  * docNo、状态、建单人由服务端决定，请求体里只放手填的字段；明细整单替换。
  */
 export default function BomFormPage({ editing }: { readonly editing: boolean }): ReactElement {
+  const isDefaultFieldId = useId();
   const { t } = useTranslation();
   const api = useApiClient();
   const navigate = useNavigate();
@@ -156,9 +162,15 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
   });
   const items = useReferencePage<Item>('items', permission.can);
   const boms = useReferencePage<{ id: string; docNo: string }>('boms', permission.can);
+  // RS-ITM-024：分组来自既有的 bom_group 字典；没有字典读动作就不发这次请求。
+  const dictView = useCan({ resource: BIZ_DICT_RESOURCE, action: 'view' });
+  const groups = useOptionPage<{ code: string; name: string; status: string }>(
+    'biz-dict/entries?dictType=bom_group', dictView.can,
+  );
 
   const [version, setVersion] = useState('');
   const [productId, setProductId] = useState(searchParams.get('productId') ?? '');
+  const [groupCode, setGroupCode] = useState('');
   const [isDefault, setIsDefault] = useState(false);
   const [effectiveFrom, setEffectiveFrom] = useState('');
   const [effectiveTo, setEffectiveTo] = useState('');
@@ -174,7 +186,7 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
 
   const current = {
     version, productId, isDefault, effectiveFrom, effectiveTo,
-    dailyOutput, remark, lines, operations,
+    dailyOutput, groupCode, remark, lines, operations,
   };
   const [saved, setSaved] = useState(current);
   const dirty = JSON.stringify(current) !== JSON.stringify(saved);
@@ -197,6 +209,7 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
           effectiveFrom: bom.effectiveFrom,
           effectiveTo: bom.effectiveTo ?? '',
           dailyOutput: bom.dailyOutput === null ? '' : String(bom.dailyOutput),
+          groupCode: bom.groupCode ?? '',
           remark: bom.remark,
           lines: bom.lines.map((line, index) => ({
             key: String(index + 1),
@@ -216,6 +229,7 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
         setEffectiveFrom(restored.effectiveFrom);
         setEffectiveTo(restored.effectiveTo);
         setDailyOutput(restored.dailyOutput);
+        setGroupCode(restored.groupCode);
         setRemark(restored.remark);
         setLines(restored.lines);
         setOperations(restored.operations);
@@ -317,6 +331,7 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
       ...(isDefault ? { isDefault: true } : {}),
       ...(effectiveTo ? { effectiveTo } : {}),
       ...(dailyOutput ? { dailyOutput: Number(dailyOutput) } : {}),
+      groupCode: groupCode || null,
       ...(remark ? { remark } : {}),
       lines: bodyLines,
       operations: bodyOperations,
@@ -419,8 +434,34 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
               precision={4}
             />
           </Field>
-          <Label className='flex items-center gap-2 self-end'>
+          <Field label={t('boms.fields.group')}>
+            <Select
+              value={groupCode || NO_GROUP}
+              onValueChange={(value) =>
+                setGroupCode((value ?? '') === NO_GROUP ? '' : (value ?? ''))
+              }
+            >
+              <SelectTrigger
+                className='w-full'
+                aria-label={t('boms.fields.group')}
+              >
+                <SelectValue placeholder={t('boms.form.noGroup')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_GROUP}>{t('boms.form.noGroup')}</SelectItem>
+                {(groups.items ?? [])
+                  .filter((entry) => entry.status !== 'inactive')
+                  .map((entry) => (
+                    <SelectItem key={entry.code} value={entry.code}>
+                      {`${entry.code} ${entry.name}`}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Label htmlFor={isDefaultFieldId} className='flex items-center gap-2 self-end'>
             <Checkbox
+              id={isDefaultFieldId}
               checked={isDefault}
               onCheckedChange={(value) => setIsDefault(value === true)}
               aria-label={t('boms.fields.isDefault')}
@@ -661,6 +702,7 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
                     min={0}
                     step={1}
                     precision={2}
+                    unit='¥'
                   />
                 </Field>
                 <div className='flex items-end gap-2 sm:col-span-3'>

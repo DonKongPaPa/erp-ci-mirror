@@ -22,6 +22,10 @@ export interface Contact {
   readonly phone: string | null;
   readonly email: string | null;
   readonly isPrimary: boolean;
+  readonly socialMediaType: string | null;
+  readonly socialAccount: string | null;
+  readonly department: string | null;
+  readonly decisionRole: string | null;
 }
 
 export interface Entity {
@@ -44,6 +48,10 @@ export interface SupplierRow {
   readonly buyer: PersonRef | null;
   readonly primaryContact: PrimaryContact | null;
   readonly status: 'active' | 'inactive';
+  /** RS-PUR-012 / RS-PUR-007：绑定账号列与行末状态标记；null 表示未设置。 */
+  readonly legacyAccount: string | null;
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
   /** 服务端只在会话有 purchaseOrders.view 时回这个键；没有权限时不存在。 */
   readonly relatedOrderCount?: number;
   readonly createdAt: string;
@@ -64,6 +72,9 @@ export interface SupplierDetail {
   readonly status: 'active' | 'inactive';
   // 复刻补齐（第三批，R-015）：法人姓名、自定义字段与附件窄视图。
   readonly legalPerson: string | null;
+  readonly legacyAccount: string | null;
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
   readonly customFields: readonly CustomField[] | null;
   readonly files: readonly DocFile[];
   readonly contacts: readonly Contact[];
@@ -97,6 +108,7 @@ export interface CreateSupplierInput {
   readonly payeeBankName?: string | null;
   readonly payeeBankCode?: string | null;
   readonly legalPerson?: string | null;
+  readonly legacyAccount?: string | null;
   readonly customFields?: readonly CustomField[] | null;
   readonly fileIds?: readonly string[];
 }
@@ -115,6 +127,10 @@ export interface UpdateSupplierInput {
   readonly payeeBankCode?: string | null;
   readonly status?: 'active' | 'inactive';
   readonly legalPerson?: string | null;
+  readonly legacyAccount?: string | null;
+  /** RS-PUR-007：只发要改的那一个键。 */
+  readonly hiddenFromMall?: boolean | null;
+  readonly isRecommended?: boolean | null;
   readonly customFields?: readonly CustomField[] | null;
   readonly fileIds?: readonly string[];
 }
@@ -125,6 +141,10 @@ export interface ContactInput {
   readonly phone?: string | null;
   readonly email?: string | null;
   readonly isPrimary?: boolean;
+  readonly socialMediaType?: string | null;
+  readonly socialAccount?: string | null;
+  readonly department?: string | null;
+  readonly decisionRole?: string | null;
 }
 
 /** 编码不进请求体（服务端剥掉）；供应商保留状态，停用是 PATCH 的一个字段。 */
@@ -180,6 +200,14 @@ export class SuppliersClient {
       path: `suppliers/${encodeURIComponent(id)}/contacts/${encodeURIComponent(contactId)}`,
       method: 'PATCH',
       json: input,
+    });
+  }
+
+  /** P0：删联系人。服务端按 ownerId 限定；成功回 204，没有回包。 */
+  removeContact(id: string, contactId: string): Promise<void> {
+    return this.api.request<void>({
+      path: `suppliers/${encodeURIComponent(id)}/contacts/${encodeURIComponent(contactId)}`,
+      method: 'DELETE',
     });
   }
 }

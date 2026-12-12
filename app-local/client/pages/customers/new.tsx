@@ -53,15 +53,17 @@ export default function CustomerNewPage(): ReactElement {
         save={async (values) => {
           let id = createdIdRef.current;
           let created;
+          let original;
           if (id === undefined) {
             created = await client.create(createInputOf(values));
             id = created.id;
             createdIdRef.current = id;
           } else {
-            const original = await client.get(id);
+            original = await client.get(id);
             created = await client.update(id, updateInputOf(values, original));
           }
-          const failed = await saveRows(client, id, values, savedRef.current, t);
+          // 重试时用刚读回的详情比对：上一次已存上、这次被删掉的行要发 DELETE。
+          const failed = await saveRows(client, id, values, savedRef.current, t, original);
           if (failed.length > 0) throw partialSaveError(failed, t);
           return created;
         }}

@@ -17,6 +17,17 @@ export interface DetailField {
   readonly value: ReactNode;
   /** 占满一整行（地址、备注这一类长文本）。 */
   readonly wide?: boolean;
+  /** 字段键名，用于申请更正；不给就不能被更正。 */
+  readonly fieldKey?: string;
+  /** 值的类型，决定「改后」用什么控件；不给按 text 处理。 */
+  readonly fieldType?: 'text' | 'number' | 'date' | 'select';
+  /** 原始值；只有可更正的字段才填，不填的不进选择列表。 */
+  readonly rawValue?: string | number | null;
+  /** `select` 类型的选项；没有选项的枚举字段别标成 select。 */
+  readonly fieldOptions?: readonly {
+    readonly value: string;
+    readonly label: string;
+  }[];
 }
 
 const EMPTY = '—';

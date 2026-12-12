@@ -90,8 +90,8 @@ const listGets = () =>
     .map(([call]) => call)
     .filter((call) => call.method === 'GET' && call.path === 'customers');
 
-async function renderAt(route: string) {
-  permissions = salesViewer;
+async function renderAt(route: string, grants: AuthorizationSnapshot = salesViewer) {
+  permissions = grants;
   return renderWithApp(
     <AuthenticationProvider>
       <LocationProbe />
@@ -219,5 +219,41 @@ describe('客户列表复刻补齐第 2 条', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
     expect(await screen.findByRole('combobox', { name: 'Source' }, WAIT))
       .toHaveTextContent('来源甲');
+  });
+});
+
+/**
+ * RS-CUS-009：用户 2026-12-02 裁决复刻阶段原则上都做。行末做「设为隐藏 / 推荐」；
+ * 「分配子账号」仍不做 —— 要新表与新权限，与 R-028 人员信息收窄冲突（见交付第四段）。
+ */
+describe('RS-CUS-009 客户行末：两项状态做、分配子账号不做', () => {
+  it('offers hide / recommend in the row menu but no sub-account action', async () => {
+    const updater: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [{
+        resource: { type: 'composite', id: 'customers' },
+        actions: ['view', 'update'],
+      }],
+    };
+    await renderAt('/customers', updater);
+    expect(await screen.findByText('Sample Buyer Co.', {}, WAIT)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Actions for Sample Buyer Co.' }),
+    );
+    expect(await screen.findByRole('menuitem', { name: 'Edit' }, WAIT)).toBeVisible();
+    expect(
+      await screen.findByRole('menuitem', { name: 'Hide from mall' }, WAIT),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole('menuitem', { name: 'Recommend' }, WAIT),
+    ).toBeVisible();
+    // 子账号要新建用户表与授权，不做；这条反向断言仍按 R-028 守着。
+    expect(
+      screen.queryByRole('menuitem', { name: 'Assign sub-account' }),
+    ).toBeNull();
+    // 两项状态用名字单元格里的徽标展示，不另开列。
+    for (const forbidden of ['Hidden', 'Recommended']) {
+      expect(screen.queryByRole('columnheader', { name: forbidden })).toBeNull();
+    }
   });
 });

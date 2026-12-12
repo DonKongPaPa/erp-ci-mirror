@@ -296,9 +296,11 @@ it('7 敏感值不落库：兜底不读请求体', async ({ testApp, connection 
   expect(row!.changeSummary).toBeNull();
 });
 
-it('8 登记表 181 行全部兜底，兜底中间件不改变写端点总数', async ({ app }) => {
+it('8 登记表 183 行全部兜底，兜底中间件不改变写端点总数', async ({ app }) => {
   const wired = WRITE_ENDPOINT_REGISTRY.filter((row) => row.via === 'fallback');
-  expect(wired).toHaveLength(181);
+  // 181 → 183：R-086 销售目标管理片新增两行（`salesTargets` / `salesFlowStages` 各 1）。
+  // 登记表补了、这里的分布没跟着更新，主线红过一次（2026-12-03，合并操作员发现、无人认领）。
+  expect(wired).toHaveLength(183);
   expect(wired.every((row) => row.status === 'wired')).toBe(true);
   const byDocType = new Map<string, number>();
   for (const row of wired) byDocType.set(row.docType, (byDocType.get(row.docType) ?? 0) + 1);
@@ -306,6 +308,7 @@ it('8 登记表 181 行全部兜底，兜底中间件不改变写端点总数', 
     agents: 76, mail: 30, authorization: 21, users: 16, knowledge: 16,
     'application-api-keys': 5, notificationInApp: 4, apiKeys: 3, foundation: 3,
     imports: 3, scheduler: 2, notifications: 1, i18n: 1,
+    salesTargets: 1, salesFlowStages: 1,
   });
   // 待接入的条数由守门测试钉在 PINNED_PENDING_COUNT 上；这里只验关系，不写死数字（显式接入每并一批数字就变一次）。
   expect(WRITE_ENDPOINT_REGISTRY.filter((row) => row.status === 'pending')).toHaveLength(PINNED_PENDING_COUNT);

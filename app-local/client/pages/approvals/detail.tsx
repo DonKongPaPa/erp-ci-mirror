@@ -3,7 +3,7 @@ import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { AlertTriangle } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, Outlet, useParams, useSearchParams } from 'react-router';
 
 import { useListData } from '#hooks/use-list-data';
 import { PageContainer } from '#components/page-container';
@@ -37,7 +37,13 @@ import { ApprovalTimeline } from './Timeline.js';
 type Picker = 'delegate' | 'add';
 
 /** 服务端 available 里的审批人动作名，与写端点路径同名。 */
-const REVIEW_AVAILABLE = ['approve', 'reject', 'return', 'delegate', 'add-sign'] as const;
+const REVIEW_AVAILABLE = [
+  'approve',
+  'reject',
+  'return',
+  'delegate',
+  'add-sign',
+] as const;
 
 /**
  * 审批详情。两层显隐：useCan 管「功能给没给你」，详情内嵌的可用动作管
@@ -62,7 +68,9 @@ export default function ApprovalDetailPage(): ReactElement {
   const detail = request.data?.data;
   const detailId = detail?.id;
   // 有业务页签的单据（请购单）不再显示通用键值快照；没有登记的仍照旧显示快照。
-  const documentTabs = detail ? approvalDocumentTabs(detail.collectionName) : [];
+  const documentTabs = detail
+    ? approvalDocumentTabs(detail.collectionName)
+    : [];
   const showSnapshot = documentTabs.length === 0;
   // 审批操作记录的可见范围是「申请人 ∪ 各轮审批人」，是行级范围，useCan 推不出来；
   // 只能问服务端那个专用端点：回 200 才显示页签，404（连单据存在与否都不透露）就不显示。
@@ -92,19 +100,26 @@ export default function ApprovalDetailPage(): ReactElement {
     const text = next.toString();
     return text ? `?${text}` : '';
   }, [searchParams]);
-  const backTo = searchParams.get('from') === 'tasks' ? '/approvals/tasks' : '/approvals/mine';
+  const backTo =
+    searchParams.get('from') === 'tasks'
+      ? '/approvals/tasks'
+      : '/approvals/mine';
   const available = new Set(detail?.available ?? []);
   // 兼容 lifecycle 的转移名（sendBack / addSign），服务端给的是写端点同名动作。
   const hasReview = (name: (typeof REVIEW_AVAILABLE)[number] | 'addSign') =>
     available.has(name) ||
     (name === 'return' && available.has('sendBack')) ||
     (name === 'add-sign' && available.has('addSign'));
-  const canReview = review.can && REVIEW_AVAILABLE.some((name) => hasReview(name));
+  const canReview =
+    review.can && REVIEW_AVAILABLE.some((name) => hasReview(name));
   const canSubmit = submit.can;
   const canAssign = assign.can;
-  const urlTaskMatches = detail?.records.some(
-    (record) => record.id === taskId && (record.status === 'pending' || record.status === 'assigned'),
-  ) ?? false;
+  const urlTaskMatches =
+    detail?.records.some(
+      (record) =>
+        record.id === taskId &&
+        (record.status === 'pending' || record.status === 'assigned'),
+    ) ?? false;
   const reviewTaskId = urlTaskMatches ? taskId : resolvedTaskId;
 
   // 详情可以直接打开（通知链接未必带 task 参数）；待办端点只回本人的任务，用它定位任务。
@@ -112,9 +127,19 @@ export default function ApprovalDetailPage(): ReactElement {
     let active = true;
     if (!canReview || !detailId || urlTaskMatches) return;
     void client
-      .tasks({ scope: 'pending', q: '', page: 1, pageSize: 100, sortBy: 'createdAt', sortDir: 'desc' })
+      .tasks({
+        scope: 'pending',
+        q: '',
+        page: 1,
+        pageSize: 100,
+        sortBy: 'createdAt',
+        sortDir: 'desc',
+      })
       .then((page) => {
-        if (active) setResolvedTaskId(page.data.find((row) => row.approvalId === detailId)?.id ?? '');
+        if (active)
+          setResolvedTaskId(
+            page.data.find((row) => row.approvalId === detailId)?.id ?? '',
+          );
       })
       .catch(() => {
         if (active) setResolvedTaskId('');
@@ -126,7 +151,10 @@ export default function ApprovalDetailPage(): ReactElement {
 
   const run = async (
     kind: SimpleAction | Picker,
-    body: ActionBody & { readonly ids?: readonly string[]; readonly position?: 'before' | 'after' },
+    body: ActionBody & {
+      readonly ids?: readonly string[];
+      readonly position?: 'before' | 'after';
+    },
     reason?: string,
   ): Promise<void> => {
     if (!detail) return;
@@ -141,7 +169,11 @@ export default function ApprovalDetailPage(): ReactElement {
           kind === 'delegate' ? 'delegate' : 'add-sign',
           kind === 'delegate'
             ? { toUserId: ids[0], comment: body.comment }
-            : { userIds: [...ids], comment: body.comment, position: body.position ?? 'before' },
+            : {
+                userIds: [...ids],
+                comment: body.comment,
+                position: body.position ?? 'before',
+              },
         );
       } else if (kind === 'withdraw' || kind === 'abort') {
         await client.applicant(detail.id, kind, reason);
@@ -150,7 +182,9 @@ export default function ApprovalDetailPage(): ReactElement {
       } else if (reviewTaskId) {
         await client.review(reviewTaskId, kind, {
           comment: body.comment,
-          ...(body.returnToNodeKey ? { returnToNodeKey: body.returnToNodeKey } : {}),
+          ...(body.returnToNodeKey
+            ? { returnToNodeKey: body.returnToNodeKey }
+            : {}),
         });
       }
       setAction(undefined);
@@ -206,47 +240,92 @@ export default function ApprovalDetailPage(): ReactElement {
             <span className='truncate'>{statusLabel(t, detail.status)}</span>
           </StatusBadge>
           {canReview && hasReview('approve') ? (
-            <Button size='sm' disabled={busy || !reviewTaskId} onClick={() => setAction('approve')}>
+            <Button
+              size='sm'
+              disabled={busy || !reviewTaskId}
+              onClick={() => setAction('approve')}
+            >
               {t('approvals.actions.approve')}
             </Button>
           ) : null}
           {canReview && hasReview('reject') ? (
-            <Button size='sm' variant='outline' disabled={busy || !reviewTaskId} onClick={() => setAction('reject')}>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={busy || !reviewTaskId}
+              onClick={() => setAction('reject')}
+            >
               {t('approvals.actions.reject')}
             </Button>
           ) : null}
           {canReview && hasReview('return') ? (
-            <Button size='sm' variant='outline' disabled={busy || !reviewTaskId} onClick={() => setAction('return')}>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={busy || !reviewTaskId}
+              onClick={() => setAction('return')}
+            >
               {t('approvals.actions.return')}
             </Button>
           ) : null}
           {canReview && hasReview('delegate') ? (
-            <Button size='sm' variant='outline' disabled={busy || !reviewTaskId} onClick={() => setPicker('delegate')}>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={busy || !reviewTaskId}
+              onClick={() => setPicker('delegate')}
+            >
               {t('approvals.actions.delegate')}
             </Button>
           ) : null}
           {canReview && hasReview('add-sign') ? (
-            <Button size='sm' variant='outline' disabled={busy || !reviewTaskId} onClick={() => setPicker('add')}>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={busy || !reviewTaskId}
+              onClick={() => setPicker('add')}
+            >
               {t('approvals.actions.addSign')}
             </Button>
           ) : null}
           {canSubmit && available.has('submit') ? (
-            <Button size='sm' variant='outline' disabled={busy} onClick={() => setAction('resubmit')}>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={busy}
+              onClick={() => setAction('resubmit')}
+            >
               {t('approvals.actions.resubmit')}
             </Button>
           ) : null}
           {canSubmit && available.has('withdraw') ? (
-            <Button size='sm' variant='outline' disabled={busy} onClick={() => setAction('withdraw')}>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={busy}
+              onClick={() => setAction('withdraw')}
+            >
               {t('approvals.actions.withdraw')}
             </Button>
           ) : null}
-          {canAssign && (detail.status === 'submitted' || detail.status === 'processing') ? (
-            <Button size='sm' variant='outline' disabled={busy} onClick={() => setAssignOpen(true)}>
+          {canAssign &&
+          (detail.status === 'submitted' || detail.status === 'processing') ? (
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={busy}
+              onClick={() => setAssignOpen(true)}
+            >
               {t('approvals.actions.assign')}
             </Button>
           ) : null}
           {canSubmit && available.has('abort') ? (
-            <Button size='sm' variant='destructive' disabled={busy} onClick={() => setAction('abort')}>
+            <Button
+              size='sm'
+              variant='destructive'
+              disabled={busy}
+              onClick={() => setAction('abort')}
+            >
               {t('approvals.actions.abort')}
             </Button>
           ) : null}
@@ -306,8 +385,15 @@ export default function ApprovalDetailPage(): ReactElement {
                   <CardTitle>{t('approvals.detail.document')}</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <Tabs defaultValue={showSnapshot ? 'snapshot' : documentTabs[0]?.key}>
-                    <TabsList variant='line' className='max-w-full overflow-x-auto'>
+                  <Tabs
+                    defaultValue={
+                      showSnapshot ? 'snapshot' : documentTabs[0]?.key
+                    }
+                  >
+                    <TabsList
+                      variant='line'
+                      className='max-w-full overflow-x-auto'
+                    >
                       {showSnapshot ? (
                         <TabsTrigger value='snapshot' className='shrink-0 px-3'>
                           {t('approvals.detail.snapshot')}
@@ -323,7 +409,10 @@ export default function ApprovalDetailPage(): ReactElement {
                         </TabsTrigger>
                       ))}
                       {showOperationLogTab ? (
-                        <TabsTrigger value='operationLog' className='shrink-0 px-3'>
+                        <TabsTrigger
+                          value='operationLog'
+                          className='shrink-0 px-3'
+                        >
                           {t('operationLog.tab')}
                         </TabsTrigger>
                       ) : null}
@@ -340,7 +429,10 @@ export default function ApprovalDetailPage(): ReactElement {
                     ))}
                     {showOperationLogTab ? (
                       <TabsContent value='operationLog'>
-                        <OperationLogPanel docType='approval' docId={detail.id} />
+                        <OperationLogPanel
+                          docType='approval'
+                          docId={detail.id}
+                        />
                       </TabsContent>
                     ) : null}
                   </Tabs>
@@ -392,6 +484,8 @@ export default function ApprovalDetailPage(): ReactElement {
               onConfirm={(body) => void run(picker, body)}
             />
           ) : null}
+          {/* 「打开单据」的预览抽屉是这里的子路由浮层；页面留在原处，不丢页签与滚动。 */}
+          <Outlet />
         </>
       )}
     </PageContainer>

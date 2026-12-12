@@ -12,6 +12,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  emptyResponse,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
 import {
@@ -288,6 +289,36 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           ),
         );
         return context.json(contact);
+      },
+    );
+
+    // P0：删联系人。沿用父档案的 update 动作；按 ownerId 限定，别的档案或另一侧的联系人回 404。
+    router.delete(
+      '/suppliers/:id/contacts/:contactId',
+      describeRoute({
+        tags: ['Suppliers'],
+        summary: 'Remove a contact from a supplier',
+        description:
+          'Requires suppliers.update. The contact must belong to this supplier profile; an id of another profile or of the customer side returns 404. Removing the primary contact clears primaryContactId and leaves no contact marked primary.',
+        operationId: 'removeSupplierContact',
+        responses: {
+          '204': emptyResponse('The contact was removed.'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      authorizeFirst('update'),
+      async (context) => {
+        await withMappedErrors(context, async () =>
+          service.deleteContact(
+            context.req.param('id'),
+            context.req.param('contactId'),
+            operationOf(context),
+          ),
+        );
+        return context.body(null, 204);
       },
     );
 

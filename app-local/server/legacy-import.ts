@@ -5,44 +5,64 @@ import path from 'node:path';
 import type { Knex } from 'knex';
 
 /**
- * R-068 工具片二 B：首批五类（物料 / 客户 / 供应商 / BOM / 期初库存）的本机导入核心。
+ * R-068 工具片二 B：旧数据导入核心（前置主数据 / 物料 / 往来 / BOM / 期初库存 / 应收应付期初）。
  *
  * 这里是设计里「B 路线：直接写表 + 对账」的落点。模块不注册 HTTP 路由、不进
  * R-079 的写端点登记表：唯一入口是本机的 `.local/tools/hs-legacy/import.mjs`，
  * 由 root 在开发机上手跑。写库只发生在 `apply`，只写设计点名的表与列，且一个
  * 数据域一个事务；`plan` 不连库，`dry-run` 在事务里跑完再回滚。
  *
- * 首版只做期初数量，成本等用户答 R068-08，不写 `opening_cost`。
+ * 期初成本按设计必填（`costAmount`），正数行缺成本整批挡下；应收应付期初落到
+ * `receivable_recons` / `payable_recons` 的 confirmed + legacy 行。
  *
  * 报告与日志只回来源键（旧内部 id / 旧编号）、字段名、错误码与条数；客户名、
  * 联系人、电话、地址与金额一律不回。
  */
 
-export const LEGACY_IMPORT_CORE_VERSION = 'r068-tools2-b-1';
+export const LEGACY_IMPORT_CORE_VERSION = 'r068-tools2-c-1';
 
 export const LEGACY_IMPORT_DOMAINS = [
+  'unit',
+  'item_category',
+  'warehouse',
+  'value_map',
   'item',
   'customer',
   'supplier',
   'bom',
   'stock_opening',
+  'receivable_opening',
+  'payable_opening',
 ] as const;
 export type LegacyDomain = (typeof LEGACY_IMPORT_DOMAINS)[number];
 
 const DOMAIN_LABEL: Readonly<Record<LegacyDomain, string>> = {
+  unit: '单位',
+  item_category: '物品类目',
+  warehouse: '仓库',
+  value_map: '取值映射',
   item: '物料',
   customer: '客户',
   supplier: '供应商',
   bom: 'BOM',
   stock_opening: '期初库存',
+  receivable_opening: '应收期初',
+  payable_opening: '应付期初',
 };
 
 const TRIAL_SLUGS: Readonly<Record<LegacyDomain, readonly string[]>> = {
+  // 前置主数据用模板目录名（`仓库` 是旧系统列表域，格式与模板不同，故意不复用）。
+  unit: ['单位', 'unit'],
+  item_category: ['物品类目', '类目', 'item_category'],
+  warehouse: ['warehouses', 'warehouse'],
+  value_map: ['取值映射', '值映射', 'value_map'],
   item: ['物品', 'item'],
   customer: ['客户', 'customer'],
   supplier: ['供应商', 'supplier'],
   bom: ['BOM', 'bom'],
   stock_opening: ['期初', '期初库存', '库存金额汇总表', 'stock_opening', 'opening'],
+  receivable_opening: ['应收期初', '应收期初余额', 'receivable_opening'],
+  payable_opening: ['应付期初', '应付期初余额', 'payable_opening'],
 };
 
 const SLUG_TO_DOMAIN: Readonly<Record<string, LegacyDomain>> = Object.fromEntries(
@@ -51,6 +71,10 @@ const SLUG_TO_DOMAIN: Readonly<Record<string, LegacyDomain>> = Object.fromEntrie
 
 /** 每类要写的表；`plan` 按这个清单打印落点。 */
 export const DOMAIN_TABLES: Readonly<Record<LegacyDomain, readonly string[]>> = {
+  unit: ['units', 'legacy_code_mappings', 'legacy_import_batches', 'legacy_import_issues'],
+  item_category: ['item_categories', 'legacy_code_mappings', 'legacy_import_batches', 'legacy_import_issues'],
+  warehouse: ['warehouses', 'legacy_code_mappings', 'legacy_import_batches', 'legacy_import_issues'],
+  value_map: ['legacy_value_maps', 'legacy_import_batches', 'legacy_import_issues'],
   item: ['items', 'legacy_code_mappings', 'legacy_import_batches', 'legacy_import_issues'],
   customer: [
     'business_entities', 'customers', 'contacts', 'customer_addresses', 'biz_dict_entries',
@@ -65,6 +89,8 @@ export const DOMAIN_TABLES: Readonly<Record<LegacyDomain, readonly string[]>> = 
     'stock_docs', 'stock_doc_lines', 'stock_balances',
     'legacy_code_mappings', 'legacy_import_batches', 'legacy_import_issues',
   ],
+  receivable_opening: ['receivable_recons', 'legacy_code_mappings', 'legacy_import_batches', 'legacy_import_issues'],
+  payable_opening: ['payable_recons', 'legacy_code_mappings', 'legacy_import_batches', 'legacy_import_issues'],
 };
 
 export type LegacyIssueCode =
@@ -73,6 +99,7 @@ export type LegacyIssueCode =
   | 'LEGACY_VALUE_INVALID'
   | 'LEGACY_CODE_DUPLICATE'
   | 'LEGACY_CODE_TAKEN'
+  | 'LEGACY_MAPPING_CONFLICT'
   | 'LEGACY_REF_NOT_FOUND'
   | 'LEGACY_OPTIONAL_REF_NOT_FOUND'
   | 'LEGACY_ENTITY_CONFLICT'
@@ -80,6 +107,7 @@ export type LegacyIssueCode =
   | 'LEGACY_LIMIT_EXCEEDED'
   | 'LEGACY_EMPTY_OPENING'
   | 'LEGACY_ZERO_QTY_SKIPPED'
+  | 'LEGACY_OPENING_COST_MISSING'
   | 'LEGACY_AUX_UNIT_INCOMPLETE'
   | 'LEGACY_DEFAULT_BOM_DUPLICATED'
   | 'LEGACY_BALANCE_EXISTS';
@@ -98,11 +126,13 @@ const BLOCKING: ReadonlySet<LegacyIssueCode> = new Set<LegacyIssueCode>([
   'LEGACY_VALUE_INVALID',
   'LEGACY_CODE_DUPLICATE',
   'LEGACY_CODE_TAKEN',
+  'LEGACY_MAPPING_CONFLICT',
   'LEGACY_REF_NOT_FOUND',
   'LEGACY_ENTITY_CONFLICT',
   'LEGACY_DEFAULT_BOM_DUPLICATED',
   'LEGACY_BALANCE_EXISTS',
   'LEGACY_EMPTY_OPENING',
+  'LEGACY_OPENING_COST_MISSING',
 ]);
 
 const MESSAGE: Readonly<Record<LegacyIssueCode, string>> = {
@@ -111,13 +141,15 @@ const MESSAGE: Readonly<Record<LegacyIssueCode, string>> = {
   LEGACY_VALUE_INVALID: '取值不符合目标列约束',
   LEGACY_CODE_DUPLICATE: '同一批导出件里旧编号重复',
   LEGACY_CODE_TAKEN: '新表已有同编号的行，且对照表里没有它',
-  LEGACY_REF_NOT_FOUND: '引用的物料 / 仓库 / 单位 / 分类 / BOM 对不上',
+  LEGACY_MAPPING_CONFLICT: '同一来源键已映射到另一个新值',
+  LEGACY_REF_NOT_FOUND: '引用的物料 / 仓库 / 单位 / 分类 / BOM / 往来单位对不上',
   LEGACY_OPTIONAL_REF_NOT_FOUND: '可选引用（销售员 / 采购员）没迁进来，留空',
   LEGACY_ENTITY_CONFLICT: '同一实体已挂着另一条客户 / 供应商档案',
   LEGACY_COLUMN_MISSING: '新系统没有对应列，值留在导出件',
   LEGACY_LIMIT_EXCEEDED: '超出目标列允许的条数，多余的留在导出件',
   LEGACY_EMPTY_OPENING: '同一冻结日的期初导出件为空；清空已有期初要显式放行',
   LEGACY_ZERO_QTY_SKIPPED: '数量为零的行已跳过',
+  LEGACY_OPENING_COST_MISSING: '期初成本必填：缺成本的物料 / 仓库行不导入',
   LEGACY_AUX_UNIT_INCOMPLETE: '辅助单位与换算率必须成对',
   LEGACY_DEFAULT_BOM_DUPLICATED: '同一成品有多个默认 BOM',
   LEGACY_BALANCE_EXISTS: '该物料 / 仓库 / 批次已有结存行',
@@ -695,6 +727,16 @@ async function mappedId(db: Knex, domain: string, legacyKey: string): Promise<st
   return row?.new_id ?? null;
 }
 
+async function mappedRow(
+  db: Knex,
+  domain: string,
+  legacyKey: string,
+): Promise<{ new_code: string | null; new_id: string | null } | undefined> {
+  return await db('legacy_code_mappings')
+    .where({ domain, legacy_key: legacyKey })
+    .first<{ new_code: string | null; new_id: string | null }>('new_code', 'new_id');
+}
+
 async function resolveItem(db: Knex, key: string): Promise<RefItem | undefined> {
   const mapped = await mappedId(db, 'item', key);
   if (mapped !== null) {
@@ -712,6 +754,35 @@ async function resolveWarehouse(db: Knex, key: string): Promise<RefWarehouse | u
     .where({ code: key })
     .orWhere({ name: key })
     .first<RefWarehouse>('id', 'code', 'name', 'status');
+}
+
+async function resolvePartnerId(
+  db: Knex,
+  side: 'customer' | 'supplier',
+  key: string,
+): Promise<string | null> {
+  const mapped = await mappedId(db, side, key);
+  if (mapped !== null) {
+    const found = await db(side === 'customer' ? 'customers' : 'suppliers').where({ id: mapped }).first<{ id: string }>('id');
+    if (found !== undefined) return found.id;
+  }
+  const direct = await db(side === 'customer' ? 'customers' : 'suppliers')
+    .where({ code: key })
+    .first<{ id: string }>('id');
+  return direct?.id ?? null;
+}
+
+function normalizedStatus(
+  context: RowContext,
+  raw: unknown,
+  field: string,
+  fallback: string,
+): string {
+  const value = rawText(raw)?.trim() ?? '';
+  if (value === '') return fallback;
+  if (value === 'active' || value === 'inactive') return value;
+  issue(context, 'LEGACY_VALUE_INVALID', field);
+  return fallback;
 }
 
 async function resolveUnitCode(db: Knex, legacyUnit: string): Promise<string | null> {
@@ -985,7 +1056,84 @@ interface OpeningPlan {
   readonly remove: readonly { readonly itemId: string; readonly warehouseId: string }[];
 }
 
-type DomainPlan = ItemPlan | PartnerPlan | BomPlan | OpeningPlan;
+/** 前置主数据四类（单位 / 类目 / 仓库 / 取值映射）的公共形状：create=false 表示只补对照表。 */
+interface UnitPlan {
+  readonly kind: 'unit';
+  readonly sourceKey: string;
+  readonly legacyKey: string;
+  readonly code: string;
+  readonly name: string;
+  readonly decimals: number;
+  readonly status: string;
+  readonly create: boolean;
+}
+
+interface CategoryPlan {
+  readonly kind: 'item_category';
+  readonly sourceKey: string;
+  readonly legacyKey: string;
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly parentCode: string | null;
+  parentId: string | null;
+  readonly sort: number;
+  readonly status: string;
+  readonly create: boolean;
+}
+
+interface WarehousePlan {
+  readonly kind: 'warehouse';
+  readonly sourceKey: string;
+  readonly legacyKey: string;
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly status: string;
+  readonly note: string;
+  readonly create: boolean;
+}
+
+interface ValueMapPlan {
+  readonly kind: 'value_map';
+  readonly sourceKey: string;
+  readonly mapType: string;
+  readonly legacyValue: string;
+  readonly newValue: string;
+  readonly note: string | null;
+  readonly create: boolean;
+}
+
+interface ReconOpeningRowPlan {
+  readonly sourceKey: string;
+  readonly legacyKey: string;
+  readonly id: string;
+  readonly docNo: string;
+  readonly partnerId: string;
+  readonly periodAmount: number;
+  /** false = 同一冻结日同一往来单位已有期初单，本次只改期间金额。 */
+  readonly create: boolean;
+}
+
+interface ReconOpeningPlan {
+  readonly kind: 'receivable_opening' | 'payable_opening';
+  readonly rows: readonly ReconOpeningRowPlan[];
+  /** 新导出件里已消失的往来单位：删掉该冻结日的期初对账单与对照表。 */
+  readonly remove: readonly { readonly id: string; readonly legacyKey: string }[];
+  /** 同一冻结日已有期初单（空导出件保护用）。 */
+  readonly existingCount: number;
+}
+
+type DomainPlan =
+  | UnitPlan
+  | CategoryPlan
+  | WarehousePlan
+  | ValueMapPlan
+  | ItemPlan
+  | PartnerPlan
+  | BomPlan
+  | OpeningPlan
+  | ReconOpeningPlan;
 
 interface DomainResult {
   readonly domain: LegacyDomain;
@@ -1864,7 +2012,510 @@ async function prepareBoms(
 }
 
 // ---------------------------------------------------------------------------
-// 期初库存（本版只做数量）
+// 前置主数据：单位 / 物品类目 / 仓库 / 取值映射
+// ---------------------------------------------------------------------------
+
+/**
+ * 设计里 `legacy_value_maps.map_type` 的七类 + `biz_dict:<dictType>`。
+ * 字典类型清单与 `providers/biz-dict.ts` 的 `BIZ_DICT_TYPES` 一致；
+ * `tests/server/legacy-prereq-recon-opening.test.ts` 用真实字典类型逐类验证，
+ * 新增类型时那条测试会先红。
+ */
+const BIZ_DICT_TYPES_FOR_MAP = [
+  'project',
+  'settlement',
+  'supplier_group',
+  'customer_group',
+  'income_type',
+  'expense_type',
+  'invoice_type',
+  'tax_rate',
+  'fund_account',
+  'bom_group',
+  'customer_source',
+  'company_scale',
+  'customer_tag',
+  'social_media_type',
+  'decision_role',
+  'contact_method',
+  'drawing_type',
+  'document_type',
+  'payment_method',
+  'purchase_payer',
+  'sales_party',
+  'reimbursement_type',
+  'trade_type',
+  'customer_level',
+  'follow_up_status',
+  'delivery_address',
+  'quality_item',
+  'quality_checklist',
+  'seal_type',
+  'quotation_method',
+  'logistics_company',
+  'delivery_method',
+  'trade_terms',
+] as const;
+
+const VALUE_MAP_TYPES = new Set<string>([
+  'order_status', 'stock_status', 'finance_status', 'unit', 'tax_rate', 'currency', 'doc_reason',
+  ...BIZ_DICT_TYPES_FOR_MAP.map((type) => `biz_dict:${type}`),
+]);
+
+function rowKey(row: LegacyRawRow, keys: readonly string[]): string | null {
+  for (const key of keys) {
+    const value = rawText(row[key])?.trim() ?? '';
+    if (value !== '') return value;
+  }
+  return null;
+}
+
+function planIssue(
+  issues: LegacyIssue[],
+  sourceKey: string,
+  field: string,
+  code: LegacyIssueCode,
+): void {
+  issues.push({ sourceKey, field, code, message: MESSAGE[code] });
+}
+
+async function prepareUnits(
+  context: PrepareContext,
+  rows: readonly LegacyRawRow[],
+): Promise<DomainResult> {
+  const issues: LegacyIssue[] = [];
+  const plans: UnitPlan[] = [];
+  const mappedKeys: string[] = [];
+  const seenCode = new Set<string>();
+  const seenLegacy = new Set<string>();
+
+  for (const row of rows) {
+    const sourceKey = rowKey(row, ['sourceKey', 'legacyValue', 'legacy_value', 'code']);
+    if (sourceKey === null) {
+      planIssue(issues, '', 'sourceKey', 'LEGACY_REQUIRED_EMPTY');
+      continue;
+    }
+    const rowContext = newContext('unit', sourceKey, issues);
+    const code = text(rowContext, row.code, 'code', 16, { required: true });
+    const name = text(rowContext, row.name ?? row.unitName, 'name', 64, { required: true });
+    const legacyValue = text(
+      rowContext,
+      row.legacyValue ?? row.legacy_value ?? code,
+      'legacyValue',
+      128,
+      { required: true },
+    );
+    const decimals = number(rowContext, row.decimals, 'decimals', { integer: true, min: 0 }) ?? 3;
+    const status = normalizedStatus(rowContext, row.status, 'status', 'active');
+
+    if (code !== null) {
+      if (seenCode.has(code)) planIssue(issues, sourceKey, 'code', 'LEGACY_CODE_DUPLICATE');
+      else seenCode.add(code);
+    }
+    if (legacyValue !== null) {
+      if (seenLegacy.has(legacyValue)) {
+        planIssue(issues, sourceKey, 'legacyValue', 'LEGACY_CODE_DUPLICATE');
+      } else {
+        seenLegacy.add(legacyValue);
+      }
+    }
+
+    let create = true;
+    if (context.db !== null && code !== null && legacyValue !== null) {
+      const valueMap = await context.db('legacy_value_maps')
+        .where({ map_type: 'unit', legacy_value: legacyValue })
+        .first<{ new_value: string | null }>('new_value');
+      if (valueMap !== undefined && valueMap.new_value !== code) {
+        planIssue(issues, sourceKey, 'legacyValue', 'LEGACY_MAPPING_CONFLICT');
+      }
+      const mapping = await mappedRow(context.db, 'unit', legacyValue);
+      if (mapping !== undefined) {
+        if (mapping.new_code !== code) {
+          planIssue(issues, sourceKey, 'legacyValue', 'LEGACY_MAPPING_CONFLICT');
+        } else {
+          mappedKeys.push(legacyValue);
+          continue;
+        }
+      }
+      if (mapping === undefined) {
+        const existing = await context.db('units').where({ code }).first<{ code: string }>('code');
+        if (existing !== undefined) create = false;
+      }
+    }
+
+    if (rowContext.blocked || code === null || name === null || legacyValue === null) continue;
+    plans.push({ kind: 'unit', sourceKey, legacyKey: legacyValue, code, name, decimals, status, create });
+  }
+
+  return { ...resultOf('unit', rows.length, plans, issues), mappedKeys };
+}
+
+async function prepareCategories(
+  context: PrepareContext,
+  rows: readonly LegacyRawRow[],
+): Promise<DomainResult> {
+  const issues: LegacyIssue[] = [];
+  const mappedKeys: string[] = [];
+  const seenCode = new Set<string>();
+  const seenLegacy = new Set<string>();
+  let plans: CategoryPlan[] = [];
+
+  for (const row of rows) {
+    const sourceKey = rowKey(row, ['sourceKey', 'legacyKey', 'code']);
+    if (sourceKey === null) {
+      planIssue(issues, '', 'sourceKey', 'LEGACY_REQUIRED_EMPTY');
+      continue;
+    }
+    const rowContext = newContext('item_category', sourceKey, issues);
+    const code = text(rowContext, row.code, 'code', 32, { required: true });
+    const name = text(rowContext, row.name ?? row.categoryName, 'name', 64, { required: true });
+    const legacyKey = rowKey(row, ['sourceKey', 'legacyKey']) ?? code;
+    const parentCode = text(rowContext, row.parentCode ?? row.parent, 'parentCode', 32);
+    const sort = number(rowContext, row.sort, 'sort', { integer: true, min: 0 }) ?? 0;
+    const status = normalizedStatus(rowContext, row.status, 'status', 'active');
+
+    if (code !== null) {
+      if (seenCode.has(code)) planIssue(issues, sourceKey, 'code', 'LEGACY_CODE_DUPLICATE');
+      else seenCode.add(code);
+    }
+    if (legacyKey !== null) {
+      if (seenLegacy.has(legacyKey)) {
+        planIssue(issues, sourceKey, 'legacyKey', 'LEGACY_CODE_DUPLICATE');
+      } else {
+        seenLegacy.add(legacyKey);
+      }
+    }
+
+    let create = true;
+    if (context.db !== null && code !== null && legacyKey !== null) {
+      const mapping = await mappedRow(context.db, 'item_category', legacyKey);
+      if (mapping !== undefined) {
+        if (mapping.new_code !== code) {
+          planIssue(issues, sourceKey, 'legacyKey', 'LEGACY_MAPPING_CONFLICT');
+        } else {
+          mappedKeys.push(legacyKey);
+          continue;
+        }
+      }
+      if (mapping === undefined) {
+        const existing = await context.db('item_categories').where({ code }).first<{ id: string }>('id');
+        if (existing !== undefined) create = false;
+      }
+    }
+
+    if (rowContext.blocked || code === null || name === null || legacyKey === null) continue;
+    plans.push({
+      kind: 'item_category',
+      sourceKey,
+      legacyKey,
+      id: randomUUID(),
+      code,
+      name,
+      parentCode,
+      parentId: null,
+      sort,
+      status,
+      create,
+    });
+  }
+
+  // 父级第二遍：先在同批里找，再查库；父级不存在的行整行挡下。
+  const byCode = new Map(plans.map((plan) => [plan.code, plan] as const));
+  const blocked = new Set<string>();
+  for (const plan of plans) {
+    if (plan.parentCode === null) continue;
+    if (plan.parentCode === plan.code) {
+      planIssue(issues, plan.sourceKey, 'parentCode', 'LEGACY_VALUE_INVALID');
+      blocked.add(plan.code);
+      continue;
+    }
+    const parent = byCode.get(plan.parentCode);
+    if (parent !== undefined) {
+      plan.parentId = parent.id;
+      continue;
+    }
+    if (context.db === null) {
+      plan.parentId = UNCHECKED;
+      continue;
+    }
+    const found = await context.db('item_categories')
+      .where({ code: plan.parentCode })
+      .first<{ id: string }>('id');
+    if (found === undefined) {
+      planIssue(issues, plan.sourceKey, 'parentCode', 'LEGACY_REF_NOT_FOUND');
+      blocked.add(plan.code);
+    } else {
+      plan.parentId = found.id;
+    }
+  }
+
+  // 环检测：只可能落在同批的父子链里。
+  for (const plan of plans) {
+    if (blocked.has(plan.code)) continue;
+    const path: string[] = [];
+    let current: CategoryPlan | undefined = plan;
+    while (current !== undefined && current.parentCode !== null && byCode.has(current.parentCode)) {
+      if (path.includes(current.code)) {
+        for (const code of path.slice(path.indexOf(current.code))) {
+          blocked.add(code);
+          planIssue(issues, byCode.get(code)?.sourceKey ?? code, 'parentCode', 'LEGACY_VALUE_INVALID');
+        }
+        break;
+      }
+      path.push(current.code);
+      current = byCode.get(current.parentCode);
+    }
+  }
+
+  // 父级被挡下的子级一起挡下，避免只写半棵树。
+  let propagated = true;
+  while (propagated) {
+    propagated = false;
+    for (const plan of plans) {
+      if (blocked.has(plan.code) || plan.parentCode === null) continue;
+      const parent = byCode.get(plan.parentCode);
+      if (parent !== undefined && blocked.has(parent.code)) {
+        blocked.add(plan.code);
+        planIssue(issues, plan.sourceKey, 'parentCode', 'LEGACY_REF_NOT_FOUND');
+        propagated = true;
+      }
+    }
+  }
+  plans = plans.filter((plan) => !blocked.has(plan.code));
+
+  return { ...resultOf('item_category', rows.length, plans, issues), mappedKeys };
+}
+
+async function prepareWarehouses(
+  context: PrepareContext,
+  rows: readonly LegacyRawRow[],
+): Promise<DomainResult> {
+  const issues: LegacyIssue[] = [];
+  const plans: WarehousePlan[] = [];
+  const mappedKeys: string[] = [];
+  const seenCode = new Set<string>();
+  const seenLegacy = new Set<string>();
+
+  for (const row of rows) {
+    const sourceKey = rowKey(row, ['sourceKey', 'legacyKey', 'code', 'name']);
+    if (sourceKey === null) {
+      planIssue(issues, '', 'sourceKey', 'LEGACY_REQUIRED_EMPTY');
+      continue;
+    }
+    const rowContext = newContext('warehouse', sourceKey, issues);
+    const code = text(rowContext, row.code, 'code', 32, { required: true });
+    const name = text(rowContext, row.name ?? row.warehouseName, 'name', 128, { required: true });
+    const legacyKey = rowKey(row, ['sourceKey', 'legacyKey']) ?? code ?? name;
+    const status = normalizedStatus(rowContext, row.status, 'status', 'active');
+    const note = text(rowContext, row.note ?? row.remarks, 'note', 500) ?? '';
+
+    if (code !== null) {
+      if (seenCode.has(code)) planIssue(issues, sourceKey, 'code', 'LEGACY_CODE_DUPLICATE');
+      else seenCode.add(code);
+    }
+    if (legacyKey !== null) {
+      if (seenLegacy.has(legacyKey)) {
+        planIssue(issues, sourceKey, 'legacyKey', 'LEGACY_CODE_DUPLICATE');
+      } else {
+        seenLegacy.add(legacyKey);
+      }
+    }
+
+    let create = true;
+    if (context.db !== null && code !== null && legacyKey !== null) {
+      const mapping = await mappedRow(context.db, 'warehouse', legacyKey);
+      if (mapping !== undefined) {
+        if (mapping.new_code !== code) {
+          planIssue(issues, sourceKey, 'legacyKey', 'LEGACY_MAPPING_CONFLICT');
+        } else {
+          mappedKeys.push(legacyKey);
+          continue;
+        }
+      }
+      if (mapping === undefined) {
+        const existing = await context.db('warehouses').where({ code }).first<{ id: string }>('id');
+        if (existing !== undefined) create = false;
+      }
+    }
+
+    if (rowContext.blocked || code === null || name === null || legacyKey === null) continue;
+    plans.push({
+      kind: 'warehouse',
+      sourceKey,
+      legacyKey,
+      id: randomUUID(),
+      code,
+      name,
+      status,
+      note,
+      create,
+    });
+  }
+
+  return { ...resultOf('warehouse', rows.length, plans, issues), mappedKeys };
+}
+
+async function prepareValueMaps(
+  context: PrepareContext,
+  rows: readonly LegacyRawRow[],
+): Promise<DomainResult> {
+  const issues: LegacyIssue[] = [];
+  const plans: ValueMapPlan[] = [];
+  const mappedKeys: string[] = [];
+  const seen = new Set<string>();
+
+  for (const [index, row] of rows.entries()) {
+    const sourceKey = rowKey(row, ['sourceKey', 'mapType', 'legacyValue'])
+      ?? `${rawText(row.mapType) ?? ''}:${rawText(row.legacyValue) ?? ''}:${index + 1}`;
+    const rowContext = newContext('value_map', sourceKey, issues);
+    const mapType = text(rowContext, row.mapType ?? row.map_type, 'mapType', 32, { required: true });
+    const legacyValue = text(
+      rowContext,
+      row.legacyValue ?? row.legacy_value,
+      'legacyValue',
+      128,
+      { required: true },
+    );
+    const newValue = text(rowContext, row.newValue ?? row.new_value, 'newValue', 128, { required: true });
+    const note = text(rowContext, row.note, 'note', 500);
+    if (mapType !== null && !VALUE_MAP_TYPES.has(mapType)) {
+      planIssue(issues, sourceKey, 'mapType', 'LEGACY_VALUE_INVALID');
+    }
+    const key = mapType === null || legacyValue === null ? null : `${mapType}\u0000${legacyValue}`;
+    if (key !== null) {
+      if (seen.has(key)) planIssue(issues, sourceKey, 'legacyValue', 'LEGACY_CODE_DUPLICATE');
+      else seen.add(key);
+    }
+
+    const create = true;
+    if (context.db !== null && mapType !== null && legacyValue !== null) {
+      const existing = await context.db('legacy_value_maps')
+        .where({ map_type: mapType, legacy_value: legacyValue })
+        .first<{ new_value: string | null }>('new_value');
+      if (existing !== undefined) {
+        if (existing.new_value !== newValue) {
+          planIssue(issues, sourceKey, 'legacyValue', 'LEGACY_MAPPING_CONFLICT');
+        } else {
+          mappedKeys.push(sourceKey);
+          continue;
+        }
+      }
+    }
+
+    if (rowContext.blocked || mapType === null || legacyValue === null || newValue === null) continue;
+    plans.push({ kind: 'value_map', sourceKey, mapType, legacyValue, newValue, note, create });
+  }
+
+  return { ...resultOf('value_map', rows.length, plans, issues), mappedKeys };
+}
+
+// ---------------------------------------------------------------------------
+// 应收 / 应付期初
+// ---------------------------------------------------------------------------
+
+function reconDocNo(
+  side: 'receivable' | 'payable',
+  frozenDate: string,
+  legacyKey: string,
+): string {
+  const prefix = side === 'receivable' ? 'AROPEN' : 'APOPEN';
+  const hash = createHash('sha256').update(legacyKey).digest('hex').slice(0, 8).toUpperCase();
+  return `${prefix}-${frozenDate.replaceAll('-', '')}-${hash}`;
+}
+
+async function prepareReconOpening(
+  context: PrepareContext,
+  rows: readonly LegacyRawRow[],
+  domain: 'receivable_opening' | 'payable_opening',
+): Promise<DomainResult> {
+  const side = domain === 'receivable_opening' ? 'receivable' : 'payable';
+  const table = side === 'receivable' ? 'receivable_recons' : 'payable_recons';
+  const partnerDomain = side === 'receivable' ? 'customer' : 'supplier';
+  const issues: LegacyIssue[] = [];
+  const plans: ReconOpeningRowPlan[] = [];
+  const mappedKeys: string[] = [];
+  const seen = new Set<string>();
+  const prefix = `opening:${side}:${context.frozenDate}:`;
+
+  const existing = context.db === null
+    ? []
+    : await context.db(table)
+        .where({ source_system: 'legacy' })
+        .where('source_key', 'like', `${prefix}%`)
+        .select<{ id: string; source_key: string; doc_no: string }[]>('id', 'source_key', 'doc_no');
+  const existingByKey = new Map(existing.map((row) => [row.source_key, row] as const));
+
+  if (existing.length > 0 && rows.length === 0 && !context.allowEmptyOpening) {
+    planIssue(issues, `opening:${side}:${context.frozenDate}`, 'rows', 'LEGACY_EMPTY_OPENING');
+    return resultOf(domain, 0, [], issues);
+  }
+
+  for (const row of rows) {
+    const partnerKeyRaw = row.partnerCode ?? row.customerCode ?? row.supplierCode ?? row.partner;
+    const legacyKey = rowKey(row, ['sourceKey', 'legacyKey'])
+      ?? rawText(partnerKeyRaw)?.trim()
+      ?? '';
+    const sourceKey = `${prefix}${legacyKey}`;
+    if (sourceKey.length > 128) {
+      planIssue(issues, sourceKey.slice(0, 128), 'sourceKey', 'LEGACY_REQUIRED_EMPTY');
+      continue;
+    }
+    const rowContext = newContext(domain, sourceKey, issues);
+    const partnerKey = text(rowContext, partnerKeyRaw, 'partnerCode', 128, { required: true });
+    if (partnerKey === null) continue;
+    const rawAmount = row.periodAmount ?? row.amount;
+    if (rawAmount === undefined || rawAmount === null || rawText(rawAmount)?.trim() === '') {
+      planIssue(issues, sourceKey, 'periodAmount', 'LEGACY_REQUIRED_EMPTY');
+    }
+    const periodAmount = number(rowContext, rawAmount, 'periodAmount', { min: 0 });
+    if (periodAmount !== null && Math.abs(Math.round(periodAmount * 100) - periodAmount * 100) > 1e-6) {
+      planIssue(issues, sourceKey, 'periodAmount', 'LEGACY_VALUE_INVALID');
+    }
+
+    if (seen.has(sourceKey)) {
+      planIssue(issues, sourceKey, 'partnerCode', 'LEGACY_CODE_DUPLICATE');
+      continue;
+    }
+    seen.add(sourceKey);
+
+    let partnerId: string | null;
+    let create = true;
+    let id: string = randomUUID();
+    let docNo = reconDocNo(side, context.frozenDate, legacyKey);
+    if (context.db === null) {
+      partnerId = UNCHECKED;
+    } else {
+      partnerId = await resolvePartnerId(context.db, partnerDomain, partnerKey);
+      if (partnerId === null) planIssue(issues, sourceKey, 'partnerCode', 'LEGACY_REF_NOT_FOUND');
+      const existingRow = existingByKey.get(sourceKey);
+      if (existingRow !== undefined) {
+        create = false;
+        id = existingRow.id;
+        docNo = existingRow.doc_no;
+      } else {
+        const taken = await context.db(table).where({ doc_no: docNo }).first<{ id: string }>('id');
+        if (taken !== undefined) planIssue(issues, sourceKey, 'docNo', 'LEGACY_CODE_TAKEN');
+      }
+    }
+
+    if (rowContext.blocked || partnerId === null || periodAmount === null) continue;
+    plans.push({ sourceKey, legacyKey, id, docNo, partnerId, periodAmount, create });
+  }
+
+  const present = new Set(plans.map((plan) => plan.sourceKey));
+  const remove = existing
+    .filter((row) => !present.has(row.source_key))
+    .map((row) => ({ id: row.id, legacyKey: row.source_key.slice(prefix.length) }));
+
+  const domainPlans: ReconOpeningPlan[] = plans.length === 0 && remove.length === 0
+    ? []
+    : [{ kind: domain, rows: plans, remove, existingCount: existing.length }];
+
+  return { ...resultOf(domain, rows.length, domainPlans, issues), mappedKeys };
+}
+
+// ---------------------------------------------------------------------------
+// 期初库存（数量 + 成本）
 // ---------------------------------------------------------------------------
 
 async function prepareOpening(
@@ -1911,7 +2562,16 @@ async function prepareOpening(
       issue(rowContext, 'LEGACY_REQUIRED_EMPTY', 'qty');
     }
     const qty = number(rowContext, row.qty, 'qty', { min: 0 });
-    const openingCost = number(rowContext, row.openingCost ?? row.costAmount, 'openingCost', { min: 0 });
+    const zero = qty === 0;
+    const rawCost = row.openingCost ?? row.costAmount;
+    const costMissing = rawCost === undefined
+      || rawCost === null
+      || rawText(rawCost)?.trim() === '';
+    const openingCost = number(rowContext, rawCost, 'costAmount', { min: 0 });
+    // 设计（工具片二）要求期初成本必填；0 数量行是清空/跳过，不要求成本。
+    if (!zero && costMissing) {
+      issue(rowContext, 'LEGACY_OPENING_COST_MISSING', 'costAmount');
+    }
     const currencyRaw = text(rowContext, row.currency, 'currency', 16);
     let openingCostCurrency: string | null = currencyRaw;
     if (currencyRaw !== null && context.db !== null) {
@@ -1921,7 +2581,6 @@ async function prepareOpening(
     if (openingCost !== null && openingCostCurrency === null && currencyRaw === null) {
       openingCostCurrency = 'CNY';
     }
-    const zero = qty === 0;
     if (zero && existingDoc === null) {
       issue(rowContext, 'LEGACY_ZERO_QTY_SKIPPED', 'qty');
       continue;
@@ -2049,11 +2708,169 @@ async function insertMapping(
   }).onConflict(['domain', 'legacy_key']).ignore();
 }
 
+/**
+ * stock_balances 没有单列主键，`legacy_code_mappings.new_id` 只有 64 位；
+ * 两个 UUID 拼起来 73 位会截断（22001）。用 (物料, 仓库) 的 sha256 表示，
+ * 对账按同一算法重算。
+ */
+export function stockBalanceMappingId(itemId: string, warehouseId: string): string {
+  return sha256Of(`${itemId}|${warehouseId}`);
+}
+
 async function writeDomain(
   db: Knex,
   result: DomainResult,
   context: PrepareContext,
 ): Promise<void> {
+  if (result.domain === 'unit') {
+    for (const plan of result.plans as readonly UnitPlan[]) {
+      if (plan.create) {
+        await db('units').insert({
+          code: plan.code,
+          name: plan.name,
+          decimals: plan.decimals,
+          status: plan.status,
+          created_at: context.now,
+          updated_at: context.now,
+        });
+      }
+      await insertMapping(db, 'unit', plan.legacyKey, plan.code, 'units', plan.code);
+      // 物料导入按 legacy_value_maps(map_type='unit') 解析旧单位名，必须同时写。
+      await db('legacy_value_maps')
+        .insert({
+          id: randomUUID(),
+          map_type: 'unit',
+          legacy_value: plan.legacyKey,
+          new_value: plan.code,
+          note: null,
+        })
+        .onConflict(['map_type', 'legacy_value'])
+        .merge(['new_value']);
+    }
+    return;
+  }
+
+  if (result.domain === 'item_category') {
+    for (const plan of result.plans as readonly CategoryPlan[]) {
+      if (plan.create) {
+        await db('item_categories').insert({
+          id: plan.id,
+          code: plan.code,
+          name: plan.name,
+          parent_id: plan.parentId === UNCHECKED ? null : plan.parentId,
+          sort: plan.sort,
+          status: plan.status,
+          created_at: context.now,
+          updated_at: context.now,
+        });
+      }
+      await insertMapping(
+        db,
+        'item_category',
+        plan.legacyKey,
+        plan.code,
+        'item_categories',
+        plan.id,
+      );
+    }
+    return;
+  }
+
+  if (result.domain === 'warehouse') {
+    for (const plan of result.plans as readonly WarehousePlan[]) {
+      if (plan.create) {
+        await db('warehouses').insert({
+          id: plan.id,
+          code: plan.code,
+          name: plan.name,
+          status: plan.status,
+          note: plan.note,
+          created_at: context.now,
+          updated_at: context.now,
+        });
+      }
+      await insertMapping(db, 'warehouse', plan.legacyKey, plan.code, 'warehouses', plan.id);
+    }
+    return;
+  }
+
+  if (result.domain === 'value_map') {
+    for (const plan of result.plans as readonly ValueMapPlan[]) {
+      if (!plan.create) continue;
+      await db('legacy_value_maps').insert({
+        id: randomUUID(),
+        map_type: plan.mapType,
+        legacy_value: plan.legacyValue,
+        new_value: plan.newValue,
+        note: plan.note,
+      });
+    }
+    return;
+  }
+
+  if (result.domain === 'receivable_opening' || result.domain === 'payable_opening') {
+    const plan = (result.plans as readonly ReconOpeningPlan[])[0];
+    if (plan === undefined) return;
+    const side = result.domain === 'receivable_opening' ? 'receivable' : 'payable';
+    const table = side === 'receivable' ? 'receivable_recons' : 'payable_recons';
+    const mappingDomain = side === 'receivable' ? 'receivable_recon' : 'payable_recon';
+    for (const row of plan.rows) {
+      const values: Record<string, unknown> = {
+        id: row.id,
+        doc_no: row.docNo,
+        recon_date: context.frozenDate,
+        expected_pay_date: null,
+        ...(side === 'receivable'
+          ? {
+              customer_id: row.partnerId,
+              reconciled_income_amount: 0,
+              reconciled_invoice_amount: 0,
+            }
+          : {
+              supplier_id: row.partnerId,
+              invoice_type_code: null,
+              reconciled_paid_amount: 0,
+              reconciled_invoice_amount: 0,
+            }),
+        contact_name: null,
+        phone: null,
+        period_amount: row.periodAmount,
+        status: 'confirmed',
+        recon_status: 'unsettled',
+        handler_user_id: null,
+        project_code: null,
+        remark: '期初',
+        created_by_id: context.actorId,
+        confirmed_at: context.now,
+        created_at: context.now,
+        updated_at: context.now,
+        source_system: 'legacy',
+        source_key: row.sourceKey,
+      };
+      if (row.create) {
+        await db(table).insert(values);
+      } else {
+        await db(table).where({ id: row.id }).update({
+          period_amount: row.periodAmount,
+          status: 'confirmed',
+          remark: '期初',
+          source_system: 'legacy',
+          source_key: row.sourceKey,
+          confirmed_at: context.now,
+          updated_at: context.now,
+        });
+      }
+      await insertMapping(db, mappingDomain, row.sourceKey, row.docNo, table, row.id);
+    }
+    for (const gone of plan.remove) {
+      await db(table).where({ id: gone.id }).del();
+      await db('legacy_code_mappings')
+        .where({ domain: mappingDomain, new_id: gone.id })
+        .del();
+    }
+    return;
+  }
+
   if (result.domain === 'item') {
     for (const plan of result.plans as readonly ItemPlan[]) {
       await db('items').insert({ ...plan.values, id: plan.id });
@@ -2226,7 +3043,7 @@ async function writeDomain(
         row.legacyKey,
         null,
         'stock_balances',
-        `${row.itemId}|${row.warehouseId}`,
+        stockBalanceMappingId(row.itemId, row.warehouseId),
       );
       continue;
     }
@@ -2275,7 +3092,7 @@ async function writeDomain(
       row.legacyKey,
       null,
       'stock_balances',
-      `${row.itemId}|${row.warehouseId}`,
+      stockBalanceMappingId(row.itemId, row.warehouseId),
     );
   }
   for (const gone of plan.remove) {
@@ -2369,7 +3186,11 @@ function idemKeyFor(
     rows: domain.rows.length,
     sourceKeyField: domain.sourceKeyField,
     // 期初是切换日快照：同一份导出件换冻结日是新的一批，不是重放。
-    frozenDate: domain.domain === 'stock_opening' ? frozenDate ?? null : null,
+    frozenDate: domain.domain === 'stock_opening'
+      || domain.domain === 'receivable_opening'
+      || domain.domain === 'payable_opening'
+      ? frozenDate ?? null
+      : null,
   }));
 }
 
@@ -2416,14 +3237,24 @@ async function prepareDomain(
   context: PrepareContext,
 ): Promise<PreparedBatch> {
   let result: DomainResult;
-  if (loaded.domain === 'item') {
+  if (loaded.domain === 'unit') {
+    result = await prepareUnits(context, loaded.rows);
+  } else if (loaded.domain === 'item_category') {
+    result = await prepareCategories(context, loaded.rows);
+  } else if (loaded.domain === 'warehouse') {
+    result = await prepareWarehouses(context, loaded.rows);
+  } else if (loaded.domain === 'value_map') {
+    result = await prepareValueMaps(context, loaded.rows);
+  } else if (loaded.domain === 'item') {
     result = await prepareItems(context, loaded.rows, loaded.sourceKeyField);
   } else if (loaded.domain === 'customer' || loaded.domain === 'supplier') {
     result = await preparePartners(context, loaded.rows, loaded.sourceKeyField, loaded.domain);
   } else if (loaded.domain === 'bom') {
     result = await prepareBoms(context, loaded.rows, loaded.sourceKeyField);
-  } else {
+  } else if (loaded.domain === 'stock_opening') {
     result = await prepareOpening(context, loaded.rows, loaded.sourceKeyField);
+  } else {
+    result = await prepareReconOpening(context, loaded.rows, loaded.domain);
   }
 
   if (loaded.domain === 'stock_opening') {
@@ -2436,6 +3267,39 @@ async function prepareDomain(
       skipRows: 0,
       updateRows: rows.filter((row) => row.qty === 0 || row.update).length,
       completedKeys: [...result.mappedKeys, ...rows.map((row) => row.legacyKey)],
+    };
+  }
+
+  if (loaded.domain === 'receivable_opening' || loaded.domain === 'payable_opening') {
+    const plan = (result.plans as readonly ReconOpeningPlan[])[0];
+    const rows = plan?.rows ?? [];
+    return {
+      result,
+      create: plan === undefined ? [] : [plan],
+      createRows: rows.filter((row) => row.create).length,
+      skipRows: 0,
+      updateRows: rows.filter((row) => !row.create).length + (plan?.remove.length ?? 0),
+      completedKeys: [...rows.map((row) => row.sourceKey), ...(plan?.remove.map((row) => row.legacyKey) ?? [])],
+    };
+  }
+
+  if (
+    loaded.domain === 'unit'
+    || loaded.domain === 'item_category'
+    || loaded.domain === 'warehouse'
+    || loaded.domain === 'value_map'
+  ) {
+    const plans = result.plans as readonly (UnitPlan | CategoryPlan | WarehousePlan | ValueMapPlan)[];
+    return {
+      result,
+      create: plans,
+      createRows: plans.filter((plan) => plan.create).length,
+      skipRows: result.mappedKeys.length + plans.filter((plan) => !plan.create).length,
+      updateRows: 0,
+      completedKeys: [
+        ...result.mappedKeys,
+        ...plans.map((plan) => (plan.kind === 'value_map' ? plan.sourceKey : plan.legacyKey)),
+      ],
     };
   }
 
@@ -2666,18 +3530,30 @@ async function planDomain(loaded: LoadedDomain): Promise<DomainReportWithIssues>
     allowEmptyOpening: false,
   };
   let result: DomainResult;
-  if (loaded.domain === 'item') {
+  if (loaded.domain === 'unit') {
+    result = await prepareUnits(context, loaded.rows);
+  } else if (loaded.domain === 'item_category') {
+    result = await prepareCategories(context, loaded.rows);
+  } else if (loaded.domain === 'warehouse') {
+    result = await prepareWarehouses(context, loaded.rows);
+  } else if (loaded.domain === 'value_map') {
+    result = await prepareValueMaps(context, loaded.rows);
+  } else if (loaded.domain === 'item') {
     result = await prepareItems(context, loaded.rows, loaded.sourceKeyField);
   } else if (loaded.domain === 'customer' || loaded.domain === 'supplier') {
     result = await preparePartners(context, loaded.rows, loaded.sourceKeyField, loaded.domain);
   } else if (loaded.domain === 'bom') {
     result = await prepareBoms(context, loaded.rows, loaded.sourceKeyField);
-  } else {
+  } else if (loaded.domain === 'stock_opening') {
     result = await prepareOpening(context, loaded.rows, loaded.sourceKeyField);
+  } else {
+    result = await prepareReconOpening(context, loaded.rows, loaded.domain);
   }
   const createRows = loaded.domain === 'stock_opening'
     ? ((result.plans as readonly OpeningPlan[])[0]?.rows.length ?? 0)
-    : result.plans.length;
+    : loaded.domain === 'receivable_opening' || loaded.domain === 'payable_opening'
+      ? ((result.plans as readonly ReconOpeningPlan[])[0]?.rows.length ?? 0)
+      : result.plans.length;
   return reportOf(loaded, result, createRows, 0, 0, result.issues);
 }
 
@@ -2731,9 +3607,12 @@ export async function runLegacyImport(
   if (options.actorId === undefined || options.actorId.trim() === '') {
     throw new Error('dry-run / apply 需要 --actor（迁移专用账号 id）：物料、BOM、字典与期初单的 created_by_id 非空');
   }
-  if (data.domains.some((domain) => domain.domain === 'stock_opening')
+  if (data.domains.some((domain) =>
+    domain.domain === 'stock_opening'
+    || domain.domain === 'receivable_opening'
+    || domain.domain === 'payable_opening')
     && (options.frozenDate === undefined || !DATE.test(options.frozenDate))) {
-    throw new Error('期初库存需要 --frozen-date YYYY-MM-DD（切换 / 冻结日）');
+    throw new Error('期初库存与应收 / 应付期初需要 --frozen-date YYYY-MM-DD（切换 / 冻结日）');
   }
   const common = {
     actorId: options.actorId,

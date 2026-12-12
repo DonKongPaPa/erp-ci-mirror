@@ -2,6 +2,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { SparklesIcon } from 'lucide-react';
 import {
   useCallback,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -9,7 +10,8 @@ import {
 } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { ListPage, ListTabs } from '#components/erp/list-page';
+import { ListPage } from '#components/erp/list-page';
+import { SearchSelect, type SearchChoice } from '#components/erp/search-select';
 import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
@@ -23,6 +25,7 @@ import {
   BOM_LINES,
   bomSummary,
   compareSegments,
+  DEFAULT_ITEM,
   findLine,
   findSupplier,
   formatMoney,
@@ -105,6 +108,42 @@ export default function PriceComparePage(): ReactElement {
     readonly supplierId: string;
   } | null>(null);
   const [applied, setApplied] = useState<Readonly<Record<string, string>>>({});
+
+  // 物料选项取自打样页自己的 BOM 样例行：value 就是地址栏 item 参数用的行 id，
+  // 选中后能直接切到对应行。这里不读 items/options 真实端点（打样页只用页内样例数据）。
+  const itemChoices = useMemo<SearchChoice[]>(
+    () =>
+      BOM_LINES.map((candidate) => ({
+        value: candidate.id,
+        label: `${candidate.itemCode} ${candidate.itemName} ${candidate.unit}`,
+        search: `${candidate.itemCode} ${candidate.itemName} ${candidate.spec} ${candidate.unit}`,
+      })),
+    [],
+  );
+
+  const itemPickerLabels = {
+    ariaLabel: t('devTools.designSamples.priceCompare.itemPicker.ariaLabel'),
+    placeholder: t(
+      'devTools.designSamples.priceCompare.itemPicker.placeholder',
+    ),
+    searchLabel: t(
+      'devTools.designSamples.priceCompare.itemPicker.searchLabel',
+    ),
+    emptyLabel: t('devTools.designSamples.priceCompare.itemPicker.emptyLabel'),
+    loadingLabel: t(
+      'devTools.designSamples.priceCompare.itemPicker.loadingLabel',
+    ),
+    errorLabel: t('devTools.designSamples.priceCompare.itemPicker.errorLabel'),
+    retryLabel: t('devTools.designSamples.priceCompare.itemPicker.retryLabel'),
+    clearLabel: t('devTools.designSamples.priceCompare.itemPicker.clearLabel'),
+  };
+
+  const selectItem = (item: string): void => {
+    const next = item || DEFAULT_ITEM;
+    if (next === query.item) return;
+    setParams(writeCompareQuery(switchLine(query, next)), { replace: true });
+    setSelected(null);
+  };
 
   const patch = useCallback(
     (change: Partial<CompareQuery>) => {
@@ -261,26 +300,27 @@ export default function PriceComparePage(): ReactElement {
             : t('devTools.designSamples.priceCompare.description')
         }
         actions={
-          narrow ? undefined : (
-            <Badge variant='outline'>
-              {t('devTools.designSamples.priceCompare.demoBadge')}
-            </Badge>
-          )
-        }
-        tabs={
-          <ListTabs
-            items={BOM_LINES.map((candidate) => ({
-              key: candidate.id,
-              label: candidate.itemName,
-            }))}
-            value={query.item}
-            onChange={(key) => {
-              setParams(writeCompareQuery(switchLine(query, key)), {
-                replace: true,
-              });
-              setSelected(null);
-            }}
-          />
+          <div
+            data-testid='pc-item-picker'
+            className='flex min-w-0 flex-wrap items-center justify-end gap-2'
+          >
+            <div className='w-56 min-w-0 sm:w-72'>
+              <SearchSelect
+                id='pc-item-picker-trigger'
+                value={query.item}
+                onChange={selectItem}
+                choices={itemChoices}
+                loading={false}
+                loadError={undefined}
+                labels={itemPickerLabels}
+              />
+            </div>
+            {narrow ? null : (
+              <Badge variant='outline'>
+                {t('devTools.designSamples.priceCompare.demoBadge')}
+              </Badge>
+            )}
+          </div>
         }
       >
         <div className='flex flex-col gap-4'>

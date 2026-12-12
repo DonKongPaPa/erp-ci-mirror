@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
+import { WIDGET_PREFERENCES_VERSION } from '../../client/pages/home/dashboard-config.js';
 import HomePage from '../../client/pages/home/index.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
@@ -99,8 +100,12 @@ describe('account preference storage (R-086)', () => {
           (call) => call.path.startsWith('users/me/preferences/') && call.method === 'PUT',
         );
         expect(write).toBeDefined();
+        // 写回要带当前版本：之后用户主动隐藏的部件才不会被当成「新增」补回来。
         expect(write?.json).toMatchObject({
-          value: { widgets: expect.any(Array) },
+          value: {
+            version: WIDGET_PREFERENCES_VERSION,
+            widgets: expect.any(Array),
+          },
         });
       },
       WAIT,

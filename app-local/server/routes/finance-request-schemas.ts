@@ -20,8 +20,16 @@ export const RequestListQuery = z.object({
   from: z.string().min(1).max(40).optional(),
   to: z.string().min(1).max(40).optional(),
   mine: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
+  // RS-SAL-022：请款页签按请款单转出的支出单行上所绑的销售订单反查。
+  salesOrderId: id.optional(),
   page,
   pageSize,
+});
+
+const requestLine = z.object({
+  expenseTypeCode: z.string().min(1).max(32).nullable().optional(),
+  amount: z.number(),
+  note: z.string().max(500).optional(),
 });
 
 export const CreateFinanceRequestBody = z.object({
@@ -33,6 +41,8 @@ export const CreateFinanceRequestBody = z.object({
   handlerUserId: id.optional(),
   projectCode: z.string().min(1).max(32).optional(),
   fileIds: z.array(id).max(10).optional(),
+  // RS-FIN-017：给了明细行就以行合计覆盖 amount；没给时保持一单一金额。
+  lines: z.array(requestLine).min(1).optional(),
 });
 
 /** 至少一项；空补丁由 zod 先挡，服务层再守一次状态。 */
@@ -44,6 +54,7 @@ export const UpdateFinanceRequestBody = z.object({
   handlerUserId: id.optional(),
   projectCode: z.string().min(1).max(32).nullable().optional(),
   fileIds: z.array(id).max(10).optional(),
+  lines: z.array(requestLine).min(1).optional(),
 }).refine((body) => Object.keys(body).length > 0, {
   message: 'At least one field is required.',
 });
@@ -52,6 +63,10 @@ const FileView = z.object({
   id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
 });
 const PersonRef = z.object({ userId: z.string(), name: z.string() });
+const RequestLineView = z.object({
+  id: z.string(), requestId: z.string(), lineNo: z.number(),
+  expenseTypeCode: z.string().nullable(), amount: z.number(), note: z.string().nullable(),
+});
 
 export const FinanceRequestSchema = z.object({
   id: z.string(), docType: RequestDocType, docNo: z.string(), requestDate: z.string(),
@@ -62,6 +77,7 @@ export const FinanceRequestSchema = z.object({
   projectCode: z.string().nullable(), projectLabel: z.string().nullable(),
   approvalId: z.string().nullable(), expenseRecordId: z.string().nullable(),
   createdAt: z.string(), updatedAt: z.string(),
+  lines: z.array(RequestLineView),
   files: z.array(FileView),
 });
 

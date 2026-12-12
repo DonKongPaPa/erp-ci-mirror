@@ -16,6 +16,7 @@ import {
   EmptyTitle,
 } from '#components/ui/empty';
 import { Input } from '#components/ui/input';
+import { Textarea } from '#components/ui/textarea';
 import {
   Select,
   SelectContent,
@@ -90,6 +91,9 @@ export function WorkReportForm({
   const [simultaneousComplete, setSimultaneousComplete] = useState(
     initial?.simultaneousComplete ?? false,
   );
+  // RS-MFG-013：设备与备注随记录保存，草稿可改；良品率仍由服务端读时算。
+  const [equipment, setEquipment] = useState(initial?.equipment ?? '');
+  const [note, setNote] = useState(initial?.note ?? '');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [productUnitCode, setProductUnitCode] = useState('');
@@ -256,6 +260,8 @@ export function WorkReportForm({
           badQty: bad,
           defectItemId: bad > 0 ? defectItemId || null : null,
           simultaneousComplete,
+          equipment: equipment.trim() === '' ? null : equipment.trim(),
+          note: note.trim() === '' ? null : note.trim(),
           status,
           ...(unitLookup.can && productUnitCode !== ''
             ? { productUnitCode }
@@ -269,6 +275,8 @@ export function WorkReportForm({
           badQty: bad,
           defectItemId: bad > 0 ? defectItemId || null : null,
           simultaneousComplete,
+          equipment: equipment.trim() === '' ? null : equipment.trim(),
+          note: note.trim() === '' ? null : note.trim(),
         });
       }
       toaster.show({
@@ -469,7 +477,30 @@ export function WorkReportForm({
             onChange={(event) => setBadQty(event.target.value)}
           />
         </label>
+
+        {/* RS-MFG-013：设备与备注随记录保存；可空。 */}
+        <label className='flex flex-col gap-1.5'>
+          <span className='text-sm font-medium'>
+            {t('workReports.fields.equipment')}
+          </span>
+          <Input
+            aria-label={t('workReports.fields.equipment')}
+            value={equipment}
+            onChange={(event) => setEquipment(event.target.value)}
+          />
+        </label>
       </div>
+
+      <label className='flex max-w-3xl flex-col gap-1.5'>
+        <span className='text-sm font-medium'>
+          {t('workReports.fields.note')}
+        </span>
+        <Textarea
+          aria-label={t('workReports.fields.note')}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+        />
+      </label>
 
       {bad > 0 ? (
         <label className='flex max-w-sm flex-col gap-1.5'>

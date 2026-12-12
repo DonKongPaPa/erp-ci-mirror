@@ -67,9 +67,11 @@ function CheckRow({
   readonly label: string;
   readonly onCheckedChange: (checked: boolean) => void;
 }): ReactElement {
+  const id = useId();
   return (
-    <Label className='flex w-full items-center gap-2 rounded-md px-2 py-1.5 font-normal hover:bg-muted'>
+    <Label htmlFor={id} className='flex w-full items-center gap-2 rounded-md px-2 py-1.5 font-normal hover:bg-muted'>
       <Checkbox
+        id={id}
         aria-label={label}
         checked={checked}
         onCheckedChange={(next) => onCheckedChange(next === true)}
@@ -96,6 +98,8 @@ export function CreateDepartmentDialog({
   const titleId = useId();
   const codeId = useId();
   const sortId = useId();
+  const typeId = useId();
+  const parentSelectId = useId();
   const [title, setTitle] = useState('');
   const [code, setCode] = useState('');
   const [kind, setKind] = useState<string>('department');
@@ -159,13 +163,13 @@ export function CreateDepartmentDialog({
             />
           </div>
           <div className='flex flex-col gap-1.5'>
-            <Label>{t('departments.type')}</Label>
+            <Label htmlFor={typeId}>{t('departments.type')}</Label>
             <Select
               items={kindOptions(t)}
               value={kind}
               onValueChange={(value) => setKind(String(value))}
             >
-              <SelectTrigger aria-label={t('departments.type')}>
+              <SelectTrigger id={typeId} aria-label={t('departments.type')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -178,13 +182,13 @@ export function CreateDepartmentDialog({
             </Select>
           </div>
           <div className='flex flex-col gap-1.5'>
-            <Label>{t('departments.parent')}</Label>
+            <Label htmlFor={parentSelectId}>{t('departments.parent')}</Label>
             <Select
               items={parents}
               value={parentId}
               onValueChange={(value) => setParentId(String(value))}
             >
-              <SelectTrigger aria-label={t('departments.parent')}>
+              <SelectTrigger id={parentSelectId} aria-label={t('departments.parent')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -241,6 +245,7 @@ export function DeactivateDepartmentDialog({
   readonly onDeactivated: (department: DepartmentRecord) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const successorSelectId = useId();
   const [successorId, setSuccessorId] = useState('none');
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
@@ -282,13 +287,13 @@ export function DeactivateDepartmentDialog({
         </DialogHeader>
         <div className='flex flex-col gap-4'>
           <div className='flex flex-col gap-1.5'>
-            <Label>{t('departments.successor')}</Label>
+            <Label htmlFor={successorSelectId}>{t('departments.successor')}</Label>
             <Select
               items={options}
               value={successorId}
               onValueChange={(value) => setSuccessorId(String(value))}
             >
-              <SelectTrigger aria-label={t('departments.successor')}>
+              <SelectTrigger id={successorSelectId} aria-label={t('departments.successor')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -337,6 +342,7 @@ export function MergeDepartmentDialog({
   readonly onMerged: () => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const mergeTargetSelectId = useId();
   const [targetId, setTargetId] = useState('none');
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
@@ -374,13 +380,13 @@ export function MergeDepartmentDialog({
         </DialogHeader>
         <div className='flex flex-col gap-4'>
           <div className='flex flex-col gap-1.5'>
-            <Label>{t('departments.mergeTarget')}</Label>
+            <Label htmlFor={mergeTargetSelectId}>{t('departments.mergeTarget')}</Label>
             <Select
               items={options}
               value={targetId}
               onValueChange={(value) => setTargetId(String(value))}
             >
-              <SelectTrigger aria-label={t('departments.mergeTarget')}>
+              <SelectTrigger id={mergeTargetSelectId} aria-label={t('departments.mergeTarget')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

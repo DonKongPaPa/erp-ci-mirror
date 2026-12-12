@@ -61,6 +61,7 @@ test('R-023 复刻补齐：报工记录的工作中心/设备/质检状态列', 
     updatedAt: now,
     workCenterId: centerId,
     equipment: 'DEV-001',
+    note: '首件确认后报工',
     inspectionStatus: 'notInspected',
   }).execute();
 
@@ -71,11 +72,13 @@ test('R-023 复刻补齐：报工记录的工作中心/设备/质检状态列', 
   expect(row).toBeDefined();
   expect(row?.workCenter).toMatchObject({ id: centerId, name: '编造的工作中心' });
   expect(row?.equipment).toBe('DEV-001');
+  expect(row?.note).toBe('首件确认后报工');
   expect(row?.inspectionStatus).toBe('notInspected');
 
   const detail = await jsonOf(await admin.fetch(`/work-reports/${String(row?.id)}`, get()));
   expect(detail).toMatchObject({
     equipment: 'DEV-001',
+    note: '首件确认后报工',
     inspectionStatus: 'notInspected',
   });
 });

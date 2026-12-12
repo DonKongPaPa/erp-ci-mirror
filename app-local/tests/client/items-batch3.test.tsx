@@ -50,6 +50,10 @@ const unit = {
   code: 'KG', name: 'Sample kilogram', decimals: 2, status: 'active',
   createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z',
 };
+const category = {
+  code: 'CAT-1', name: 'Sample category', status: 'active',
+  createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z',
+};
 const page = (...items: Record<string, unknown>[]) => ({
   items, total: items.length, page: 1, pageSize: 20,
 });
@@ -108,7 +112,7 @@ async function renderAt(route: string): Promise<void> {
         if (call.path.startsWith('items/') && call.path.endsWith('/copy') && call.method === 'POST')
           return { ...item, id: 'i2', code: 'M2611270002' };
         if (call.path === 'units' && call.method === 'GET') return page(unit);
-        if (call.path === 'item-categories' && call.method === 'GET') return page();
+        if (call.path === 'item-categories' && call.method === 'GET') return page(category);
         return new Response(null, { status: 404 });
       }),
       services: (app) => {
@@ -205,6 +209,8 @@ it('RS-ITM-011 / 012 / 025：表单有六图位与描述、默认勾选连续新
 
   await user.click(within(dialog).getByRole('combobox', { name: 'Base unit' }));
   await user.click(await screen.findByRole('option', { name: 'Sample kilogram (KG)' }, WAIT));
+  await user.click(within(dialog).getByRole('combobox', { name: 'Category' }));
+  await user.click(await screen.findByRole('option', { name: 'Sample category (CAT-1)' }, WAIT));
   await user.click(within(dialog).getByRole('combobox', { name: 'Type' }));
   await user.click(await screen.findByRole('option', { name: 'Service' }, WAIT));
   await user.click(within(dialog).getByRole('button', { name: enUS.erp.actions.create }));
@@ -219,11 +225,14 @@ it('RS-ITM-011 / 012 / 025：表单有六图位与描述、默认勾选连续新
       fileIds: ['file-att'],
     });
   }, WAIT);
-  // 连续新建：对话框还开着，名字清空，单位 / 类目 / 类型保留。
+  // 连续新建：对话框还开着，名字清空，单位 / 类目 / 类型保留（不是只清空）。
   await waitFor(() => {
     expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('');
   }, WAIT);
   expect(screen.getByRole('dialog')).toBeVisible();
+  expect(within(dialog).getByRole('combobox', { name: 'Base unit' })).toHaveTextContent('Sample kilogram (KG)');
+  expect(within(dialog).getByRole('combobox', { name: 'Category' })).toHaveTextContent('Sample category (CAT-1)');
+  expect(within(dialog).getByRole('combobox', { name: 'Type' })).toHaveTextContent('Service');
 });
 
 it('RS-ITM-011：编辑时图片位与附件显示缩略图 / 文件名和删除按钮，不显示文件 id', async () => {

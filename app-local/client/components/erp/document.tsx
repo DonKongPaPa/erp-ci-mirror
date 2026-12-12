@@ -12,6 +12,7 @@ import {
   CorrectionBadge,
   CorrectionRecordsTab,
 } from './correction-records.js';
+import { correctionFieldsOf } from './correction-shared.js';
 import { CorrectionRequestButton } from './correction-request-dialog.js';
 import { DetailFields, type DetailField } from './detail.js';
 import { ListTabs, type ListTab } from './list-page.js';
@@ -36,6 +37,8 @@ export interface DocumentCorrectionSlot {
   readonly docId: string;
   /** 单据还能直接改时不给「申请更正」（设计：可改状态不许发起）。 */
   readonly editable?: boolean;
+  /** 详情的字段清单；只有带字段键与当前值的字段才进申请更正的选择列表。 */
+  readonly fields?: readonly (DetailField | false | null | undefined)[];
 }
 
 /**
@@ -64,6 +67,9 @@ export function DocumentPage({
 }): ReactElement {
   // hook 无条件调用；没有 correction 时按单取数不发出请求。
   const approved = useApprovedCorrections(correction?.docType, correction?.docId);
+  const correctionFields = correction?.fields
+    ? correctionFieldsOf(correction.fields)
+    : [];
   const correctionBadge = correction ? (
     <CorrectionBadge items={approved.items} />
   ) : null;
@@ -71,6 +77,7 @@ export function DocumentPage({
     <CorrectionRequestButton
       docType={correction.docType}
       docId={correction.docId}
+      fields={correctionFields}
       onSubmitted={approved.list.reload}
     />
   ) : null;
@@ -94,11 +101,13 @@ export function DocumentPage({
         />
         {status}
         {tabs}
-        {correction ? (
+        {/* 草稿态本来就没有已通过的更正：连空表都不画，复用同一份取数不另发请求。 */}
+        {correction && approved.items.length > 0 ? (
           <CorrectionRecordsTab
             list={approved.list}
             items={approved.items}
             path={approved.path}
+            fields={correctionFields}
           />
         ) : null}
         {children}

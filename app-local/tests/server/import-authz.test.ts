@@ -106,9 +106,22 @@ test('R-068 验收4: 非 root 与匿名的三步端点一律 403，响应无令�
     const done = await session('/imports/items/commit', json({ token, mode: 'skip' }));
     expect(done.status).toBe(403);
     expect(await bodyOf(done)).not.toHaveProperty('token');
+
+    // RS-SAL-007 / RS-PUR-017 / RS-INV-006：解析行预览与报价单整单导入同样是 root 专用。
+    const previewed = await session('/imports/salesOrderLines/parse?preview=true', upload(PII_CSV));
+    expect(previewed.status).toBe(403);
+    const previewBody = await bodyOf(previewed);
+    expect(previewBody.error?.reason).toBe('NO_PERMISSION');
+    for (const key of ['token', 'headers', 'issues', 'rowCount', 'preview']) {
+      expect(previewBody).not.toHaveProperty(key);
+    }
+    const quotationTried = await session('/imports/quotations/dry-run', json({ token }));
+    expect(quotationTried.status).toBe(403);
+    expect(await bodyOf(quotationTried)).not.toHaveProperty('issues');
   }
   // 匿名攻击者若发来坏文件，也先被 403 拦住，而不是 422 表头错 —— 授权先于读内容。
   expect((await request('/imports/items/parse', upload('乱码,无表头'))).status).toBe(403);
+  expect((await request('/imports/stockDocLines/parse?preview=true', upload('乱码,无表头'))).status).toBe(403);
   expect(parseText).toContain('甲');
 });
 

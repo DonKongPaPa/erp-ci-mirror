@@ -17,7 +17,9 @@ import {
 
 /**
  * R-072：客户相关九类字典的读要同时持有客户档案的读授权（customers.view）。
- * 只有字典读授权的角色（采购、仓管、财务）读这九类 403，读其它类型照常；
+ * 2026-12-07 裁决：社媒类型 / 决策角色是客户与供应商联系人的通用枚举，
+ * `customers.view` 或 `suppliers.view` 任一即可；其余七类口径不变。
+ * 只有字典读授权的角色（采购、仓管、财务）读客户专属七类 403，读其它类型照常；
  * 销售与 root 照常。真 Postgres。
  */
 const test = createAppTest({
@@ -54,6 +56,8 @@ const CUSTOMER_TYPES = [
   'customer_level',
   'follow_up_status',
 ] as const;
+/** 2026-12-07 裁决：两类通用联系人枚举，suppliers.view 也可读。 */
+const PARTY_CONTACT_TYPES = ['social_media_type', 'decision_role'] as const;
 /** 不属于客户档案的类型，读口径不变。 */
 const OTHER_TYPES = BIZ_DICT_TYPES.filter(
   (dictType): dictType is Exclude<(typeof BIZ_DICT_TYPES)[number], (typeof CUSTOMER_TYPES)[number]> =>
@@ -89,7 +93,9 @@ async function makeUser(
 const entriesPath = (dictType: string): string =>
   `/biz-dict/entries?dictType=${dictType}`;
 
-test('只有字典读授权的角色：九类客户相关类型 403，其它类型照常', async ({ testApp }) => {
+test('只有字典读授权的角色：联系人通用枚举可读，其余七类客户字典 403，其它类型照常', async ({
+  testApp,
+}) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const codes = new Map<string, string>();
   for (const dictType of CUSTOMER_TYPES) {
@@ -108,45 +114,67 @@ test('只有字典读授权的角色：九类客户相关类型 403，其它类�
   );
   expect(settlement.status).toBe(201);
 
-  // 采购、仓管、财务：seed 只给 bizDict.view，不给 customers.view。
-  // 采购跑全量；仓管、财务各抽一类，三种读法只在采购上走一遍。
+  // 采购只有 bizDict.view 与 suppliers.view，没有 customers.view。
+  // 通用枚举（社媒类型 / 决策角色）三种读法都应可读；其余七类三种读法都应 403。
+  const purchase = await makeUser(admin, testApp, 'r072purchase', ['purchase']);
+  for (const dictType of CUSTOMER_TYPES) {
+    const code = codes.get(dictType)!;
+    const shared = (PARTY_CONTACT_TYPES as readonly string[]).includes(dictType);
+    for (const path of [
+      entriesPath(dictType),
+      `/biz-dict/entries?dictType=${dictType}&q=${code}`,
+      `/biz-dict/entries?dictType=${dictType}&status=all`,
+    ]) {
+      const response = await purchase.fetch(path, get());
+      if (shared) {
+        expect(response.status, `purchase 读 ${path} 应可读`).toBe(200);
+        expect(
+          (await jsonOf(response)).items as Row[],
+          `purchase 读 ${path} 应回取值`,
+        ).toContainEqual(expect.objectContaining({ code }));
+      } else {
+        expect(response.status, `purchase 读 ${path} 应被拒`).toBe(403);
+        expect(
+          (await jsonOf(response)).items,
+          `purchase 读 ${path} 不该回任何取值`,
+        ).toBeUndefined();
+      }
+    }
+  }
+
+  // 仓管、财务既没有 customers.view 也没有 suppliers.view：通用枚举也读不到。
   const readOnly: readonly [string, readonly string[]][] = [
-    ['purchase', [...CUSTOMER_TYPES]],
-    ['warehouse', ['customer_source', 'contact_method', 'customer_level']],
-    ['finance', ['company_scale', 'customer_tag', 'trade_type', 'follow_up_status']],
+    [
+      'warehouse',
+      ['customer_source', 'contact_method', 'customer_level', ...PARTY_CONTACT_TYPES],
+    ],
+    [
+      'finance',
+      ['company_scale', 'customer_tag', 'trade_type', 'follow_up_status', ...PARTY_CONTACT_TYPES],
+    ],
   ];
   for (const [role, types] of readOnly) {
     const session = await makeUser(admin, testApp, `r072${role}`, [role]);
-
     for (const dictType of types) {
-      const code = codes.get(dictType)!;
-      // 默认、按码搜、含停用三种读法都挡在授权上，不靠「库里恰好没有值」。
-      for (const path of role === 'purchase'
-        ? [
-            entriesPath(dictType),
-            `/biz-dict/entries?dictType=${dictType}&q=${code}`,
-            `/biz-dict/entries?dictType=${dictType}&status=all`,
-          ]
-        : [entriesPath(dictType)]) {
-        const response = await session.fetch(path, get());
-        expect(response.status, `${role} 读 ${path} 应被拒`).toBe(403);
-        expect((await jsonOf(response)).items, `${role} 读 ${path} 不该回任何取值`).toBeUndefined();
-      }
-    }
-
-    if (role !== 'purchase') continue;
-    for (const dictType of OTHER_TYPES) {
       const response = await session.fetch(entriesPath(dictType), get());
-      expect(response.status, `${role} 读 ${dictType} 应可读`).toBe(200);
+      expect(response.status, `${role} 读 ${dictType} 应被拒`).toBe(403);
+      expect((await jsonOf(response)).items, `${role} 读 ${dictType} 不该回任何取值`)
+        .toBeUndefined();
     }
-    const other = await jsonOf(
-      await session.fetch(
-        `/biz-dict/entries?dictType=settlement&q=${settlementCode}`,
-        get(),
-      ),
-    );
-    expect((other.items as Row[]).map((row) => row.code)).toEqual([settlementCode]);
   }
+
+  // 采购读其它类型照常，按码搜也照常。
+  for (const dictType of OTHER_TYPES) {
+    const response = await purchase.fetch(entriesPath(dictType), get());
+    expect(response.status, `purchase 读 ${dictType} 应可读`).toBe(200);
+  }
+  const other = await jsonOf(
+    await purchase.fetch(
+      `/biz-dict/entries?dictType=settlement&q=${settlementCode}`,
+      get(),
+    ),
+  );
+  expect((other.items as Row[]).map((row) => row.code)).toEqual([settlementCode]);
 });
 
 test('销售（有 customers.view）与 root：九类照常读到取值', async ({ testApp }) => {
@@ -173,17 +201,76 @@ test('销售（有 customers.view）与 root：九类照常读到取值', async 
   }
 });
 
-test('先授权后读内容：没有 customers.view 时取数服务不被调用', async ({ app, testApp }) => {
+test('先授权后读内容：不允许的类型不读字典；通用枚举经 suppliers.view 授权后才读', async ({
+  app,
+  testApp,
+}) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const buyer = await makeUser(admin, testApp, 'r072probe', ['purchase']);
   const dictionary = app.container.resolve(bizDictReaderToken);
   const listSpy = vi.spyOn(dictionary, 'list');
   try {
     expect((await buyer.fetch(entriesPath('customer_source'), get())).status).toBe(403);
-    expect(listSpy, '无 customers.view 时不应读字典取值').not.toHaveBeenCalled();
-    expect((await buyer.fetch(entriesPath('settlement'), get())).status).toBe(200);
+    expect(listSpy, '无读授权时不应读字典取值').not.toHaveBeenCalled();
+    // 联系人通用枚举：customers.view 被拒后由 suppliers.view 放行，先授权后读。
+    expect((await buyer.fetch(entriesPath('social_media_type'), get())).status).toBe(200);
     expect(listSpy).toHaveBeenCalledTimes(1);
+    expect((await buyer.fetch(entriesPath('settlement'), get())).status).toBe(200);
+    expect(listSpy).toHaveBeenCalledTimes(2);
   } finally {
     listSpy.mockRestore();
   }
+});
+
+test('混列（不带 dictType）：没有 customers.view 的采购只读不到客户专属七类，通用枚举照常', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const buyer = await makeUser(admin, testApp, 'r072mixed', ['purchase']);
+  const customerCode = unique('CT');
+  const settlementCode = unique('ST');
+  const socialCode = unique('SM');
+  const decisionCode = unique('DR');
+  for (const [dictType, code] of [
+    ['customer_source', customerCode],
+    ['settlement', settlementCode],
+    ['social_media_type', socialCode],
+    ['decision_role', decisionCode],
+  ] as const) {
+    const created = await admin.fetch(
+      '/biz-dict/entries',
+      write({ dictType, code, name: '编造取值' }),
+    );
+    expect(created.status, `建取值失败：${await created.clone().text()}`).toBe(201);
+  }
+
+  // 用 q 收窄，避开分页；剔除靠的是授权而不是页码。
+  const buyerCustomer = await jsonOf(
+    await buyer.fetch(`/biz-dict/entries?q=${customerCode}`, get()),
+  );
+  expect(buyerCustomer.items).toEqual([]);
+  const buyerOther = await jsonOf(
+    await buyer.fetch(`/biz-dict/entries?q=${settlementCode}`, get()),
+  );
+  expect((buyerOther.items as Row[]).map((row) => row.code)).toEqual([settlementCode]);
+  for (const [dictType, code] of [
+    ['social_media_type', socialCode],
+    ['decision_role', decisionCode],
+  ] as const) {
+    const shared = await jsonOf(
+      await buyer.fetch(`/biz-dict/entries?q=${code}`, get()),
+    );
+    expect((shared.items as Row[]).map((row) => row.code), `混列读 ${dictType}`)
+      .toEqual([code]);
+  }
+
+  const sales = await makeUser(admin, testApp, 'r072mixedsales', ['sales']);
+  const salesCustomer = await jsonOf(
+    await sales.fetch(`/biz-dict/entries?q=${customerCode}`, get()),
+  );
+  expect((salesCustomer.items as Row[]).map((row) => row.code)).toEqual([customerCode]);
+  const salesShared = await jsonOf(
+    await sales.fetch(`/biz-dict/entries?q=${socialCode}`, get()),
+  );
+  expect((salesShared.items as Row[]).map((row) => row.code)).toEqual([socialCode]);
 });

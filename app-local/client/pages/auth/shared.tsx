@@ -26,6 +26,10 @@ export function AuthPage({
   title,
 }: AuthPageProps): ReactElement {
   const { t } = useTranslation();
+  // The app theme is a class on <html> (`theme-preferences.ts:46-48`), not an OS
+  // media preference. `<source media>` reads the OS setting, so a light app on a
+  // dark OS picks the white logo on a white field. Keep both <img>s and switch
+  // with Tailwind's `dark:` variants; intrinsic width/height prevent CLS.
   return (
     <AuthSplitLayout
       aside={<BrandPanel />}
@@ -35,14 +39,18 @@ export function AuthPage({
       logo={
         <>
           <img
-            alt=''
-            className='dark:hidden'
             src={resolveAssetUrl('/assets/logo-mark.png')}
+            alt=''
+            className='size-full object-contain dark:hidden'
+            width={72}
+            height={63}
           />
           <img
-            alt=''
-            className='hidden dark:block'
             src={resolveAssetUrl('/assets/logo-mark-dark.png')}
+            alt=''
+            className='hidden size-full object-contain dark:block'
+            width={72}
+            height={63}
           />
         </>
       }

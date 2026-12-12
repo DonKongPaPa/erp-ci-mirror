@@ -58,6 +58,8 @@ const RULE_STATUS: Readonly<
   'no-approver': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'not-found': { status: 'NOT_FOUND' },
   'not-withdrawable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'field-unsupported': { status: 'INVALID_ARGUMENT', httpStatus: 422 },
+  'field-type-mismatch': { status: 'INVALID_ARGUMENT', httpStatus: 422 },
 };
 
 const RULE_REASON: Readonly<Record<DocumentCorrectionRuleCode, string>> = {
@@ -69,6 +71,8 @@ const RULE_REASON: Readonly<Record<DocumentCorrectionRuleCode, string>> = {
   'no-approver': 'CORRECTION_NO_APPROVER',
   'not-found': 'CORRECTION_NOT_FOUND',
   'not-withdrawable': 'CORRECTION_NOT_WITHDRAWABLE',
+  'field-unsupported': 'CORRECTION_FIELD_UNSUPPORTED',
+  'field-type-mismatch': 'CORRECTION_FIELD_TYPE_MISMATCH',
 };
 
 function apiError(

@@ -59,7 +59,12 @@ export interface PrintReceiptRow {
 export function usePurchaseReceiptDocs(
   orderId: string,
   enabled: boolean,
-): { readonly rows: readonly PrintReceiptRow[] } {
+): {
+  readonly rows: readonly PrintReceiptRow[];
+  /** 失败时仍可能显示旧明细；由调用方决定怎么提示。 */
+  readonly error: unknown;
+  readonly reload: () => void;
+} {
   const path =
     orderId === ''
       ? ''
@@ -67,8 +72,11 @@ export function usePurchaseReceiptDocs(
   const list = useListData<{ items: readonly PrintReceiptRow[] }>(path, {
     active: enabled && path !== '',
     keepPreviousData: false,
+    retry: 1,
   });
   return {
     rows: (list.data?.items ?? []).filter((row) => row.status !== 'void'),
+    error: list.error,
+    reload: list.reload,
   };
 }

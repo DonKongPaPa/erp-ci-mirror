@@ -1,3 +1,4 @@
+// @pinned-source-test 本测试钉住下面 import 的 client 源文件；改这些源文件必须选到本测试。
 import { CAPABILITY_GUIDE_ACCESS } from '@nocobase/app-plugin-foundation/client';
 import {
   pagePermissionResources,
@@ -72,9 +73,15 @@ describe('default Foundation integration', () => {
           ['settingsUsers', '/settings/users'],
           ['settingsDepartments', '/settings/departments'],
           ['settingsEmployees', '/settings/employees'],
+          // #789：岗位与职级字典搬到独立子页（低频维护，不和高频员工列表并排）。
+          ['settingsEmployeeDictionaries', '/settings/employees/dictionaries'],
           ['permissionManagement', '/settings/roles'],
           ['applicationApiKeysManagement', '/settings/api-keys'],
         ],
+      ],
+      [
+        'settingsBusiness',
+        [['salesFlowStages', '/settings/sales-flow-stages']],
       ],
       [
         'settingsAi',
@@ -89,6 +96,12 @@ describe('default Foundation integration', () => {
       [
         'settingsSystem',
         [
+          ['reminderDays', '/settings/reminder-days'],
+          ['notificationRules', '/settings/notification-rules'],
+          // #848：精度设置与打印模板两个新页，在通知规则与下载中心之间。
+          ['precisionSettings', '/settings/precision'],
+          ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['downloadCenter', '/settings/download-center'],
           ['notificationManagement', '/settings/notifications/logs'],
           ['operationLogs', '/settings/operation-logs'],
           ['imports', '/settings/imports'],

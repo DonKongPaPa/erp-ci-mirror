@@ -30,6 +30,11 @@ export interface EntityListOptions {
    * `status-all` 给端点认识 `all`（在用加已停用）的列表用：勾了传 `status=all`，不勾仍是 `status=active`。
    */
   readonly inactiveParam?: 'includeInactive' | 'status' | 'status-all';
+  /**
+   * 端点接受的排序列（与列 id 同名）；不传就没有排序入口、请求也不带排序参数。
+   * RS-SAL-019②：销售订单传金额等真实可排的列，其余列表维持原样。
+   */
+  readonly sortColumns?: readonly string[];
   /** 没有读的权限时传 `false`：不发请求，列表显示「无权访问」。 */
   readonly enabled?: boolean;
   /** 权限还没落定：先不发请求，列表照常画骨架，不显示「无权访问」。 */
@@ -64,8 +69,8 @@ function inactiveQuery(
 }
 
 /**
- * 一个列表页的全部取数状态（《基座ERP前端设计》2.1、2.6）：搜索、筛选、每页行数与页码都记在地址栏里，
- * 刷新和后退不丢；改筛选时页码回到第一页；没有排序（端点没有排序参数）。
+ * 一个列表页的全部取数状态（《基座ERP前端设计》2.1、2.6）：搜索、筛选、每页行数、页码与排序都记在地址栏里，
+ * 刷新和后退不丢；改筛选或排序时页码回到第一页。只有传了 sortColumns 的列表才把排序下发到服务端。
  *
  * 列表被路由对话框或抽屉盖住时不再取数，关掉时重新取一次（`useListLocation`）。
  */
@@ -74,6 +79,7 @@ export function useEntityList<T>({
   fixed,
   filterKeys = [],
   searchable = true,
+  sortColumns = [],
   inactiveParam = 'includeInactive',
   enabled = true,
   pending = false,
@@ -104,12 +110,18 @@ export function useEntityList<T>({
       ) as Record<string, string>,
     [keys, params],
   );
-  // 分页先按地址栏读一次（纯函数）拼出请求路径；请求回来后 useTableUrlState 用总数纠正越界的页码。
-  const { pageIndex, pageSize } = readTableUrlState(params, {
+  // 分页与排序先按地址栏读一次（纯函数）拼出请求路径；请求回来后 useTableUrlState 用总数纠正越界的页码。
+  const {
+    paginationState: { pageIndex, pageSize },
+    sortingState,
+  } = readTableUrlState(params, {
     defaultPageSize,
     pageSizeOptions: PAGE_SIZE_OPTIONS,
-    sortColumns: [],
-  }).paginationState;
+    sortColumns,
+  });
+  const sort = sortingState[0];
+  const sortId = sort?.id ?? '';
+  const sortOrder = sort?.desc ? 'desc' : 'asc';
   const fixedKey = JSON.stringify(fixed ?? {});
   const requestPath = useMemo(() => {
     const query = new URLSearchParams(
@@ -118,6 +130,8 @@ export function useEntityList<T>({
         ...(q ? { q } : {}),
         ...inactiveQuery(inactiveParam, includeInactive),
         ...filters,
+        // 非法或不支持的排序列被 readTableUrlState 丢掉，不会走到服务端。
+        ...(sortId ? { sort: sortId, order: sortOrder } : {}),
       }),
     );
     query.set('page', String(pageIndex + 1));
@@ -130,6 +144,8 @@ export function useEntityList<T>({
     includeInactive,
     inactiveParam,
     filters,
+    sortId,
+    sortOrder,
     pageIndex,
     pageSize,
   ]);
@@ -144,7 +160,7 @@ export function useEntityList<T>({
     revision: request.revision,
     defaultPageSize,
     pageSizeOptions: PAGE_SIZE_OPTIONS,
-    sortColumns: [],
+    sortColumns,
     // 只在这一次的查询成功到达后才拿总数去纠正页码。
     rowCount:
       enabled && !pending && current && !request.loading && !request.error
@@ -234,7 +250,9 @@ export function useEntityList<T>({
     paginationState: table.paginationState,
     onPaginationChange: table.onPaginationChange,
     pageSizeOptions: table.pageSizeOptions,
-    /** 展开进 DataTable：端点没有排序参数，任何列都不画排序。 */
+    /** 展开进 DataTable：列头与排序状态都只认端点接受的列。 */
     sortableColumns: table.sortableColumns,
+    sortingState: table.sortingState,
+    onSortingChange: table.onSortingChange,
   };
 }

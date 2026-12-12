@@ -65,6 +65,8 @@ export interface Category {
   readonly parentId: string | null;
   readonly sort: number;
   readonly status: ItemStatus;
+  /** 从根到它自己；明细的类目列用它拼「一级 / 二级 / 三级」。 */
+  readonly path?: readonly { readonly code: string; readonly name: string }[];
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -251,6 +253,11 @@ export class ItemsClient {
       method: 'POST',
       json: {},
     });
+  }
+
+  /** RS-ITM-004：导出全部物品为 UTF-8 CSV，列名与导入工具一致。 */
+  exportItems(): Promise<string> {
+    return this.api.request<string>({ path: 'items/export' });
   }
 
   listUnits(query: DictionaryListQuery): Promise<EntityPage<Unit>> {

@@ -1,9 +1,15 @@
 /**
  * R-087 测试反馈的读与算：纯函数，不读文件、不碰数据库，便于按验收标准逐条测。
  *
- * 登记表在仓库里、反馈与截图在本机 `.local/feedback/`（不入库）。这里只进开发环境
+ * 验收清单在仓库里、反馈与截图在本机 `.local/feedback/`（不入库）。这里只进开发环境
  * （见 `server/embedded.ts`），部署产物没有这个文件（R-073）。
+ *
+ * 页面行以验收清单（RS- 编号）为准：它每条都有 criteria 与 links。`RegistryRow` 与
+ * `parseRegistry` 仍留着给功能登记表守门与倾向画像脚本用；反馈的 target 字段名沿用
+ * `registryId`（线上契约与脚本都依赖它），但现在装的是 RS- 编号。
  */
+
+import type { AcceptanceChecklistRow } from './acceptance.js';
 
 export type FeedbackStatus =
   'new' | 'accepted' | 'fixed' | 'wontfix' | 'duplicate';
@@ -94,7 +100,8 @@ export interface FeedbackState {
 export interface FeedbackSnapshot {
   readonly generatedAt: string;
   readonly items: readonly FeedbackItem[];
-  readonly registry: readonly RegistryRow[];
+  /** 页面行的真相：验收清单每条都有 criteria 与 links。 */
+  readonly checklist: readonly AcceptanceChecklistRow[];
   readonly seen: Readonly<Record<string, string>>;
   readonly counts: Readonly<Record<FeedbackStatus, number>>;
   /** R-088：每个登记条目的功能分，由主会话脚本与看板共用同一套纯函数算出。 */
@@ -403,7 +410,7 @@ export function markSeen(
 }
 
 export function buildSnapshot(
-  registry: readonly RegistryRow[],
+  checklist: readonly AcceptanceChecklistRow[],
   state: FeedbackState,
   generatedAt: string = new Date().toISOString(),
   scores: Readonly<Record<string, number>> = {},
@@ -419,7 +426,7 @@ export function buildSnapshot(
     items: [...state.items].sort((left, right) =>
       left.id.localeCompare(right.id),
     ),
-    registry,
+    checklist,
     seen: state.seen,
     counts,
     scores,

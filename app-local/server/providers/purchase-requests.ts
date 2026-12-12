@@ -15,7 +15,11 @@ import {
 import { assertActiveCodes } from './biz-dict.js';
 import type { LineViolation } from './line-violations.js';
 import { recordOperation } from '../helpers/record-operation.js';
-import { approvalsServiceToken, type ApprovalsService } from '../approvals-service.js';
+import {
+  approvalsServiceToken,
+  type ApprovalRow,
+  type ApprovalsService,
+} from '../approvals-service.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import {
@@ -37,6 +41,7 @@ export type RequestStatus =
 export type PurchaseRequestRuleCode =
   | 'not-found'
   | 'not-editable'
+  | 'not-applicant'
   | 'no-lines'
   | 'not-approved'
   | 'converted'
@@ -212,8 +217,14 @@ const opActor = (actor: PurchaseRequestActor) => ({
   actorName: actor.name ?? actor.id,
 });
 const requestIdOf = (actor: PurchaseRequestActor): string => actor.requestId ?? randomUUID();
-const EDIT_FIELDS = ['requestDate', 'projectCode', 'customText1', 'customText2', 'description'] as const;
-const EDIT_SENSITIVE = ['departmentId', 'requesterUserId'] as const;
+// R-109：requesterUserId 是审批必需信息，移出敏感字段后留下真实前后值。
+// departmentId 仍命中全局兜底的 /department/，值只记「已修改」；另写一条 deptName
+// 旁证（部门名，不命中 matcher），让审批人看得出改成了哪个部门。
+const EDIT_FIELDS = [
+  'requestDate', 'requesterUserId', 'projectCode', 'customText1', 'customText2',
+  'description', 'deptName',
+] as const;
+const EDIT_SENSITIVE = [] as const;
 const STATUS_FIELDS = ['status'] as const;
 const LINE_FIELDS = ['totalQty', 'estimatedTotal'] as const;
 /** 转出的采购订单是新建单据；只记业务字段，联系方式等敏感字段照旧只记「改过」。 */
@@ -279,6 +290,38 @@ export class PurchaseRequestService {
   private requireView(view: PurchaseRequestView | undefined): PurchaseRequestView {
     if (view === undefined) fail('not-found');
     return view;
+  }
+
+  /** 只有这张单当前还挂在给定状态的审批单上，才把修改同步写进审批详情的操作记录。 */
+  private async approvalForLog(
+    connection: DatabaseConnection,
+    row: RequestRow,
+    statuses: readonly ApprovalRow['status'][],
+  ): Promise<ApprovalRow | undefined> {
+    if (row.approvalId === null) return undefined;
+    const found = await connection.repository<ApprovalRow>('approvals')
+      .withPolicy(INTERNAL_APPROVAL_POLICY)
+      .findOne({ filter: { id: row.approvalId } });
+    if (found === null || found === undefined || typeof found.id !== 'string') return undefined;
+    const approval = found as ApprovalRow;
+    return statuses.includes(approval.status) ? approval : undefined;
+  }
+
+  /** 审批详情只查 docType=approval，修改必须在这里再留一行才能被审批人看到。 */
+  private async mirrorApprovalLog(
+    knex: Knex,
+    actor: PurchaseRequestActor,
+    approval: ApprovalRow,
+    action: string,
+    whitelist: readonly string[],
+    changed: readonly { field: string; before?: unknown; after?: unknown; changed?: true }[],
+  ): Promise<void> {
+    await recordOperation(knex, opActor(actor), {
+      docType: 'approval', docId: approval.id, docNo: null,
+      action, requestId: requestIdOf(actor),
+      whitelist, sensitiveFields: [],
+      changeSummary: { changed: [...changed] },
+    });
   }
 
   /** 先授权后读内容：仓储绑上决策里的范围，别人的单与不存在的单都是同一个 404。 */
@@ -445,20 +488,30 @@ export class PurchaseRequestService {
     await this.database.connection().transaction(async (tx) => {
       const txKnex = await this.knex(tx);
       await txKnex('purchase_requests').where('id', id).update(values);
+      const oldDept = input.departmentId === undefined ? undefined
+        : await txKnex<{ title: string }>('departments').select('title').where('id', row.departmentId).first();
+      const newDept = input.departmentId === undefined ? undefined
+        : await txKnex<{ title: string }>('departments').select('title').where('id', input.departmentId).first();
+      const changed = [
+        ...(input.requestDate === undefined ? [] : [{ field: 'requestDate', before: dayString(row.requestDate), after: input.requestDate }]),
+        ...(input.departmentId === undefined ? [] : [{ field: 'departmentId', before: row.departmentId, after: input.departmentId }]),
+        ...(input.departmentId === undefined ? [] : [{ field: 'deptName', before: oldDept?.title ?? row.departmentId, after: newDept?.title ?? input.departmentId }]),
+        ...(input.requesterUserId === undefined ? [] : [{ field: 'requesterUserId', before: row.requesterUserId, after: input.requesterUserId }]),
+        ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', before: row.projectCode, after: input.projectCode }]),
+        ...(input.customText1 === undefined ? [] : [{ field: 'customText1', before: row.customText1, after: input.customText1 }]),
+        ...(input.customText2 === undefined ? [] : [{ field: 'customText2', before: row.customText2, after: input.customText2 }]),
+        ...(input.description === undefined ? [] : [{ field: 'description', before: row.description, after: input.description }]),
+      ];
       await recordOperation(txKnex, opActor(actor), {
         docType: 'purchaseRequests', docId: id, docNo: row.docNo,
         action: 'update', requestId: requestIdOf(actor),
         whitelist: EDIT_FIELDS, sensitiveFields: EDIT_SENSITIVE,
-        changeSummary: { changed: [
-          ...(input.requestDate === undefined ? [] : [{ field: 'requestDate', before: dayString(row.requestDate), after: input.requestDate }]),
-          ...(input.departmentId === undefined ? [] : [{ field: 'departmentId', before: row.departmentId, after: input.departmentId }]),
-          ...(input.requesterUserId === undefined ? [] : [{ field: 'requesterUserId', before: row.requesterUserId, after: input.requesterUserId }]),
-          ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', before: row.projectCode, after: input.projectCode }]),
-          ...(input.customText1 === undefined ? [] : [{ field: 'customText1', before: row.customText1, after: input.customText1 }]),
-          ...(input.customText2 === undefined ? [] : [{ field: 'customText2', before: row.customText2, after: input.customText2 }]),
-          ...(input.description === undefined ? [] : [{ field: 'description', before: row.description, after: input.description }]),
-        ] },
+        changeSummary: { changed },
       });
+      const approval = await this.approvalForLog(tx, row, ['draft']);
+      if (approval !== undefined) {
+        await this.mirrorApprovalLog(txKnex, actor, approval, 'update', EDIT_FIELDS, changed);
+      }
       if (input.fileIds !== undefined) {
         await this.docFiles.bind(txKnex, 'purchase_request', id, input.fileIds, actor.id);
       }
@@ -521,15 +574,20 @@ export class PurchaseRequestService {
         estimated_total: estimatedTotal,
         updated_at: new Date(),
       });
+      const changed = [
+        { field: 'totalQty', before: row.totalQty, after: totalQty },
+        { field: 'estimatedTotal', before: row.estimatedTotal, after: estimatedTotal },
+      ];
       await recordOperation(txKnex, opActor(actor), {
         docType: 'purchaseRequests', docId: id, docNo: row.docNo,
         action: 'set_lines', requestId: requestIdOf(actor),
         whitelist: LINE_FIELDS, sensitiveFields: [],
-        changeSummary: { changed: [
-          { field: 'totalQty', before: row.totalQty, after: totalQty },
-          { field: 'estimatedTotal', before: row.estimatedTotal, after: estimatedTotal },
-        ] },
+        changeSummary: { changed },
       });
+      const approval = await this.approvalForLog(tx, row, ['draft']);
+      if (approval !== undefined) {
+        await this.mirrorApprovalLog(txKnex, actor, approval, 'set_lines', LINE_FIELDS, changed);
+      }
     });
     return this.requireView(await this.detail(id, policy));
   }
@@ -557,15 +615,18 @@ export class PurchaseRequestService {
     const snapshot = await this.snapshot(connection, row, approvers);
     try {
       await this.database.connection().transaction(async (tx) => {
-        // 驳回是终态，R-017 的 submit 只能从 draft/returned 进；重提开一张新审批单，
-        // 旧的留在库里供审计，approvalId 改指这一张。
-        const approval = await this.approvals.create({
-          collectionName: 'purchaseRequests',
-          dataKey: id,
-          workflowKey: 'purchase_request',
-          data: snapshot,
-          submit: true,
-        }, actor, INTERNAL_APPROVAL_POLICY, tx, false);
+        // R-109：撤回留下的审批单是 draft，重提复用它，撤回与修改的记录才不会被新单切断。
+        // 驳回是终态，没有可复用的草稿，仍按原样开一张新的。
+        const reusable = await this.approvalForLog(tx, row, ['draft']);
+        const approval = reusable === undefined
+          ? await this.approvals.create({
+              collectionName: 'purchaseRequests',
+              dataKey: id,
+              workflowKey: 'purchase_request',
+              data: snapshot,
+              submit: true,
+            }, actor, INTERNAL_APPROVAL_POLICY, tx, false)
+          : await this.approvals.update(reusable, { data: snapshot, submit: true }, actor, tx);
         const txKnex = await this.knex(tx);
         const updated = await txKnex('purchase_requests')
           .where('id', id).whereIn('status', ['draft', 'rejected'])
@@ -582,6 +643,45 @@ export class PurchaseRequestService {
       if (error instanceof PurchaseRequestRuleError) throw error;
       fail('approval-failed', error instanceof Error ? error.message : String(error));
     }
+    return this.requireView(await this.detail(id, policy));
+  }
+
+  /**
+   * R-109：审批中只有申请人本人能撤回；业务单与审批单在同一事务里回到可编辑状态。
+   * 审批单复用，撤回原因与后续修改留在同一条审批时间线上。
+   */
+  public async withdraw(
+    id: string,
+    actor: PurchaseRequestActor,
+    policy?: RepositoryPolicy,
+    reason?: string,
+  ): Promise<PurchaseRequestView> {
+    const row = this.requireRow(await this.findRow(this.connection(), id, policy));
+    if (row.status !== 'approving') fail('not-editable', row.status);
+    if (row.requesterUserId !== actor.id) fail('not-applicant', row.requesterUserId);
+    if (row.convertedOrderId !== null) fail('converted');
+    const approval = await this.approvalForLog(this.connection(), row, ['submitted']);
+    if (approval === undefined) fail('approval-failed', 'not-withdrawable');
+
+    await this.database.connection().transaction(async (tx) => {
+      const txKnex = await this.knex(tx);
+      const updated = await txKnex('purchase_requests')
+        .where('id', id).where('status', 'approving')
+        .update({ status: 'draft', updated_at: new Date() });
+      if (updated === 0) fail('not-editable');
+      // 先记业务单这一行：没有原因时 recordOperation 直接 400，整笔回滚。
+      await recordOperation(txKnex, opActor(actor), {
+        docType: 'purchaseRequests', docId: id, docNo: row.docNo,
+        action: 'withdraw', reason, requestId: requestIdOf(actor),
+        whitelist: STATUS_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [{ field: 'status', before: 'approving', after: 'draft' }] },
+      });
+      try {
+        await this.approvals.withdraw(approval, actor, { connection: tx, reason });
+      } catch (error) {
+        fail('approval-failed', error instanceof Error ? error.message : String(error));
+      }
+    });
     return this.requireView(await this.detail(id, policy));
   }
 

@@ -54,7 +54,9 @@ export interface OrderReview {
 }
 
 export interface CreateReviewInput {
-  readonly salesOrderId: string;
+  /** RS-PUR-023：销售传 sales，采购传 purchase；来源 id 用 orderId，不再是销售专属。 */
+  readonly kind: 'sales' | 'purchase';
+  readonly orderId: string;
   readonly reviewerUserId: string;
   readonly lines: readonly {
     readonly factor: ReviewFactor;
@@ -87,7 +89,9 @@ export class OrderReviewsClient {
       path: 'order-reviews',
       method: 'POST',
       json: {
-        salesOrderId: input.salesOrderId,
+        // 销售侧请求体保持老形状（不新增 kind）；采购侧多带 kind=purchase。
+        ...(input.kind === 'purchase' ? { kind: 'purchase' as const } : {}),
+        salesOrderId: input.orderId,
         reviewerUserId: input.reviewerUserId,
         lines: input.lines.map((line) => ({ ...line })),
       },

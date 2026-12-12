@@ -118,8 +118,25 @@ describe('System settings navigation', () => {
           ['settingsUsers', '/settings/users'],
           ['settingsDepartments', '/settings/departments'],
           ['settingsEmployees', '/settings/employees'],
+          ['settingsEmployeeDictionaries', '/settings/employees/dictionaries'],
           ['permissionManagement', '/settings/roles'],
           ['applicationApiKeysManagement', '/settings/api-keys'],
+        ],
+      ],
+      [
+        'settingsBusiness',
+        [
+          ['salesFlowStages', '/settings/sales-flow-stages'],
+        ],
+      ],
+      [
+        'settingsSystem',
+        [
+          ['reminderDays', '/settings/reminder-days'],
+          ['notificationRules', '/settings/notification-rules'],
+          ['precisionSettings', '/settings/precision'],
+          ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['downloadCenter', '/settings/download-center'],
         ],
       ],
     ]);
@@ -131,8 +148,25 @@ describe('System settings navigation', () => {
           ['settingsUsers', '/settings/users'],
           ['settingsDepartments', '/settings/departments'],
           ['settingsEmployees', '/settings/employees'],
+          ['settingsEmployeeDictionaries', '/settings/employees/dictionaries'],
           ['permissionManagement', '/settings/default-access'],
           ['applicationApiKeysManagement', '/settings/api-keys'],
+        ],
+      ],
+      [
+        'settingsBusiness',
+        [
+          ['salesFlowStages', '/settings/sales-flow-stages'],
+        ],
+      ],
+      [
+        'settingsSystem',
+        [
+          ['reminderDays', '/settings/reminder-days'],
+          ['notificationRules', '/settings/notification-rules'],
+          ['precisionSettings', '/settings/precision'],
+          ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['downloadCenter', '/settings/download-center'],
         ],
       ],
     ]);
@@ -149,7 +183,24 @@ describe('System settings navigation', () => {
         'settingsAccount',
         [
           ['settingsEmployees', '/settings/employees'],
+          ['settingsEmployeeDictionaries', '/settings/employees/dictionaries'],
           ['applicationApiKeysManagement', '/settings/api-keys'],
+        ],
+      ],
+      [
+        'settingsBusiness',
+        [
+          ['salesFlowStages', '/settings/sales-flow-stages'],
+        ],
+      ],
+      [
+        'settingsSystem',
+        [
+          ['reminderDays', '/settings/reminder-days'],
+          ['notificationRules', '/settings/notification-rules'],
+          ['precisionSettings', '/settings/precision'],
+          ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['downloadCenter', '/settings/download-center'],
         ],
       ],
     ]);
@@ -188,7 +239,14 @@ describe('System settings navigation', () => {
     );
     expect(catalog(routes).at(-1)).toEqual([
       'settingsSystem',
-      [['notificationManagement', '/settings/notifications/logs']],
+      [
+        ['reminderDays', '/settings/reminder-days'],
+        ['notificationRules', '/settings/notification-rules'],
+        ['precisionSettings', '/settings/precision'],
+        ['docPrintTemplates', '/settings/doc-print-templates'],
+        ['downloadCenter', '/settings/download-center'],
+        ['notificationManagement', '/settings/notifications/logs'],
+      ],
     ]);
     expect(buildRouteNavigation(routes, new Set())).toHaveLength(1);
     expect(selectedNavigationId(routes, '/settings/notifications/logs')).toBe(
@@ -241,8 +299,15 @@ describe('System settings navigation', () => {
           ['settingsUsers', '/settings/users'],
           ['settingsDepartments', '/settings/departments'],
           ['settingsEmployees', '/settings/employees'],
+          ['settingsEmployeeDictionaries', '/settings/employees/dictionaries'],
           ['permissionManagement', '/settings/roles'],
           ['applicationApiKeysManagement', '/settings/api-keys'],
+        ],
+      ],
+      [
+        'settingsBusiness',
+        [
+          ['salesFlowStages', '/settings/sales-flow-stages'],
         ],
       ],
       [
@@ -258,8 +323,13 @@ describe('System settings navigation', () => {
       [
         'settingsSystem',
         [
-          ['notificationManagement', '/settings/notifications/logs'],
-          ['operationLogs', '/settings/operation-logs'],
+          ['reminderDays', '/settings/reminder-days'],
+          ['notificationRules', '/settings/notification-rules'],
+          ['precisionSettings', '/settings/precision'],
+          ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['downloadCenter', '/settings/download-center'],
+        ['notificationManagement', '/settings/notifications/logs'],
+        ['operationLogs', '/settings/operation-logs'],
           ['imports', '/settings/imports'],
           ['databaseExplorer', '/settings/database-explorer'],
         ],
@@ -300,6 +370,7 @@ describe('System settings navigation', () => {
       'processDocChanges',
       'mesOperationPrices',
       'mesWorkTimes',
+      'internalProductionOrders',
       'workOrders',
       'workReports',
       'productionBoard',
@@ -334,8 +405,15 @@ it('hides the notification module and the application API keys card when their p
         ['settingsUsers', '/settings/users'],
         ['settingsDepartments', '/settings/departments'],
         ['settingsEmployees', '/settings/employees'],
+        ['settingsEmployeeDictionaries', '/settings/employees/dictionaries'],
         ['permissionManagement', '/settings/roles'],
         ['applicationApiKeysManagement', '/settings/api-keys'],
+      ],
+    ],
+    [
+      'settingsBusiness',
+      [
+        ['salesFlowStages', '/settings/sales-flow-stages'],
       ],
     ],
     [
@@ -351,6 +429,11 @@ it('hides the notification module and the application API keys card when their p
     [
       'settingsSystem',
       [
+          ['reminderDays', '/settings/reminder-days'],
+          ['notificationRules', '/settings/notification-rules'],
+          ['precisionSettings', '/settings/precision'],
+          ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['downloadCenter', '/settings/download-center'],
         ['notificationManagement', '/settings/notifications/templates'],
         ['operationLogs', '/settings/operation-logs'],
         ['imports', '/settings/imports'],
@@ -370,8 +453,15 @@ it('hides the notification module and the application API keys card when their p
         ['settingsUsers', '/settings/users'],
         ['settingsDepartments', '/settings/departments'],
         ['settingsEmployees', '/settings/employees'],
+        ['settingsEmployeeDictionaries', '/settings/employees/dictionaries'],
         ['permissionManagement', '/settings/roles'],
         ['applicationApiKeysManagement', '/settings/api-keys'],
+      ],
+    ],
+    [
+      'settingsBusiness',
+      [
+        ['salesFlowStages', '/settings/sales-flow-stages'],
       ],
     ],
     [
@@ -387,6 +477,11 @@ it('hides the notification module and the application API keys card when their p
     [
       'settingsSystem',
       [
+          ['reminderDays', '/settings/reminder-days'],
+          ['notificationRules', '/settings/notification-rules'],
+          ['precisionSettings', '/settings/precision'],
+          ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['downloadCenter', '/settings/download-center'],
         ['operationLogs', '/settings/operation-logs'],
         ['imports', '/settings/imports'],
         ['databaseExplorer', '/settings/database-explorer'],
@@ -428,8 +523,15 @@ it('places database browsing in System and hides its card when access is denied'
         ['settingsUsers', '/settings/users'],
         ['settingsDepartments', '/settings/departments'],
         ['settingsEmployees', '/settings/employees'],
+        ['settingsEmployeeDictionaries', '/settings/employees/dictionaries'],
         ['permissionManagement', '/settings/roles'],
         ['applicationApiKeysManagement', '/settings/api-keys'],
+      ],
+    ],
+    [
+      'settingsBusiness',
+      [
+        ['salesFlowStages', '/settings/sales-flow-stages'],
       ],
     ],
     [
@@ -445,6 +547,11 @@ it('places database browsing in System and hides its card when access is denied'
     [
       'settingsSystem',
       [
+          ['reminderDays', '/settings/reminder-days'],
+          ['notificationRules', '/settings/notification-rules'],
+          ['precisionSettings', '/settings/precision'],
+          ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['downloadCenter', '/settings/download-center'],
         ['notificationManagement', '/settings/notifications/logs'],
         ['operationLogs', '/settings/operation-logs'],
         ['imports', '/settings/imports'],
@@ -459,8 +566,15 @@ it('places database browsing in System and hides its card when access is denied'
         ['settingsUsers', '/settings/users'],
         ['settingsDepartments', '/settings/departments'],
         ['settingsEmployees', '/settings/employees'],
+        ['settingsEmployeeDictionaries', '/settings/employees/dictionaries'],
         ['permissionManagement', '/settings/roles'],
         ['applicationApiKeysManagement', '/settings/api-keys'],
+      ],
+    ],
+    [
+      'settingsBusiness',
+      [
+        ['salesFlowStages', '/settings/sales-flow-stages'],
       ],
     ],
     [
@@ -476,6 +590,11 @@ it('places database browsing in System and hides its card when access is denied'
     [
       'settingsSystem',
       [
+          ['reminderDays', '/settings/reminder-days'],
+          ['notificationRules', '/settings/notification-rules'],
+          ['precisionSettings', '/settings/precision'],
+          ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['downloadCenter', '/settings/download-center'],
         ['notificationManagement', '/settings/notifications/logs'],
         ['operationLogs', '/settings/operation-logs'],
         ['imports', '/settings/imports'],
@@ -524,6 +643,7 @@ it('R-020 W3-2: 领料单与退料单排在生产分组末尾，接在工单、�
     'processDocChanges',
     'mesOperationPrices',
     'mesWorkTimes',
+    'internalProductionOrders',
     'workOrders',
     'workReports',
     'productionBoard',
@@ -533,4 +653,23 @@ it('R-020 W3-2: 领料单与退料单排在生产分组末尾，接在工单、�
     'materialReturnDocs',
     'productUnits',
   ]);
+});
+
+it('RS-FIN-019: 到货追踪收在财务分组内，不占侧栏顶层', () => {
+  const routes = resolveAppClientContributions([
+    { packageName: app, source: 'application', routes: createApplicationRoutes({}) },
+  ]).routes;
+  const menu = buildRouteNavigation(routes, new Set());
+  const finance = menu.find((item) => item.route.name === 'businessFinance');
+  expect(finance?.children.map((item) => item.route.name)).toEqual([
+    'financeRequests',
+    'expenses',
+    'deliveryTracking',
+    'invoiceReceipts',
+    'incomeRecords',
+    'saleInvoiceRecords',
+    'receivableRecons',
+    'payableRecons',
+  ]);
+  expect(menu.map((item) => item.route.name)).not.toContain('deliveryTracking');
 });

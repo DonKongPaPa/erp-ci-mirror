@@ -37,6 +37,7 @@ const DOC_READ = [
   'takerUserId', 'totalQty', 'stocktakingId', 'transferDocId', 'returnDocId',
   'takerUserId', 'totalQty', 'stocktakingId', 'transferDocId', 'inspectionId',
   'workOrderId', 'productionIssueId', 'materialReturnId', 'fqcInspectionId',
+  'oqcInspectionId',
 ] as const;
 const DOC_PRICE_READ = [
   'discountAmount', 'taxIncludedTotal', 'taxExcludedTotal', 'taxTotal', 'payableTotal',
@@ -48,6 +49,7 @@ const DOC_WRITE = [
   'totalQty', 'taxIncludedTotal', 'taxExcludedTotal', 'taxTotal', 'payableTotal',
   'stocktakingId', 'transferDocId', 'returnDocId',
   'stocktakingId', 'transferDocId', 'inspectionId', 'workOrderId', 'fqcInspectionId',
+  'oqcInspectionId',
 ] as const;
 const LINE_READ = [
   'id', 'docId', 'itemId', 'warehouseId', 'batchNo', 'qty',

@@ -58,6 +58,9 @@ export type OrderStatus =
 
 export type OrderRuleCode =
   | 'order-not-found'
+  // R-022 第三批 RS-SAL-016：复制专用的两个规则码，不借用通用的 ORDER_NOT_FOUND。
+  | 'sales-order-not-found'
+  | 'not-copyable'
   | 'not-draft'
   | 'not-cancellable'
   | 'not-issuable'
@@ -77,7 +80,11 @@ export type OrderRuleCode =
   | 'line-price-invalid'
   | 'discount-invalid'
   | 'dict-code-invalid'
-  | 'person-invalid';
+  | 'person-invalid'
+  /** 2026-12-04 A 方案：建单只能把经办人写成当前登录人，指定别人一律拒绝。 */
+  | 'handler-not-self'
+  /** RS-PUR-023：绑定的上游销售订单不存在或不是有效单据。 */
+  | 'upstream-order-invalid';
 
 export class OrderRuleError extends Error {
   public constructor(
@@ -115,6 +122,10 @@ export interface OrderLineView {
   readonly taxRate?: number | null;
   readonly deliveryDate: string | null;
   readonly note: string | null;
+  /** RS-SAL-005：单位关系 / 基本单位数量 / 辅助单位，只记录，不参与数量与金额。 */
+  readonly unitRelation: string | null;
+  readonly baseQty: number | null;
+  readonly auxUnit: string | null;
   readonly remainingQty: number;
   readonly receivedQty?: number;
   readonly shippedQty?: number;
@@ -150,6 +161,11 @@ export interface OrderHeaderView {
   readonly purchaseRequestId?: string | null;
   /** D-077：来源请购单的单据号；没有来源的订单响应里没有这个键。 */
   readonly purchaseRequestDocNo?: string;
+  /** RS-PUR-023：采购绑定的上游销售订单（id 与单号）；销售侧没有这两个键。 */
+  readonly upstreamSalesOrderId?: string | null;
+  readonly upstreamSalesOrderNo?: string | null;
+  /** RS-PUR-023：打印记录状态，不是真的打印；老单据读回也是 unprinted。 */
+  readonly printStatus?: 'unprinted' | 'printed';
   readonly handlerUserId: string | null;
   /** R-022 复刻波 1：报价转出的订单才有值；老订单是 null。 */
   readonly quotationId?: string | null;
@@ -159,6 +175,9 @@ export interface OrderHeaderView {
   readonly currencyCode?: string | null;
   readonly receiptStatus?: ReceiptStatus;
   readonly invoiceStatus?: InvoiceStatus;
+  /** R-022 复刻补齐（第三批）RS-SAL-004：销售方字典码与名称；采购侧没有这两个键。 */
+  readonly salesPartyCode?: string | null;
+  readonly salesParty?: { readonly code: string; readonly name: string } | null;
   /** 以下键只在持有 viewPrice 时出现。 */
   readonly discountAmount?: number;
   readonly taxIncludedTotal?: number | null;
@@ -176,6 +195,8 @@ export interface PurchaseOrderRecord extends OrderHeaderView {
   readonly supplier: PartnerSummary | null;
   /** R-022 复刻补齐第 4 条返工：handler 只在详情回，列表不回（契约）。 */
   readonly handler: PersonRef | null;
+  /** 2026-12-04：实际录入人，与业务经办人分开回；同样只在详情回。 */
+  readonly createdBy: PersonRef | null;
   readonly lines: readonly OrderLineView[];
   readonly files?: readonly DocFileView[];
   readonly legacyLinks?: readonly LegacyDocLinkView[];
@@ -185,6 +206,8 @@ export interface SalesOrderRecord extends OrderHeaderView {
   readonly customer: PartnerSummary | null;
   /** R-022 复刻补齐第 4 条返工：handler 只在详情回，列表不回（契约）。 */
   readonly handler: PersonRef | null;
+  /** 2026-12-04：实际录入人，与业务经办人分开回；同样只在详情回。 */
+  readonly createdBy: PersonRef | null;
   readonly lines: readonly OrderLineView[];
   readonly files?: readonly DocFileView[];
   readonly legacyLinks?: readonly LegacyDocLinkView[];
@@ -233,12 +256,24 @@ export interface OrderListQuery extends PageQuery {
   readonly invoiceStatus?: InvoiceStatus;
   readonly settlementCode?: string;
   readonly currencyCode?: string;
+  /** R-022 复刻补齐（第三批）RS-SAL-004：按销售方字典码筛选，只在销售订单上生效。 */
+  readonly salesPartyCode?: string;
+  /** RS-SAL-019②：列名与前端 DataTable 列 id 同名，只有销售列表传它。 */
+  readonly sort?: 'orderNo' | 'orderDate' | 'payableTotal';
+  readonly order?: 'asc' | 'desc';
   /** R-071 条目 5：仓管选单的窄读筛选；普通列表端点不读这四个键。 */
   readonly orderNo?: string;
   readonly itemCode?: string;
   readonly itemName?: string;
   readonly spec?: string;
 }
+
+/** RS-SAL-019②：只接受表头真实存在的列，和 zod 枚举一一对应。 */
+const LIST_SORT_COLUMNS: Readonly<Record<NonNullable<OrderListQuery['sort']>, string>> = {
+  orderNo: 'order_no',
+  orderDate: 'order_date',
+  payableTotal: 'payable_total',
+};
 
 /** R-022 复刻补齐第 4 条：按已出库数量与已开票金额算出的两个窄状态。 */
 export type ReceiptStatus = 'none' | 'partial' | 'done';
@@ -295,6 +330,10 @@ export interface LineInput {
   readonly taxRate?: number | null;
   readonly deliveryDate?: string | null;
   readonly note?: string | null;
+  /** RS-SAL-005：单位关系 / 基本单位数量 / 辅助单位，只记录，不参与数量与金额。 */
+  readonly unitRelation?: string | null;
+  readonly baseQty?: number | null;
+  readonly auxUnit?: string | null;
 }
 interface HeaderExtraInput {
   readonly warehouseId?: string | null;
@@ -305,6 +344,8 @@ interface HeaderExtraInput {
   readonly projectCode?: string | null;
   readonly customerOrderNo?: string | null;
   readonly purchaseRequestId?: string | null;
+  /** RS-PUR-023：只有采购订单接这个键；销售路由的 schema 不收。 */
+  readonly upstreamSalesOrderId?: string | null;
   readonly handlerUserId?: string | null;
   readonly discountAmount?: number;
   readonly fileIds?: readonly string[];
@@ -316,12 +357,20 @@ export interface CreateOrderInput extends HeaderExtraInput {
   readonly orderDate: string;
   readonly remark?: string;
   readonly lines: readonly LineInput[];
+  /** R-022 复刻补齐（第三批）RS-SAL-004：只有销售订单接这个键，采购路由的 schema 不收。 */
+  readonly salesPartyCode?: string | null;
+}
+/** R-022 第三批 RS-SAL-016：复制请求体只接受一个新日期；不传沿用源单日期。 */
+export interface CopyOrderInput {
+  readonly orderDate?: string;
 }
 export interface UpdateOrderInput extends HeaderExtraInput {
   readonly partnerId?: string;
   readonly orderDate?: string;
   readonly remark?: string;
   readonly lines?: readonly LineInput[];
+  /** R-022 复刻补齐（第三批）RS-SAL-004：只有销售订单接这个键，采购路由的 schema 不收。 */
+  readonly salesPartyCode?: string | null;
 }
 export interface IssueLineInput {
   readonly lineId: string;
@@ -444,9 +493,12 @@ interface HeaderRow {
   project_code: string | null;
   customer_order_no?: string | null;
   purchase_request_id: string | null;
+  upstream_sales_order_id: string | null;
+  print_status: 'unprinted' | 'printed';
   handler_user_id: string | null;
   quotation_id?: string | null;
   currency_code?: string | null;
+  sales_party_code?: string | null;
   discount_amount: string | number;
   total_qty: string | number | null;
   tax_included_total: string | number | null;
@@ -472,6 +524,9 @@ interface LineRow {
   tax_amount: string | number | null;
   tax_included_amount: string | number | null;
   note: string | null;
+  unit_relation?: string | null;
+  base_qty?: string | number | null;
+  aux_unit?: string | null;
 }
 interface UserRow { id: string; name: string | null; }
 interface PartnerRow {
@@ -577,6 +632,33 @@ async function customerSummariesOf(
   return map;
 }
 
+/**
+ * RS-SAL-004：销售方只存字典码，名称读 `sales_party` 字典。
+ * 字典里查不到（被停用或删掉）时按设计回落成码本身，页面不显示空白。
+ */
+async function salesPartiesOf(
+  knex: Knex,
+  codes: readonly (string | null | undefined)[],
+): Promise<Map<string, { code: string; name: string }>> {
+  const wanted = [...new Set(codes.filter(
+    (code): code is string => typeof code === 'string' && code !== '',
+  ))];
+  if (wanted.length === 0) return new Map();
+  const rows = await knex<{ dict_type: string; code: string; name: string }>('biz_dict_entries')
+    .select('code', 'name')
+    .where({ dict_type: 'sales_party' })
+    .whereIn('code', wanted);
+  return new Map(rows.map((row) => [row.code, { code: row.code, name: row.name }]));
+}
+
+function salesPartyView(
+  code: string | null | undefined,
+  parties: ReadonlyMap<string, { code: string; name: string }>,
+): { code: string; name: string } | null {
+  if (code === null || code === undefined || code === '') return null;
+  return parties.get(code) ?? { code, name: code };
+}
+
 function headerView(
   kind: OrderKind,
   row: HeaderRow,
@@ -622,6 +704,8 @@ function headerView(
       ...common,
       supplierId: row.supplier_id ?? '',
       purchaseRequestId: row.purchase_request_id ?? null,
+      upstreamSalesOrderId: row.upstream_sales_order_id ?? null,
+      printStatus: row.print_status,
     }
     : {
       ...common,
@@ -629,6 +713,8 @@ function headerView(
       customerOrderNo: row.customer_order_no ?? null,
       // R-022 复刻补齐第 4 条：币种只留一枚列，老单据没有值就是 null。
       currencyCode: row.currency_code ?? null,
+      // R-022 复刻补齐（第三批）RS-SAL-004：销售方只存字典码；名称由调用方联字典补。
+      salesPartyCode: row.sales_party_code ?? null,
       ...(withPrice ? { receivedAmount: num(row.received_amount ?? 0) } : {}),
       // R-022 复刻波 1：没有来源的空值保持 null，老客户端形状不变（多一个空键）。
       quotationId: row.quotation_id ?? null,
@@ -683,6 +769,9 @@ function lineView(
       ? null
       : dayString(row.delivery_date),
     note: row.note ?? null,
+    unitRelation: row.unit_relation ?? null,
+    baseQty: row.base_qty === null || row.base_qty === undefined ? null : num(row.base_qty),
+    auxUnit: row.aux_unit ?? null,
     taxRate: row.tax_rate === null || row.tax_rate === undefined ? null : num(row.tax_rate),
     remainingQty: remaining,
     ...(withPrice
@@ -713,9 +802,12 @@ function validateLines(lines: readonly LineInput[]): void {
     const badQty = typeof line.qty !== 'number' || !Number.isFinite(line.qty) || line.qty <= 0;
     const badPrice = line.price !== undefined && line.price !== null &&
       (!Number.isFinite(line.price) || line.price < 0);
+    const badBaseQty = line.baseQty !== undefined && line.baseQty !== null &&
+      !Number.isFinite(line.baseQty);
     if (badItem) invalid.push({ line: row, field: 'item' });
     if (badQty) invalid.push({ line: row, field: 'qty' });
     if (badPrice) invalid.push({ line: row, field: 'price' });
+    if (badBaseQty) invalid.push({ line: row, field: 'baseQty' });
     if (!badItem && seen.has(line.itemId)) {
       duplicated.push({ line: row, field: 'item' });
       duplicateDetail ??= line.itemId;
@@ -796,6 +888,23 @@ async function assertOrderDicts(
   }
 }
 
+/**
+ * RS-SAL-004：销售方存 `sales_party` 字典码；给了值就必须是字典里在用的项。
+ * 空值表示未填，直接放行（字典本身可以为空）。
+ */
+async function assertSalesPartyCode(
+  tx: DatabaseConnection,
+  code?: string | null,
+): Promise<void> {
+  if (code === undefined || code === null || code === '') return;
+  try {
+    await assertActiveCodes(tx, 'sales_party', [code]);
+  } catch (error) {
+    if (error instanceof BizDictRuleError) fail('dict-code-invalid', error.code);
+    throw error;
+  }
+}
+
 /** 经办人显式给出时必须是 R-011 的在职员工。 */
 async function requireActivePerson(knex: Knex, userId: string): Promise<void> {
   const row = await knex<{ user_id: string; status: string }>('employees')
@@ -864,9 +973,32 @@ export interface PurchaseOption {
 const HEAD_WHITELIST = [
   'orderDate', 'remark', 'warehouseId', 'projectCode',
   'settlementCode', 'customerOrderNo', 'discountAmount',
+  // RS-SAL-004：销售方码进操作记录（只记改过 / 改成什么）。
+  'salesPartyCode',
 ] as const;
 const SENSITIVE_FIELDS = ['contactPhone', 'deliveryAddress', 'contactName', 'handlerUserId'] as const;
+/**
+ * 2026-12-04 审计漏洞：建单只能由本人录（POST 指定别人 422，见 A 方案）；编辑时允许
+ * 有 proxyEntry 授权的人改经办人，但「谁实际改的」与「业务上记在谁名下」必须是两条可查的身份。
+ * 经办人本身是敏感字段，只记「改过」；这条单独的痕迹记操作人、业务经办人（以及改人时的旧经办人），
+ * 不记电话、邮箱这类人员详细。改人时新经办人可以为空（清空），此时 handler 为 null。
+ */
+const HANDLER_PROXY_FIELD = 'handlerProxy';
+function proxyEntry(
+  actor: OperationActor,
+  handler: PersonRef | null,
+  mode: 'proxy-entry' | 'handler-change',
+  before?: PersonRef | null,
+): ChangeEntry {
+  return {
+    field: HANDLER_PROXY_FIELD,
+    ...(before === undefined ? {} : { before }),
+    after: { mode, actor, handler },
+  };
+}
 const STATUS_WHITELIST = ['status', 'submittedAt'] as const;
+/** RS-PUR-023：打印状态是记录状态，操作记录里只记这一项。 */
+const PRINT_WHITELIST = ['printStatus'] as const;
 
 /** 操作人姓名按 byUserId 在同一事务里查快照，不扩路由层的授权。 */
 async function operationActor(knex: Knex, userId: string): Promise<OperationActor> {
@@ -882,8 +1014,12 @@ export interface OrderMutations {
     transaction?: DatabaseConnection, requestId?: string, reason?: string,
   ): Promise<OrderRecord>;
   update(kind: OrderKind, id: string, input: UpdateOrderInput, byUserId?: string, requestId?: string): Promise<OrderRecord>;
+  /** RS-SAL-016：只复制本单的表头与明细到一张新草稿；下游、金额、附件、来源键与操作记录都不带。 */
+  copy(kind: OrderKind, id: string, input: CopyOrderInput, byUserId: string, requestId: string): Promise<OrderRecord>;
   submit(kind: OrderKind, id: string, byUserId: string, requestId: string): Promise<OrderRecord>;
   cancel(kind: OrderKind, id: string, byUserId: string, requestId: string, reason?: string): Promise<OrderRecord>;
+  /** RS-PUR-023：只把采购订单的打印记录状态置为 printed，不触发任何打印。 */
+  markPrinted(kind: OrderKind, id: string, byUserId: string, requestId: string): Promise<OrderRecord>;
   issue(
     kind: OrderKind,
     id: string,
@@ -901,6 +1037,24 @@ export class DatabaseOrderReader implements OrderReader {
 
   private async knex(): Promise<Knex> {
     return await this.database.connection().client<Knex>();
+  }
+
+  /**
+   * RS-SAL-019②：排序在取页前的 SQL 里做，分页之后在内存里排会漏掉别页的行。
+   * 采购端点没有这个入参，仍保持原来的创建时间倒序。空金额两个方向都排最后。
+   */
+  private applyListOrder<TRecord extends object = Record<string, unknown>, TResult = unknown[]>(
+    builder: Knex.QueryBuilder<TRecord, TResult>,
+    kind: OrderKind,
+    query: OrderListQuery,
+  ): Knex.QueryBuilder<TRecord, TResult> {
+    const column = kind === 'sales' && query.sort !== undefined
+      ? LIST_SORT_COLUMNS[query.sort]
+      : undefined;
+    if (column !== undefined) void builder.orderBy(column, query.order ?? 'desc', 'last');
+    // 同值按创建时间倒序、id 升序收口，和改动前的默认顺序一致。
+    void builder.orderBy('created_at', 'desc').orderBy('id', 'asc');
+    return builder;
   }
 
   /** 列表与页脚合计共用同一组筛选：任何一处改条件，两边一起变。 */
@@ -966,6 +1120,9 @@ export class DatabaseOrderReader implements OrderReader {
         }
         if (query.settlementCode !== undefined) void builder.where('settlement_code', query.settlementCode);
         if (query.currencyCode !== undefined) void builder.where('currency_code', query.currencyCode);
+        if (query.salesPartyCode !== undefined) {
+          void builder.where('sales_party_code', query.salesPartyCode);
+        }
       }
     });
   }
@@ -979,10 +1136,7 @@ export class DatabaseOrderReader implements OrderReader {
     const knex = await this.knex();
     const base = this.listBase(knex, kind, query);
     const total = await countOf(base);
-    const rows = (await base
-      .clone()
-      .orderBy('created_at', 'desc')
-      .orderBy('id', 'asc')
+    const rows = (await this.applyListOrder(base.clone(), kind, query)
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize)) as HeaderRow[];
     // R-022 复刻补齐第 4 条返工：列表行不回 handler（只在详情回），这里也不再查人员名。
@@ -993,6 +1147,10 @@ export class DatabaseOrderReader implements OrderReader {
     const customers = kind === 'sales'
       ? await customerSummariesOf(knex, rows.map((row) => row.customer_id))
       : new Map<string, { id: string; code: string; name: string }>();
+    // RS-SAL-004：列表行也回销售方名称；码缺失时回码本身。
+    const salesParties = kind === 'sales'
+      ? await salesPartiesOf(knex, rows.map((row) => row.sales_party_code))
+      : new Map<string, { code: string; name: string }>();
     return {
       items: rows.map((row) => {
         const view = headerView(kind, row, withPrice);
@@ -1007,6 +1165,7 @@ export class DatabaseOrderReader implements OrderReader {
           customer: row.customer_id === null
             ? null
             : customers.get(row.customer_id) ?? null,
+          salesParty: salesPartyView(row.sales_party_code, salesParties),
           receiptStatus: receipt.get(row.id) ?? 'none',
           invoiceStatus: invoiceStatusOf(invoiced, payable),
           itemSummary,
@@ -1029,11 +1188,10 @@ export class DatabaseOrderReader implements OrderReader {
     const rows = (await base.clone().select('payable_total')) as unknown as {
       payable_total: string | number | null;
     }[];
-    const pageRows = (await base
-      .clone()
-      .select('payable_total')
-      .orderBy('created_at', 'desc')
-      .orderBy('id', 'asc')
+    // 与列表同一顺序取页：排序后「本页合计」算的必须是屏幕上这一页。
+    const pageRows = (await this.applyListOrder(
+      base.clone().select('payable_total'), kind, query,
+    )
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize)) as unknown as {
         payable_total: string | number | null;
@@ -1264,6 +1422,13 @@ async function readDetail(
       .select('doc_no').where({ id: row.purchase_request_id }).first();
     purchaseRequestDocNo = request?.doc_no ?? null;
   }
+  // RS-PUR-023：上游销售订单的回链显示单号，不是内部编号；只在绑定时多查这一列。
+  let upstreamSalesOrderNo: string | null = null;
+  if (kind === 'purchase' && row.upstream_sales_order_id !== null && row.upstream_sales_order_id !== undefined) {
+    const upstream = await knex<{ id: string; order_no: string }>('sales_orders')
+      .select('order_no').where({ id: row.upstream_sales_order_id }).first();
+    upstreamSalesOrderNo = upstream?.order_no ?? null;
+  }
   const partnerId = kind === 'purchase' ? row.supplier_id : row.customer_id;
   const partner = partnerId === null
     ? undefined
@@ -1272,7 +1437,7 @@ async function readDetail(
     .where({ order_id: id })
     .orderBy('id', 'asc');
   const issued = await issuedByItem(knex, kind, id);
-  const handlers = await handlersOf(knex, [row.handler_user_id]);
+  const handlers = await handlersOf(knex, [row.handler_user_id, row.created_by_id]);
   const views = lines.map((line) => lineView(
     kind,
     line,
@@ -1283,7 +1448,12 @@ async function readDetail(
     ...headerView(kind, row, withPrice),
     // handler 只在详情回（R-022 复刻补齐第 4 条的契约）；列表投影不带这个键。
     handler: handlers.get(row.handler_user_id ?? '') ?? null,
+    // 实际录入人也只在详情回：跟业务经办人分开，代录才查得出来是谁录的。
+    createdBy: handlers.get(row.created_by_id ?? '') ?? null,
   };
+  const salesParties = kind === 'sales'
+    ? await salesPartiesOf(knex, [row.sales_party_code])
+    : new Map<string, { code: string; name: string }>();
   const fileViews = await docFiles.filesOf(knex, kind === 'purchase' ? 'purchase_order' : 'sales_order', id);
   const legacyLinks = await legacyLinksOf(
     knex,
@@ -1296,6 +1466,7 @@ async function readDetail(
       supplierId: row.supplier_id ?? '',
       supplier: partnerView(partner),
       ...(purchaseRequestDocNo !== null ? { purchaseRequestDocNo } : {}),
+      ...(upstreamSalesOrderNo !== null ? { upstreamSalesOrderNo } : {}),
       lines: views,
       files: fileViews,
       legacyLinks,
@@ -1304,6 +1475,7 @@ async function readDetail(
       ...summary,
       customerId: row.customer_id ?? '',
       customer: partnerView(partner),
+      salesParty: salesPartyView(row.sales_party_code, salesParties),
       lines: views,
       files: fileViews,
       legacyLinks,
@@ -1352,6 +1524,19 @@ export class DatabaseOrderMutations implements OrderMutations {
     if (row.status !== undefined && row.status !== 'active') return fail('partner-inactive', partnerId);
   }
 
+  /** RS-PUR-023：上游只能是销售订单；空值表示不绑定，给值时必须存在且未取消。 */
+  private async requireUpstreamSalesOrder(
+    knex: Knex,
+    upstreamSalesOrderId: string | null | undefined,
+  ): Promise<void> {
+    if (upstreamSalesOrderId === undefined || upstreamSalesOrderId === null) return;
+    const row = await knex<{ id: string; status: string }>('sales_orders')
+      .select('status').where({ id: upstreamSalesOrderId }).first();
+    if (row === undefined || row.status === 'cancelled') {
+      fail('upstream-order-invalid', upstreamSalesOrderId);
+    }
+  }
+
   private async requireHeader(
     knex: Knex,
     kind: OrderKind,
@@ -1388,6 +1573,9 @@ export class DatabaseOrderMutations implements OrderMutations {
         tax_amount: amount.taxAmount,
         tax_included_amount: amount.taxIncludedAmount,
         note: line.note ?? null,
+        unit_relation: line.unitRelation ?? null,
+        base_qty: line.baseQty ?? null,
+        aux_unit: line.auxUnit ?? null,
       });
     }
   }
@@ -1414,6 +1602,7 @@ export class DatabaseOrderMutations implements OrderMutations {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
       await this.requirePartner(knex, kind, input.partnerId);
+      if (kind === 'purchase') await this.requireUpstreamSalesOrder(knex, input.upstreamSalesOrderId);
       await assertItemsActive(knex, input.lines.map((line) => line.itemId));
       if (input.warehouseId !== undefined && input.warehouseId !== null) {
         const warehouse = await knex<{ id: string; status: string }>('warehouses')
@@ -1422,6 +1611,7 @@ export class DatabaseOrderMutations implements OrderMutations {
         if (warehouse.status !== 'active') fail('warehouse-inactive', input.warehouseId);
       }
       await assertOrderDicts(tx, input.settlementCode, input.projectCode);
+      if (kind === 'sales') await assertSalesPartyCode(tx, input.salesPartyCode);
       let handlerUserId: string | null = null;
       if (input.handlerUserId !== undefined && input.handlerUserId !== null) {
         await requireActivePerson(knex, input.handlerUserId);
@@ -1429,6 +1619,14 @@ export class DatabaseOrderMutations implements OrderMutations {
       } else if (input.handlerUserId === undefined && await isActivePerson(knex, byUserId)) {
         handlerUserId = byUserId;
       }
+      const actor = await operationActor(knex, byUserId);
+      const handler = handlerUserId === null
+        ? undefined
+        : (await handlersOf(knex, [handlerUserId])).get(handlerUserId);
+      // 经办人不是登录人就是代录：业务归属照收，但实际操作人必须单独留痕。
+      const proxyChanges: ChangeEntry[] = handler !== undefined && handler.userId !== byUserId
+        ? [proxyEntry(actor, handler, 'proxy-entry')]
+        : [];
       const amounts = computedAmounts(input.lines);
       const totals = headerTotals(amounts, input.discountAmount ?? 0);
       const config = CONFIG[kind];
@@ -1455,10 +1653,15 @@ export class DatabaseOrderMutations implements OrderMutations {
             quotation_id: input.quotationId ?? null,
             // R-022 复刻补齐第 4 条：新建时服务端填 CNY；老单据不回填。
             currency_code: 'CNY',
+            // RS-SAL-004：销售方只存码；空着表示未填。
+            sales_party_code: (input.salesPartyCode ?? '').trim() || null,
           }
           : {}),
         ...(kind === 'purchase'
-          ? { purchase_request_id: input.purchaseRequestId ?? null }
+          ? {
+            purchase_request_id: input.purchaseRequestId ?? null,
+            upstream_sales_order_id: input.upstreamSalesOrderId ?? null,
+          }
           : {}),
         handler_user_id: handlerUserId,
         discount_amount: totals.discountAmount,
@@ -1481,13 +1684,17 @@ export class DatabaseOrderMutations implements OrderMutations {
         ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', after: input.projectCode }]),
         ...(input.settlementCode === undefined ? [] : [{ field: 'settlementCode', after: input.settlementCode }]),
         ...(input.customerOrderNo === undefined ? [] : [{ field: 'customerOrderNo', after: input.customerOrderNo }]),
+        ...(kind === 'sales' && input.salesPartyCode !== undefined
+          ? [{ field: 'salesPartyCode', after: input.salesPartyCode }]
+          : []),
         { field: 'discountAmount', after: totals.discountAmount },
         { field: 'lineCount', after: input.lines.length },
+        ...proxyChanges,
         // 完整联系方式进摘要也只记「改过」，值不入库。
         ...(input.contactPhone === undefined ? [] : [{ field: 'contactPhone', after: input.contactPhone }]),
         ...(input.deliveryAddress === undefined ? [] : [{ field: 'deliveryAddress', after: input.deliveryAddress }]),
       ];
-      await recordOperation(knex, await operationActor(knex, byUserId), {
+      await recordOperation(knex, actor, {
         docType: kind === 'purchase' ? 'purchaseOrders' : 'salesOrders',
         docId: id,
         docNo: orderNo,
@@ -1499,6 +1706,7 @@ export class DatabaseOrderMutations implements OrderMutations {
           ...HEAD_WHITELIST,
           kind === 'purchase' ? 'supplierId' : 'customerId',
           'lineCount',
+          HANDLER_PROXY_FIELD,
         ],
         sensitiveFields: SENSITIVE_FIELDS,
       });
@@ -1534,12 +1742,17 @@ export class DatabaseOrderMutations implements OrderMutations {
         input.customerOrderNo === undefined &&
         input.handlerUserId === undefined &&
         input.discountAmount === undefined &&
+        input.salesPartyCode === undefined &&
+        input.upstreamSalesOrderId === undefined &&
         input.fileIds === undefined
       ) {
         return fail('empty-update');
       }
       if (input.partnerId !== undefined) {
         await this.requirePartner(knex, kind, input.partnerId);
+      }
+      if (kind === 'purchase' && input.upstreamSalesOrderId !== undefined) {
+        await this.requireUpstreamSalesOrder(knex, input.upstreamSalesOrderId);
       }
       if (input.warehouseId !== undefined && input.warehouseId !== null) {
         const warehouse = await knex<{ id: string; status: string }>('warehouses')
@@ -1548,8 +1761,23 @@ export class DatabaseOrderMutations implements OrderMutations {
         if (warehouse.status !== 'active') fail('warehouse-inactive', input.warehouseId);
       }
       await assertOrderDicts(tx, input.settlementCode, input.projectCode);
+      if (kind === 'sales') await assertSalesPartyCode(tx, input.salesPartyCode);
       if (input.handlerUserId !== undefined && input.handlerUserId !== null) {
         await requireActivePerson(knex, input.handlerUserId);
+      }
+      const actor = await operationActor(knex, byUserId);
+      const proxyChanges: ChangeEntry[] = [];
+      if (input.handlerUserId !== undefined && input.handlerUserId !== header.handler_user_id) {
+        const refs = await handlersOf(knex, [header.handler_user_id, input.handlerUserId]);
+        const before = header.handler_user_id === null
+          ? null
+          : refs.get(header.handler_user_id) ?? null;
+        const after = input.handlerUserId === null
+          ? null
+          : refs.get(input.handlerUserId) ?? null;
+        // 只要经办人真的变了就记一条：旧经办人、新经办人和实际执行人一起留在同一条里。
+        // 新经办人是操作人本人时也记 —— 否则「谁把单子改回自己」会没有痕迹。
+        proxyChanges.push(proxyEntry(actor, after, 'handler-change', before));
       }
       let amounts: readonly AmountLineResult[] | undefined;
       if (input.lines !== undefined) {
@@ -1569,6 +1797,12 @@ export class DatabaseOrderMutations implements OrderMutations {
         ...(input.settlementCode === undefined ? {} : { settlement_code: input.settlementCode }),
         ...(input.projectCode === undefined ? {} : { project_code: input.projectCode }),
         ...(input.customerOrderNo === undefined ? {} : { customer_order_no: input.customerOrderNo }),
+        ...(kind === 'sales' && input.salesPartyCode !== undefined
+          ? { sales_party_code: (input.salesPartyCode ?? '').trim() || null }
+          : {}),
+        ...(kind === 'purchase' && input.upstreamSalesOrderId !== undefined
+          ? { upstream_sales_order_id: input.upstreamSalesOrderId }
+          : {}),
         ...(input.handlerUserId === undefined ? {} : { handler_user_id: input.handlerUserId }),
         updated_at: new Date(),
       };
@@ -1601,9 +1835,16 @@ export class DatabaseOrderMutations implements OrderMutations {
         ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', before: header.project_code, after: input.projectCode }]),
         ...(input.settlementCode === undefined ? [] : [{ field: 'settlementCode', before: header.settlement_code, after: input.settlementCode }]),
         ...(input.customerOrderNo === undefined ? [] : [{ field: 'customerOrderNo', before: header.customer_order_no ?? null, after: input.customerOrderNo }]),
+        ...(kind === 'sales' && input.salesPartyCode !== undefined
+          ? [{ field: 'salesPartyCode', before: header.sales_party_code ?? null, after: input.salesPartyCode }]
+          : []),
+        ...(kind === 'purchase' && input.upstreamSalesOrderId !== undefined
+          ? [{ field: 'upstreamSalesOrderId', before: header.upstream_sales_order_id ?? null, after: input.upstreamSalesOrderId }]
+          : []),
         ...(input.contactPhone === undefined ? [] : [{ field: 'contactPhone', before: header.contact_phone, after: input.contactPhone }]),
+        ...proxyChanges,
       ];
-      await recordOperation(knex, await operationActor(knex, byUserId), {
+      await recordOperation(knex, actor, {
         docType: kind === 'purchase' ? 'purchaseOrders' : 'salesOrders',
         docId: id,
         docNo: header.order_no,
@@ -1612,7 +1853,8 @@ export class DatabaseOrderMutations implements OrderMutations {
         requestId: requestId ?? randomUUID(),
         whitelist: [
           ...HEAD_WHITELIST,
-          kind === 'purchase' ? 'supplierId' : 'customerId',
+          ...(kind === 'purchase' ? ['supplierId', 'upstreamSalesOrderId'] : ['customerId']),
+          HANDLER_PROXY_FIELD,
         ],
         sensitiveFields: SENSITIVE_FIELDS,
       });
@@ -1620,6 +1862,77 @@ export class DatabaseOrderMutations implements OrderMutations {
         knex, kind === 'purchase' ? 'purchase_order' : 'sales_order', id, input.fileIds, byUserId,
       );
       return await this.detailIn(knex, kind, id);
+    });
+  }
+
+  /** RS-PUR-023：记录「已打印」，不是真的打印。只对采购订单开放，重复置位幂等。 */
+  public async markPrinted(
+    kind: OrderKind,
+    id: string,
+    byUserId: string,
+    requestId: string,
+  ): Promise<OrderRecord> {
+    if (kind !== 'purchase') fail('not-issuable', 'markPrinted 只支持采购订单');
+    return await this.inTransaction(undefined, async (tx) => {
+      const knex = await this.knex(tx);
+      const header = await this.requireHeader(knex, kind, id);
+      if (header.print_status !== 'printed') {
+        await knex('purchase_orders').where({ id }).update({
+          print_status: 'printed', updated_at: new Date(),
+        });
+        await recordOperation(knex, await operationActor(knex, byUserId), {
+          docType: 'purchaseOrders',
+          docId: id,
+          docNo: header.order_no,
+          action: 'update',
+          changeSummary: {
+            changed: [{ field: 'printStatus', before: header.print_status, after: 'printed' }],
+          },
+          requestId,
+          whitelist: PRINT_WHITELIST,
+          sensitiveFields: SENSITIVE_FIELDS,
+        });
+      }
+      return await this.detailIn(knex, kind, id);
+    });
+  }
+
+  /**
+   * R-022 第三批 RS-SAL-016：复制销售订单成一张新草稿。
+   * 表头只带客户、仓库、联系人、交货地址、结算方式、项目、销售方、经办人与优惠金额；
+   * 明细连单价一起复制，由 create 重新发号、重算金额并写这条新单自己的操作记录。
+   * 备注、来源键、附件、下游数量与已收 / 已开票金额都不带过来，原单一个字节不改。
+   */
+  public async copy(
+    kind: OrderKind,
+    id: string,
+    input: CopyOrderInput,
+    byUserId: string,
+    requestId: string,
+  ): Promise<OrderRecord> {
+    if (kind !== 'sales') fail('not-copyable', '只支持销售订单复制');
+    return await this.inTransaction(undefined, async (tx) => {
+      const knex = await this.knex(tx);
+      const header = await knex<HeaderRow>(CONFIG[kind].headerTable)
+        .where({ id }).forUpdate().first();
+      if (header === undefined) fail('sales-order-not-found', id);
+      if (header.status === 'cancelled') fail('not-copyable', id);
+      const lines = await this.linesAsInputs(knex, kind, id);
+      return await this.create(kind, {
+        partnerId: header.customer_id ?? '',
+        orderDate: input.orderDate ?? dayString(header.order_date),
+        remark: '',
+        warehouseId: header.warehouse_id,
+        contactName: header.contact_name,
+        contactPhone: header.contact_phone,
+        deliveryAddress: header.delivery_address,
+        settlementCode: header.settlement_code,
+        projectCode: header.project_code,
+        handlerUserId: header.handler_user_id,
+        discountAmount: num(header.discount_amount ?? 0),
+        ...(kind === 'sales' ? { salesPartyCode: header.sales_party_code ?? null } : {}),
+        lines,
+      }, byUserId, tx, requestId);
     });
   }
 
@@ -1640,6 +1953,9 @@ export class DatabaseOrderMutations implements OrderMutations {
       taxRate: row.tax_rate === null || row.tax_rate === undefined ? null : num(row.tax_rate),
       deliveryDate: row.delivery_date === null || row.delivery_date === undefined ? null : dayString(row.delivery_date),
       note: row.note,
+      unitRelation: row.unit_relation ?? null,
+      baseQty: row.base_qty === null || row.base_qty === undefined ? null : num(row.base_qty),
+      auxUnit: row.aux_unit ?? null,
     }));
   }
 
@@ -1784,7 +2100,7 @@ export class DatabaseOrderMutations implements OrderMutations {
         timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
       }).format(new Date());
       // 生成的草稿带头的联系信息与经办人（当前操作人，不是订单上的经办人），
-      // 以及算过金额的行带来的含税单价与税率；没算金额的行不带价格。
+      // 以及订单行上的单价与税率；单价和税率各自独立判断，税率没填也要把单价带过去。
       const stockDoc = await this.stock.createDoc(
         {
           docType: config.docType,
@@ -1800,17 +2116,21 @@ export class DatabaseOrderMutations implements OrderMutations {
           projectCode: header.project_code,
           lines: selected.map((entry) => {
             const line = orderLines.find((row) => row.id === entry.lineId)!;
-            const priced = line.tax_rate !== null && line.tax_rate !== undefined;
+            const hasPrice = line.price !== null && line.price !== undefined;
+            const hasTaxRate = line.tax_rate !== null && line.tax_rate !== undefined;
             return {
               itemId: line.item_id,
               warehouseId: input.warehouseId,
               qty: entry.qty,
               batchNo: '',
-              ...(priced
+              ...(hasPrice || hasTaxRate
                 ? {
-                    taxIncludedPrice: line.price === null ? null : num(line.price),
-                    taxRate: num(line.tax_rate),
-                    taxExcludedPrice: line.tax_excluded_price === null ? null : num(line.tax_excluded_price),
+                    ...(hasPrice ? { taxIncludedPrice: num(line.price) } : {}),
+                    ...(hasTaxRate ? { taxRate: num(line.tax_rate) } : {}),
+                    // 没税率时未税单价会触发金额算法的 line-price-invalid，不要带过去。
+                    ...(hasTaxRate && line.tax_excluded_price !== null && line.tax_excluded_price !== undefined
+                      ? { taxExcludedPrice: num(line.tax_excluded_price) }
+                      : {}),
                   }
                 : {}),
             };
@@ -1831,7 +2151,8 @@ export class DatabaseOrderMutations implements OrderMutations {
         action: 'create',
         reason: `生成库存单据 ${stockDoc.docNo}`,
         changeSummary: {
-          changed: [{ field: 'stockDocId', after: String(stockDoc.id) }],
+          // 直接记单号：操作记录展示层不该拿这个 id 再查一次，也不该显示裸 UUID。
+          changed: [{ field: 'stockDocId', after: String(stockDoc.docNo) }],
         },
         requestId,
         whitelist: ['stockDocId'],

@@ -16,11 +16,12 @@ import { RecordRoute } from '#components/erp/form-route';
 import { useRecord } from '#components/erp/record';
 import { RowActions } from '#components/row-actions';
 import { Button } from '#components/ui/button';
-import { HandCoinsIcon } from 'lucide-react';
+import { BadgePercentIcon, HandCoinsIcon } from 'lucide-react';
 
 import type { Contact, SupplierDetail } from './client.js';
 import { useSupplierGroupName } from './dictionaries.js';
 import { SUPPLIERS_RESOURCE } from './page-id.js';
+import { SUPPLIER_QUOTATIONS_RESOURCE } from '../supplier-quotations/page-id.js';
 import { EXPENSES_RESOURCE } from '../finance/page-id.js';
 import { PURCHASE_ORDERS_RESOURCE } from '../purchase-orders/page-id.js';
 
@@ -44,8 +45,11 @@ export default function SupplierDetailPage(): ReactElement {
   const orderView = useCan({ resource: PURCHASE_ORDERS_RESOURCE, action: 'view' });
   const logView = useCan({ resource: OPERATION_LOG_RESOURCE, action: 'query' });
   const payCreate = useCan({ resource: EXPENSES_RESOURCE, action: 'create' });
+  // R-071 条目 10 / R-015：「新建报价」跟 supplierQuotations.create 走，不替它放宽。
+  const quoteCreate = useCan({ resource: SUPPLIER_QUOTATIONS_RESOURCE, action: 'create' });
   const pending =
-    view.isPending || orderView.isPending || logView.isPending || payCreate.isPending;
+    view.isPending || orderView.isPending || logView.isPending ||
+    payCreate.isPending || quoteCreate.isPending;
   const record = useRecord<SupplierDetail>(
     `suppliers/${encodeURIComponent(supplierId)}`,
     !pending && view.can,
@@ -62,6 +66,7 @@ export default function SupplierDetailPage(): ReactElement {
             canViewOrders={orderView.can}
             canViewLogs={logView.can}
             canCreateExpense={!payCreate.isPending && payCreate.can}
+            canCreateQuotation={!quoteCreate.isPending && quoteCreate.can}
           />
         )}
       </RecordRoute>
@@ -75,17 +80,20 @@ function SupplierDrawer({
   canViewOrders,
   canViewLogs,
   canCreateExpense,
+  canCreateQuotation,
 }: {
   readonly detail: SupplierDetail;
   readonly canUpdate: boolean;
   readonly canViewOrders: boolean;
   readonly canViewLogs: boolean;
   readonly canCreateExpense: boolean;
+  readonly canCreateQuotation: boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const location = useLocation();
   const base = `/suppliers/${encodeURIComponent(detail.id)}`;
   const payTo = `/expenses/new?supplierId=${encodeURIComponent(detail.id)}`;
+  const newQuotationTo = `/supplier-quotations/new?supplierId=${encodeURIComponent(detail.id)}`;
   const groupName = useSupplierGroupName(detail.group, detail.group !== null);
 
   const contactColumns = useMemo<ColumnDef<Contact>[]>(() => {
@@ -142,8 +150,20 @@ function SupplierDrawer({
       description={t('suppliers.codeLabel', { code: detail.code })}
       wide
       footer={
-        canUpdate || canCreateExpense ? (
+        canUpdate || canCreateExpense || canCreateQuotation ? (
           <>
+            {/* 新建报价跟 supplierQuotations.create 走：报价是采购的单据，供应商页不替它放宽。 */}
+            {canCreateQuotation ? (
+              <Button
+                variant='outline'
+                nativeButton={false}
+                render={<Link to={newQuotationTo} />}
+                data-testid='supplier-new-quotation-button'
+              >
+                <BadgePercentIcon data-icon='inline-start' aria-hidden='true' />
+                {t('supplierQuotations.newFromSupplier')}
+              </Button>
+            ) : null}
             {/* 付款跟 expenses.create 走：支出记录是财务的单据，供应商页不替它放宽。 */}
             {canCreateExpense ? (
               <Button
@@ -215,6 +235,7 @@ function SupplierDrawer({
               value: detail.payeeBankCode,
             },
             { label: t('suppliers.fields.legalPerson'), value: detail.legalPerson },
+            { label: t('suppliers.fields.legacyAccount'), value: detail.legacyAccount },
             {
               label: t('erp.fields.status'),
               value:

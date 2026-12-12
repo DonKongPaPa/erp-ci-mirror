@@ -20,6 +20,12 @@ export interface DataTableViewOptionsProps<TData> {
   readonly className?: string;
   /** Label for a column in the menu; defaults to the column id. */
   readonly getColumnLabel?: (column: Column<TData, unknown>) => ReactNode;
+  /**
+   * Column ids that stay visible and are left out of the menu, such as the
+   * record link and the row actions. Lists that always show those columns own
+   * that decision; this component never hides them behind a checkbox.
+   */
+  readonly alwaysVisibleIds?: readonly string[];
 }
 
 /**
@@ -30,13 +36,15 @@ export function DataTableViewOptions<TData>({
   table,
   className,
   getColumnLabel,
+  alwaysVisibleIds,
 }: DataTableViewOptionsProps<TData>): ReactElement {
   const { t } = useTranslation();
   const columns = table
     .getAllColumns()
     .filter(
       (column) =>
-        typeof column.accessorFn !== 'undefined' && column.getCanHide(),
+        column.getCanHide() &&
+        !(alwaysVisibleIds ?? []).includes(column.id),
     );
 
   return (

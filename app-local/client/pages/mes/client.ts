@@ -76,8 +76,23 @@ export interface StepRow {
 
 export interface ListQuery {
   readonly q?: string;
+  /** RS-MFG-003：工序列表的两个筛选；导出沿用同一组。 */
+  readonly workCenterId?: string;
+  readonly displayStatus?: string;
   readonly page: number;
   readonly pageSize: number;
+}
+
+/** RS-MFG-004：导入返回；issues 是行级问题，合法行照常写入。 */
+export interface OperationImportResult {
+  readonly created: number;
+  readonly updated: number;
+  readonly issues: readonly {
+    readonly row: number;
+    readonly code: string;
+    readonly field: string;
+    readonly message: string;
+  }[];
 }
 
 export interface PriceQuery extends ListQuery {
@@ -210,6 +225,26 @@ export class MesSettingsClient {
       path: `${MES_ENDPOINTS.operations}/reorder`,
       method: 'POST',
       json: { items: [...items] },
+    });
+  }
+
+  /** RS-MFG-004：按同一组筛选导出全部匹配工序；返回 CSV 文本（带 BOM）。 */
+  async exportOperations(
+    query: Omit<ListQuery, 'page' | 'pageSize'>,
+  ): Promise<string> {
+    const csv = await this.api.request<string>({
+      path: `${MES_ENDPOINTS.operations}/export?${searchOf({ active: 'all', ...query })}`,
+    });
+    // fetch 的 text() 会按 UTF-8 规范剥掉 BOM；下载前补回，表格软件才认中文。
+    return `\uFEFF${csv.replace(/^\uFEFF/u, '')}`;
+  }
+
+  /** RS-MFG-004：整份 CSV 交给服务端按编码 upsert；行级问题随结果返回。 */
+  importOperations(csv: string): Promise<OperationImportResult> {
+    return this.api.request<OperationImportResult>({
+      path: `${MES_ENDPOINTS.operations}/import`,
+      method: 'POST',
+      json: { csv },
     });
   }
 }

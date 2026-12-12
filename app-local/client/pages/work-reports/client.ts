@@ -15,6 +15,8 @@ export interface WorkReportRow {
   /** 复刻补齐 第 6 条：工作中心 / 设备 / 质检状态。 */
   readonly workCenter?: { readonly id: string; readonly code: string | null; readonly name: string | null } | null;
   readonly equipment?: string | null;
+  /** RS-MFG-013：报工备注。 */
+  readonly note?: string | null;
   readonly inspectionStatus?: 'notInspected' | 'inspected' | null;
   readonly goodQty: number;
   readonly badQty: number;
@@ -102,6 +104,7 @@ export interface WorkReportBody {
   readonly simultaneousComplete: boolean;
   readonly workCenterId?: string | null;
   readonly equipment?: string | null;
+  readonly note?: string | null;
   readonly status: 'draft' | 'posted';
   /** R-092：扫（或手输）码定位工单时带上；没有 lookup 动作的前端不带这个键。 */
   readonly productUnitCode?: string;
@@ -115,6 +118,8 @@ export interface WorkReportPatch {
   readonly badQty: number;
   readonly defectItemId: string | null;
   readonly simultaneousComplete: boolean;
+  readonly equipment: string | null;
+  readonly note: string | null;
 }
 
 export interface ReportQuery {

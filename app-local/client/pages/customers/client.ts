@@ -61,6 +61,9 @@ export interface CustomerRow {
   readonly level: string | null;
   readonly followUpStatus: string | null;
   readonly lastContactAt: string | null;
+  /** RS-CUS-009：行末设置的状态；null 表示未设置。 */
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
   /** 服务端只在会话有 salesOrders.view 时回这个键；没有权限时不存在。 */
   readonly relatedOrderCount?: number;
   readonly createdAt: string;
@@ -89,6 +92,8 @@ export interface CustomerDetail {
   readonly files: readonly DocFile[];
   readonly contacts: readonly Contact[];
   readonly addresses: readonly Address[];
+  /** RS-CUS-022：新建人只有标识与姓名。 */
+  readonly createdBy: PersonRef | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   /** 只有写端点的回包才有：新建是否挂到已有实体、该实体是否也是供应商、改实体是否同时改了供应商。 */
@@ -97,6 +102,11 @@ export interface CustomerDetail {
   readonly sharedWithSupplier?: boolean;
   /** 详情端点也回这个布尔；只回答另一侧档案是否存在，不含另一侧字段。 */
   readonly alsoSupplier?: boolean;
+  /** RS-CUS-009：行末设置的状态；null 表示未设置。 */
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
+  /** RS-CUS-013：绑定百卓账号的外部标识，历史记录，不是凭据。 */
+  readonly legacyAccount: string | null;
 }
 
 export interface CustomField {
@@ -124,6 +134,7 @@ export interface CreateCustomerInput {
   readonly tagCodes?: readonly string[] | null;
   readonly legalPerson?: string | null;
   readonly followUpStatusCode?: string | null;
+  readonly legacyAccount?: string | null;
   readonly customFields?: readonly CustomField[] | null;
   readonly fileIds?: readonly string[];
 }
@@ -146,8 +157,12 @@ export interface UpdateCustomerInput {
   readonly tagCodes?: readonly string[] | null;
   readonly legalPerson?: string | null;
   readonly followUpStatusCode?: string | null;
+  readonly legacyAccount?: string | null;
   readonly customFields?: readonly CustomField[] | null;
   readonly fileIds?: readonly string[];
+  /** RS-CUS-009：只发要改的那一个键。 */
+  readonly hiddenFromMall?: boolean | null;
+  readonly isRecommended?: boolean | null;
 }
 
 export interface ContactInput {
@@ -247,6 +262,14 @@ export class CustomersClient {
     });
   }
 
+  /** P0：删联系人。服务端按 ownerId 限定；成功回 204，没有回包。 */
+  removeContact(id: string, contactId: string): Promise<void> {
+    return this.api.request<void>({
+      path: `customers/${encodeURIComponent(id)}/contacts/${encodeURIComponent(contactId)}`,
+      method: 'DELETE',
+    });
+  }
+
   addAddress(id: string, input: AddressInput): Promise<Address> {
     return this.api.request<Address>({
       path: `customers/${encodeURIComponent(id)}/addresses`,
@@ -264,6 +287,14 @@ export class CustomersClient {
       path: `customers/${encodeURIComponent(id)}/addresses/${encodeURIComponent(addressId)}`,
       method: 'PATCH',
       json: input,
+    });
+  }
+
+  /** P0：删交货地址。服务端按 customerId 限定；成功回 204，没有回包。 */
+  removeAddress(id: string, addressId: string): Promise<void> {
+    return this.api.request<void>({
+      path: `customers/${encodeURIComponent(id)}/addresses/${encodeURIComponent(addressId)}`,
+      method: 'DELETE',
     });
   }
 }

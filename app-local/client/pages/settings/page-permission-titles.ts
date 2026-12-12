@@ -18,6 +18,8 @@ export const pagePermissionTitles: PagePermissionTitles = {
   shiftNew: 'shifts.form.newTitle',
   shiftEdit: 'shifts.form.editTitle',
   shiftCopy: 'shifts.form.copyTitle',
+  // R-065 FIN-019：财务侧入库追踪表（无导航子路由，页面授权独立）。
+  deliveryTracking: 'deliveryTracking.title',
   // R-096 第三片：客户页的新建对话框与详情抽屉、编辑对话框继承列表页的页面授权。
   customerNew: 'customers.newTitle',
   customerDetail: 'customers.detailTitle',
@@ -25,6 +27,8 @@ export const pagePermissionTitles: PagePermissionTitles = {
   supplierNew: 'suppliers.newTitle',
   supplierDetail: 'suppliers.detailTitle',
   supplierEdit: 'suppliers.form.editTitle',
+  // R-071 条目 10 / R-015：供应商报价列表的新建弹窗继承列表页的页面授权。
+  supplierQuotationNew: 'supplierQuotations.newTitle',
   // R-020：仓库的新建、编辑是对话框，继承列表页的页面授权；单据的子页有自己的面包屑标题。
   warehouseNew: 'warehouses.form.newTitle',
   warehouseEdit: 'warehouses.form.editTitle',
@@ -41,6 +45,12 @@ export const pagePermissionTitles: PagePermissionTitles = {
   // R-072：业务字典的新建、编辑对话框继承列表页的页面授权，权限清单里要有可读的名字。
   bizDictNew: 'bizDict.form.newTitle',
   bizDictEdit: 'bizDict.form.editTitle',
+  // RS-SAL-036：阶段的新建、编辑对话框继承列表页的页面授权。
+  salesFlowStageNew: 'salesFlowStages.form.newTitle',
+  salesFlowStageEdit: 'salesFlowStages.form.editTitle',
+  // RS-SAL-038：业绩目标的新建、编辑弹窗继承列表页的页面授权。
+  salesTargetNew: 'salesTargets.form.newTitle',
+  salesTargetEdit: 'salesTargets.form.editTitle',
   // R-021 / R-022：采购订单、销售订单的子页与对话框继承列表页的页面授权，权限清单里要有可读的名字。
   purchaseOrderReceipt: 'purchaseOrders.receiptTitle',
   salesOrderIssue: 'salesOrders.receiptTitle',
@@ -51,4 +61,11 @@ export const pagePermissionTitles: PagePermissionTitles = {
   quotationFormulaEdit: 'quotationFormulas.form.editTitle',
   // R-068：导入工具只在设置区露出，权限清单沿用它的导航标题。
   imports: 'settings.imports',
+  // R-071 检验侧条目 6：检验结果列表不进侧栏，没有导航标题，权限清单里要有可读的名字。
+  inspectionResults: 'inspectionResults.title',
+  // RS-INV-029 / 030：两张查询页虽有自己的导航标题，仍显式登记权限清单的名字。
+  batchQuery: 'batchQuery.title',
+  slowMoving: 'slowMoving.title',
+  // 岗位与职级字典独立子页：权限清单沿用它的导航标题。
+  settingsEmployeeDictionaries: 'settings.employeeDictionaries',
 };

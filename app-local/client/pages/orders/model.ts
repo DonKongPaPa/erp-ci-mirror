@@ -2,6 +2,7 @@ import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { lineFieldErrors, serverMessage, type Translate } from '#components/erp/messages';
+import { dateTimeText } from '#lib/format';
 import { parseNumber } from '#lib/number-parse';
 
 import type {
@@ -118,15 +119,15 @@ export function formatNumber(
   }).format(value);
 }
 
-/** 金额：至少两位小数。 */
+/**
+ * 金额：至少两位小数，带货币符号。与 `orderDocs.money` 的 `¥{{amount}}` 是同一种写法；
+ * 数量与百分比请用 `formatNumber`，它不带货币符号。
+ */
 export const formatAmount = (value: number, locale: string): string =>
-  formatNumber(value, locale, 2);
+  `¥${formatNumber(value, locale, 2)}`;
 
 export function formatDateTime(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(iso));
+  return dateTimeText(iso, locale);
 }
 
 // ---------- 新建与编辑的表单 ----------
@@ -143,6 +144,11 @@ export interface LineDraft {
   readonly taxRate: string;
   readonly taxExcludedPrice: string;
   readonly note: string;
+  /** RS-SAL-005：单位关系 / 基本单位数量 / 辅助单位；只记录，不参与数量与金额。
+   *  报价单明细复用这个类型但本片不加列，所以三个键可缺省。 */
+  readonly unitRelation?: string;
+  readonly baseQty?: string;
+  readonly auxUnit?: string;
 }
 
 export interface OrderFormValues {
@@ -160,6 +166,10 @@ export interface OrderFormValues {
   readonly customerOrderNo: string;
   readonly handlerUserId: string;
   readonly discountAmount: string;
+  /** RS-SAL-004：销售方字典码；采购订单不显示也不发送。 */
+  readonly salesPartyCode: string;
+  /** RS-PUR-023：采购订单绑定的上游销售订单 id；销售订单不显示也不发送。 */
+  readonly upstreamSalesOrderId: string;
   readonly fileIds: readonly string[];
   /** 端点回过加片的键才在编辑时送 null 清空；老单据不夹带新键，保持旧请求形状。 */
   readonly hasAddons: boolean;
@@ -179,6 +189,8 @@ export const emptyOrderForm = (): OrderFormValues => ({
   customerOrderNo: '',
   handlerUserId: '',
   discountAmount: '',
+  salesPartyCode: '',
+  upstreamSalesOrderId: '',
   fileIds: [],
   hasAddons: false,
 });
@@ -192,6 +204,9 @@ export const newLine = (defaultTaxRate = ''): LineDraft => ({
   taxRate: defaultTaxRate,
   taxExcludedPrice: '',
   note: '',
+  unitRelation: '',
+  baseQty: '',
+  auxUnit: '',
 });
 
 export const orderFormOf = (order: Order): OrderFormValues => ({
@@ -210,6 +225,10 @@ export const orderFormOf = (order: Order): OrderFormValues => ({
         ? ''
         : String(line.taxExcludedPrice),
     note: line.note ?? '',
+    unitRelation: line.unitRelation ?? '',
+    baseQty:
+      line.baseQty === null || line.baseQty === undefined ? '' : String(line.baseQty),
+    auxUnit: line.auxUnit ?? '',
   })),
   warehouseId: order.warehouseId ?? '',
   contactName: order.contactName ?? '',
@@ -223,6 +242,8 @@ export const orderFormOf = (order: Order): OrderFormValues => ({
     order.discountAmount === null || order.discountAmount === undefined
       ? ''
       : String(order.discountAmount),
+  salesPartyCode: order.salesPartyCode ?? '',
+  upstreamSalesOrderId: order.upstreamSalesOrderId ?? '',
   fileIds: (order.files ?? []).map((file) => file.id),
   hasAddons:
     order.warehouseId !== undefined ||
@@ -230,7 +251,15 @@ export const orderFormOf = (order: Order): OrderFormValues => ({
     order.settlementCode !== undefined ||
     order.projectCode !== undefined ||
     order.discountAmount !== undefined ||
+    order.salesPartyCode !== undefined ||
+    order.upstreamSalesOrderId !== undefined ||
     order.lines.some((line) => line.taxRate !== undefined) ||
+    order.lines.some(
+      (line) =>
+        line.unitRelation !== undefined ||
+        line.baseQty !== undefined ||
+        line.auxUnit !== undefined,
+    ) ||
     (order.files?.length ?? 0) > 0,
 });
 
@@ -285,6 +314,15 @@ export function validateOrderForm(
       errors[`taxExcludedPrice-${line.key}`] = t('orderDocs.errors.priceInvalid');
     if ([...(line.note ?? '').trim()].length > 500)
       errors[`note-${line.key}`] = t('orderDocs.errors.noteTooLong');
+    if ([...(line.unitRelation ?? '').trim()].length > 32)
+      errors[`unitRelation-${line.key}`] = t('orderDocs.errors.auxUnitTooLong');
+    if ([...(line.auxUnit ?? '').trim()].length > 32)
+      errors[`auxUnit-${line.key}`] = t('orderDocs.errors.auxUnitTooLong');
+    if (
+      (line.baseQty ?? '').trim() &&
+      parseNumber(line.baseQty ?? '', { min: 0, decimals: 4 }) === undefined
+    )
+      errors[`baseQty-${line.key}`] = t('orderDocs.errors.priceInvalid');
   }
   if ((values.discountAmount ?? '').trim()) {
     const discount = parseDecimal(values.discountAmount ?? '');
@@ -316,6 +354,8 @@ export function orderInputOf(values: OrderFormValues): CreateOrderInput {
     projectCode: text(values.projectCode ?? '', clear),
     customerOrderNo: text(values.customerOrderNo ?? '', clear),
     handlerUserId: text(values.handlerUserId ?? '', clear),
+    salesPartyCode: text(values.salesPartyCode ?? '', clear),
+    upstreamSalesOrderId: text(values.upstreamSalesOrderId ?? '', clear),
     ...((values.discountAmount ?? '').trim()
       ? { discountAmount: Number(values.discountAmount) }
       : {}),
@@ -334,6 +374,15 @@ export function orderInputOf(values: OrderFormValues): CreateOrderInput {
         ? { taxExcludedPrice: Number(line.taxExcludedPrice) }
         : clear ? { taxExcludedPrice: null } : {}),
       ...((line.note ?? '').trim() || clear ? { note: (line.note ?? '').trim() || null } : {}),
+      ...((line.unitRelation ?? '').trim()
+        ? { unitRelation: (line.unitRelation ?? '').trim() }
+        : clear ? { unitRelation: null } : {}),
+      ...((line.baseQty ?? '').trim()
+        ? { baseQty: Number(line.baseQty) }
+        : clear ? { baseQty: null } : {}),
+      ...((line.auxUnit ?? '').trim()
+        ? { auxUnit: (line.auxUnit ?? '').trim() }
+        : clear ? { auxUnit: null } : {}),
     })),
   };
 }
@@ -369,6 +418,7 @@ export function orderFieldErrors(
     case 'ORDER_DISCOUNT_INVALID':
       return { lines: message };
     case 'ORDER_PERSON_INVALID':
+    case 'ORDER_HANDLER_NOT_SELF':
       return { handlerUserId: message };
     case 'ORDER_DICT_CODE_INVALID':
       return { settlementCode: message, projectCode: message };

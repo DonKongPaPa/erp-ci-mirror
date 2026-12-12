@@ -2,7 +2,7 @@ import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
@@ -76,7 +76,16 @@ export default function IssueFormPage(): ReactElement {
   const itemsView = useCan({ resource: ITEMS_RESOURCE, action: 'view' });
   const issueView = useCan({ resource: ISSUE_RESOURCE, action: 'view' });
 
-  const initial = useMemo(() => emptyIssueForm(today()), []);
+  // RS-MFG-015：内部生产单详情把来源工单放在 query 上，新建页直接带出来。
+  const [searchParams] = useSearchParams();
+  const prefillWorkOrderId = searchParams.get('workOrderId') ?? '';
+  const initial = useMemo(
+    () => ({
+      ...emptyIssueForm(today()),
+      ...(prefillWorkOrderId === '' ? {} : { workOrderId: prefillWorkOrderId }),
+    }),
+    [prefillWorkOrderId],
+  );
   const [values, setValues] = useState<IssueFormValues>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);

@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+import { parseChecklist } from './acceptance.js';
 import {
   type FeedbackState,
   emptyFeedbackState,
@@ -18,6 +19,11 @@ import {
  */
 
 const REGISTRY_RELATIVE = path.join('HANDOFF', 'tasks', 'feature-registry.json');
+const CHECKLIST_RELATIVE = path.join(
+  'HANDOFF',
+  'tasks',
+  'acceptance-checklist.json',
+);
 const STATE_RELATIVE = path.join('.local', 'feedback', 'state.json');
 const ATTACHMENTS_RELATIVE = path.join('.local', 'feedback', 'attachments');
 const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
@@ -83,6 +89,18 @@ export async function readRegistry() {
   } catch (error) {
     throw new FeedbackUnavailable(
       error instanceof Error ? error.message : '读取功能登记表失败',
+    );
+  }
+}
+
+/** 页面行读验收清单，沿用与 readRegistry 相同的找根与错误处理；只借 parseChecklist 解析，不改它的生成逻辑。 */
+export async function readChecklist() {
+  const file = path.join(resolveFeedbackRepoRoot(), CHECKLIST_RELATIVE);
+  try {
+    return parseChecklist(await readFile(file, 'utf8'));
+  } catch (error) {
+    throw new FeedbackUnavailable(
+      error instanceof Error ? error.message : '读取验收清单失败',
     );
   }
 }

@@ -95,6 +95,10 @@ import iqcPageGrantsSeed, {
   iqcPagePermissionSets,
   persistIqcPageGrants,
 } from '../../database/main/seeds/202611280025_seed_iqc_page_grants.js';
+import {
+  INSPECTION_RESULTS_PAGE_TARGETS,
+  inspectionResultsPageGrant,
+} from '../../database/main/seeds/202612020001_seed_inspection_results_page_grants.js';
 import mesGrantsSeed, {
   MES_ROLES,
   mesGrant as expectedMesGrant,
@@ -115,6 +119,10 @@ import {
   INTERNAL_COMPLETE_ROLES,
   internalCompleteGrantsFor,
 } from '../../database/main/seeds/202612010022_seed_internal_production_complete_grant.js';
+import {
+  supplierQuotationGrants,
+} from '../../database/main/seeds/202612010023_seed_supplier_quotation_grants.js';
+import { DELIVERY_TRACKING_PAGE_GRANT } from '../../database/main/seeds/202612020002_seed_delivery_tracking_page_grant.js';
 import { productUnitGrantsFor } from '../../database/main/seeds/202611280036_seed_product_unit_grants.js';
 import {
   PRODUCTION_MATERIAL_ROLES,
@@ -840,6 +848,19 @@ const expectedBomPageGrants = {
 type RoleGrants = Readonly<Record<string, readonly PermissionGrant[]>>;
 
 const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
+  // R-086 第 8 条：新种子给 sales 补流程阶段与目标动作，给 dept_manager 补目标动作（各带页面）。
+  '202612020002_seed_sales_goals_grants': {
+    sales: [
+      { resource: { type: 'composite', id: 'salesFlowStages' }, actions: [{ action: 'view' }, { action: 'create' }, { action: 'update' }] },
+      { resource: { type: 'page', id: 'salesFlowStages' }, actions: [{ action: 'access' }] },
+      { resource: { type: 'composite', id: 'salesTargets' }, actions: [{ action: 'view' }, { action: 'create' }, { action: 'update' }] },
+      { resource: { type: 'page', id: 'salesTargets' }, actions: [{ action: 'access' }] },
+    ],
+    dept_manager: [
+      { resource: { type: 'composite', id: 'salesTargets' }, actions: [{ action: 'view' }, { action: 'create' }, { action: 'update' }] },
+      { resource: { type: 'page', id: 'salesTargets' }, actions: [{ action: 'access' }] },
+    ],
+  },
   '202611280001_seed_business_permission_sets': {},
   '202611280002_seed_staff_approval_grants': {
     staff: [APPROVAL_GRANT],
@@ -976,6 +997,18 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   // R-023 复刻补齐（第三批）：新种子只给能下达内部生产单的两个角色补 complete。
   '202612010022_seed_internal_production_complete_grant':
     expectedInternalCompleteAdditions,
+  // R-071 条目 10 / R-015：新种子只给采购补供应商报价四动作与页面授权。
+  '202612010023_seed_supplier_quotation_grants': {
+    purchase: [...supplierQuotationGrants],
+  },
+  // R-071 检验侧条目 6：新种子只给质量员、质量主管与采购补检验结果页的页面授权（仓管不补）。
+  // RS-FIN-019：财务侧采购物品入库追踪表只给 finance 补一条页面授权。
+  '202612020002_seed_delivery_tracking_page_grant': {
+    finance: [DELIVERY_TRACKING_PAGE_GRANT],
+  },
+  '202612020001_seed_inspection_results_page_grants': Object.fromEntries(
+    INSPECTION_RESULTS_PAGE_TARGETS.map((role) => [role, [inspectionResultsPageGrant]]),
+  ),
 };
 
 /** 基础种子里已有的角色取 expectedRoles；craft 由 022 建、planning 由 003 建、production 由 031 建。 */

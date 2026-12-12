@@ -42,22 +42,20 @@ import { Textarea } from '#components/ui/textarea';
  */
 
 import {
-  byModule,
+  byDomain,
   byStatus,
-  inRegistryGroup,
+  checklistViews,
+  inChecklistGroup,
   KIND_KEY,
   KIND_ORDER,
   STATUS_KEY,
   STATUS_ORDER,
   targetLabel,
+  type ChecklistGroup,
+  type ChecklistViewRow,
   type FeedbackItem,
   type FeedbackSnapshot,
-  type RegistryGroup,
-  type RegistryViewRow,
-  registryViews,
 } from './model.js';
-
-const NOW = new Date().toISOString();
 
 /** 端点挂在应用的 basePath 下；<img> 不走 api.request，必须自己把挂载路径带上。 */
 function useAttachmentUrl(): (id: string) => string {
@@ -158,13 +156,13 @@ function FeedbackBoard({
   const [status, setStatus] = useState('all');
   const attachmentUrl = useAttachmentUrl();
   const [kind, setKind] = useState('all');
-  const [moduleFilter, setModuleFilter] = useState('all');
+  const [domainFilter, setDomainFilter] = useState('all');
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
-  const modules = useMemo(
-    () => [...new Set(snapshot.registry.map((row) => row.module))].sort(),
+  const domains = useMemo(
+    () => [...new Set(snapshot.checklist.map((row) => row.domain))].sort(),
     [snapshot],
   );
   const visible = useMemo(
@@ -172,17 +170,17 @@ function FeedbackBoard({
       snapshot.items.filter((item) => {
         if (status !== 'all' && item.status !== status) return false;
         if (kind !== 'all' && !item.kinds.includes(kind as never)) return false;
-        if (moduleFilter !== 'all') {
-          const row = snapshot.registry.find((entry) =>
-            item.target.kind === 'registry'
-              ? entry.id === item.target.registryId
-              : entry.route !== undefined && entry.route === item.route,
+        if (domainFilter !== 'all') {
+          const row = snapshot.checklist.find(
+            (entry) =>
+              item.target.kind === 'registry' &&
+              entry.id === item.target.registryId,
           );
-          if (row?.module !== moduleFilter) return false;
+          if (row?.domain !== domainFilter) return false;
         }
         return true;
       }),
-    [snapshot, status, kind, moduleFilter],
+    [snapshot, status, kind, domainFilter],
   );
   const chosen = visible.find((item) => item.id === selected) ?? null;
 
@@ -236,18 +234,18 @@ function FeedbackBoard({
           </SelectContent>
         </Select>
         <Select
-          value={moduleFilter}
-          onValueChange={(value) => setModuleFilter(value ?? 'all')}
+          value={domainFilter}
+          onValueChange={(value) => setDomainFilter(value ?? 'all')}
         >
           <SelectTrigger
-            aria-label={t('devTools.feedback.filterModule')}
+            aria-label={t('devTools.feedback.filterDomain')}
             className='w-40'
           >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value='all'>{t('devTools.feedback.all')}</SelectItem>
-            {modules.map((value) => (
+            {domains.map((value) => (
               <SelectItem key={value} value={value}>
                 {value}
               </SelectItem>
@@ -316,58 +314,39 @@ function FeedbackBoard({
   );
 }
 
-function RegistryBoard({
+function ChecklistBoard({
   rows,
-  seen,
-  scores,
   onSeen,
 }: {
-  readonly rows: readonly RegistryViewRow[];
-  readonly seen: Readonly<Record<string, string>>;
-  readonly scores: Readonly<Record<string, number>>;
+  readonly rows: readonly ChecklistViewRow[];
   readonly onSeen: (id: string) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const { runtime } = useClientApplication();
   const [query, setQuery] = useState('');
-  const [group, setGroup] = useState<RegistryGroup | 'all'>('all');
-  const [scoreSort, setScoreSort] = useState<'none' | 'asc' | 'desc'>('none');
+  const [group, setGroup] = useState<ChecklistGroup | 'all'>('all');
+  const base = runtime.basename.replace(/\/$/u, '');
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+
+  // 基地址取应用运行时的来源与挂载路径，不写死测试机地址：/customers → http(s)://<host>/main/customers。
+  const linkUrl = (url: string): string =>
+    `${origin}${base}${url.startsWith('/') ? url : `/${url}`}`;
+
   const filtered = useMemo(
     () =>
       rows.filter((row) => {
         const text = query.trim().toLowerCase();
         const match =
           !text ||
-          [row.module, row.page, row.feature, row.route ?? '', row.source].some(
-            (value) => value.toLowerCase().includes(text),
+          [row.id, row.domain, row.name, row.criteria].some((value) =>
+            value.toLowerCase().includes(text),
           );
-        if (!match) return false;
-        if (group === 'all') return true;
-        return (
-          (group === 'feedbacked' && row.feedbackCount > 0) ||
-          (group === 'seen' &&
-            row.feedbackCount === 0 &&
-            seen[row.id] !== undefined) ||
-          (group === 'unfeedbacked' &&
-            row.feedbackCount === 0 &&
-            seen[row.id] === undefined)
-        );
+        return match && (group === 'all' || inChecklistGroup([row], group).length === 1);
       }),
-    [rows, query, group, seen],
+    [rows, query, group],
   );
 
-  // R-088：功能分一列可排序；不排序时保持原来的模块分组顺序，「未反馈」仍单独成组。
-  const ordered = useMemo(() => {
-    if (scoreSort === 'none') return filtered;
-    return [...filtered].sort((left, right) => {
-      const difference = (scores[left.id] ?? 0) - (scores[right.id] ?? 0);
-      return (
-        (scoreSort === 'asc' ? difference : -difference) ||
-        left.id.localeCompare(right.id)
-      );
-    });
-  }, [filtered, scores, scoreSort]);
-
-  const forThisRow = (row: RegistryViewRow): void => {
+  const forThisRow = (row: ChecklistViewRow): void => {
     window.dispatchEvent(
       new CustomEvent('dev-feedback:target', { detail: row.id }),
     );
@@ -406,27 +385,12 @@ function RegistryBoard({
             </SelectItem>
           </SelectContent>
         </Select>
-        <Button
-          type='button'
-          size='sm'
-          variant='outline'
-          data-testid='sort-by-score'
-          aria-label={t('devTools.feedback.registrySortScore')}
-          onClick={() =>
-            setScoreSort((current) =>
-              current === 'none' ? 'desc' : current === 'desc' ? 'asc' : 'none',
-            )
-          }
-        >
-          {t('devTools.feedback.registryScore')}
-          {scoreSort === 'desc' ? ' ↓' : scoreSort === 'asc' ? ' ↑' : ''}
-        </Button>
       </div>
       {(['feedbacked', 'seen', 'unfeedbacked'] as const).map((key) => {
-        const grouped = byModule(inRegistryGroup(ordered, key));
+        const grouped = byDomain(inChecklistGroup(filtered, key));
         if (grouped.length === 0) return null;
         return (
-          <section key={key} data-testid={`registry-group-${key}`}>
+          <section key={key} data-testid={`checklist-group-${key}`}>
             <h3 className='mb-2 text-base font-semibold'>
               {t(
                 key === 'feedbacked'
@@ -437,77 +401,82 @@ function RegistryBoard({
               )}
             </h3>
             {grouped.map((entry) => (
-              <Collapsible key={entry.module} defaultOpen>
+              <Collapsible key={entry.domain} defaultOpen>
                 <CollapsibleTrigger className='text-sm font-medium'>
-                  {entry.module}（{entry.rows.length}）
+                  {entry.domain}（{entry.rows.length}）
                 </CollapsibleTrigger>
                 <CollapsibleContent>
-                  <div className='overflow-x-auto'>
-                    <table
-                      className='w-full text-left text-sm'
-                      data-testid={`registry-table-${entry.module}`}
-                    >
-                      <thead>
-                        <tr className='text-xs text-muted-foreground'>
-                          <th>{t('devTools.feedback.registryPage')}</th>
-                          <th>{t('devTools.feedback.registryFeature')}</th>
-                          <th>{t('devTools.feedback.registryRoute')}</th>
-                          <th>{t('devTools.feedback.registrySource')}</th>
-                          <th>{t('devTools.feedback.registryStatus')}</th>
-                          <th>{t('devTools.feedback.registryFeedbacks')}</th>
-                          <th>{t('devTools.feedback.registryScore')}</th>
-                          <th>{t('devTools.feedback.actions')}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {entry.rows.map((row) => (
-                          <tr
-                            key={row.id}
-                            data-testid={`registry-row-${row.id}`}
+                  <div className='flex flex-col gap-2'>
+                    {entry.rows.map((row) => (
+                      <article
+                        key={row.id}
+                        className='flex flex-col gap-2 rounded-lg border border-border bg-card p-4'
+                        data-testid={`checklist-card-${row.id}`}
+                      >
+                        <div className='flex flex-wrap items-start gap-2'>
+                          <Badge variant='outline'>{row.id}</Badge>
+                          <span className='min-w-0 flex-1 text-sm font-medium break-words'>
+                            {row.name}
+                          </span>
+                          <Badge variant='secondary'>{row.status}</Badge>
+                          <Badge
+                            data-testid={`checklist-verdict-${row.id}`}
+                            variant={row.verdict === '验收通过' ? 'default' : 'outline'}
                           >
-                            <td>{row.page}</td>
-                            <td>{row.feature}</td>
-                            <td>{row.route ?? '—'}</td>
-                            <td className='font-mono text-xs'>{row.source}</td>
-                            <td>
-                              {row.feedbackCount > 0
-                                ? t('devTools.feedback.registryFeedbacked')
-                                : row.seenAt
-                                  ? t('devTools.feedback.registrySeen')
-                                  : row.daysSinceBeta === null
-                                    ? t('devTools.feedback.notEnteredBeta')
-                                    : t('devTools.feedback.registryDays', {
-                                        days: row.daysSinceBeta,
-                                      })}
-                            </td>
-                            <td>{row.openCount}</td>
-                            <td data-testid={`registry-score-${row.id}`}>
-                              {scores[row.id] ?? '—'}
-                            </td>
-                            <td className='flex gap-1'>
-                              <Button
-                                type='button'
-                                size='sm'
-                                variant='outline'
-                                data-testid={`registry-seen-${row.id}`}
-                                onClick={() => onSeen(row.id)}
+                            {row.verdict}
+                          </Badge>
+                        </div>
+                        <p
+                          className='text-sm break-words whitespace-pre-wrap'
+                          data-testid={`checklist-criteria-${row.id}`}
+                        >
+                          <span className='font-medium text-muted-foreground'>
+                            {t('devTools.feedback.checklistCriteria')}：
+                          </span>
+                          {row.criteria}
+                        </p>
+                        <div className='flex flex-wrap items-center gap-2'>
+                          {row.links.length === 0 ? (
+                            <span className='text-xs text-muted-foreground'>
+                              {t('devTools.feedback.noDirectLink')}
+                            </span>
+                          ) : (
+                            row.links.map((link) => (
+                              <a
+                                key={link.url}
+                                href={linkUrl(link.url)}
+                                target='_blank'
+                                rel='noreferrer'
+                                className='text-sm text-primary underline underline-offset-4'
+                                data-testid={`checklist-link-${row.id}`}
                               >
-                                {t('devTools.feedback.markSeen')}
-                              </Button>
-                              <Button
-                                type='button'
-                                size='sm'
-                                variant='outline'
-                                data-testid={`registry-feedback-${row.id}`}
-                                onClick={() => forThisRow(row)}
-                              >
-                                {t('devTools.feedback.forThisRow')}
-                              </Button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                                {link.title} ↗
+                              </a>
+                            ))
+                          )}
+                        </div>
+                        <div className='flex flex-wrap gap-2'>
+                          <Button
+                            type='button'
+                            size='sm'
+                            variant='outline'
+                            data-testid={`checklist-seen-${row.id}`}
+                            onClick={() => onSeen(row.id)}
+                          >
+                            {t('devTools.feedback.markSeen')}
+                          </Button>
+                          <Button
+                            type='button'
+                            size='sm'
+                            variant='outline'
+                            data-testid={`checklist-feedback-${row.id}`}
+                            onClick={() => forThisRow(row)}
+                          >
+                            {t('devTools.feedback.forThisRow')}
+                          </Button>
+                        </div>
+                      </article>
+                    ))}
                   </div>
                 </CollapsibleContent>
               </Collapsible>
@@ -583,12 +552,7 @@ export default function FeedbackPage(): ReactElement {
   if (failed) return <p role='alert'>{t('devTools.feedback.loadFailed')}</p>;
   if (!snapshot) return <p>{t('devTools.feedback.loading')}</p>;
 
-  const rows = registryViews(
-    snapshot.registry,
-    snapshot.items,
-    effectiveSeen,
-    NOW,
-  );
+  const rows = checklistViews(snapshot.checklist, snapshot.items, effectiveSeen);
 
   return (
     <div className='mx-auto flex w-full max-w-6xl flex-col gap-6 p-6'>
@@ -601,7 +565,7 @@ export default function FeedbackPage(): ReactElement {
           <TabsTrigger value='feedback' data-testid='tab-feedback'>
             {t('devTools.feedback.tabFeedback')}
           </TabsTrigger>
-          <TabsTrigger value='registry' data-testid='tab-registry'>
+          <TabsTrigger value='checklist' data-testid='tab-checklist'>
             {t('devTools.feedback.tabRegistry')}
           </TabsTrigger>
         </TabsList>
@@ -619,13 +583,8 @@ export default function FeedbackPage(): ReactElement {
             }}
           />
         </TabsContent>
-        <TabsContent value='registry'>
-          <RegistryBoard
-            rows={rows}
-            seen={effectiveSeen}
-            scores={snapshot.scores ?? {}}
-            onSeen={markSeen}
-          />
+        <TabsContent value='checklist'>
+          <ChecklistBoard rows={rows} onSeen={markSeen} />
         </TabsContent>
       </Tabs>
     </div>

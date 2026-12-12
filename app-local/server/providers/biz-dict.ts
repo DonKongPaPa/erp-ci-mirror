@@ -55,6 +55,14 @@ export const BIZ_DICT_TYPES = [
   // R-070 第三批复刻：质检项与质检清单只建字典结构，不录初始值。
   'quality_item',
   'quality_checklist',
+  // RS-SET-017（R-072 复刻补齐第三批）：订单选项的印章、报价方式、物流公司、
+  // 交货方式、交易条款五类，只建结构不录值（R071-04）；「销售流程」不是字典，
+  // 由字典页的占位页签指向 R-086 第 8 条的销售流程设置页。
+  'seal_type',
+  'quotation_method',
+  'logistics_company',
+  'delivery_method',
+  'trade_terms',
 ] as const;
 
 export type BizDictType = (typeof BIZ_DICT_TYPES)[number];
@@ -78,6 +86,19 @@ export const CUSTOMER_DICT_TYPES = [
 
 export const isCustomerDictType = (dictType: string): boolean =>
   (CUSTOMER_DICT_TYPES as readonly string[]).includes(dictType);
+
+/**
+ * 客户与供应商联系人的通用枚举（2026-12-07 裁决）。这两类不是客户数据：
+ * 供应商联系人小表也用它们。读这两类时 `customers.view` 或 `suppliers.view`
+ * 任一即可；其余七类客户档案字典仍只认 `customers.view`。
+ */
+export const PARTY_CONTACT_DICT_TYPES = [
+  'social_media_type',
+  'decision_role',
+] as const;
+
+export const isPartyContactDictType = (dictType: string): boolean =>
+  (PARTY_CONTACT_DICT_TYPES as readonly string[]).includes(dictType);
 
 export const DICT_TYPE_LABEL_KEYS: Readonly<
   Record<BizDictType, string>
@@ -133,7 +154,18 @@ export type BizDictRuleCode =
   | 'field-not-applicable'
   | 'value-invalid'
   | 'code-inactive'
-  | 'not-found';
+  | 'not-found'
+  | 'type-locked';
+
+/**
+ * RS-SET-007：旧系统把社媒类型当系统默认清单，12 个取值不许改名、不许停用、不许删。
+ * 锁在服务层而不是端点层，导入工具与任何服务调用都绕不过去；新建仍允许（仓库不预录值）。
+ * 没有 DELETE 路由，所以「不可删」由路由面保证。
+ */
+export const LOCKED_DICT_TYPES: readonly BizDictType[] = ['social_media_type'];
+
+export const isLockedDictType = (dictType: string): boolean =>
+  (LOCKED_DICT_TYPES as readonly string[]).includes(dictType);
 
 /** 服务层的规则错误；端点按 code 映射到设计里的 `DICT_*` 规则码。 */
 export class BizDictRuleError extends Error {
@@ -297,18 +329,51 @@ const view = (row: StoredEntry): BizDictEntry => ({
 });
 
 const compareEntries = (left: BizDictEntry, right: BizDictEntry): number => {
+  // 混列时先按分组排，同组再按 sort / code；只看一组时这一层相等，排序不变。
+  if (left.dictType !== right.dictType)
+    return left.dictType < right.dictType ? -1 : 1;
   if (left.sort !== right.sort) return left.sort - right.sort;
   return left.code < right.code ? -1 : left.code > right.code ? 1 : 0;
 };
 
 export interface BizDictListQuery {
-  readonly dictType: string;
+  /** 不传就是所有分组混在一起；传了只看这一组。 */
+  readonly dictType?: string;
   /** `all` 是在用加已停用；不带仍只回在用，别的调用方不受影响。 */
   readonly status?: 'active' | 'inactive' | 'all';
   readonly q?: string;
   readonly page: number;
   readonly pageSize: number;
+  /**
+   * 服务端按授权剔除的分组（客户相关类型没有 customers.view 时不混进来）。
+   * 不是客户端能传的筛选参数，只由路由在授权后写入。
+   */
+  readonly excludedTypes?: readonly string[];
 }
+
+/**
+ * R-101 第 2 节：trim、按空白（含全角空格）切词，每词在 code / name / description
+ * 任一列里包含匹配、不分大小写（等价于每列 ILIKE '%词%'），多词同时满足。
+ * 不做整串子串回退 —— `华东钢板` 找不回只在两列分别命中的行。
+ */
+export function searchTerms(q: string | undefined): readonly string[] {
+  return (q ?? '')
+    .trim()
+    .split(/\s+/u)
+    .filter(Boolean)
+    .map((term) => term.toLowerCase());
+}
+
+const matchesTerms = (
+  row: StoredEntry,
+  terms: readonly string[],
+): boolean => {
+  if (terms.length === 0) return true;
+  const fields = [row.code, row.name, row.description ?? ''].map((field) =>
+    field.toLowerCase(),
+  );
+  return terms.every((term) => fields.some((field) => field.includes(term)));
+};
 
 
 /** R-079 接入：路由传来的会话操作人，与业务写入同事务追加一行。 */
@@ -365,23 +430,21 @@ export class DatabaseBizDictReader implements BizDictReader {
     readonly items: readonly BizDictEntry[];
     readonly total: number;
   }> {
-    const dictType = assertDictType(query.dictType);
-    const filter: Record<string, string> =
-      query.status === 'all'
-        ? { dictType }
-        : { dictType, status: query.status ?? 'active' };
+    const filter: Record<string, string> = {};
+    if (query.dictType !== undefined) {
+      filter.dictType = assertDictType(query.dictType);
+    }
+    if (query.status !== 'all') {
+      filter.status = query.status ?? 'active';
+    }
     const rows = await this.database
       .repository<StoredEntry>('bizDictEntries')
       .findMany({ filter });
-    const term = query.q?.toLowerCase();
+    const excluded = new Set(query.excludedTypes ?? []);
+    const terms = searchTerms(query.q);
     const items = rows
-      .filter(
-        (row) =>
-          term === undefined ||
-          term === '' ||
-          row.code.toLowerCase().includes(term) ||
-          row.name.toLowerCase().includes(term),
-      )
+      .filter((row) => !excluded.has(row.dictType))
+      .filter((row) => matchesTerms(row, terms))
       .map(view)
       .sort(compareEntries);
     const total = items.length;
@@ -485,6 +548,11 @@ export class DatabaseBizDictReader implements BizDictReader {
         fail('not-found', id);
       }
       const dictType = assertDictType(row.dictType);
+      // RS-SET-007：锁类型只允许改排序与默认项；改名、启用/停用一律 422。
+      if (isLockedDictType(dictType)) {
+        if (patch.name !== undefined) fail('type-locked', 'name');
+        if (patch.status !== undefined) fail('type-locked', 'status');
+      }
       assertApplicableFields(dictType, patch);
       // 日期互为约束：只改 endDate 时也要拿库里原有的 startDate 比较。
       assertEntryValues({

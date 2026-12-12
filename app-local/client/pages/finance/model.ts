@@ -18,6 +18,8 @@ export interface FinanceLineDraft {
   readonly key: string;
   readonly purchaseOrderId: string;
   readonly payableReconId: string;
+  /** RS-FIN-004：绑定销售订单时指的是销售订单标识。 */
+  readonly salesOrderId: string;
   readonly amount: string;
   readonly note: string;
 }
@@ -27,6 +29,7 @@ export const emptyLine = (): FinanceLineDraft => ({
   key: `new-${(sequence += 1)}`,
   purchaseOrderId: '',
   payableReconId: '',
+  salesOrderId: '',
   amount: '',
   note: '',
 });
@@ -42,7 +45,9 @@ export interface FinanceFormValues {
   readonly payeeBankCode: string;
   readonly issuerName: string;
   readonly invoiceNo: string;
-  readonly bindMode: 'purchase_order' | 'payable_recon' | 'none';
+  readonly bindMode: 'purchase_order' | 'payable_recon' | 'sale_order' | 'none';
+  /** RS-FIN-003：只读展示项，由请款单转支出时带入；不随请求体发送。 */
+  readonly sourceRequestDocNo: string;
   readonly amount: string;
   readonly projectCode: string;
   readonly handlerUserId: string;
@@ -63,6 +68,7 @@ export const emptyForm = (): FinanceFormValues => ({
   issuerName: '',
   invoiceNo: '',
   bindMode: 'purchase_order',
+  sourceRequestDocNo: '',
   amount: '',
   projectCode: '',
   handlerUserId: '',
@@ -83,6 +89,7 @@ export const formOf = (record: FinanceRecord): FinanceFormValues => ({
   issuerName: record.issuerName ?? '',
   invoiceNo: record.invoiceNo ?? '',
   bindMode: record.bindMode,
+  sourceRequestDocNo: record.lines[0]?.sourceRequestDocNo ?? '',
   amount: record.bindMode === 'none' ? String(record.totalAmount) : '',
   projectCode: record.projectCode ?? '',
   handlerUserId: record.handler?.userId ?? '',
@@ -92,6 +99,7 @@ export const formOf = (record: FinanceRecord): FinanceFormValues => ({
     key: line.id,
     purchaseOrderId: line.purchaseOrderId,
     payableReconId: line.payableReconId ?? '',
+    salesOrderId: line.salesOrderId ?? '',
     amount: String(line.amount),
     note: line.note ?? '',
   })),
@@ -107,13 +115,14 @@ export function validate(values: FinanceFormValues, t: Translate): FieldErrors {
       errors.lines = t('finance.errors.linesRequired');
     const used = new Set<string>();
     const recon = values.bindMode === 'payable_recon';
+    const sale = values.bindMode === 'sale_order';
     values.lines.forEach((line, index) => {
       const prefix = `line.${index}.`;
-      const refKey = recon ? 'payableReconId' : 'purchaseOrderId';
-      const ref = recon ? line.payableReconId : line.purchaseOrderId;
-      if (!ref) errors[`${prefix}${refKey}`] = t(recon ? 'finance.errors.reconRequired' : 'finance.errors.orderRequired');
+      const refKey = recon ? 'payableReconId' : sale ? 'salesOrderId' : 'purchaseOrderId';
+      const ref = recon ? line.payableReconId : sale ? line.salesOrderId : line.purchaseOrderId;
+      if (!ref) errors[`${prefix}${refKey}`] = t(recon ? 'finance.errors.reconRequired' : sale ? 'finance.errors.saleOrderRequired' : 'finance.errors.orderRequired');
       else if (used.has(ref))
-        errors[`${prefix}${refKey}`] = t(recon ? 'finance.errors.reconDuplicated' : 'finance.errors.orderDuplicated');
+        errors[`${prefix}${refKey}`] = t(recon ? 'finance.errors.reconDuplicated' : sale ? 'finance.errors.saleOrderDuplicated' : 'finance.errors.orderDuplicated');
       used.add(ref);
       if (!line.amount.trim()) errors[`${prefix}amount`] = t('finance.errors.amountRequired');
       else if (parseMoney(line.amount) === undefined)
@@ -163,7 +172,9 @@ export function inputOf(
           lines: values.lines.map((line) => ({
             ...(values.bindMode === 'payable_recon'
               ? { payableReconId: line.payableReconId }
-              : { purchaseOrderId: line.purchaseOrderId }),
+              : values.bindMode === 'sale_order'
+                ? { salesOrderId: line.salesOrderId }
+                : { purchaseOrderId: line.purchaseOrderId }),
             amount: parseMoney(line.amount) ?? 0,
             ...(line.note.trim() ? { note: line.note.trim() } : {}),
           })),

@@ -1,3 +1,4 @@
+import { unitName, categoryName, useItemDictionaries } from '../items/dictionaries.js';
 import {
   ApiClientError,
   useApiClient,
@@ -278,6 +279,7 @@ function StockForm({
   onNotEditable,
 }: StockFormProps): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const toaster = useToaster();
   const navigate = useNavigate();
   const location = useLocation();
@@ -481,7 +483,7 @@ function StockForm({
     {
       id: 'category',
       header: t('stocktaking.fields.category'),
-      cell: ({ row }) => row.original.categoryCode || <Dash />,
+      cell: ({ row }) => categoryName(dictionaries.data, row.original.categoryCode) || <Dash />,
     },
     {
       id: 'barcode',
@@ -519,7 +521,7 @@ function StockForm({
               }
               min={0}
               step={1}
-              unit={line.unitCode || undefined}
+              unit={line.unitCode ? unitName(dictionaries.data, line.unitCode) : undefined}
               disabled={busy}
             />
           </CellField>

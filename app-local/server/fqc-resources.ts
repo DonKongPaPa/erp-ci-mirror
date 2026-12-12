@@ -414,6 +414,26 @@ const handledReviews = defineDatabasePermission((permission) =>
     .create('*'),
 );
 
+/**
+ * R-117 第一道分流：初筛表只读（草稿五列不能被分流改掉），只把 reviewId /
+ * updatedAt 指到分流记录；确认记录表读刚写的那一行并建行。不给消息表读，
+ * 分流人从摘要与类别判断，不接触发件人姓名与联系方式。
+ */
+const triagedScreenings = defineDatabasePermission((permission) =>
+  permission
+    .collection('fqcScreenings')
+    .title({ key: 'authorization.fqc.screenings', ns: NAMESPACE })
+    .read('*')
+    .update(['reviewId', 'updatedAt']),
+);
+const triagedReviews = defineDatabasePermission((permission) =>
+  permission
+    .collection('fqcScreeningReviews')
+    .title({ key: 'authorization.fqc.screenings', ns: NAMESPACE })
+    .read('*')
+    .create('*'),
+);
+
 /** 投递：只建不读；消息表收成十六列（不含提交人、备注与丢弃各列）。 */
 const createdMessages = defineDatabasePermission((permission) =>
   permission
@@ -547,6 +567,13 @@ export const fqc = defineCompositeResource('fqc', (resource) =>
         .grant('fqcTickets', tickets)
         .grant('fqcScreeningReviews', handledReviews)
         .grant('fqcRoutingRules', viewedRoutingRules),
+    )
+    // R-117：出货质量负责人确认第一道分流，串在 review 与 dispatch 之间。
+    .action('triage', (action) =>
+      action
+        .title({ key: 'authorization.fqc.actions.triage', ns: NAMESPACE })
+        .grant('fqcScreenings', triagedScreenings)
+        .grant('fqcScreeningReviews', triagedReviews),
     )
     .action('intake', (action) =>
       action

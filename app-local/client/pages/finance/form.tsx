@@ -5,7 +5,7 @@ import {
   useToaster,
 } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import {
   useEffect,
   useId,
@@ -22,6 +22,7 @@ import {
 } from 'react-router';
 
 import { AmountField } from '#components/erp/amount-field';
+import { ContinueCreate } from '#components/erp/continue-create';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
@@ -60,11 +61,13 @@ import { Textarea } from '#components/ui/textarea';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
+import { formatAmount } from '../orders/model.js';
 import {
   FinanceClient,
   type FinanceRecord,
   type PayableOrder,
   type PayableReconOption,
+  type SaleOrderOption,
   type SupplierOption,
 } from './client.js';
 import type { FinanceKind } from './kinds.js';
@@ -124,6 +127,8 @@ export function FinanceFormPage({
   const [suppliers, setSuppliers] = useState<readonly SupplierOption[]>([]);
   const [payable, setPayable] = useState<readonly PayableOrder[]>([]);
   const [recons, setRecons] = useState<readonly PayableReconOption[]>([]);
+  // RS-FIN-004：销售订单的可选项，只在支出新建时用，复用财务窄读端点。
+  const [saleOrders, setSaleOrders] = useState<readonly SaleOrderOption[]>([]);
   const [picking, setPicking] = useState(false);
 
   useEffect(() => {
@@ -145,6 +150,12 @@ export function FinanceFormPage({
       .payableReconOptions()
       .then((page) => {
         if (!controller.signal.aborted) setRecons(page.items);
+      })
+      .catch(() => undefined);
+    void client
+      .saleOrderOptions()
+      .then((page) => {
+        if (!controller.signal.aborted) setSaleOrders(page.items);
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -172,12 +183,33 @@ export function FinanceFormPage({
     prefillOrderId === '' || editing
       ? ''
       : (prefillSearch.get('supplierId') ?? '');
+  // RS-SAL-021：销售订单详情「支出」按钮带 `?salesOrderId=&customerId=` 进来。
+  // 与采购侧 `purchaseOrderId` 同形：订单填进第一行、绑定方式预置为「销售订单」，
+  // 两者都只是预填，用户随时可改。客户没有单独字段，也不需要新列：选中订单后
+  // 由下面 saleOrderChoices 的「单号 · 客户名」标签把客户带出来。
+  const salesPrefill = !editing && kind.id === 'expense';
+  const prefillSaleOrderId = salesPrefill
+    ? (prefillSearch.get('salesOrderId') ?? '')
+    : '';
+  const prefillCustomerId = salesPrefill
+    ? (prefillSearch.get('customerId') ?? '')
+    : '';
   const prefilled = (): FinanceFormValues => {
-    if (prefillOrderId === '' && prefillAmount === '')
+    if (prefillOrderId === '' && prefillAmount === '' && prefillSaleOrderId === '')
       return prefillSupplierId
         ? { ...emptyForm(), supplierId: prefillSupplierId, bindMode: 'none' as const }
         : emptyForm();
     const base = emptyForm();
+    if (prefillSaleOrderId !== '')
+      return {
+        ...base,
+        bindMode: 'sale_order' as const,
+        lines: base.lines.map((line, index) =>
+          index === 0
+            ? { ...line, salesOrderId: prefillSaleOrderId, amount: prefillAmount }
+            : line,
+        ),
+      };
     return {
       ...base,
       supplierId: orderSupplierId,
@@ -247,6 +279,9 @@ export function FinanceFormPage({
       suppliers={suppliers}
       payable={payable}
       recons={recons}
+      saleOrders={saleOrders}
+      prefillSaleOrderId={prefillSaleOrderId}
+      prefillCustomerId={prefillCustomerId}
       canConfirm={confirm.can}
       picking={picking}
       setPicking={setPicking}
@@ -266,6 +301,9 @@ interface FinanceFormProps {
   readonly suppliers: readonly SupplierOption[] | undefined;
   readonly payable: readonly PayableOrder[] | undefined;
   readonly recons: readonly PayableReconOption[];
+  readonly saleOrders: readonly SaleOrderOption[];
+  readonly prefillSaleOrderId: string;
+  readonly prefillCustomerId: string;
   readonly canConfirm: boolean;
   readonly picking: boolean;
   readonly setPicking: (open: boolean) => void;
@@ -286,9 +324,13 @@ function FinanceForm({
   setPicking,
   payable,
   recons,
+  saleOrders,
+  prefillSaleOrderId,
+  prefillCustomerId,
 }: FinanceFormProps): ReactElement {
   const safePayable = payable ?? [];
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const toaster = useToaster();
   const navigate = useNavigate();
   const location = useLocation();
@@ -305,6 +347,8 @@ function FinanceForm({
   });
 
   const [busy, setBusy] = useState(false);
+  // RS-FIN-007：支出新建默认不勾「连续新建」（R-065:741 待确认 4 的建议）。
+  const [continueCreate, setContinueCreate] = useState(false);
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string>();
@@ -332,7 +376,7 @@ function FinanceForm({
   };
   const addEmptyLine = (): void => {
     setTouched(true);
-    setValues((old) => ({ ...old, lines: [...old.lines, { key: `new-${Date.now()}-${Math.random()}`, purchaseOrderId: '', payableReconId: '', amount: '', note: '' }] }));
+    setValues((old) => ({ ...old, lines: [...old.lines, { key: `new-${Date.now()}-${Math.random()}`, purchaseOrderId: '', payableReconId: '', salesOrderId: '', amount: '', note: '' }] }));
   };
   const removeLine = (key: string): void => {
     setTouched(true);
@@ -372,6 +416,22 @@ function FinanceForm({
             : t(`${kind.l}.createdToast`, { docNo: result.docNo }),
       });
       setSaved(true);
+      // RS-FIN-007：新建勾着「连续新建」时留在本页，保留日期、类型、资金账户、
+      // 经办人、项目；明细与金额从头填，不带着上一张的单据引用。
+      if (!record && continueCreate) {
+        setValues((old) => ({
+          ...emptyForm(),
+          date: old.date,
+          typeCode: old.typeCode,
+          fundAccountCode: old.fundAccountCode,
+          handlerUserId: old.handlerUserId,
+          projectCode: old.projectCode,
+        }));
+        setErrors({});
+        setTouched(false);
+        setSaved(false);
+        return;
+      }
       leave.allow();
       await navigate(
         record
@@ -412,6 +472,7 @@ function FinanceForm({
   // 与对账单表单同形给 items，Base UI 才能把预置值显示成「不绑定单据」而不是原始码。
   const bindChoices = [
     { value: 'purchase_order', label: t('finance.bindPurchaseOrder') },
+    { value: 'sale_order', label: t('finance.bindSalesOrder') },
     { value: 'payable_recon', label: t('finance.bindPayableRecon') },
     { value: 'none', label: t('finance.bindNone') },
   ];
@@ -420,6 +481,25 @@ function FinanceForm({
     value: one.id,
     label: `${one.orderNo} · ${one.supplier?.name ?? ''}`,
   }));
+  // 订单窄读是异步取的；取回前用链接带来的标识占位，预填值不会显示成空白。
+  // customerId 只作为「确实来自客户订单」的标记：表单没有客户字段，
+  // 客户名一律由取回的订单摘要提供，不落一个不存在的客户列。
+  const saleOrderFallback = prefillSaleOrderId && prefillCustomerId
+    ? { value: prefillSaleOrderId, label: prefillSaleOrderId }
+    : null;
+  const saleOrderChoices = withKnownChoices(
+    saleOrders.map((one) => ({
+      value: one.id,
+      label: `${one.orderNo} · ${one.customer?.name ?? ''}`,
+    })),
+    [saleOrderFallback],
+  );
+  // RS-FIN-003：系统供应商只读——绑销售订单时没有供应商，取表单上选中的供应商；
+  // 绑采购订单时取第一行的订单供应商（与详情同样的窄形状）。
+  const systemSupplierName =
+    values.bindMode === 'purchase_order'
+      ? (payable ?? []).find((one) => one.id === values.lines[0]?.purchaseOrderId)?.supplier?.name ?? ''
+      : (suppliers ?? []).find((one) => one.id === values.supplierId)?.name ?? '';
 
   return (
     <RouteChildPage>
@@ -433,6 +513,14 @@ function FinanceForm({
           }
           actions={
             <>
+              {!record ? (
+                <ContinueCreate
+                  checked={continueCreate}
+                  onChange={setContinueCreate}
+                  defaultChecked={false}
+                  label={t('erp.continueCreate')}
+                />
+              ) : null}
               <Button variant='outline' disabled={busy} onClick={() => void navigate({ pathname: '..', search: location.search }, { replace: true })}>
                 {t('actions.cancel')}
               </Button>
@@ -504,11 +592,23 @@ function FinanceForm({
                   <SelectTrigger id={`${formId}-bindMode`} className='w-full'><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value='purchase_order'>{t('finance.bindPurchaseOrder')}</SelectItem>
+                    <SelectItem value='sale_order'>{t('finance.bindSalesOrder')}</SelectItem>
                     <SelectItem value='payable_recon'>{t('finance.bindPayableRecon')}</SelectItem>
                     <SelectItem value='none'>{t('finance.bindNone')}</SelectItem>
                   </SelectContent>
                 </Select>
               </FinanceField>
+              {kind.id === 'expense' ? (
+                <>
+                  {/* RS-FIN-003：两个只读框，值从表头与行上的标识派生，不新增字段、不可编辑。 */}
+                  <FinanceField id={`${formId}-systemSupplier`} label={t('finance.systemSupplier')}>
+                    <Input id={`${formId}-systemSupplier`} readOnly value={systemSupplierName} />
+                  </FinanceField>
+                  <FinanceField id={`${formId}-sourceRequestDocNo`} label={t('finance.sourceRequestDocNo')}>
+                    <Input id={`${formId}-sourceRequestDocNo`} readOnly value={values.sourceRequestDocNo} />
+                  </FinanceField>
+                </>
+              ) : null}
               <FinanceField id={`${formId}-supplierId`} label={t('finance.supplier')} error={errors.supplierId}>
                 <Select items={supplierChoices} value={values.supplierId || null} onValueChange={(next) => set('supplierId', next ?? '')}>
                   <SelectTrigger id={`${formId}-supplierId`} className='w-full'><SelectValue placeholder={t('erp.partyPick.supplier')} /></SelectTrigger>
@@ -553,6 +653,13 @@ function FinanceForm({
                         <SelectContent>{reconChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
                       </Select>
                     </FinanceField>
+                  ) : values.bindMode === 'sale_order' ? (
+                    <FinanceField id={`${formId}-line.${index}.salesOrderId`} label={t('finance.bindSalesOrder')} required error={errors[`line.${index}.salesOrderId`]}>
+                      <Select items={saleOrderChoices} value={line.salesOrderId || null} onValueChange={(next) => setLine(line.key, { salesOrderId: next ?? '' })}>
+                        <SelectTrigger id={`${formId}-line.${index}.salesOrderId`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
+                        <SelectContent>{saleOrderChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </FinanceField>
                   ) : (
                     <FinanceField id={`${formId}-line.${index}.purchaseOrderId`} label={t('finance.upstreamOrder')} required error={errors[`line.${index}.purchaseOrderId`]}>
                       <Select items={orderChoices} value={line.purchaseOrderId || null} onValueChange={(next) => setLine(line.key, { purchaseOrderId: next ?? '' })}>
@@ -566,10 +673,10 @@ function FinanceForm({
                   </FinanceField>
                   {values.bindMode === 'purchase_order' && safePayable.some((one) => one.id === line.purchaseOrderId) ? (
                     <p className='text-xs text-muted-foreground'>
-                      {t('finance.orderPayable')}: {safePayable.find((one) => one.id === line.purchaseOrderId)?.payableTotal ?? 0}
-                      {' · '}{t(kind.id === 'expense' ? 'finance.paidBefore' : 'finance.invoicedBefore')}: {kind.id === 'expense'
+                      {t('finance.orderPayable')}: {formatAmount(safePayable.find((one) => one.id === line.purchaseOrderId)?.payableTotal ?? 0, locale)}
+                      {' · '}{t(kind.id === 'expense' ? 'finance.paidBefore' : 'finance.invoicedBefore')}: {formatAmount(kind.id === 'expense'
                         ? safePayable.find((one) => one.id === line.purchaseOrderId)?.paidAmount ?? 0
-                        : safePayable.find((one) => one.id === line.purchaseOrderId)?.invoicedAmount ?? 0}
+                        : safePayable.find((one) => one.id === line.purchaseOrderId)?.invoicedAmount ?? 0, locale)}
                     </p>
                   ) : null}
                   <FinanceField id={`${formId}-line.${index}.note`} label={t('erp.fields.note')}>
@@ -602,6 +709,7 @@ function FinanceForm({
                   key: first?.key ?? `new-${Date.now()}`,
                   purchaseOrderId: order.id,
                   payableReconId: '',
+                  salesOrderId: '',
                   amount: first?.amount ?? '',
                   note: first?.note ?? '',
                 };

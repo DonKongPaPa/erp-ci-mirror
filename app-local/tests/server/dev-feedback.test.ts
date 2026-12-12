@@ -9,7 +9,11 @@ import {
 } from '@nocobase/app-plugin-authentication/testing';
 import { afterAll, describe, expect } from 'vitest';
 
-import { FIXTURE_REGISTRY, FIXTURE_TEXT } from '../fixtures/feedback.js';
+import {
+  FIXTURE_CHECKLIST,
+  FIXTURE_REGISTRY,
+  FIXTURE_TEXT,
+} from '../fixtures/feedback.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 import { createAppTest } from '../helpers/test-app.js';
 
@@ -26,6 +30,10 @@ execFileSync('mkdir', ['-p', registryDir]);
 writeFileSync(
   path.join(registryDir, 'feature-registry.json'),
   `${JSON.stringify(FIXTURE_REGISTRY, null, 2)}\n`,
+);
+writeFileSync(
+  path.join(registryDir, 'acceptance-checklist.json'),
+  `${JSON.stringify(FIXTURE_CHECKLIST, null, 2)}\n`,
 );
 execFileSync('git', ['init', '-q', repo]);
 execFileSync('git', ['-C', repo, 'add', '.']);
@@ -110,7 +118,7 @@ describe('测试反馈端点（开发环境，开关打开）', () => {
     const targets = [
       { kind: 'page', route: '/items' },
       { kind: 'element', text: '新建物料', locator: '[data-testid="item-new"]' },
-      { kind: 'registry', registryId: 'items' },
+      { kind: 'registry', registryId: 'RS-CUS-001' },
     ];
     const ids: string[] = [];
     for (const target of targets) {
@@ -124,6 +132,32 @@ describe('测试反馈端点（开发环境，开关打开）', () => {
     }
     expect(ids).toEqual(['FB-001', 'FB-002', 'FB-003']);
     expect(readState().items).toHaveLength(3);
+  }, 90_000);
+
+  test('读取端点每条都带验收标准与可点路径', async ({ testApp }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const response = await admin.fetch('/dev/feedback');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      data: {
+        checklist: readonly {
+          id: string;
+          criteria: string;
+          verdict: string;
+          links: readonly { title: string; url: string }[];
+        }[];
+      };
+    };
+    expect(body.data.checklist).toHaveLength(FIXTURE_CHECKLIST.length);
+    for (const row of body.data.checklist) {
+      expect(row.criteria.length).toBeGreaterThan(0);
+      expect(row.verdict.length).toBeGreaterThan(0);
+      expect(row.links.length).toBeGreaterThan(0);
+      for (const link of row.links) expect(link.url.startsWith('/')).toBe(true);
+    }
+    expect(body.data.checklist[0]?.criteria).toBe(
+      FIXTURE_CHECKLIST[0]?.criteria,
+    );
   }, 90_000);
 
   test('截图上传与读取，非法类型与超大被拒', async ({ testApp }) => {
@@ -180,27 +214,29 @@ describe('测试反馈端点（开发环境，开关打开）', () => {
     const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
     const first = await admin.fetch(
       '/dev/feedback/seen',
-      json({ registryId: 'items' }),
+      json({ registryId: 'RS-SAL-001' }),
     );
     expect(first.status).toBe(201);
     const firstBody = (await first.json()) as {
       data: { registryId: string; at: string };
     };
-    expect(firstBody.data.registryId).toBe('items');
-    expect(readSeen().items).toBe(firstBody.data.at);
+    expect(firstBody.data.registryId).toBe('RS-SAL-001');
+    expect(readSeen()['RS-SAL-001']).toBe(firstBody.data.at);
 
     const second = await admin.fetch(
       '/dev/feedback/seen',
-      json({ registryId: 'items' }),
+      json({ registryId: 'RS-SAL-001' }),
     );
     expect(second.status).toBe(201);
-    // seen 是按登记编号索引的映射：重复点只覆盖时刻，没有第二条。
-    expect(Object.keys(readSeen()).filter((id) => id === 'items')).toHaveLength(1);
-    expect(readSeen().items).toBeTypeOf('string');
+    // seen 是按清单编号索引的映射：重复点只覆盖时刻，没有第二条。
+    expect(
+      Object.keys(readSeen()).filter((id) => id === 'RS-SAL-001'),
+    ).toHaveLength(1);
+    expect(readSeen()['RS-SAL-001']).toBeTypeOf('string');
 
     const unknown = await admin.fetch(
       '/dev/feedback/seen',
-      json({ registryId: 'not-in-registry' }),
+      json({ registryId: 'not-in-checklist' }),
     );
     expect(unknown.status).toBe(400);
   }, 90_000);
@@ -222,7 +258,7 @@ describe('测试反馈端点（开发环境，开关打开）', () => {
       .join('; ');
 
     const response = await testApp.request('/dev/feedback/seen', {
-      ...json({ registryId: 'items' }),
+      ...json({ registryId: 'RS-CUS-001' }),
       headers: {
         'content-type': 'application/json',
         origin: 'http://localhost',
@@ -237,7 +273,7 @@ describe('测试反馈端点（开发环境，开关打开）', () => {
     };
     expect(body.error?.reason).toBe('DEV_TOOLS_ADMIN_ONLY');
     expect(body).not.toHaveProperty('data');
-    expect(text).not.toContain('items');
+    expect(text).not.toContain('RS-CUS-001');
   }, 90_000);
 
   test('非管理员 403，响应体没有任何反馈文本', async ({ testApp }) => {

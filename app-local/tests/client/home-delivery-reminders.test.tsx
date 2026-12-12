@@ -26,6 +26,8 @@ const REMINDER = {
 };
 /** 天数由夹具决定：负数是即将到期，服务端把它算成今天减基准日。 */
 let reminderDays = 8;
+/** RS-SET-026：首页默认天数来自全局设置，不再是块内硬编码的 7。null 模拟端点读不到。 */
+let configuredDays: number | null = 2;
 const reader: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [
@@ -40,6 +42,9 @@ const denied: AuthorizationSnapshot = { unrestricted: false, permissions: [] };
 let permissions: AuthorizationSnapshot;
 const api = vi.fn((call: ApiCall) => {
   if (call.path === 'authorization/permissions') return { data: permissions };
+  if (call.path === 'settings/reminder-days' && call.method === 'GET') {
+    return configuredDays === null ? {} : { salesDelivery: configuredDays };
+  }
   if (call.path === 'home/delivery-reminders') {
     return { items: [{ ...REMINDER, overdueDays: reminderDays }], total: 1 };
   }
@@ -66,12 +71,15 @@ const reminders = (): ApiCall[] =>
     .filter((call) => call.path === 'home/delivery-reminders');
 
 describe('home delivery reminders (R-064)', () => {
-  it('shows the block with a 7-day default and a link back to the order', async () => {
+  it('RS-SET-026: 首页提醒默认天数取自全局设置，不是硬编码 7', async () => {
     api.mockClear();
+    configuredDays = 2;
     await renderHome(reader);
     const block = await screen.findByTestId('home-delivery-reminders', {}, WAIT);
     await waitFor(() => expect(reminders()).toHaveLength(1), WAIT);
-    expect(reminders()[0].query).toMatchObject({ scope: 'overdue', days: '7' });
+    expect(reminders()[0].query).toMatchObject({ scope: 'overdue', days: '2' });
+    // 设置里的天数也作为可点回的快捷钮出现。
+    expect(within(block).getByRole('button', { name: '2' })).toHaveAttribute('aria-pressed', 'true');
     expect(await within(block).findByRole('link', { name: `Open order ${REMINDER.orderNo}` }, WAIT))
       .toHaveAttribute('href', `/sales-orders/${REMINDER.salesOrderId}`);
   });
@@ -112,5 +120,28 @@ describe('home delivery reminders (R-064)', () => {
     );
     expect(screen.queryByTestId('home-delivery-reminders')).not.toBeInTheDocument();
     expect(reminders()).toHaveLength(0);
+  });
+
+  it('RS-SET-026: 设置改成非默认天数后，首页提醒窗口跟着变（同一来源）', async () => {
+    api.mockClear();
+    configuredDays = 5;
+    await renderHome(reader);
+    const block = await screen.findByTestId('home-delivery-reminders', {}, WAIT);
+    await waitFor(() => expect(reminders()).toHaveLength(1), WAIT);
+    // 默认请求带的是设置里的 5，而不是块内硬编码的 7/14/30，也不是兜底的 2。
+    expect(reminders()[0].query).toMatchObject({ scope: 'overdue', days: '5' });
+    expect(within(block).getByRole('button', { name: '5' })).toHaveAttribute('aria-pressed', 'true');
+    for (const hardcoded of [7, 14, 30]) {
+      expect(within(block).getByRole('button', { name: String(hardcoded) }))
+        .toHaveAttribute('aria-pressed', 'false');
+    }
+  });
+
+  it('RS-SET-026: 设置读不到时回落到旧系统默认 2 天', async () => {
+    api.mockClear();
+    configuredDays = null;
+    await renderHome(reader);
+    await waitFor(() => expect(reminders()).toHaveLength(1), WAIT);
+    expect(reminders()[0].query).toMatchObject({ scope: 'overdue', days: '2' });
   });
 });

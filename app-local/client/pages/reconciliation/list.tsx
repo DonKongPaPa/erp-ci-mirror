@@ -9,8 +9,9 @@ import {
   FilterRow, FilterToggle, ListPage, ListSearch, NewButton, ResultCount, SelectFilter,
 } from '#components/erp/list-page';
 import { SKELETON_ROW_COUNT, skeletonColumns, skeletonRows } from '#components/erp/list-skeleton';
-import { dictChoices, personChoices, useDictEntries, usePersonOptions } from '#components/erp/options';
+import { dictChoices, personChoices, useDictEntries, useOptionPage, usePersonOptions } from '#components/erp/options';
 import { useEntityList } from '#components/erp/list-state';
+import { PartnerFilter } from '#components/erp/partner-filter';
 import { Input } from '#components/ui/input';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
@@ -19,13 +20,15 @@ import { DateFilter } from '../orders/fields.js';
 import { formatAmount } from '../orders/model.js';
 import type { PartnerRef } from './client.js';
 import { Dash, DocStatusBadge, ReconStatusBadge } from './fields.js';
-import type { ReconciliationKind } from './kinds.js';
+import type { ReconKind, ReconciliationKind } from './kinds.js';
 
 interface ListRow {
   readonly id: string;
   readonly docNo: string;
   readonly date?: string;
   readonly reconDate?: string;
+  readonly expectedPayDate?: string | null;
+  readonly remark?: string | null;
   readonly customer?: PartnerRef | null;
   readonly supplier?: PartnerRef | null;
   readonly typeLabel?: string | null;
@@ -40,7 +43,23 @@ interface ListRow {
   readonly invoiceStatus?: 'unsettled' | 'partial' | 'settled';
   readonly totalAmount?: number;
   readonly periodAmount?: number;
+  /** 列表回包上的两个核销金额（逐单 settled_amount 汇总到对账头）；本侧重取其中一个。 */
+  readonly reconciledIncomeAmount?: number;
+  readonly reconciledPaidAmount?: number;
+  readonly reconciledInvoiceAmount?: number;
   readonly status: string;
+}
+
+/** 应收读收款线、应付读付款线；开票 / 到票线两侧共用 amountTwoKey。 */
+interface SettledLine {
+  readonly amount: number | undefined;
+  readonly status: 'unsettled' | 'partial' | 'settled' | undefined;
+}
+function settledOf(kind: ReconKind, record: ListRow): SettledLine {
+  return {
+    amount: record[kind.amountOneKey],
+    status: kind.id === 'receivable' ? record.incomeStatus : record.paidStatus,
+  };
 }
 
 /** 列表回包带往来单位的窄引用（只有 id/code/name）：列与卡片直接读名称，不必点进详情。 */
@@ -65,14 +84,20 @@ export function ReconciliationListPage({ kind }: {
   const funds = useDictEntries('fund_account', dictView.can);
   const projects = useDictEntries('project', dictView.can);
   const people = usePersonOptions(optionsView.can);
+  // 应收按客户筛、应付按供应商筛；两侧筛选都进地址栏，刷新后由 useEntityList 读回。
+  const partnerFilterKey = kind.group === 'recon' ? kind.partnerKey : 'partnerId';
   const list = useEntityList<ListRow>({
     path: kind.api,
-    filterKeys: ['status', 'partnerId', 'type', 'fundAccountCode', 'handlerUserId', 'projectCode', 'currencyCode', 'from', 'to'],
+    filterKeys: ['status', partnerFilterKey, 'type', 'fundAccountCode', 'handlerUserId', 'projectCode', 'currencyCode', 'from', 'to'],
     enabled: view.can,
     pending: view.isPending,
   });
+  const partnerOptions = useOptionPage<{ readonly id: string; readonly name: string }>(
+    `reconciliation/partners?kind=${kind.id === 'receivable' ? 'customer' : 'supplier'}`,
+    kind.group === 'recon' && view.can,
+  );
   const [expanded, setExpanded] = useFilterExpanded(list);
-  const applied = [list.filters.status, list.filters.partnerId, list.filters.type,
+  const applied = [list.filters.status, list.filters[partnerFilterKey], list.filters.type,
     list.filters.fundAccountCode, list.filters.handlerUserId, list.filters.projectCode,
     list.filters.currencyCode, list.filters.from, list.filters.to].filter(Boolean).length;
   const showFilters = expanded || applied > 0;
@@ -139,22 +164,61 @@ export function ReconciliationListPage({ kind }: {
     ];
     if (kind.group === 'recon')
       cols.push(
+        // 与旧系统列序一致：本期金额 → 已核销收款/付款 → 状态 → 已核销开票/到票 → 状态。
         {
-          id: 'sourceDocNos', header: t('reconciliation.sourceDocNos'),
-          cell: ({ row }) => row.original.sourceDocNos?.join(' / ') || <Dash />,
+          id: kind.amountOneKey,
+          header: () => (
+            <span className='block text-right'>{t(kind.amountOneLabel)}</span>
+          ),
+          cell: ({ row }) => {
+            const { amount } = settledOf(kind, row.original);
+            return (
+              <span className='tabular-nums text-right'>
+                {typeof amount === 'number' ? formatAmount(amount, locale) : <Dash />}
+              </span>
+            );
+          },
         },
         {
           id: kind.id === 'receivable' ? 'incomeStatus' : 'paidStatus',
           header: t(kind.id === 'receivable' ? 'reconciliation.incomeStatus' : 'reconciliation.paidStatus'),
           cell: ({ row }) => {
-            const status = kind.id === 'receivable' ? row.original.incomeStatus : row.original.paidStatus;
+            const { status } = settledOf(kind, row.original);
             return status ? <ReconStatusBadge status={status} /> : <Dash />;
           },
+        },
+        {
+          id: kind.amountTwoKey,
+          header: () => (
+            <span className='block text-right'>{t(kind.amountTwoLabel)}</span>
+          ),
+          cell: ({ row }) => (
+            <span className='tabular-nums text-right'>
+              {typeof row.original.reconciledInvoiceAmount === 'number'
+                ? formatAmount(row.original.reconciledInvoiceAmount, locale) : <Dash />}
+            </span>
+          ),
         },
         {
           id: 'invoiceStatus', header: t('reconciliation.invoiceStatus'),
           cell: ({ row }) => row.original.invoiceStatus
             ? <ReconStatusBadge status={row.original.invoiceStatus} /> : <Dash />,
+        },
+        {
+          id: 'expectedPayDate', header: t('reconciliation.expectedPayDate'),
+          cell: ({ row }) => row.original.expectedPayDate ?? <Dash />,
+        },
+        {
+          id: 'sourceDocNos', header: t('reconciliation.sourceDocNos'),
+          cell: ({ row }) => row.original.sourceDocNos?.join(' / ') || <Dash />,
+        },
+        {
+          id: 'handler', header: t('reconciliation.handler'),
+          cell: ({ row }) => row.original.handler?.name ?? <Dash />,
+        },
+        {
+          id: 'remark', header: t('reconciliation.remark'),
+          cell: ({ row }) => row.original.remark || <Dash />,
         },
       );
     if (writable)
@@ -181,6 +245,7 @@ export function ReconciliationListPage({ kind }: {
   const renderCard = (row: Row<ListRow>) => {
     const record = row.original;
     const value = record.reconDate ? record.periodAmount : record.totalAmount;
+    const settled = kind.group === 'recon' ? settledOf(kind, record) : undefined;
     return (
       <article aria-label={record.docNo} className='flex flex-col gap-1 text-sm'>
         <RecordLink to={to(record)}>{record.docNo}</RecordLink>
@@ -192,8 +257,21 @@ export function ReconciliationListPage({ kind }: {
           {typeof value === 'number' ? formatAmount(value, locale) : <Dash />}
         </span>
         <DocStatusBadge status={record.status} />
-        {kind.group === 'recon' && record.reconStatus ? (
-          <ReconStatusBadge status={record.reconStatus} />
+        {kind.group === 'recon' ? (
+          <>
+            <span className='tabular-nums text-right'>
+              {t(kind.amountOneLabel)}: {' '}
+              {typeof settled?.amount === 'number'
+                ? formatAmount(settled.amount, locale) : <Dash />}
+            </span>
+            {settled?.status ? <ReconStatusBadge status={settled.status} /> : null}
+            <span className='tabular-nums text-right'>
+              {t(kind.amountTwoLabel)}: {' '}
+              {typeof record.reconciledInvoiceAmount === 'number'
+                ? formatAmount(record.reconciledInvoiceAmount, locale) : <Dash />}
+            </span>
+            {record.invoiceStatus ? <ReconStatusBadge status={record.invoiceStatus} /> : null}
+          </>
         ) : null}
       </article>
     );
@@ -201,15 +279,24 @@ export function ReconciliationListPage({ kind }: {
   const labels: Readonly<Record<string, string>> = {
     docNo: t('reconciliation.docNo'),
     date: t(kind.group === 'recon' ? 'reconciliation.reconDate' : 'reconciliation.date'),
+    expectedPayDate: t('reconciliation.expectedPayDate'),
     partner: t(kind.group === 'recon' && kind.id === 'receivable'
       ? 'reconciliation.customer' : kind.group === 'recon' ? 'reconciliation.supplier' : 'reconciliation.customer'),
     amount: t(kind.group === 'recon' ? 'reconciliation.periodAmount' : 'reconciliation.totalAmount'),
     fundAccount: t('finance.fundAccount'),
+    sourceDocNos: t('reconciliation.sourceDocNos'),
     handler: t('finance.handler'),
+    remark: t('reconciliation.remark'),
     project: t('finance.project'),
     currency: t('finance.currency'),
     status: t('erp.fields.status'),
-    reconStatus: t('reconciliation.reconStatus'),
+    ...(kind.group === 'recon' ? {
+      [kind.amountOneKey]: t(kind.amountOneLabel),
+      [kind.amountTwoKey]: t(kind.amountTwoLabel),
+    } : {}),
+    incomeStatus: t('reconciliation.incomeStatus'),
+    paidStatus: t('reconciliation.paidStatus'),
+    invoiceStatus: t('reconciliation.invoiceStatus'),
   };
 
   return (
@@ -274,6 +361,18 @@ export function ReconciliationListPage({ kind }: {
               ]}
               onChange={(value) => list.setFilter('type', value)}
             />
+            {kind.group === 'recon' ? (
+              <PartnerFilter
+                kind={kind.id === 'receivable' ? 'customer' : 'supplier'}
+                label={t(kind.id === 'receivable'
+                  ? 'reconciliation.customer' : 'reconciliation.supplier')}
+                value={list.filters[partnerFilterKey] ?? ''}
+                options={(partnerOptions.items ?? []).map((one) => ({
+                  value: one.id, label: one.name,
+                }))}
+                onChange={(value) => list.setFilter(partnerFilterKey, value)}
+              />
+            ) : null}
             {kind.group === 'doc' && kind.id === 'income' ? (
               <SelectFilter label={t('finance.fundAccount')} value={list.filters.fundAccountCode ?? ''}
                 options={dictChoices(funds.items)}

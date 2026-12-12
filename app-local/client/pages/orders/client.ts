@@ -44,6 +44,10 @@ export interface OrderLine {
   readonly taxAmount?: number | null;
   readonly taxIncludedAmount?: number | null;
   readonly note?: string | null;
+  /** RS-SAL-005：单位关系 / 基本单位数量 / 辅助单位。 */
+  readonly unitRelation?: string | null;
+  readonly baseQty?: number | null;
+  readonly auxUnit?: string | null;
 }
 
 /** 波 0 加片的表头列；老单据没有这些键时它们都是 `undefined`。 */
@@ -59,6 +63,8 @@ export interface OrderHeaderFields {
   readonly customerOrderNo?: string | null;
   readonly handlerUserId?: string | null;
   readonly handler?: PersonSummary | null;
+  /** 2026-12-04：实际录入人，可能与业务经办人不同（代录）。 */
+  readonly createdBy?: PersonSummary | null;
   readonly discountAmount?: number | null;
   readonly totalQty?: number | null;
   readonly taxIncludedTotal?: number | null;
@@ -72,6 +78,14 @@ export interface OrderHeaderFields {
   readonly invoicedAmount?: number | null;
   /** R-022 复刻补齐第 4 条：销售订单的币种与两个窄状态；采购侧没有这几个键。 */
   readonly currencyCode?: string | null;
+  /** R-022 复刻补齐（第三批）RS-SAL-004：销售方字典码与名称；采购侧没有这两个键。 */
+  readonly salesPartyCode?: string | null;
+  readonly salesParty?: { readonly code: string; readonly name: string } | null;
+  /** RS-PUR-023：采购绑定的上游销售订单（id 与单号）；销售侧没有这两个键。 */
+  readonly upstreamSalesOrderId?: string | null;
+  readonly upstreamSalesOrderNo?: string | null;
+  /** RS-PUR-023：打印记录状态，不是真的打印。 */
+  readonly printStatus?: 'unprinted' | 'printed';
   readonly receiptStatus?: 'none' | 'partial' | 'done';
   readonly invoiceStatus?: 'none' | 'partial' | 'done';
   readonly files?: readonly DocFile[];
@@ -123,6 +137,10 @@ export interface LineInput {
   readonly taxRate?: number | null;
   readonly taxExcludedPrice?: number | null;
   readonly note?: string | null;
+  /** RS-SAL-005：只记录，不参与数量与金额。 */
+  readonly unitRelation?: string | null;
+  readonly baseQty?: number | null;
+  readonly auxUnit?: string | null;
 }
 
 /** 可选键只在有值时带上：老客户端不带新键的请求与加片前完全一致。 */
@@ -137,6 +155,10 @@ export interface OrderWriteFields {
   readonly handlerUserId?: string | null;
   readonly discountAmount?: number | null;
   readonly fileIds?: readonly string[];
+  /** RS-SAL-004：销售方字典码；只销售订单带。 */
+  readonly salesPartyCode?: string | null;
+  /** RS-PUR-023：上游销售订单；只采购订单带。 */
+  readonly upstreamSalesOrderId?: string | null;
 }
 
 export interface CreateOrderInput extends OrderWriteFields {
@@ -182,6 +204,8 @@ export interface OrderListQuery {
   readonly invoiceStatus?: 'none' | 'partial' | 'done';
   readonly settlementCode?: string;
   readonly currencyCode?: string;
+  /** RS-SAL-004：销售方字典码。 */
+  readonly salesPartyCode?: string;
   readonly page?: number;
   readonly pageSize?: number;
 }
@@ -202,6 +226,10 @@ export interface OrderLineResponse {
   readonly taxAmount?: number | null;
   readonly taxIncludedAmount?: number | null;
   readonly note?: string | null;
+  /** RS-SAL-005：单位关系 / 基本单位数量 / 辅助单位。 */
+  readonly unitRelation?: string | null;
+  readonly baseQty?: number | null;
+  readonly auxUnit?: string | null;
 }
 
 /** 端点回的一张订单（R-021、R-022 的 `PurchaseOrder` / `SalesOrder`）。 */
@@ -334,6 +362,7 @@ export function toOrder(def: OrderKindDef, raw: OrderResponse): Order {
       customerOrderNo: raw.customerOrderNo,
       handlerUserId: raw.handlerUserId,
       handler: raw.handler,
+      createdBy: raw.createdBy,
       discountAmount: raw.discountAmount,
       totalQty: raw.totalQty,
       taxIncludedTotal: raw.taxIncludedTotal,
@@ -345,8 +374,13 @@ export function toOrder(def: OrderKindDef, raw: OrderResponse): Order {
       receivedAmount: raw.receivedAmount,
       invoicedAmount: raw.invoicedAmount,
       currencyCode: raw.currencyCode,
+      salesPartyCode: raw.salesPartyCode,
+      salesParty: raw.salesParty,
       receiptStatus: raw.receiptStatus,
       invoiceStatus: raw.invoiceStatus,
+      upstreamSalesOrderId: raw.upstreamSalesOrderId,
+      upstreamSalesOrderNo: raw.upstreamSalesOrderNo,
+      printStatus: raw.printStatus,
       files: raw.files,
     }),
     id: raw.id,
@@ -378,6 +412,10 @@ export function toOrder(def: OrderKindDef, raw: OrderResponse): Order {
         taxAmount: line.taxAmount,
         taxIncludedAmount: line.taxIncludedAmount,
         note: line.note,
+        // RS-SAL-005：端点回的三列；老单据没有这些键时保持 undefined。
+        unitRelation: line.unitRelation,
+        baseQty: line.baseQty,
+        auxUnit: line.auxUnit,
       }),
       id: line.id,
       itemId: line.itemId,
@@ -401,7 +439,11 @@ export function toStockDocument(doc: StockDocumentResponse): StockDocument {
 
 const enc = encodeURIComponent;
 
-function writeFields(input: OrderWriteFields): Record<string, unknown> {
+function writeFields(
+  input: OrderWriteFields,
+  def: OrderKindDef,
+): Record<string, unknown> {
+  const purchase = def.id === 'purchase';
   return optional({
     warehouseId: input.warehouseId,
     contactName: input.contactName,
@@ -412,6 +454,10 @@ function writeFields(input: OrderWriteFields): Record<string, unknown> {
     customerOrderNo: input.customerOrderNo,
     handlerUserId: input.handlerUserId,
     discountAmount: input.discountAmount,
+    // RS-SAL-004 是销售侧的表头列：采购请求体不带这个键（服务端 schema 也不收）。
+    ...(purchase ? {} : { salesPartyCode: input.salesPartyCode }),
+    // RS-PUR-023：上游销售订单只跟随采购请求体（服务端只给采购 schema 收）。
+    ...(purchase ? { upstreamSalesOrderId: input.upstreamSalesOrderId } : {}),
     fileIds: input.fileIds,
   });
 }
@@ -426,6 +472,10 @@ function lineFields(line: LineInput): Record<string, unknown> {
       taxRate: line.taxRate,
       taxExcludedPrice: line.taxExcludedPrice,
       note: line.note,
+      // RS-SAL-005：空串在加载前就被 orderInputOf 换成 undefined / null；这里只放有值的键。
+      unitRelation: line.unitRelation,
+      baseQty: line.baseQty,
+      auxUnit: line.auxUnit,
     }),
   };
 }
@@ -522,7 +572,7 @@ export class OrdersClient {
         input.partnerId,
       orderDate: input.orderDate,
       remark: input.remark,
-      ...writeFields(input),
+      ...writeFields(input, this.def),
       lines: input.lines.map(lineFields),
     };
     return this.api
@@ -530,6 +580,17 @@ export class OrdersClient {
         path: this.def.api,
         method: 'POST',
         json: body,
+      })
+      .then((row) => this.order(row));
+  }
+
+  /** RS-SAL-016：复制成一张新草稿；单号由服务端重发，下游与附件不带。 */
+  copy(id: string, orderDate?: string): Promise<Order> {
+    return this.api
+      .request<OrderResponse>({
+        path: `${this.def.api}/${enc(id)}/copy`,
+        method: 'POST',
+        json: orderDate === undefined ? {} : { orderDate },
       })
       .then((row) => this.order(row));
   }
@@ -543,7 +604,7 @@ export class OrdersClient {
         : { [purchase ? 'supplierId' : 'customerId']: input.partnerId }),
       ...(input.orderDate === undefined ? {} : { orderDate: input.orderDate }),
       ...(input.remark === undefined ? {} : { remark: input.remark }),
-      ...writeFields(input),
+      ...writeFields(input, this.def),
       ...(input.lines === undefined
         ? {}
         : { lines: input.lines.map(lineFields) }),
@@ -553,6 +614,16 @@ export class OrdersClient {
         path: `${this.def.api}/${enc(id)}`,
         method: 'PATCH',
         json: body,
+      })
+      .then((row) => this.order(row));
+  }
+
+  /** RS-PUR-023：只把采购订单的打印记录状态置为已打印，不触发打印。 */
+  markPrinted(id: string): Promise<Order> {
+    return this.api
+      .request<OrderResponse>({
+        path: `${this.def.api}/${enc(id)}/mark-printed`,
+        method: 'POST',
       })
       .then((row) => this.order(row));
   }

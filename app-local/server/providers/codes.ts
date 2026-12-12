@@ -29,6 +29,8 @@ export const CODE_PREFIXES = {
   materialShortage: 'QL',
   customer: 'CU',
   supplier: 'SU',
+  // R-071 条目 10 / R-015：供应商报价单号的占位前缀（设计占位 BJ，随 R-016 待裁一并定）。
+  supplierQuotation: 'BJ',
   purchaseOrder: 'CG',
   salesOrder: 'XS',
   inbound: 'RK',

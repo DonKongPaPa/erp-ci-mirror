@@ -72,7 +72,7 @@ const PROJECT = {
   sort: 1,
 };
 const SETTLEMENT = { ...PROJECT, id: 's1', dictType: 'settlement', code: 'S1', name: 'Sample Settlement' };
-const TAX_RATE = { ...PROJECT, id: 't1', dictType: 'tax_rate', code: '13', name: '13%' };
+const TAX_RATE = { ...PROJECT, id: 't1', dictType: 'tax_rate', code: 'TR-13', name: '13%', rate: 13 };
 const L = enUS.quotations;
 
 type Raw = Record<string, unknown>;
@@ -213,6 +213,16 @@ async function choose(
   name: string,
   option: string,
 ): Promise<void> {
+  // 明细物料 2026-12-04 起改为模态选择器；其余字段仍是在联下拉。
+  if (name === enUS.orderDocs.fields.itemInLine.replace('{{row}}', '1')) {
+    await user.click(await screen.findByRole('button', { name }, WAIT));
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    await user.click(await within(dialog).findByText(ITEM.name, {}, WAIT));
+    await user.click(
+      within(dialog).getByRole('button', { name: enUS.erp.partyPick.pick }),
+    );
+    return;
+  }
   await user.click(await screen.findByRole('combobox', { name }, WAIT));
   await user.click(await screen.findByRole('option', { name: option }, WAIT));
 }
@@ -229,6 +239,7 @@ beforeEach(() => {
   getSession.mockClear();
   handlers = {
     'GET items': () => page(ITEM),
+    'GET items/options': () => page({ ...ITEM, unit: 'KG' }),
     'GET customers/options': () => page(CUSTOMER),
     'GET warehouses': () => page(WAREHOUSE),
     'GET biz-dict/entries': () => page(PROJECT, SETTLEMENT, TAX_RATE),
@@ -387,14 +398,16 @@ describe('R-022 波 2 报价单页面', () => {
       await screen.findByRole('textbox', { name: enUS.orderDocs.fields.priceInLine.replace('{{row}}', '1') }, WAIT),
       '226',
     );
-    const taxRate = await screen.findByRole(
-      'textbox',
-      { name: enUS.orderDocs.fields.taxRateInLine.replace('{{row}}', '1') },
+    const taxRate = await screen.findByLabelText(
+      enUS.orderDocs.fields.taxRateInLine.replace('{{row}}', '1'),
+      {},
       WAIT,
     );
     // 新行的税率已经按字典默认值填了 13，这里重写一遍确认可以手填。
     await user.clear(taxRate);
     await user.type(taxRate, '13');
+    // 打字会展开档位浮层；先 Esc 关掉，浮层的焦点管理器才不会把页脚按钮隔在外面。
+    await user.keyboard('{Escape}');
     await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT));
 
     await waitFor(() => expect(stored.created).toBeDefined(), WAIT);
@@ -485,14 +498,46 @@ describe('R-022 波 2 报价单页面', () => {
     expect(qty()).toHaveValue('2');
     fireEvent.change(qty(), { target: { value: '1.23456' } });
     expect(qty()).toHaveValue('1.2345');
-    const taxRate = await screen.findByRole(
-      'textbox',
-      { name: enUS.orderDocs.fields.taxRateInLine.replace('{{row}}', '1') },
+    const taxRate = await screen.findByLabelText(
+      enUS.orderDocs.fields.taxRateInLine.replace('{{row}}', '1'),
+      {},
       WAIT,
     );
     expect(
       await within(taxRate.closest('[data-slot=input-group]')!).findByText('%'),
     ).toBeInTheDocument();
+  });
+
+  it('报价明细税率默认取字典 rate，档位可下拉选（不是 code）', async () => {
+    const user = userEvent.setup();
+    const tiers = [
+      { ...TAX_RATE, id: 't6', code: 'TR-06', name: '6%', rate: 6, isDefault: false, sort: 1 },
+      { ...TAX_RATE, id: 't9', code: 'TR-09', name: '9%', rate: 9, isDefault: false, sort: 2 },
+      { ...TAX_RATE, isDefault: true },
+    ];
+    handlers = {
+      ...handlers,
+      'GET biz-dict/entries': (call) =>
+        call.query?.dictType === 'tax_rate' ? page(...tiers) : page(PROJECT, SETTLEMENT),
+    };
+    await renderAt('/quotations/new', seller);
+
+    await user.click(
+      await screen.findByRole('button', { name: enUS.orderDocs.actions.addLine }, WAIT),
+    );
+    const taxRate = await screen.findByLabelText(
+      enUS.orderDocs.fields.taxRateInLine.replace('{{row}}', '1'),
+      {},
+      WAIT,
+    );
+    expect(taxRate).toHaveValue('13');
+    expect(taxRate).not.toHaveValue('TR-13');
+
+    await user.click(taxRate);
+    expect(await screen.findByRole('option', { name: '9%' }, WAIT)).toBeVisible();
+    expect(screen.getByRole('option', { name: '6%' })).toBeVisible();
+    await user.click(screen.getByRole('option', { name: '6%' }));
+    expect(taxRate).toHaveValue('6');
   });
 
   it('已确定的报价单可转一次销售订单，跳到生成的草稿订单', async () => {

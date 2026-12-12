@@ -132,6 +132,24 @@ compute_vitest_workers() {
     if [ "$gate_on_ci" -eq 0 ]; then
       [ "$GATE_VITEST_WORKERS" -gt 8 ] && GATE_VITEST_WORKERS=8
     fi
+    # 2026-12-03：上面「留 4 核给桌面」的假设只在**只有一个 gate 在跑**时成立。
+    # 多路 agent 并行时每路都以为自己是独占的，于是五六个 gate 各开 8 worker = 负载冲到 20–40，
+    # 随机哪个测试撞 30s 阈值就红 —— 2026-12-03 凌晨 #757 两轮 gate 各 6 条超时、**失败文件每轮不同**，
+    # 就是同一个并发模式。这里按当前负载动态收紧：负载越高，worker 越少。
+    if [ "$gate_on_ci" -eq 0 ]; then
+      # HS_GATE_LOAD_OVERRIDE 只给守门测试注入用（假 PATH 里没法伪造 /proc/loadavg）。
+      local load1; load1="${HS_GATE_LOAD_OVERRIDE:-$(cut -d' ' -f1 /proc/loadavg 2>/dev/null | cut -d. -f1)}"
+      case "${load1:-0}" in ''|*[!0-9]*) load1=0 ;; esac
+      local cap=8
+      if [ "$load1" -ge 12 ]; then cap=2
+      elif [ "$load1" -ge 8 ]; then cap=3
+      elif [ "$load1" -ge 4 ]; then cap=4
+      fi
+      if [ "$GATE_VITEST_WORKERS" -gt "$cap" ]; then
+        GATE_VITEST_WORKERS="$cap"
+        GATE_WORKER_MODE="$GATE_WORKER_MODE；按负载 ${load1} 收紧到 ${cap}"
+      fi
+    fi
   else
     case "$GATE_VITEST_WORKERS" in
       ''|*[!0-9]*) fail "VITEST_MAX_WORKERS 必须是正整数，收到：$GATE_VITEST_WORKERS" ;;

@@ -1,9 +1,10 @@
+import { labelOrDash } from '../../lib/display-values.js';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import { Link, Outlet, useParams } from 'react-router';
+import { Link, Outlet, useNavigate, useParams } from 'react-router';
 
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
@@ -55,10 +56,30 @@ export default function BomDetailPage(): ReactElement {
   const [voidOpen, setVoidOpen] = useState(false);
   const [explodeOpen, setExplodeOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const navigate = useNavigate();
 
   const owner = '/boms';
   const search = useAncestorSearch(owner, BOMS_LIST_KEYS);
+
+  /** RS-ITM-023：复制成功后落到新 BOM 的详情，不留在原单上。 */
+  const runCopy = async (): Promise<void> => {
+    setCopying(true);
+    setActionError(undefined);
+    try {
+      const copied = await client.copy(id);
+      toaster.show({
+        type: 'success',
+        title: t('boms.toasts.copied', { name: copied.docNo }),
+      });
+      await navigate({ pathname: `${owner}/${encodeURIComponent(copied.id)}`, search });
+    } catch (cause) {
+      setActionError(errorText(cause, t));
+    } finally {
+      setCopying(false);
+    }
+  };
 
   const runVoid = async (reason: string): Promise<void> => {
     setBusy(true);
@@ -110,7 +131,7 @@ export default function BomDetailPage(): ReactElement {
       {
         id: 'childBomId',
         header: t('boms.fields.childBomId'),
-        cell: ({ row }) => row.original.childBomId ?? t('boms.fields.none'),
+        cell: ({ row }) => labelOrDash(row.original.childBomId, t('boms.fields.none')),
       },
       ...(purchasePrice.can
         ? [
@@ -319,6 +340,16 @@ export default function BomDetailPage(): ReactElement {
               onClick={() => setExplodeOpen(true)}
             >
               {t('boms.actions.explode')}
+            </Button>
+          ) : null}
+          {create.can && bom ? (
+            <Button
+              type='button'
+              variant='outline'
+              disabled={copying}
+              onClick={() => void runCopy()}
+            >
+              {t('boms.actions.copy')}
             </Button>
           ) : null}
           {update.can && bom ? (

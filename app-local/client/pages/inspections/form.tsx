@@ -1,5 +1,6 @@
 import {
   ApiClientError,
+  createUuid,
   useApiClient,
   usePageBreadcrumb,
   useToaster,
@@ -51,6 +52,9 @@ import {
   SelectValue,
 } from '#components/ui/select';
 import { Textarea } from '#components/ui/textarea';
+import { ItemSearchSelect } from '#components/erp/item-search-select';
+import { useOptionPage } from '#components/erp/options';
+import { archiveSelectLabels } from '#components/erp/select-labels';
 import { useListData } from '#hooks/use-list-data';
 
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
@@ -59,6 +63,7 @@ import type { Choice } from '../orders/reference.js';
 import {
   InspectionsClient,
   type InspectionOrder,
+  type InspectionScene,
   type OrderOption,
 } from './client.js';
 import {
@@ -71,10 +76,12 @@ import {
   createInputOf,
   derivedOf,
   emptyInspectionForm,
+  INSPECTION_SCENES,
   inspectionFieldErrors,
   inspectionFormFromOrder,
   inspectionFormOf,
   lineFromOrder,
+  SOURCE_SCENES,
   validateInspectionForm,
   type InspectionFormValues,
   type LineDraft,
@@ -84,6 +91,7 @@ import {
   INSPECTIONS_RESOURCE,
 } from './page-id.js';
 import { InspectionOrderPickerDialog } from './order-picker.js';
+import { InspectionSourcePickerDialog, type SourcePick } from './source-picker.js';
 import { useInspection } from './record.js';
 
 /** 焦点必须看得见：这一组页面统一用可读的轮廓，不依赖外壳的浅色阴影。 */
@@ -131,6 +139,11 @@ export default function InspectionFormPage({
   const prefillOrderId = editing
     ? ''
     : (new URLSearchParams(location.search).get('purchaseOrderId') ?? '');
+  // R-117：?scene=free / ?scene=oqc 预选场景；非法值回落 IQC，与后端白名单同口径。
+  const sceneParam = editing ? '' : (new URLSearchParams(location.search).get('scene') ?? '');
+  const prefillScene: InspectionScene = INSPECTION_SCENES.find(
+    (scene) => scene === sceneParam,
+  ) ?? 'iqc';
   const prefillOrder = useListData<{
     items: readonly OrderOption[];
     total: number;
@@ -160,7 +173,13 @@ export default function InspectionFormPage({
   usePageBreadcrumb(
     editing
       ? [listLevel, { label: inspection?.docNo ?? t('inspections.detailTitle') }, { label: title }]
-      : [listLevel, { label: title }],
+      : [
+          listLevel,
+          ...(prefillScene === 'iqc'
+            ? []
+            : [{ label: t(`inspections.scene.${prefillScene}`) }]),
+          { label: title },
+        ],
   );
 
   if (pending)
@@ -207,7 +226,7 @@ export default function InspectionFormPage({
     );
   return (
     <InspectionForm
-      key={inspection?.updatedAt ?? prefillOrderOption?.id}
+      key={inspection?.updatedAt ?? prefillOrderOption?.id ?? prefillScene}
       client={client}
       editing={editing}
       initial={
@@ -215,7 +234,7 @@ export default function InspectionFormPage({
           ? inspectionFormOf(inspection)
           : prefillOrderOption
             ? inspectionFormFromOrder(prefillOrderOption)
-            : emptyInspectionForm()
+            : emptyInspectionForm(prefillScene)
       }
       inspection={inspection}
       people={people.items}
@@ -274,11 +293,17 @@ function InspectionForm({
     skipComboboxBlur: true,
   });
 
+  // R-117：非 IQC 场景没有采购单带出明细，用户自己选物料加行。
+  const itemOptions = useOptionPage<{
+    readonly id: string; readonly code: string; readonly name: string; readonly unit: string;
+  }>('items/options', values.scene !== 'iqc' && !editing);
+  const [newItemId, setNewItemId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [sourcePicking, setSourcePicking] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const leave = usePageLeave(touched && !saved, busy);
   const doLeave = (): void => {
@@ -319,6 +344,44 @@ function InspectionForm({
         .map((line) => lineFromOrder(order.id, line)),
     }));
     setErrors((old) => ({ ...old, purchaseOrderId: undefined, lines: undefined }));
+  };
+
+  // 与采购订单同形：只存 id，单号放进 sourceLabel 回显；详情编辑回显已有单号。
+  const applySource = (source: SourcePick): void => {
+    setTouched(true);
+    setValues((old) => ({
+      ...old,
+      sourceId: source.id,
+      sourceLabel: source.docNo,
+    }));
+    setErrors((old) => ({ ...old, sourceId: undefined }));
+  };
+
+  const addLine = (): void => {
+    const item = itemOptions.items?.find((row) => row.id === newItemId);
+    if (item === undefined) return;
+    setTouched(true);
+    setValues((old) => ({
+      ...old,
+      lines: [...old.lines, {
+        key: `manual-${createUuid()}`,
+        itemId: item.id,
+        itemLabel: `${item.code} ${item.name}`,
+        unitCode: item.unit ?? '',
+        purchaseQty: '0',
+        inspectionTypeCode: 'full',
+        receivedQty: '1',
+        inspectionQty: '1',
+        qualifiedQty: '1',
+        samplingQty: '0',
+        samplingQualifiedQty: '0',
+        lossQty: '0',
+        retainedQty: '0',
+        note: '',
+      }],
+    }));
+    setErrors((old) => ({ ...old, lines: undefined }));
+    setNewItemId('');
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -378,6 +441,15 @@ function InspectionForm({
     );
   };
 
+  const sceneChoices: Choice[] = INSPECTION_SCENES.map((code) => ({
+    value: code,
+    label: t(`inspections.scene.${code}`),
+  }));
+  const sourceFieldLabel = values.scene === 'ipqc'
+    ? t('inspections.fields.workOrder')
+    : values.scene === 'fqc'
+      ? t('inspections.fields.stockDoc')
+      : t('inspections.fields.salesOut');
   const typeChoices: Choice[] = ['full', 'sampling', 'exempt'].map((code) => ({
     value: code,
     label: t(`inspections.inspectionType.${code}`),
@@ -696,6 +768,15 @@ function InspectionForm({
           ) : null}
           <DetailSection title={t('inspections.form.header')}>
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>
+              <SelectField
+                id={`${formId}-scene`}
+                label={t('inspections.fields.scene')}
+                value={values.scene}
+                onChange={(value) => set('scene', (value ?? 'iqc') as InspectionScene)}
+                options={sceneChoices}
+                placeholder={t('inspections.form.chooseScene')}
+                disabled={busy || editing}
+              />
               <PageField id={`${formId}-inspectionDate`} label={t('inspections.fields.inspectionDate')} required error={errors.inspectionDate}>
                 <DateField
                   id={`${formId}-inspectionDate`}
@@ -706,24 +787,46 @@ function InspectionForm({
                   onChange={(next) => set('inspectionDate', next)}
                 />
               </PageField>
-              <PageField id={`${formId}-purchaseOrderId`} label={t('inspections.fields.purchaseOrder')} required error={errors.purchaseOrderId}>
-                <div className='flex items-center gap-2'>
-                  <Input
-                    id={`${formId}-purchaseOrderId`}
-                    readOnly
-                    value={values.purchaseOrderLabel}
-                    placeholder={t('inspections.form.chooseOrder')}
-                  />
-                  <Button
-                    type='button'
-                    variant='outline'
-                    disabled={busy}
-                    onClick={() => setPicking(true)}
-                  >
-                    {t('inspections.actions.pickOrder')}
-                  </Button>
-                </div>
-              </PageField>
+              {values.scene === 'iqc' ? (
+                <PageField id={`${formId}-purchaseOrderId`} label={t('inspections.fields.purchaseOrder')} required error={errors.purchaseOrderId}>
+                  <div className='flex items-center gap-2'>
+                    <Input
+                      id={`${formId}-purchaseOrderId`}
+                      readOnly
+                      value={values.purchaseOrderLabel}
+                      placeholder={t('inspections.form.chooseOrder')}
+                    />
+                    <Button
+                      type='button'
+                      variant='outline'
+                      disabled={busy}
+                      onClick={() => setPicking(true)}
+                    >
+                      {t('inspections.actions.pickOrder')}
+                    </Button>
+                  </div>
+                </PageField>
+              ) : null}
+              {SOURCE_SCENES.includes(values.scene) ? (
+                <PageField id={`${formId}-sourceId`} label={sourceFieldLabel} required error={errors.sourceId}>
+                  <div className='flex items-center gap-2'>
+                    <Input
+                      id={`${formId}-sourceId`}
+                      readOnly
+                      value={values.sourceLabel}
+                      placeholder={t('inspections.form.chooseSource', { scene: sourceFieldLabel })}
+                    />
+                    <Button
+                      type='button'
+                      variant='outline'
+                      disabled={busy || editing}
+                      onClick={() => setSourcePicking(true)}
+                    >
+                      {t('inspections.actions.pickSource')}
+                    </Button>
+                  </div>
+                </PageField>
+              ) : null}
               {personOpts.length > 0 ? (
                 <SelectField
                   id={`${formId}-inspectorUserId`}
@@ -751,11 +854,32 @@ function InspectionForm({
             {errors.lines ? (
               <p role='alert' className='text-sm text-destructive'>{errors.lines}</p>
             ) : null}
+            {values.scene !== 'iqc' && !editing ? (
+              <div className='flex flex-wrap items-end gap-2'>
+                <ItemSearchSelect
+                  id={`${formId}-newLineItem`}
+                  value={newItemId}
+                  onChange={setNewItemId}
+                  labels={archiveSelectLabels(t, t('inspections.fields.item'))}
+                  disabled={busy}
+                />
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={busy || newItemId === ''}
+                  onClick={addLine}
+                >
+                  {t('inspections.actions.addLine')}
+                </Button>
+              </div>
+            ) : null}
             <LinesTable<LineDraft>
               columns={columns}
               rows={values.lines}
               getRowId={(line) => line.key}
-              emptyMessage={t('inspections.form.linesEmpty')}
+              emptyMessage={values.scene === 'iqc'
+                ? t('inspections.form.linesEmpty')
+                : t('inspections.form.linesEmptyManual')}
             />
           </DetailSection>
           <DetailSection title={t('erp.docFiles.title')}>
@@ -774,6 +898,14 @@ function InspectionForm({
         onOpenChange={setPicking}
         onPick={applyOrder}
       />
+      {SOURCE_SCENES.includes(values.scene) ? (
+        <InspectionSourcePickerDialog
+          scene={values.scene as 'ipqc' | 'fqc' | 'oqc'}
+          open={sourcePicking}
+          onOpenChange={setSourcePicking}
+          onPick={applySource}
+        />
+      ) : null}
       <ConfirmDialog
         open={confirmLeave}
         title={t('inspections.discardTitle', {

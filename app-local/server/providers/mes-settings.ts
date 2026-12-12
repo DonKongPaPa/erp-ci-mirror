@@ -14,6 +14,7 @@ import {
 } from '@nocobase/service-provider';
 import type { Knex } from 'knex';
 
+import { csvText, parseCsv } from '../helpers/csv.js';
 import { type OperationLogCall } from '../helpers/operation-log-call.js';
 import {
   recordOperation,
@@ -58,7 +59,9 @@ export type MesRuleCode =
   | 'step-no-duplicate'
   | 'step-no-gap'
   | 'operation-not-active'
-  | 'step-operation-duplicate';
+  | 'step-operation-duplicate'
+  /** RS-MFG-004：导入文件缺必填列（行级问题走返回的 issues，不抛错）。 */
+  | 'import-invalid';
 
 export class MesRuleError extends Error {
   public constructor(
@@ -97,6 +100,23 @@ export type OperationBulkPatch = Partial<Record<OperationBulkField, unknown>>;
 export interface OperationBulkItem {
   readonly id: string;
   readonly sortOrder: number;
+}
+
+/** RS-MFG-004：工序导入的返回；issues 是行级问题，合法行照常写库。 */
+export interface OperationImportIssue {
+  readonly row: number;
+  readonly code:
+    | 'MES_IMPORT_REQUIRED'
+    | 'MES_IMPORT_DUPLICATE'
+    | 'MES_IMPORT_WORK_CENTER'
+    | 'MES_IMPORT_VALUE';
+  readonly field: string;
+  readonly message: string;
+}
+export interface OperationImportResult {
+  readonly created: number;
+  readonly updated: number;
+  readonly issues: readonly OperationImportIssue[];
 }
 
 export interface MesPriceQuery {
@@ -220,6 +240,55 @@ async function logWired(
   });
 }
 
+/**
+ * RS-MFG-004：导入导出共用同一组列。表头同时认中文列名与英文键，未知列忽略；
+ * 新建人 / 新建时间是导出时的只读列，导入时忽略。导出列与工序列表一致。
+ */
+export const OPERATION_IMPORT_HEADERS: Readonly<Record<string, string>> = {
+  工序编号: 'code',
+  编码: 'code',
+  code: 'code',
+  工序名称: 'name',
+  名称: 'name',
+  name: 'name',
+  默认工作中心: 'defaultWorkCenterCode',
+  工作中心编号: 'defaultWorkCenterCode',
+  defaultWorkCenterCode: 'defaultWorkCenterCode',
+  排序: 'sortOrder',
+  sortOrder: 'sortOrder',
+  单位工时产能: 'unitHourlyCapacity',
+  unitHourlyCapacity: 'unitHourlyCapacity',
+  设备必选: 'equipmentRequired',
+  equipmentRequired: 'equipmentRequired',
+  交接确认: 'handoverConfirm',
+  handoverConfirm: 'handoverConfirm',
+  免检: 'inspectionFree',
+  inspectionFree: 'inspectionFree',
+  自动完工: 'autoComplete',
+  autoComplete: 'autoComplete',
+  当前工序报工限制: 'currentReportLimit',
+  currentReportLimit: 'currentReportLimit',
+  前道工序报工限制: 'previousReportLimit',
+  previousReportLimit: 'previousReportLimit',
+  展示状态: 'displayStatus',
+  displayStatus: 'displayStatus',
+  状态: 'active',
+  active: 'active',
+};
+
+export const OPERATION_EXPORT_HEADERS: readonly string[] = [
+  '工序编号', '工序名称', '默认工作中心', '排序', '单位工时产能',
+  '设备必选', '交接确认', '免检', '自动完工',
+  '当前工序报工限制', '前道工序报工限制', '展示状态', '新建人', '新建时间', '状态',
+];
+
+const IMPORT_MESSAGE: Readonly<Record<OperationImportIssue['code'], string>> = {
+  MES_IMPORT_REQUIRED: '必填列为空',
+  MES_IMPORT_DUPLICATE: '文件内编码重复',
+  MES_IMPORT_WORK_CENTER: '工作中心不存在',
+  MES_IMPORT_VALUE: '取值不合法',
+};
+
 export interface MesSettingsReader {
   list(kind: MesListKind, query: MesListQuery): Promise<{
     readonly items: readonly MesRow[];
@@ -249,6 +318,10 @@ export interface MesSettingsReader {
     items: readonly OperationBulkItem[],
     op?: OperationContext,
   ): Promise<readonly MesRow[]>;
+  /** RS-MFG-004：工序导出的 CSV；列与列表一致，按同一组筛选导出全部匹配行。 */
+  exportOperations(query: MesListQuery): Promise<string>;
+  /** RS-MFG-004：工序导入；按编码 upsert 或新建，行级问题回 issues、合法行照常写入。 */
+  importOperations(csv: string, op?: OperationContext): Promise<OperationImportResult>;
 }
 
 const COLUMNS: Readonly<Record<MesListKind, readonly string[]>> = {
@@ -956,6 +1029,268 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
       }
       return updated;
     });
+  }
+
+  /**
+   * RS-MFG-004：导出全部匹配行（列表的筛选与排序），不是只导当前页。
+   * 列与列表一致；默认工作中心导出编号供回导，开关列原样写 yes/no/空。
+   */
+  public async exportOperations(query: MesListQuery): Promise<string> {
+    const pageSize = 500;
+    const items: MesRow[] = [];
+    for (let page = 1; ; page += 1) {
+      const result = await this.list('operations', { ...query, page, pageSize });
+      items.push(...result.items);
+      if (result.items.length === 0 || items.length >= result.total) break;
+    }
+    const centers = await this.database.repository<MesRow>('workCenters').findMany();
+    const codeOf = new Map(centers.map((row) => [String(row.id), asText(row.code)]));
+    const bool = (value: unknown): string =>
+      value === true ? 'yes' : value === false ? 'no' : '';
+    const rowOf = (row: MesRow): (string | number)[] => [
+      asText(row.code),
+      asText(row.name),
+      codeOf.get(asText(row.defaultWorkCenterId)) ?? '',
+      Number(row.sortOrder ?? 0),
+      decimal(row.unitHourlyCapacity) ?? '',
+      bool(row.equipmentRequired),
+      bool(row.handoverConfirm),
+      bool(row.inspectionFree),
+      bool(row.autoComplete),
+      asText(row.currentReportLimit),
+      asText(row.previousReportLimit),
+      asText(row.displayStatus),
+      typeof row.createdBy === 'object' && row.createdBy !== null
+        ? asText((row.createdBy as MesRow).name)
+        : '',
+      asText(row.createdAt),
+      row.active === false ? 'inactive' : 'active',
+    ];
+    return csvText(OPERATION_EXPORT_HEADERS, items.map(rowOf));
+  }
+
+  /**
+   * RS-MFG-004：按编码 upsert 或新建。文件缺编码 / 名称列整份拒绝（422）；
+   * 行级问题只跳过该行，合法行在同一个事务里写入并逐行落操作记录。
+   */
+  public async importOperations(
+    csv: string,
+    op?: OperationContext,
+  ): Promise<OperationImportResult> {
+    const parsed = parseCsv(csv);
+    const columns = parsed.headers.map((header) => OPERATION_IMPORT_HEADERS[header.trim()]);
+    if (!columns.includes('code') || !columns.includes('name')) {
+      fail('import-invalid', 'headers');
+    }
+    const centers = await this.database.repository<MesRow>('workCenters').findMany();
+    const centerByCode = new Map(centers.map((row) => [asText(row.code), String(row.id)]));
+    const issues: OperationImportIssue[] = [];
+    const issue = (
+      row: number,
+      code: OperationImportIssue['code'],
+      field: string,
+    ): void => {
+      issues.push({ row, code, field, message: IMPORT_MESSAGE[code] });
+    };
+    type ParsedRow = {
+      readonly row: number;
+      readonly code: string;
+      readonly name: string;
+      readonly defaultWorkCenterId: string | null;
+      /** null 表示这次不改排序（更新时保留库里的值）。 */
+      readonly sortOrder: number | null;
+      readonly unitHourlyCapacity: number | null;
+      readonly equipmentRequired: boolean | null;
+      readonly handoverConfirm: boolean | null;
+      readonly inspectionFree: boolean | null;
+      readonly autoComplete: boolean | null;
+      readonly currentReportLimit: string | null;
+      readonly previousReportLimit: string | null;
+      readonly displayStatus: string | null;
+      readonly active: boolean | null;
+    };
+    const seen = new Set<string>();
+    const rows: ParsedRow[] = [];
+
+    for (const [index, cells] of parsed.rows.entries()) {
+      const rowNumber = index + 2;
+      if (cells.every((cell) => cell.trim() === '')) continue;
+      const value = new Map<string, string>();
+      columns.forEach((key, at) => {
+        if (key !== undefined && !value.has(key)) value.set(key, (cells[at] ?? '').trim());
+      });
+      const code = value.get('code') ?? '';
+      const name = value.get('name') ?? '';
+      if (code === '') {
+        issue(rowNumber, 'MES_IMPORT_REQUIRED', 'code');
+        continue;
+      }
+      if (seen.has(code)) {
+        issue(rowNumber, 'MES_IMPORT_DUPLICATE', 'code');
+        continue;
+      }
+      seen.add(code);
+      if (name === '') {
+        issue(rowNumber, 'MES_IMPORT_REQUIRED', 'name');
+        continue;
+      }
+      const centerCode = value.get('defaultWorkCenterCode') ?? '';
+      let defaultWorkCenterId: string | null = null;
+      if (centerCode !== '') {
+        const found = centerByCode.get(centerCode);
+        if (found === undefined) {
+          issue(rowNumber, 'MES_IMPORT_WORK_CENTER', 'defaultWorkCenterCode');
+          continue;
+        }
+        defaultWorkCenterId = found;
+      }
+      let invalid = false;
+      const integerOf = (key: string): number | null => {
+        const raw = value.get(key) ?? '';
+        if (raw === '') return null;
+        const parsedNumber = Number(raw);
+        if (!Number.isInteger(parsedNumber)) {
+          issue(rowNumber, 'MES_IMPORT_VALUE', key);
+          invalid = true;
+          return null;
+        }
+        return parsedNumber;
+      };
+      const decimalOf = (key: string): number | null => {
+        const raw = value.get(key) ?? '';
+        if (raw === '') return null;
+        const parsedNumber = Number(raw);
+        if (!Number.isFinite(parsedNumber) || parsedNumber < 0) {
+          issue(rowNumber, 'MES_IMPORT_VALUE', key);
+          invalid = true;
+          return null;
+        }
+        return parsedNumber;
+      };
+      const booleanOf = (key: string, emptyValue: boolean | null): boolean | null => {
+        const raw = (value.get(key) ?? '').toLowerCase();
+        if (raw === '') return emptyValue;
+        if (['yes', 'true', '1', '是'].includes(raw)) return true;
+        if (['no', 'false', '0', '否'].includes(raw)) return false;
+        issue(rowNumber, 'MES_IMPORT_VALUE', key);
+        invalid = true;
+        return emptyValue;
+      };
+      const limitOf = (key: string): string | null => {
+        const raw = value.get(key) ?? '';
+        if (raw.length > 64) {
+          issue(rowNumber, 'MES_IMPORT_VALUE', key);
+          invalid = true;
+          return null;
+        }
+        return raw === '' ? null : raw;
+      };
+      const sortOrder = integerOf('sortOrder');
+      const unitHourlyCapacity = decimalOf('unitHourlyCapacity');
+      const equipmentRequired = booleanOf('equipmentRequired', null);
+      const handoverConfirm = booleanOf('handoverConfirm', null);
+      const inspectionFree = booleanOf('inspectionFree', null);
+      const autoComplete = booleanOf('autoComplete', null);
+      const currentReportLimit = limitOf('currentReportLimit');
+      const previousReportLimit = limitOf('previousReportLimit');
+      const displayStatus = limitOf('displayStatus');
+      if (displayStatus !== null && !['active', 'inactive'].includes(displayStatus)) {
+        issue(rowNumber, 'MES_IMPORT_VALUE', 'displayStatus');
+        invalid = true;
+      }
+      const activeRaw = (value.get('active') ?? '').toLowerCase();
+      let active: boolean | null = null;
+      if (['yes', 'true', '1', '是', 'active'].includes(activeRaw)) active = true;
+      else if (['no', 'false', '0', '否', 'inactive'].includes(activeRaw)) active = false;
+      else if (activeRaw !== '') {
+        issue(rowNumber, 'MES_IMPORT_VALUE', 'active');
+        invalid = true;
+      }
+      if (invalid) continue;
+      rows.push({
+        row: rowNumber,
+        code,
+        name,
+        defaultWorkCenterId,
+        sortOrder,
+        unitHourlyCapacity,
+        equipmentRequired,
+        handoverConfirm,
+        inspectionFree,
+        autoComplete,
+        currentReportLimit,
+        previousReportLimit,
+        displayStatus,
+        active,
+      });
+    }
+
+    let created = 0;
+    let updated = 0;
+    await this.database.transaction(async (tx) => {
+      const knex = await this.knex(tx);
+      const now = new Date().toISOString();
+      for (const row of rows) {
+        const existing = await knex<{ id: string; code: string }>('operations')
+          .where({ code: row.code })
+          .first();
+        const isNew = existing === undefined;
+        const values: Record<string, unknown> = {
+          name: row.name,
+          default_work_center_id: row.defaultWorkCenterId,
+          unit_hourly_capacity: row.unitHourlyCapacity,
+          equipment_required: row.equipmentRequired,
+          handover_confirm: row.handoverConfirm,
+          inspection_free: row.inspectionFree,
+          auto_complete: row.autoComplete,
+          current_report_limit: row.currentReportLimit,
+          previous_report_limit: row.previousReportLimit,
+          ...(row.sortOrder === null ? {} : { sort_order: row.sortOrder }),
+          ...(row.displayStatus === null ? {} : { display_status: row.displayStatus }),
+          ...(row.active === null ? {} : { active: row.active }),
+          updated_at: now,
+        };
+        const logFields: readonly [string, unknown][] = [
+          ['name', row.name],
+          ['defaultWorkCenterId', row.defaultWorkCenterId],
+          ['sortOrder', row.sortOrder],
+          ['unitHourlyCapacity', row.unitHourlyCapacity],
+          ['equipmentRequired', row.equipmentRequired],
+          ['handoverConfirm', row.handoverConfirm],
+          ['inspectionFree', row.inspectionFree],
+          ['autoComplete', row.autoComplete],
+          ['currentReportLimit', row.currentReportLimit],
+          ['previousReportLimit', row.previousReportLimit],
+          ['displayStatus', row.displayStatus],
+          ['active', row.active],
+        ];
+        const changed: ChangeEntry[] = logFields
+          .filter(([, after]) => after !== null && after !== undefined)
+          .map(([field, after]) => ({ field, after: after as never }));
+        let id: string;
+        if (isNew) {
+          id = randomUUID();
+          await knex('operations').insert({
+            id,
+            code: row.code,
+            created_by_id: op?.actor.actorId ?? '',
+            created_at: now,
+            active: row.active === null ? true : row.active,
+            sort_order: row.sortOrder ?? 0,
+            display_status: row.displayStatus ?? 'active',
+            ...values,
+          });
+          created += 1;
+        } else {
+          id = String(existing.id);
+          await knex('operations').where({ id }).update(values);
+          updated += 1;
+        }
+        await logWired(knex, op, 'operations', id, 'import', changed,
+          LOGGED_KINDS.operations.whitelist, LOGGED_KINDS.operations.sensitiveFields);
+      }
+    });
+    return { created, updated, issues };
   }
 }
 

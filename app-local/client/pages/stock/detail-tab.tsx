@@ -1,3 +1,4 @@
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import { useApiClient } from '@nocobase/app-client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -144,6 +145,7 @@ export default function StockDetailTab({
   const { locale } = useLocale();
   const api = useApiClient();
   const wide = useWideTable();
+  const dictionaries = useItemDictionaries(true);
   /** 1280 以下各仓库收进展开行；开关按钮只在表格模式（md 起）显示，手机卡片本来就列仓库。 */
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(() => new Set());
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -212,7 +214,7 @@ export default function StockDetailTab({
       id: 'unit',
       header: t('stock.columns.unit'),
       enableSorting: false,
-      cell: ({ row }) => row.original.item.unitCode || DASH,
+      cell: ({ row }) => unitName(dictionaries.data, row.original.item.unitCode) || DASH,
     },
     qtyColumn('qty', t('stock.columns.qty'), locale),
     qtyColumn('salesOccupiedQty', t('stock.columns.salesOccupied'), locale),
@@ -276,7 +278,7 @@ export default function StockDetailTab({
           );
         },
       } satisfies ColumnDef<StockDetailRow>]),
-  ], [t, locale, has, warehouses, wide, expandedRows]);
+  ], [ t, locale, has, warehouses, wide, expandedRows, dictionaries.data ]);
 
   const applied = Object.values(list.filters).filter(Boolean).length;
   const skeleton = list.skeleton;

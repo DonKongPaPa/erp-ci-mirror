@@ -29,8 +29,12 @@ const accessibility = {
 
 /**
  * 同步查询守门（R-047）：只在客户端测试里生效。触发动作之后、没等到 findBy/waitFor
- * 就同步查一个可能还没出现的元素，是本机绿远端红的头号来源。规则本体在 eslint-rules/，
- * 误报用行内禁用写明理由，不放宽规则。
+ * 就同步查一个可能还没出现的元素，是本机绿远端红的头号来源。规则本体在 eslint-rules/。
+ *
+ * 历史上攒了 264 处行内豁免（理由被复制粘贴，最大的测试文件里等于关掉了这条规则），
+ * 一次清不掉，所以降为 warn 并把豁免总数当债务管：`pnpm lint` 与闸门仍以
+ * `--max-warnings 0` 跑，新增的违规照样挡住；tests/project/sync-query-guard.test.ts
+ * 钉住 264 这个上限，每清一处就把上限下调一处，归零后升回 error。
  */
 const syncQueryGuard = {
   name: 'app-local/sync-query-guard',
@@ -41,7 +45,7 @@ const syncQueryGuard = {
     },
   },
   rules: {
-    'app-local/no-sync-query-after-action': 'error',
+    'app-local/no-sync-query-after-action': 'warn',
   },
 };
 

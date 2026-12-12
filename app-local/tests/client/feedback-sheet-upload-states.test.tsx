@@ -56,7 +56,7 @@ describe('反馈附件面板的三种上传失败状态', () => {
     const client = { upload } as unknown as FeedbackClient;
     await mount(client);
 
-    const input = document.querySelector<HTMLInputElement>('#feedback-attachments')!;
+    const input = screen.getByTestId('attachment-file-input');
     fireEvent.change(input, {
       target: {
         files: [
@@ -92,7 +92,7 @@ describe('反馈附件面板的三种上传失败状态', () => {
       .mockRejectedValueOnce(errorFor('UPLOAD_BUSY'));
     await mount({ upload } as unknown as FeedbackClient);
 
-    const input = document.querySelector<HTMLInputElement>('#feedback-attachments')!;
+    const input = screen.getByTestId('attachment-file-input');
     fireEvent.change(input, {
       target: {
         files: [
@@ -123,7 +123,7 @@ describe('反馈附件面板的三种上传失败状态', () => {
   it('超限的提示是「太大」这一类原因，不是类型不符', async () => {
     const upload = vi.fn().mockRejectedValue(errorFor('FILE_TOO_LARGE'));
     await mount({ upload } as unknown as FeedbackClient);
-    const input = document.querySelector<HTMLInputElement>('#feedback-attachments')!;
+    const input = screen.getByTestId('attachment-file-input');
     fireEvent.change(input, {
       target: { files: [new File(['x'], 'huge.png', { type: 'image/png' })] },
     });

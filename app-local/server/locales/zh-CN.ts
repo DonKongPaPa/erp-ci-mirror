@@ -78,6 +78,9 @@ const zhCN: AppServerResource = {
   orders: {
     errors: {
       orderNotFound: '这张订单不存在。',
+      // R-022 第三批 RS-SAL-016：复制专用文案。
+      salesOrderNotFound: '这张销售订单不存在。',
+      notCopyable: '这张销售订单已取消，不能复制。',
       notDraft: '只有草稿订单可以修改或提交。',
       notCancellable: '这张订单不能取消（可能已有关联的出入库单）。',
       notIssuable: '只有已提交或部分完成的订单才能生成出入库单。',
@@ -98,6 +101,7 @@ const zhCN: AppServerResource = {
       discountInvalid: '优惠金额不合法（不能为负，也不能大于含税总金额）。',
       dictCodeInvalid: '结算方式或项目的码不在字典里，或已经停用。',
       personInvalid: '经办人不是在职员工。',
+      handlerNotSelf: '新建单据的经办人只能是当前登录人；要改人请在保存后由有「更改经办人」授权的人操作。',
     },
   },
   // R-022 复刻波 1：报价单规则码文案；端点在缺键时用 defaultValue 兜底。
@@ -164,6 +168,22 @@ const zhCN: AppServerResource = {
       methodInvalid: '沟通方式不是字典里在用的取值：{{reason}}。',
     },
   },
+  // R-071 条目 10 / R-015：供应商报价的规则码文案。
+  supplierQuotations: {
+    errors: {
+      invalid: '报价内容不合规：{{reason}}。',
+      notFound: '这条报价不存在。',
+      notActive: '只有未作废的报价才能改或作废。',
+      dateInvalid: '日期不合法：{{reason}}。',
+      priceInvalid: '含税单价不能为负、小数最多四位：{{reason}}。',
+      supplierNotFound: '这个往来单位不存在。',
+      supplierInvalid: '这个往来单位不是供应商。',
+      itemNotFound: '这个物品不存在。',
+      itemInactive: '这个物品已停用。',
+      sourceDuplicated: '这个数据导入键已经有报价在用：{{reason}}。',
+      fileInvalid: '附件不合规：{{reason}}。',
+    },
+  },
 
   // R-072：业务字典的类型名称与规则码文案。
   bizDict: {
@@ -196,6 +216,11 @@ const zhCN: AppServerResource = {
       delivery_address: '交付地址',
       quality_item: '质检项',
       quality_checklist: '质检清单',
+      seal_type: '印章',
+      quotation_method: '报价方式',
+      logistics_company: '物流公司',
+      delivery_method: '交货方式',
+      trade_terms: '交易条款',
     },
     errors: {
       typeInvalid: '未知的字典类型：{{reason}}。',
@@ -206,6 +231,7 @@ const zhCN: AppServerResource = {
       valueInvalid: '有内容不合规（{{reason}}），请检查名称、税率或日期。',
       codeInactive: '这个码不是该类型里在用的取值：{{reason}}。',
       notFound: '这条字典取值不存在。',
+      typeLocked: '这个字典类型的条目不能改名或停用：{{reason}}。',
     },
   },
   // R-020 加片：库存单据规则码文案。
@@ -321,6 +347,11 @@ const zhCN: AppServerResource = {
       body: '工单 {{code}} 现在是 {{state}}。',
     },
   },
+  approvals: {
+    errors: {
+      candidateInactive: '所选人员不是在职员工。',
+    },
+  },
   approvalNotifications: {
     contributor: '审批',
     category: '审批',
@@ -416,6 +447,7 @@ const zhCN: AppServerResource = {
     errors: {
       notFound: '这张请购单不存在。',
       notEditable: '只有草稿或被驳回的请购单可以修改。',
+      notApplicant: '只有这张请购单的申请人本人能撤回。',
       noLines: '请购单至少要有一行明细才能提交。',
       notApproved: '只有审批通过的请购单才能转采购订单。',
       converted: '这张请购单已经转过采购订单。',
@@ -460,6 +492,7 @@ const zhCN: AppServerResource = {
       personInvalid: '经办人不是在职员工，请重新选一个人。',
       partnerInvalid: '选中的订单所用供应商已停用或不可用，请换一张订单。',
       reconNotOpen: '绑定的应付对账单必须先确认才能核销。',
+      settledOverpaid: '对账单上逐单核销金额之和不能超过已登记的支出或到票金额。',
     },
   },
 
@@ -470,6 +503,7 @@ const zhCN: AppServerResource = {
       reconNotDraft: '只有草稿状态的对账单可以修改或确认。',
       reconVoided: '这张对账单已作废，不能再被引用。',
       reconNotOpen: '绑定的对账单必须先确认才能核销。',
+      settledOverpaid: '对账单上逐单核销金额之和不能超过已登记的收款或开票金额。',
       bindMixed: '同一张单据不能混用不同的绑定方式。',
       lineDuplicated: '同一张单据重复引用了同一个上游单号。',
       lineInvalid: '明细不合法：至少一行、金额要大于零且最多两位小数。',
@@ -571,6 +605,13 @@ const zhCN: AppServerResource = {
       purchase_price_trend: '采购价格走势表',
       sales_summary_by_item: '销售汇总表（按物品）',
       sales_summary_by_salesperson: '销售汇总表（按销售员）',
+      sales_target_completion: '目标完成情况表',
+      customer_churn_warning: '客户流失预警表',
+      defect_analysis: '不良记录分析表',
+      maintenance_task_detail: '维保任务明细表',
+      production_cost_analysis: '生产成本分析表',
+      stock_batch_query: '批次查询表',
+      stock_slow_moving_query: '呆滞料查询表',
     },
     columns: {
       date: '日期',
@@ -587,6 +628,7 @@ const zhCN: AppServerResource = {
       shipStatus: '出库状态',
       salesOrder: '销售订单',
       deliveryStatus: '交付状态',
+      deliveryDate: '交付日期',
       overdue: '是否超期',
       partner: '往来单位',
       docType: '业务类型',
@@ -600,6 +642,12 @@ const zhCN: AppServerResource = {
       payer: '付款方',
       payee: '收款方',
       incomeType: '收入类型',
+      year: '年度',
+      periodKey: '期间',
+      period: '期间类型',
+      targetAmount: '目标金额',
+      actualAmount: '完成金额',
+      completionRate: '完成率(%)',
       qty: '数量',
       taxExcludedPrice: '未税单价',
       taxIncludedPrice: '含税单价',
@@ -662,6 +710,29 @@ const zhCN: AppServerResource = {
       orderNo: '单号',
       department: '部门',
       salesOrderNo: '上游销售单号',
+      customerLevel: '客户级别',
+      followUpStatus: '跟进状态',
+      churnDays: '至少流失天数',
+      lastTransactionDays: '上次交易间隔天数',
+      defectItem: '不良品项',
+      defectQty: '不良数量',
+      defectRate: '占比（%）',
+      cumulativeRate: '累计占比（%）',
+      maintenanceTaskNo: '任务编号',
+      maintenanceTaskName: '任务名称',
+      maintenanceStatus: '任务状态',
+      equipmentNo: '设备编号',
+      maintenanceProjectStatus: '维保项目状态',
+      maintenanceTime: '维保时间',
+      maintenancePerson: '维保人员',
+      issueQty: '领用数量',
+      returnMaterialQty: '退料数量',
+      materialCost: '原料成本',
+      costShare: '成本占比',
+      batchNo: '批次号',
+      agingTier: '呆滞档位',
+      idleDays: '呆滞天数',
+      lastOutboundAt: '最近出库日期',
     },
     errors: {
       reportNotFound: '这张报表不存在或已停用。',
@@ -669,6 +740,12 @@ const zhCN: AppServerResource = {
       fieldInvalid: '筛选、维度或度量里有不合法的字段。',
       pageInvalid: '分页参数不合法。',
       exportFailed: '导出失败，没有留下记录。',
+    },
+  },
+  // RS-SAL-037：员工目标的新建 / 修改范围拒绝文案。
+  salesGoals: {
+    errors: {
+      scopeForbidden: '只能新建或修改本人的目标；跨员工操作需要全部范围授权。',
     },
   },
   outsourcing: {

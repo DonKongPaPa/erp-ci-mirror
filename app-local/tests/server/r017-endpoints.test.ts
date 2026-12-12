@@ -11,6 +11,7 @@ import type { Application } from '@nocobase/app-server/application';
 import { expect } from 'vitest';
 
 import { createAppTest } from '../helpers/test-app.js';
+import { createEmployee } from '../helpers/orders.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
 /**
@@ -307,12 +308,16 @@ test('通过、拒绝、退回、撤回与作废都经状态转移；不是自�
 test('候选人：只有本任务审批人能调，只回三列，转交与加签只落在候选人范围', async ({
   testApp,
   app,
+  connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const applicant = await makeUser(admin, testApp, app, 'staff');
   const approver = await makeUser(admin, testApp, app, 'staff');
   const candidate = await makeUser(admin, testApp, app, 'staff');
   const outsider = await makeUser(admin, testApp, app, 'staff');
+  // 在职才进候选人范围、才允许转交/加签。
+  await createEmployee(connection, candidate.id, 'active');
+  await createEmployee(connection, outsider.id, 'active');
   await createApproval(applicant.session, [approver.id], [candidate.id, outsider.id]);
   const [task] = await tasksOf(approver.session);
   const taskId = String(task!.id);

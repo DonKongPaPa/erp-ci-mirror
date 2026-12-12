@@ -236,6 +236,7 @@ function openingRows(options: FixtureOptions): Row[] {
       itemCode: `M-${options.suffix}-1`,
       warehouseCode: `WH${options.suffix}`,
       qty: options.openingQty ?? 5,
+      openingCost: 10.5,
     },
   ];
   if (options.openingSecondItem === true) {
@@ -244,6 +245,7 @@ function openingRows(options: FixtureOptions): Row[] {
       itemCode: `M-${options.suffix}-2`,
       warehouseCode: `WH${options.suffix}`,
       qty: options.openingSecondQty ?? 3,
+      openingCost: 7,
     });
   }
   if (options.omitOpeningZero !== true) {
@@ -1261,6 +1263,9 @@ test('字典同名不同码：复用已有在用项，不重建、不换码', as
   const db = await connection.client<Knex>();
   const suffix = 'dictreuse';
   await seedReferences(db, suffix);
+  // P0 的种子预录了贸易类型「内贸」，这一条要自己摆一条同名不同码的旧项；
+  // 先清掉该类型的种子行，否则库里会有两条同名项，断言与复用的目标都变了。
+  await db('biz_dict_entries').where({ dict_type: 'trade_type' }).delete();
   const now = new Date('2026-01-01T00:00:00.000Z');
   await db('biz_dict_entries').insert({
     id: `dict-${suffix}`,
@@ -1312,17 +1317,27 @@ test('客户域阻塞时不留字典项与 legacy_value_maps', async ({ connecti
     duplicateCustomerCode: true,
     includeReferenceDomains: true,
   });
+  // 测试库带着 seed_expense_types 的 11 项支出类型，字典表不是空的；只比导入前后的增量。
+  const dictsBefore = Number(
+    (await db('biz_dict_entries').count<{ count: string }>('* as count').first())?.count ?? 0,
+  );
+  const mapsBefore = Number(
+    (await db('legacy_value_maps')
+      .where('map_type', 'like', 'biz_dict:%')
+      .count<{ count: string }>('* as count')
+      .first())?.count ?? 0,
+  );
   try {
     const report = await run(db, fixture, 'apply', ['customer']);
     const customers = await db('customers').count<{ count: string }>('* as count').first();
     expect(Number(customers?.count ?? 0)).toBe(0);
     const dicts = await db('biz_dict_entries').count<{ count: string }>('* as count').first();
-    expect(Number(dicts?.count ?? 0)).toBe(0);
+    expect(Number(dicts?.count ?? 0), '失败导入不能新增字典项').toBe(dictsBefore);
     const maps = await db('legacy_value_maps')
       .where('map_type', 'like', 'biz_dict:%')
       .count<{ count: string }>('* as count')
       .first();
-    expect(Number(maps?.count ?? 0)).toBe(0);
+    expect(Number(maps?.count ?? 0), '失败导入不能新增 biz_dict 映射').toBe(mapsBefore);
     expect(report.domains[0]?.errorCount).toBe(1);
     const failed = await db('legacy_import_batches').where({ phase: 'failed' }).first('id');
     expect(failed).toBeDefined();

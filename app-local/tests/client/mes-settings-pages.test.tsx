@@ -578,6 +578,8 @@ describe('MES settings specifics', () => {
         WAIT,
       ),
     ).toBeVisible();
+    // 工价是钱：列表带货币符号，输入框也带（输入值本身仍不带）。
+    expect(await screen.findByText('¥12.34', {}, WAIT)).toBeVisible();
     // 慢机器上表头先出现、取数的 effect 后跑：等请求发出来再断言（2026-11-29 笔记本闸门红过）。
     await waitFor(() => {
       expect(
@@ -625,6 +627,8 @@ describe('MES settings specifics', () => {
     await renderAt('/mes/operation-prices/new', admin);
     const price = await screen.findByRole('textbox', { name: L.fields.unitPrice }, WAIT);
     expect(price).toHaveAttribute('inputmode', 'decimal');
+    // 金额框带货币符号提示，但输入值仍不带符号。
+    expect(screen.getByText('¥')).toBeVisible();
     await user.type(price, '1234.5');
     fireEvent.blur(price);
     expect(price).toHaveValue('1,234.50');

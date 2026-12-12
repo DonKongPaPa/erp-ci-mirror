@@ -159,10 +159,12 @@ describe('operation log panel (R-079)', () => {
 
   it('renders rows in the order the server returned (newest first)', async () => {
     await renderPanel();
-    // 先等到真的有记录行，再查顺序；只等表格骨架会让断言落空。
+    // 先等到真的有时间线节点，再查顺序；只等骨架会让断言落空。
     await screen.findByText('PO-new', {}, WAIT);
-    const rows = screen.getAllByRole('row');
-    const texts = rows.map((row) => row.textContent ?? '');
+    const items = Array.from(
+      document.querySelectorAll('[data-slot="operation-log-item"]'),
+    );
+    const texts = items.map((item) => item.textContent ?? '');
     const newest = texts.findIndex((text) => text.includes('PO-new'));
     const oldest = texts.findIndex((text) => text.includes('PO-old'));
     expect(newest).toBeGreaterThan(-1);
@@ -190,7 +192,7 @@ describe('operation log panel (R-079)', () => {
     await renderPanel();
     expect(await screen.findByText('PO-new', {}, WAIT)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Go to next page' }));
-    expect(await screen.findByText('PO-older', {}, WAIT)).toBeVisible();
+    await waitFor(() => expect(screen.getByText('PO-older')).toBeVisible(), WAIT);
     await waitFor(
       () =>
         expect(
@@ -218,7 +220,9 @@ describe('operation log panel (R-079)', () => {
       expect(screen.queryByText('Sample Operator')).toBeNull();
       expect(screen.queryByText('BeforeText')).toBeNull();
       expect(screen.queryByText('BecauseText')).toBeNull();
-      expect(screen.queryByRole('table')).toBeNull();
+      expect(
+        document.querySelector('[data-slot="operation-log-item"]'),
+      ).toBeNull();
     },
   );
 });
@@ -340,20 +344,18 @@ describe('global operation log query page (R-079)', () => {
     expect(combo).toHaveTextContent(zhCN.operationLog.actions.void);
   });
 
-  it('shows only columns from the OperationLog keys', async () => {
+  it('shows the OperationLog fields in a timeline item, with no table headers', async () => {
     await renderGlobal();
     expect(await screen.findByText('PO-g1', {}, WAIT)).toBeVisible();
-    const headers = screen
-      .getAllByRole('columnheader')
-      .map((header) => header.textContent?.trim() ?? '');
-    expect(headers).toEqual([
-      enUS.operationLog.fields.at,
-      enUS.operationLog.fields.actor,
-      enUS.operationLog.fields.action,
-      enUS.operationLog.fields.docType,
-      enUS.operationLog.fields.docNo,
-      enUS.operationLog.fields.changeSummary,
-      enUS.operationLog.fields.reason,
-    ]);
+    expect(screen.queryAllByRole('columnheader')).toHaveLength(0);
+    const item = document.querySelector('[data-slot="operation-log-item"]');
+    expect(item).not.toBeNull();
+    const text = item?.textContent ?? '';
+    expect(text).toContain(enUS.operationLog.docTypes.purchaseOrders);
+    expect(text).toContain('u1');
+    expect(text).toContain('Sample Operator');
+    expect(text).toContain('PO-g1');
+    // 变更明细与原因都是 null，两处仍各留一个破折号占位，不丢信息。
+    expect((text.match(/—/gu) ?? []).length).toBe(2);
   });
 });

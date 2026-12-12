@@ -22,6 +22,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 const repoRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 const selector = path.join(repoRoot, 'scripts', 'ci', 'select-tests.mjs');
 const realNodeModules = path.join(repoRoot, 'app-local', 'node_modules');
+// D-117 回归用真仓库的映射表：夹具仓库自带真实的规则与固定组，断言改这些路径时选得到。
+const realMapping = JSON.parse(
+  readFileSync(path.join(repoRoot, 'scripts', 'ci', 'test-modules.json'), 'utf8'),
+);
 
 let temporary: string | undefined;
 afterEach(() => {
@@ -129,7 +133,7 @@ const REGISTRY = {
   ],
 };
 
-function makeRepo(): { root: string; base: string } {
+function makeRepo(mapping: unknown = MAPPING): { root: string; base: string } {
   const root = mkdtempSync(path.join(tmpdir(), 'r084-select-'));
   temporary = root;
   git(root, ['init', '-q', '-b', 'main']);
@@ -149,7 +153,7 @@ function makeRepo(): { root: string; base: string } {
       '',
     ].join('\n'),
   );
-  write(root, 'scripts/ci/test-modules.json', `${JSON.stringify(MAPPING, null, 2)}\n`);
+  write(root, 'scripts/ci/test-modules.json', `${JSON.stringify(mapping, null, 2)}\n`);
   write(root, 'scripts/ci/source-test-registry.json', `${JSON.stringify(REGISTRY, null, 2)}\n`);
   write(
     root,
@@ -558,6 +562,104 @@ describe('R-084 快速档选测试', () => {
           `${entry.id} 登记的测试不存在：${test}`,
         ).toBe(true);
       }
+    }
+  });
+
+  // D-117：2026-12-04 一天 5 条 main 红，都是跨域改动在映射模式下按词元选不到测试。
+  // 用真仓库的映射表跑临时夹具：只改一条真实路径，断言固定组里的测试都在选择集里。
+  const d117Cases = [
+    {
+      changed: 'app-local/server/operation-log-registry.ts',
+      expected: [
+        'tests/server/operation-logs-api.test.ts',
+        'tests/server/operation-logs-authz.test.ts',
+        'tests/server/operation-logs-convert-dual.test.ts',
+        'tests/server/operation-logs-convert-trace-gaps.test.ts',
+        'tests/server/operation-logs-doc-types.test.ts',
+        'tests/server/operation-logs-fallback.test.ts',
+        'tests/server/operation-logs-finance.test.ts',
+        'tests/server/operation-logs-guard.test.ts',
+        'tests/server/operation-logs-hr.test.ts',
+        'tests/server/operation-logs-master-data.test.ts',
+        'tests/server/operation-logs-orders.test.ts',
+        'tests/server/operation-logs-production-docs.test.ts',
+        'tests/server/operation-logs-quality-mes.test.ts',
+        'tests/server/operation-logs-read-closing.test.ts',
+        'tests/server/operation-logs-requests.test.ts',
+        'tests/server/operation-logs-stock.test.ts',
+        'tests/server/operation-logs-upgrade.test.ts',
+        'tests/server/operation-logs-void-reason-finance.test.ts',
+        'tests/server/operation-logs-void-reason-production.test.ts',
+      ],
+    },
+    {
+      changed: 'app-local/client/pages/orders/order-form-page.tsx',
+      expected: [
+        'tests/client/input-batch4-autofill.test.tsx',
+        'tests/client/item-id-prefill.test.tsx',
+        'tests/client/orders-pages.test.tsx',
+      ],
+    },
+    {
+      changed: 'app-local/client/pages/orders/lines-editor.tsx',
+      expected: [
+        'tests/client/input-batch4-autofill.test.tsx',
+        'tests/client/item-id-prefill.test.tsx',
+        'tests/client/orders-pages.test.tsx',
+      ],
+    },
+    {
+      changed: 'app-local/client/lib/business-navigation.ts',
+      expected: ['tests/client/navigation-icons.test.tsx'],
+    },
+    {
+      changed: 'app-local/client/lib/page-icons.ts',
+      expected: ['tests/client/navigation-icons.test.tsx'],
+    },
+    {
+      changed: 'app-local/server/providers/orders.ts',
+      expected: ['tests/server/reports-second-batch.test.ts'],
+    },
+    {
+      changed: 'app-local/server/routes/orders-routes.ts',
+      expected: ['tests/server/reports-second-batch.test.ts'],
+    },
+  ];
+
+  for (const { changed, expected } of d117Cases) {
+    it(`D-117：改 ${changed} 时映射模式选中受影响的测试`, () => {
+      const { root } = makeRepo(realMapping);
+      for (const test of expected) testFile(root, test.slice('tests/'.length));
+      const base = commitAll(root);
+      write(root, changed, 'export const d117Marker = 1;\n');
+
+      const result = runSelector(root, ['--base', base]);
+      expect(result.status, `${result.output}`).toBe(0);
+      expect(result.selection.mode, `${result.output}`).toBe('mapping');
+      for (const test of expected) {
+        expect(result.selection.tests, `${result.output}`).toContain(test);
+      }
+    });
+  }
+
+  it('D-117：固定组登记的测试文件都真实存在', () => {
+    for (const group of ['ordersPages', 'clientLib', 'orderServer']) {
+      for (const test of realMapping.fixedGroups[group] as string[]) {
+        expect(
+          existsSync(path.join(repoRoot, 'app-local', test)),
+          `${group} 登记的测试不存在：${test}`,
+        ).toBe(true);
+      }
+    }
+    const operationLogs = (realMapping.fixedGroups.sharedRegistry as string[]).filter(
+      (test) => test.includes('operation-logs-'),
+    );
+    expect(operationLogs.length, 'sharedRegistry 必须登记 operation-logs 全量').toBe(19);
+    for (const test of operationLogs) {
+      expect(
+        existsSync(path.join(repoRoot, 'app-local', test)),
+        `sharedRegistry 登记的测试不存在：${test}`,
+      ).toBe(true);
     }
   });
 });

@@ -1,0 +1,3 @@
+docNo,version,productCode,effectiveFrom,effectiveTo,dailyOutput,groupCode,remark,itemCode,qty,lossRate,note
+BOM-DEMO-001,A,P-DEMO-001,2026-12-04,,100,,示例 BOM,M-DEMO-001,2,0.1,示例配件行
+BOM-DEMO-001,A,P-DEMO-001,2026-12-04,,100,,示例 BOM,M-DEMO-002,4,0,第二行

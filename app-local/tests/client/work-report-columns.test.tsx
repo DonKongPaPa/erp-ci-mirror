@@ -33,7 +33,7 @@ const row = {
   simultaneousComplete: false, status: 'posted', reportedAt: '2026-11-30T10:00:00.000Z',
   createdAt: '2026-11-30T10:00:00.000Z', updatedAt: '2026-11-30T10:00:00.000Z',
   workCenter: { id: 'wc1', code: 'WC-TEST', name: '编造的工作中心' },
-  equipment: 'DEV-001', inspectionStatus: 'notInspected',
+  equipment: 'DEV-001', note: '首件确认后报工', inspectionStatus: 'notInspected',
 };
 
 let answer: (call: ApiCall) => unknown;
@@ -71,8 +71,10 @@ it('R-023 复刻补齐：报工列表能看到工作中心、设备与质检状�
   expect(await screen.findByText('BG-TEST-0001', {}, WAIT)).toBeDefined();
   expect(screen.getByRole('columnheader', { name: '工作中心' })).toBeDefined();
   expect(screen.getByRole('columnheader', { name: '设备' })).toBeDefined();
+  expect(screen.getByRole('columnheader', { name: '备注' })).toBeDefined();
   expect(screen.getByRole('columnheader', { name: '质检状态' })).toBeDefined();
   expect(screen.getByText('编造的工作中心')).toBeDefined();
   expect(screen.getByText('DEV-001')).toBeDefined();
+  expect(screen.getByText('首件确认后报工')).toBeDefined();
   expect(screen.getByText('未质检')).toBeDefined();
 });

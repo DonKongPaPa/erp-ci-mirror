@@ -9,12 +9,16 @@ import {
 } from '@nocobase/app-plugin-notification/server';
 import { createServiceToken, type ServiceToken } from '@nocobase/service-provider';
 
+import type { AppAuthorization } from '@nocobase/app-plugin-authorization';
+
+import { activeIdsOf } from './active-users.js';
 import {
   encodeNotificationText,
   localizedApprovalParams,
   renderNotificationText,
 } from '../shared/notification-i18n.js';
 import type { PeopleQueryService } from './providers/departments.js';
+import type { NotificationRecipient } from './providers/app-settings.js';
 
 /**
  * R-017 M4：四个固定时点加超时提醒的通知。
@@ -230,12 +234,80 @@ export interface ApprovalNotifier {
   notify(event: ApprovalNotificationEvent): Promise<boolean>;
 }
 
+/** RS-SET-025：通知规则页配置的规则来源。实现在 appSettings 服务里，这里只依赖匹配结果。 */
+export interface ApprovalRuleReader {
+  matchingRules(
+    docType: string,
+    trigger: string,
+  ): Promise<readonly {
+    readonly id: string;
+    readonly recipient: NotificationRecipient;
+  }[]>;
+}
+
 export interface ApprovalNotifierOptions {
   readonly notifications: NotificationService;
   readonly i18n: I18nRuntime;
   readonly connection: DatabaseConnection;
   readonly database: DatabaseManager;
   readonly people: PeopleQueryService;
+  /** 指定角色时按权限集指派解析收件人；没有它时角色规则不发，不影响审批人规则。 */
+  readonly authorization?: Pick<AppAuthorization, 'permissionSets'>;
+  readonly ruleReader?: ApprovalRuleReader;
+}
+
+/** 业务通知规则的最小触发集合，与设置页的选项一一对应。 */
+const RULE_TRIGGERS: readonly string[] = ['submit', 'approve', 'reject'];
+
+/** 审批人：该审批单所有轮次的指派人，不只待处理的那一批。 */
+async function approverIdsOf(
+  connection: DatabaseConnection,
+  approvalId: string,
+): Promise<readonly string[]> {
+  const rounds = await connection
+    .query.selectFrom('approvalRounds')
+    .select(['id'])
+    .where('approvalId', '=', approvalId)
+    .execute();
+  if (rounds.length === 0) return [];
+  const records = await connection
+    .query.selectFrom('approvalRecords')
+    .select(['assigneeId'])
+    .where('roundId', 'in', rounds.map((round) => String(round.id)))
+    .execute();
+  return [
+    ...new Set(
+      records
+        .map((row) => row.assigneeId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    ),
+  ];
+}
+
+/**
+ * RS-SET-025：按规则的收件人口径取账号。审批人沿用审批单的指派人；
+ * 角色取权限集指派里的用户账号；指定人取那一个账号。后两者都过滤停用与删除账号。
+ */
+async function ruleRecipientIds(
+  connection: DatabaseConnection,
+  authorization: Pick<AppAuthorization, 'permissionSets'> | undefined,
+  recipient: NotificationRecipient,
+  approvalId: string,
+): Promise<readonly string[]> {
+  if (recipient.type === 'approver') {
+    return await approverIdsOf(connection, approvalId);
+  }
+  const wanted =
+    recipient.type === 'user'
+      ? [recipient.userId]
+      : authorization === undefined
+        ? []
+        : (await authorization.permissionSets.listAssignments(recipient.key))
+            .filter((assignment) => assignment.subject.type === 'user')
+            .map((assignment) => assignment.subject.id);
+  if (wanted.length === 0) return [];
+  const active = await activeIdsOf(connection, wanted);
+  return [...new Set(wanted)].filter((id) => active.has(id));
 }
 
 /** 待处理任务的审批人；任务级提醒只看指定任务，且必须是待处理。 */
@@ -283,6 +355,8 @@ export function createApprovalNotifier({
   connection,
   database,
   people,
+  authorization,
+  ruleReader,
 }: ApprovalNotifierOptions): ApprovalNotifier {
   return {
     async notify(event) {
@@ -304,6 +378,48 @@ export function createApprovalNotifier({
         docType: doc.docType,
         shortId: doc.docNo ? undefined : event.approvalId.slice(0, 8),
       });
+
+      // RS-SET-025：规则命中时额外发一条给审批人；规则读失败不影响原有审批通知。
+      // 幂等键带上规则 id，和固定时点的通知不是同一条；触发集合只有提交/通过/驳回。
+      if (
+        ruleReader !== undefined &&
+        event.collectionName !== undefined &&
+        RULE_TRIGGERS.includes(event.kind)
+      ) {
+        try {
+          const matched = await ruleReader.matchingRules(
+            event.collectionName,
+            event.kind,
+          );
+          if (matched.length > 0) {
+            for (const rule of matched) {
+              // RS-SET-025：收件人按规则选的对象取；不选（或用旧规则）就是审批人。
+              const to = await ruleRecipientIds(
+                connection,
+                authorization,
+                rule.recipient,
+                event.approvalId,
+              );
+              if (to.length === 0) continue;
+              await notifications.send({
+                idempotencyKey: `notification-rule:${rule.id}:${event.approvalId}:${event.version}:${event.kind}`,
+                source: { type: 'notification-rule', referenceId: rule.id },
+                messages: {
+                  [APPROVAL_NOTIFICATION_CHANNEL]: {
+                    to: to as [string, ...string[]],
+                    title: content.title,
+                    body: content.body,
+                    target: { type: 'route', path: '/approvals' },
+                  },
+                },
+              });
+            }
+          }
+        } catch {
+          // 规则读或发送失败都不阻断主流程；原有通知照发。
+        }
+      }
+
       const to = await recipientsOf(connection, event);
       if (to.length === 0) return false;
       const result = await notifications.send({

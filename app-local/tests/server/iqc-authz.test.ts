@@ -62,7 +62,8 @@ const actionsOf = (
     .flatMap((grant) => grant.actions.map((action) => action.action))
     .sort();
 
-test('IQC 资源注册：两张表不登记删除，七个动作齐全且不做页面目录', async ({ app }) => {
+// R-117：新增 oqcWaive 窄动作（只给 root），原七个动作一字不改。
+test('IQC 资源注册：两张表不登记删除，八个动作齐全且不做页面目录', async ({ app }) => {
   const authz = app.container.resolve(authorizationToken);
   const definition = authz.database.collections.list()
     .find((entry) => entry.name === 'inspectionOrders');
@@ -76,7 +77,7 @@ test('IQC 资源注册：两张表不登记删除，七个动作齐全且不做�
     authz.compositeResources.list().find((entry) => entry.name === 'inspectionOrders')
       ?.actions.map((action) => action.name).sort(),
   ).toEqual([
-    'complete', 'create', 'fqcReceiveView', 'receiveView', 'update', 'view', 'void',
+    'complete', 'create', 'fqcReceiveView', 'oqcWaive', 'receiveView', 'update', 'view', 'void',
   ]);
   expect(
     authz.ui.placementOf({ type: 'composite', id: 'inspectionOrders' }),
@@ -165,25 +166,34 @@ test('IQC 端点反向断言：无授权的角色先被 403，不会先回 422/4
     .toBe(200);
 });
 
-/** R-070 第三批复刻（RS-IQC-009）：OQC 与自由质检单默认不做，端点不存在。 */
-test('RS-IQC-009 反向：OQC 与自由质检单没有端点', async ({ testApp }) => {
+/**
+ * R-070 旧断言（RS-IQC-009「OQC 与自由质检单不做」）已被 R-117 取代，Status: Outdated。
+ * 原文保留在 wiki/项目决策/需求/需求设计/R-117.md 的「取代说明」里。
+ *
+ * 新版防线：两类单走同一个 /inspections 端点、靠 scene 区分；有 create 授权能建，
+ * 没有 create 授权的角色无论 scene 是什么都先 403；旧的独立端点路径仍不存在。
+ */
+test('R-117 反向：OQC / 自由单走 /inspections?scene=，无授权 403，独立路径仍 404', async ({
+  testApp, connection,
+}) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'r117scenes', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const purchase = await makeRoleUser(admin, testApp, 'r117scenepur', 'purchase');
+  const itemId = await createItem(connection);
+  const lines = [{
+    itemId, inspectionTypeCode: 'full', receivedQty: 1, inspectionQty: 1,
+    qualifiedQty: 1, samplingQty: 1, samplingQualifiedQty: 1,
+  }];
+
+  const free = await inspector.session.fetch('/inspections', write({ scene: 'free', lines }));
+  expect(free.status, `自由单建单失败：${await free.clone().text()}`).toBe(201);
+  expect((await jsonOf(free)).scene).toBe('free');
+  const denied = await purchase.session.fetch('/inspections', write({ scene: 'free', lines }));
+  expect(denied.status, '没有 create 授权的角色先 403').toBe(403);
+
   for (const path of ['/oqc-inspections', '/free-inspections']) {
-    for (const method of ['GET', 'POST']) {
-      const response = await admin.fetch(path, {
-        method,
-        ...(method === 'POST'
-          ? {
-              headers: {
-                'content-type': 'application/json',
-                origin: 'http://localhost',
-                'Idempotency-Key': `r070-${path}-${method}`,
-              },
-              body: '{}',
-            }
-          : {}),
-      });
-      expect([404, 405], `${method} ${path} 不该存在`).toContain(response.status);
-    }
+    const response = await admin.fetch(path, { method: 'GET' });
+    expect([404, 405], `${path} 不该存在`).toContain(response.status);
   }
 });

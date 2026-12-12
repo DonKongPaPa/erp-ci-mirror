@@ -268,3 +268,43 @@ test('RS-MFG-015: 种子只给 planning / production 补 complete；升级只补
   });
   expect((await authz.permissionSets.get('planning'))?.revision).toBe(revision);
 }, 60_000);
+
+test('RS-MFG-015: 工单列表按 internalProductionOrderId 收窄其下工单', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const production = await makeRoleUser(admin, testApp, 'r023childwo', 'production');
+  const now = new Date();
+  const orderId = randomUUID();
+  const otherId = randomUUID();
+  for (const [id, internalId] of [
+    [`wo-${orderId.slice(0, 8)}`, orderId],
+    [`wo-${otherId.slice(0, 8)}`, otherId],
+  ] as const) {
+    await connection.query.insertInto('work_orders').values({
+      id,
+      docNo: `GD-${unique('R')}`,
+      salesOrderId: null,
+      internalProductionOrderId: internalId,
+      productId: randomUUID(),
+      demandDate: null,
+      planQty: 10,
+      lockedBomId: randomUUID(),
+      lockedBomVersion: '1.0',
+      priority: null,
+      status: 'issued',
+      remark: '',
+      createdById: 'r023-internal-test',
+      createdAt: now,
+      updatedAt: now,
+    }).execute();
+  }
+  const response = await production.fetch(
+    `/work-orders?internalProductionOrderId=${orderId}&pageSize=100`,
+    { method: 'GET' },
+  );
+  expect(response.status, `列工单失败：${await response.clone().text()}`).toBe(200);
+  const rows = (await jsonOf(response)).items as Row[];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.internalProductionOrderId).toBe(orderId);
+});

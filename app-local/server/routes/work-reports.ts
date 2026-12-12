@@ -172,6 +172,8 @@ export const CreateWorkReportBody = z.object({
   // 质检状态不接受手工写入：即使带了也由服务层忽略。
   workCenterId: z.string().max(64).nullable().optional(),
   equipment: z.string().max(64).nullable().optional(),
+  // RS-MFG-013：备注可空，长度与库里的 string(500) 一致。
+  note: z.string().max(500).nullable().optional(),
   workOrderOperationId: z.string().min(1).max(64),
   shiftId: z.string().min(1).max(32),
   employeeUserId: z.string().min(1).max(64).optional(),

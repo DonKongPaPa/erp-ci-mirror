@@ -220,13 +220,14 @@ async function makeDirectApproval(
   return id;
 }
 
-// R-017 指派片另加一条 /api/approvals/:id/assign（在自己的接入表里），本前缀下变成 21 条。
-test('登记表：本批 21 条全部 wired，剩下的恰好是钉住的待接入条数', async () => {
+// R-017 指派片另加一条 /api/approvals/:id/assign，本片 再添请购单撤回一条（各自单独的表），
+// 本前缀下变成 22 条；守门只认这里写死的数字，新增端点必须同步改这一处。
+test('登记表：本批 22 条全部 wired，剩下的恰好是钉住的待接入条数', async () => {
   const prefixes = ['/api/purchase-requests', '/api/finance-requests', '/api/approvals'];
   const rows = WRITE_ENDPOINT_REGISTRY.filter((row) =>
     prefixes.some((prefix) => row.pathPattern.startsWith(prefix)));
-  expect(rows).toHaveLength(21);
-  expect(rows.every((row) => row.status === 'wired'), '本批 21 条全部 wired').toBe(true);
+  expect(rows).toHaveLength(22);
+  expect(rows.every((row) => row.status === 'wired'), '本批 22 条全部 wired').toBe(true);
   expect(WRITE_ENDPOINT_REGISTRY.filter((row) => row.status === 'pending')).toHaveLength(PINNED_PENDING_COUNT);
 });
 
@@ -386,15 +387,22 @@ test('请款报销五端点：建单/改单/提交/作废各一行，转报销�
   await approveAll(String(submitted.approvalId ?? ''), admin, approver.session, approver.id, connection);
   const afterApprove = (await logs(connection)).length;
   expect(afterApprove, '每个审批动作各记一条').toBeGreaterThan(before);
-  before = afterApprove;
-  // 转出是 finance 角色的动作；staff 只有建/改/提交/作废。
-  const converted = await expectStatus(
-    await approver.session.fetch(`${path}/${id}/create-expense`, write()),
-    200,
-  );
-  expect(String(converted.expenseRecordId ?? '')).not.toBe('');
-  await expectConvertPair(connection, before, 'financeRequests', 'expenses', id,
-    String(converted.expenseRecordId));
+  // RS-FIN-018：批准时自动生成草稿；convert/create 两行随审批一批写入，以系统身份记录。
+  const after = await expectStatus(await staff.session.fetch(`${path}/${id}`, get()), 200);
+  const expenseRecordId = String(after.expenseRecordId ?? '');
+  expect(expenseRecordId).not.toBe('');
+  const all = await logs(connection);
+  const source = all.find((entry) =>
+    entry.docType === 'financeRequests' && entry.action === 'convert' && String(entry.docId) === id);
+  const expense = all.find((entry) =>
+    entry.docType === 'expenses' && entry.action === 'create' && String(entry.docId) === expenseRecordId);
+  expect(source, '自动生成应写源单 convert 记录').toBeDefined();
+  expect(expense, '自动生成应写支出 create 记录').toBeDefined();
+  expect(String(source!.actorId)).toBe('system');
+  expect(String(expense!.actorId)).toBe('system');
+  expect(source!.requestId).toBe(expense!.requestId);
+  expect(String(source!.reason ?? '')).toContain(String(expense!.docNo ?? ''));
+  expect(String(expense!.reason ?? '')).toContain(String(source!.docNo ?? ''));
 }, TIMEOUT);
 
 test('审批撤回/中止：不带原因 400 且不多行，带原因 200 且原因可读回', async ({
@@ -457,6 +465,8 @@ test('审批五个任务动作各多一行；审批通过不改审批时间线�
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const approver = await makeUser(admin, testApp, 'ac-approver', ['staff']);
   const candidate = await makeUser(admin, testApp, 'ac-candidate', ['staff']);
+  // 转交与加签的目标要在职，否则服务端按新规则回 422。
+  await createEmployee(connection, candidate.id, 'active');
 
   let before = (await logs(connection)).length;
   const approvedId = await makeDirectApproval(admin, approver.id, candidate.id, true);

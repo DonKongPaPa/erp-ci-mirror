@@ -1,8 +1,10 @@
 import { resolveAssetUrl, useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useState, type ChangeEvent, type ReactElement } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { PageContainer } from '#components/page-container';
+import { PageHeader } from '#components/page-header';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import {
@@ -54,7 +56,11 @@ export default function ImportsPage(): ReactElement {
   const { t } = useTranslation();
   const api = useApiClient();
   const toaster = useToaster();
-  const [kind, setKind] = useState<ImportKind>('items');
+  const [searchParams] = useSearchParams();
+  const requested = searchParams.get('kind');
+  const [kind, setKind] = useState<ImportKind>(
+    IMPORT_KINDS.find((item) => item === requested) ?? 'items',
+  );
   const [file, setFile] = useState<File>();
   const [token, setToken] = useState('');
   const [parsed, setParsed] = useState<Parsed>();
@@ -128,8 +134,7 @@ export default function ImportsPage(): ReactElement {
 
   return (
     <PageContainer>
-      <h1 className='text-xl font-semibold'>{t('imports.title')}</h1>
-      <p className='text-muted-foreground text-sm'>{t('imports.description')}</p>
+      <PageHeader title={t('imports.title')} description={t('imports.description')} />
 
       <Tabs value={kind} onValueChange={(value) => choose(value as ImportKind)}>
         <TabsList>

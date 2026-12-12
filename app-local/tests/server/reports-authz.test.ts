@@ -157,17 +157,29 @@ test('没有 reports.export 的用户导出 403', async ({ testApp }) => {
   expect((await jsonOf(response)).error?.reason).toBe('NO_PERMISSION');
 });
 
-test('列表只回调用者持 baseActions 的定义；root 能看到全部 27 张', async ({ testApp }) => {
+test('列表只回调用者持 baseActions 的定义；root 能看到全部 34 张', async ({ testApp }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const purchase = await makeUser(admin, testApp, 'purchase');
   const rootList = await jsonOf(await admin.fetch('/reports?pageSize=100', get()));
   expect(rootList.total).toBe(REPORT_DEFINITIONS.length);
-  expect(REPORT_DEFINITIONS.length).toBe(27);
+  expect(REPORT_DEFINITIONS.length).toBe(34);
   const purchaseList = await jsonOf(await purchase.fetch('/reports?pageSize=100', get()));
   const keys = (purchaseList.items as Row[]).map((row) => String(row.key));
   expect(keys).toContain('purchase_detail');
   expect(keys).not.toContain('sales_detail');
   expect(keys).not.toContain('income_expense_detail');
+});
+
+test('报表列表分页：pageSize=5 时 total 仍是全部定义，末页能打开', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const total = REPORT_DEFINITIONS.length;
+  const first = await jsonOf(await admin.fetch('/reports?page=1&pageSize=5', get()));
+  expect(first.total).toBe(total);
+  expect(first.items as Row[]).toHaveLength(5);
+  const lastPage = Math.ceil(total / 5);
+  const last = await jsonOf(await admin.fetch(`/reports?page=${lastPage}&pageSize=5`, get()));
+  expect(last.total).toBe(total);
+  expect(last.items as Row[]).toHaveLength(total - (lastPage - 1) * 5);
 });
 
 test('升级：五角色补入口、重跑不写 revision 不动、缺角色跳过、声明不符整条跳过', async () => {

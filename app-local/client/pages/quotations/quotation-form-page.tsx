@@ -32,12 +32,14 @@ import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
 import {
-  defaultDictCode,
+  defaultDictRate,
   dictChoices,
   personChoices,
+  taxRateChoices,
   useDictEntries,
   usePersonOptions,
   type DictEntry,
+  type OptionChoice,
   type PersonOption,
 } from '#components/erp/options';
 import { useRecord } from '#components/erp/record';
@@ -128,7 +130,7 @@ export default function QuotationFormPage({
   const projects = useDictEntries('project', dictView.can);
   const taxRates = useDictEntries('tax_rate', dictView.can);
   const people = usePersonOptions(optionsView.can);
-  const defaultTaxRate = defaultDictCode(taxRates.items);
+  const defaultTaxRate = defaultDictRate(taxRates.items);
 
   const owner = useResolvedPath(editing ? '../..' : '..').pathname;
   const listLevel = {
@@ -217,6 +219,7 @@ export default function QuotationFormPage({
       projects={projects.items}
       people={people.items}
       defaultTaxRate={defaultTaxRate}
+      taxRateChoices={taxRateChoices(taxRates.items)}
       onNotDraft={request.reload}
     />
   );
@@ -253,6 +256,8 @@ interface FormProps {
   readonly projects: readonly DictEntry[] | undefined;
   readonly people: readonly PersonOption[] | undefined;
   readonly defaultTaxRate: string;
+  /** 明细税率的档位：value 是字典 rate、label 是名称。 */
+  readonly taxRateChoices: readonly OptionChoice[];
   readonly onNotDraft: () => void;
 }
 
@@ -267,6 +272,7 @@ function QuotationForm({
   projects,
   people,
   defaultTaxRate,
+  taxRateChoices,
   onNotDraft,
 }: FormProps): ReactElement {
   const { t } = useTranslation();
@@ -628,6 +634,7 @@ function QuotationForm({
             lines={values.lines}
             errors={errors}
             items={items}
+            taxRateChoices={taxRateChoices}
             disabled={busy}
             onAdd={addLine}
             onChange={setLine}

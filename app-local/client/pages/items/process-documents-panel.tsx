@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from '#components/ui/select';
 
+import { dateTimeText } from '#lib/format';
 import {
   PROCESS_DOC_CATEGORIES,
   PROCESS_DOC_CATEGORY_LABELS,
@@ -63,10 +64,6 @@ export function ProcessDocumentsPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const disableSubmission = useSubmission({ scope: `${itemId}:process-doc:disable` });
-  const dateFormat = useMemo(
-    () => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
-    [locale],
-  );
 
   const confirmDisable = async (): Promise<void> => {
     if (stopping === undefined) return;
@@ -183,13 +180,13 @@ export function ProcessDocumentsPanel({
         header: t('processDocs.columns.createdAt'),
         cell: ({ row }) => (
           <span className='whitespace-nowrap tabular-nums'>
-            {dateFormat.format(new Date(row.original.createdAt))}
+            {dateTimeText(row.original.createdAt, locale)}
           </span>
         ),
       },
       actions,
     ];
-  }, [t, dateFormat, client, canMaintain, location.search]);
+  }, [t, locale, client, canMaintain, location.search]);
 
   const filters = (
     <DataTableFilter label={t('processDocs.filters.category')}>

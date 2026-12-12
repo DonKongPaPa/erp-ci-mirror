@@ -11,8 +11,8 @@ import type { EntityPage } from '#components/erp/list-state';
 export type InspectionStatus =
   | 'pending' | 'passed' | 'partial' | 'failed' | 'void';
 export type InspectionTypeCode = 'full' | 'sampling' | 'exempt';
-/** R-070 加片二：一张表承接三种场景，判定只有两种。 */
-export type InspectionScene = 'iqc' | 'ipqc' | 'fqc';
+/** R-070 一张表承接三场景；R-117 再扩 OQC 与自由质检，判定仍只有两种。 */
+export type InspectionScene = 'iqc' | 'ipqc' | 'fqc' | 'oqc' | 'free';
 export type InspectionVerdict = 'pass' | 'fail';
 /** 上游摘要只回单号与状态，不含金额、工价与经办人联系方式。 */
 export interface SourceRef {
@@ -237,6 +237,31 @@ export interface FqcReceivableQuery {
   readonly pageSize: number;
 }
 
+/** 新建检验单选来源单据的窄回包：标识 + 单号 + 认单用的最小摘要。 */
+export interface SourceOptionsQuery {
+  readonly q?: string;
+  readonly page: number;
+  readonly pageSize: number;
+}
+export interface WorkOrderSourceOption {
+  readonly id: string;
+  readonly docNo: string;
+  readonly product: { readonly code: string; readonly name: string };
+  readonly status: string;
+}
+export interface ProductionReceiptSourceOption {
+  readonly id: string;
+  readonly docNo: string;
+  readonly docDate: string;
+  readonly warehouseName: string;
+}
+export interface SalesIssueSourceOption {
+  readonly id: string;
+  readonly docNo: string;
+  readonly docDate: string;
+  readonly customerName: string | null;
+}
+
 function searchOf(query: object): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -308,6 +333,25 @@ export class InspectionsClient {
   fqcReceivable(query: FqcReceivableQuery): Promise<EntityPage<FqcReceivableInspection>> {
     return this.api.request<EntityPage<FqcReceivableInspection>>({
       path: `inspections/receivable-for-production?${searchOf(query)}`,
+    });
+  }
+
+  /** 三个来源窄读：能建检验单就能选来源，只看得见认单需要的字段。 */
+  sourceWorkOrders(query: SourceOptionsQuery): Promise<EntityPage<WorkOrderSourceOption>> {
+    return this.api.request<EntityPage<WorkOrderSourceOption>>({
+      path: `inspections/source-work-orders?${searchOf(query)}`,
+    });
+  }
+
+  sourceProductionReceipts(query: SourceOptionsQuery): Promise<EntityPage<ProductionReceiptSourceOption>> {
+    return this.api.request<EntityPage<ProductionReceiptSourceOption>>({
+      path: `inspections/source-production-receipts?${searchOf(query)}`,
+    });
+  }
+
+  sourceSalesIssues(query: SourceOptionsQuery): Promise<EntityPage<SalesIssueSourceOption>> {
+    return this.api.request<EntityPage<SalesIssueSourceOption>>({
+      path: `inspections/source-sales-issues?${searchOf(query)}`,
     });
   }
 }

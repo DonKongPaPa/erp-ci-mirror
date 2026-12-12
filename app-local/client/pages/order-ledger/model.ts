@@ -45,14 +45,23 @@ export interface LedgerRow {
   readonly upcoming: boolean;
 }
 
+export type ReminderKind = 'sales' | 'purchase';
+
 export interface ReminderRow {
-  readonly salesOrderId: string;
+  /** 销售行有 salesOrderId；采购行有 purchaseOrderId（RS-HOM-008）。 */
+  readonly salesOrderId?: string;
+  readonly purchaseOrderId?: string;
   readonly orderNo: string;
   readonly customer: CustomerSummary | null;
+  readonly supplier?: string | null;
   readonly baselineDate: string;
   readonly overdueDays: number;
   readonly scope: 'overdue' | 'upcoming';
 }
+
+/** 提醒行的来源与单据 id：忽略键按这两样算，销售与采购互不串。 */
+export const reminderOrderId = (row: ReminderRow): string =>
+  row.purchaseOrderId ?? row.salesOrderId ?? '';
 
 export const isEmptySegment = (segment: LedgerSegment): boolean =>
   segment.status === null && segment.qty === null && segment.total === null;

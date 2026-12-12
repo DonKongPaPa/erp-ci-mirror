@@ -1,3 +1,4 @@
+import { firstLabel } from '../../lib/display-values.js';
 import {
   useApiClient, usePageBreadcrumb, useToaster,
 } from '@nocobase/app-client';
@@ -19,7 +20,10 @@ import { useRecord } from '#components/erp/record';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 
+import { dateTimeText } from '#lib/format';
+
 import { useAncestorSearch } from '../../routing/route-context.js';
+import { formatAmount } from '../orders/model.js';
 import { ReconciliationClient, type DocRecord, type ReconciliationLine } from './client.js';
 import { Dash, DocStatusBadge } from './fields.js';
 import type { DocKind } from './kinds.js';
@@ -82,26 +86,26 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
   const columns = useMemo<ColumnDef<ReconciliationLine>[]>(() => [
     {
       id: 'upstream', header: t('reconciliation.upstream'),
-      cell: ({ row }) => row.original.salesOrderId ?? row.original.receivableReconId ?? <Dash />,
+      cell: ({ row }) => firstLabel(row.original.salesOrderId, row.original.receivableReconId),
     },
     {
       id: 'payable', header: t('reconciliation.orderPayable'),
-      cell: ({ row }) => <span className='tabular-nums'>{row.original.orderPayableAmount}</span>,
+      cell: ({ row }) => <span className='tabular-nums'>{formatAmount(row.original.orderPayableAmount, locale)}</span>,
     },
     {
       id: 'before', header: t(kind.id === 'income' ? 'reconciliation.receivedBefore' : 'reconciliation.invoicedBefore'),
       cell: ({ row }) => (
         <span className='tabular-nums'>
-          {kind.id === 'income' ? row.original.receivedBefore ?? 0 : row.original.invoicedBefore ?? 0}
+          {formatAmount(kind.id === 'income' ? row.original.receivedBefore ?? 0 : row.original.invoicedBefore ?? 0, locale)}
         </span>
       ),
     },
     {
       id: 'amount', header: t(kind.id === 'income' ? 'reconciliation.incomeAmount' : 'reconciliation.invoiceAmount'),
-      cell: ({ row }) => <span className='tabular-nums'>{row.original.amount}</span>,
+      cell: ({ row }) => <span className='tabular-nums'>{formatAmount(row.original.amount, locale)}</span>,
     },
     { id: 'note', header: t('erp.fields.note'), cell: ({ row }) => row.original.note ?? <Dash /> },
-  ], [t, kind.id]);
+  ], [t, kind.id, locale]);
 
   if (!doc)
     return (
@@ -113,19 +117,69 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
       ><Outlet /></DocumentPage>
     );
 
+  const dateField = kind.id === 'income' ? 'incomeDate' : 'invoiceDate';
   const fields: (DetailField | false)[] = [
     { label: t(kind.id === 'income' ? 'reconciliation.incomeDocNo' : 'reconciliation.invoiceDocNo'), value: doc.docNo },
-    { label: t(kind.id === 'income' ? 'reconciliation.incomeDate' : 'reconciliation.invoiceDate'), value: doc.date },
+    {
+      label: t(kind.id === 'income' ? 'reconciliation.incomeDate' : 'reconciliation.invoiceDate'),
+      value: doc.date,
+      fieldKey: dateField,
+      fieldType: 'date' as const,
+      rawValue: doc.date,
+    },
     { label: t('erp.fields.status'), value: <DocStatusBadge status={doc.status} /> },
-    { label: t(kind.id === 'income' ? 'reconciliation.incomeType' : 'reconciliation.invoiceType'), value: doc.incomeTypeLabel ?? doc.invoiceTypeLabel },
+    {
+      label: t(kind.id === 'income' ? 'reconciliation.incomeType' : 'reconciliation.invoiceType'),
+      value: doc.incomeTypeLabel ?? doc.invoiceTypeLabel,
+      fieldKey: 'typeCode',
+      fieldType: 'text' as const,
+      rawValue: doc.incomeTypeCode ?? doc.invoiceTypeCode,
+    },
     { label: t('reconciliation.customer'), value: doc.customer?.name },
-    { label: t('reconciliation.payerName'), value: doc.payerName },
-    { label: t('reconciliation.invoiceToName'), value: doc.invoiceToName },
-    { label: t('reconciliation.invoiceNo'), value: doc.invoiceNo },
-    { label: t('reconciliation.project'), value: doc.projectLabel },
+    {
+      label: t('reconciliation.payerName'),
+      value: doc.payerName,
+      fieldKey: 'payerName',
+      fieldType: 'text' as const,
+      rawValue: doc.payerName,
+    },
+    {
+      label: t('reconciliation.invoiceToName'),
+      value: doc.invoiceToName,
+      fieldKey: 'invoiceToName',
+      fieldType: 'text' as const,
+      rawValue: doc.invoiceToName,
+    },
+    {
+      label: t('reconciliation.invoiceNo'),
+      value: doc.invoiceNo,
+      fieldKey: 'invoiceNo',
+      fieldType: 'text' as const,
+      rawValue: doc.invoiceNo,
+    },
+    {
+      label: t('reconciliation.project'),
+      value: doc.projectLabel,
+      fieldKey: 'projectCode',
+      fieldType: 'text' as const,
+      rawValue: doc.projectCode,
+    },
     { label: t('reconciliation.handler'), value: doc.handler?.name },
-    { label: t('reconciliation.totalAmount'), value: <span className='tabular-nums'>{doc.totalAmount}</span> },
-    { label: t('erp.fields.note'), value: doc.remark, wide: true },
+    {
+      label: t('reconciliation.totalAmount'),
+      value: <span className='tabular-nums'>{formatAmount(doc.totalAmount, locale)}</span>,
+      fieldKey: 'totalAmount',
+      fieldType: 'number' as const,
+      rawValue: doc.totalAmount,
+    },
+    {
+      label: t('erp.fields.note'),
+      value: doc.remark,
+      wide: true,
+      fieldKey: 'remark',
+      fieldType: 'text' as const,
+      rawValue: doc.remark,
+    },
   ];
 
   return (
@@ -136,14 +190,13 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
         docType: kind.id === 'income' ? 'incomeRecords' : 'saleInvoiceRecords',
         docId: doc.id,
         editable: doc.status === 'draft',
+        fields,
       }}
       status={
         doc.status === 'draft' ? <DocumentStatusBar>{t('reconciliation.draftStatus')}</DocumentStatusBar>
           : doc.status === 'confirmed' ? <DocumentStatusBar tone='info'>
             {t('reconciliation.confirmedStatus', {
-              time: doc.confirmedAt
-                ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(doc.confirmedAt))
-                : '',
+              time: doc.confirmedAt ? dateTimeText(doc.confirmedAt, locale) : '',
             })}
           </DocumentStatusBar>
             : <DocumentStatusBar>{t('reconciliation.voidStatus')}</DocumentStatusBar>

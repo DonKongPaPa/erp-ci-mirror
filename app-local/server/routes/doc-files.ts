@@ -46,6 +46,8 @@ const WRITE_CHECKS: readonly Check[] = [
   { resource: 'inventory', actions: ['stockWrite'] },
   { resource: 'customers', actions: ['create', 'update'] },
   { resource: 'suppliers', actions: ['create', 'update'] },
+  // R-071 条目 10 / R-015：报价附件随建 / 改动作上传。
+  { resource: 'supplierQuotations', actions: ['create', 'update'] },
   { resource: 'expenses', actions: ['create', 'update', 'confirm', 'void'] },
   { resource: 'invoiceReceipts', actions: ['create', 'update', 'confirm', 'void'] },
   // R-066：请款单上传先过建/改动作。
@@ -78,6 +80,8 @@ const READ_CHECKS: Readonly<Record<string, readonly Check[]>> = {
   item_image: [{ resource: 'items', actions: ['view'] }],
   // R-015 第三批（RS-PUR-004）：供应商附件按供应商档案的读动作放行。
   supplier: [{ resource: 'suppliers', actions: ['view'] }],
+  // R-071 条目 10 / R-015：报价附件按报价的读动作放行（只有采购与 root）。
+  supplier_quotation: [{ resource: 'supplierQuotations', actions: ['view'] }],
 };
 
 async function may(context: DocContext, checks: readonly Check[]): Promise<boolean> {

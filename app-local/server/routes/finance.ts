@@ -44,7 +44,8 @@ import {
   type FinanceLogCall,
 } from '../providers/finance.js';
 import {
-  CreateExpenseBody, CreateInvoiceReceiptBody, ExpenseListQuery, ExpenseListSchema,
+  CreateExpenseBody, CreateInvoiceReceiptBody, DeliveryTrackingListSchema,
+  ExpenseListQuery, ExpenseListSchema,
   ExpenseSchema, InvoiceReceiptListQuery, InvoiceReceiptListSchema, InvoiceReceiptSchema,
   PayableListQuery, PayableListSchema, SupplierOptionsQuery, SupplierOptionsSchema,
   UpdateExpenseBody, UpdateInvoiceReceiptBody,
@@ -65,6 +66,7 @@ const RULE_STATUS: Readonly<Record<FinanceRuleCode, { status: ApiErrorStatus; ht
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'partner-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'recon-not-open': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'settled-overpaid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 const RULE_REASON: Readonly<Record<FinanceRuleCode, string>> = {
   'finance-not-found': 'FINANCE_NOT_FOUND',
@@ -77,6 +79,7 @@ const RULE_REASON: Readonly<Record<FinanceRuleCode, string>> = {
   'person-invalid': 'FINANCE_PERSON_INVALID',
   'partner-invalid': 'FINANCE_PARTNER_INVALID',
   'recon-not-open': 'FINANCE_RECON_NOT_OPEN',
+  'settled-overpaid': 'FINANCE_SETTLED_AMOUNT_EXCEEDED',
 };
 
 const camelOf = (code: FinanceRuleCode): string =>
@@ -199,11 +202,12 @@ interface Body {
   invoiceTypeCode?: string | null; issuerName?: string | null; invoiceNo?: string | null;
   payeeName?: string | null; payeeAccountNo?: string | null;
   payeeBankName?: string | null; payeeBankCode?: string | null;
-  supplierId?: string | null; bindMode?: 'purchase_order' | 'none' | 'payable_recon';
+  supplierId?: string | null;
+  bindMode?: 'purchase_order' | 'none' | 'payable_recon' | 'sale_order';
   handlerUserId?: string | null; projectCode?: string | null; remark?: string;
   fileIds?: string[]; amount?: number;
   confirm?: boolean;
-  lines?: { purchaseOrderId?: string; payableReconId?: string; amount: number; note?: string }[];
+  lines?: { purchaseOrderId?: string; payableReconId?: string; salesOrderId?: string; amount: number; note?: string }[];
 }
 interface Query {
   status?: 'draft' | 'confirmed' | 'void'; supplierId?: string; expenseTypeCode?: string; fundAccountCode?: string;
@@ -212,12 +216,15 @@ interface Query {
   from?: string; to?: string; q?: string; page: number; pageSize: number;
   /** R-021 条目 11：按行上的采购订单反查（到票 / 付款页签）。 */
   purchaseOrderId?: string;
+  /** RS-SAL-022：按行上的销售订单反查（销售详情的支出页签）。 */
+  salesOrderId?: string;
 }
 
 const mapLines = (lines: Body['lines']): CreateFinanceInput['lines'] =>
   lines === undefined ? undefined : lines.map((line) => ({
     purchaseOrderId: line.purchaseOrderId ?? '',
     payableReconId: line.payableReconId,
+    salesOrderId: line.salesOrderId,
     amount: line.amount,
     note: line.note,
   }));
@@ -266,6 +273,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   for (const base of [
     '/expenses', '/expenses/*', '/invoice-receipts', '/invoice-receipts/*',
     '/purchase-orders/payable',
+    '/finance/delivery-tracking',
   ]) {
     router.use(base, auth.required(), authz.middleware());
   }
@@ -502,6 +510,31 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const query = context.req.valid('query') as Query;
       const result = await reader.payable(query);
       return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+    },
+  );
+
+  /**
+   * RS-FIN-019：财务侧的采购物品入库追踪表。只读端点，沿用财务已有的
+   * `purchaseOrders.financeView` 窄读授权，不新增资源、动作或角色；金额只有财务拿得到。
+   */
+  router.get(
+    '/finance/delivery-tracking',
+    describeRoute({
+      tags: ['Finance'],
+      summary: 'Purchase delivery tracking for finance',
+      operationId: 'listFinanceDeliveryTracking',
+      responses: {
+        '200': objectResponse(DeliveryTrackingListSchema, 'One row per purchase order line and item'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      await authorize(context, 'purchaseOrders', 'financeView');
+      await next();
+    },
+    async (context) => {
+      await authorize(context, 'purchaseOrders', 'financeView');
+      return context.json(await reader.deliveryTracking());
     },
   );
 

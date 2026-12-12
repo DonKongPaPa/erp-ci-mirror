@@ -23,6 +23,8 @@ export const ReturnListQuery = z.object({
   q: z.string().min(1).max(128).optional(),
   // R-021 条目 11：采购订单详情的退货页签按发起订单反查（sourceType=order 的退货）。
   purchaseOrderId: id.optional(),
+  // RS-SAL-022：销售退货页签按发起的销售订单反查（sourceType=order 的退货）。
+  salesOrderId: id.optional(),
   page,
   pageSize,
 });
@@ -66,7 +68,8 @@ const item = z.object({
 const line = z.object({
   id: z.string(), sourceLineId: z.string().nullable(), itemId: z.string(),
   warehouseId: z.string(), batchNo: z.string(), qty: z.number(),
-  returnQty: z.number(), remainQty: z.number(), note: z.string().nullable(), item,
+  returnQty: z.number(), remainQty: z.number(), note: z.string().nullable(),
+  item, warehouse: ref.nullable(),
 });
 const file = z.object({
   id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),

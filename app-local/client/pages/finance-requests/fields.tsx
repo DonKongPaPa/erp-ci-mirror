@@ -1,27 +1,16 @@
+import {
+  Dash,
+  PageField,
+  SelectField,
+} from '#components/erp/page-fields';
+
 import { useTranslation } from '@nocobase/i18n/client';
-import { type ReactElement, type ReactNode } from 'react';
+
+import { type ReactElement } from 'react';
 
 import { StatusBadge } from '#components/status-badge';
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-} from '#components/ui/field';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '#components/ui/select';
 
 import type { RequestDocType, RequestStatus } from './client.js';
-
-/** 空值占位：不把服务端没有的码当成 0 或空串显示。 */
-export function Dash(): ReactElement {
-  return <span className='text-muted-foreground'>—</span>;
-}
 
 const TONES: Readonly<
   Record<RequestStatus, 'neutral' | 'info' | 'success' | 'warning'>
@@ -68,84 +57,4 @@ export interface Choice {
   readonly disabled?: boolean;
 }
 
-/** 可填字段：标签在上，必填有星号，错误与提示在控件下面。 */
-export function PageField({
-  id,
-  label,
-  required,
-  error,
-  hint,
-  className,
-  children,
-}: {
-  readonly id: string;
-  readonly label: ReactNode;
-  readonly required?: boolean;
-  readonly error?: string;
-  readonly hint?: ReactNode;
-  readonly className?: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  return (
-    <Field className={className} data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={id}>
-        {label}
-        {required ? (
-          <span aria-hidden='true' className='text-destructive'>
-            *
-          </span>
-        ) : null}
-      </FieldLabel>
-      {children}
-      {error ? <FieldError>{error}</FieldError> : null}
-      {hint ? <FieldDescription>{hint}</FieldDescription> : null}
-    </Field>
-  );
-}
-
-/** 下拉字段：标签与控件绑同一个 id，错误照常标在下面。 */
-export function SelectField({
-  id,
-  label,
-  required,
-  error,
-  value,
-  onChange,
-  options,
-  placeholder,
-  hint,
-  disabled,
-}: {
-  readonly id: string;
-  readonly label: ReactNode;
-  readonly required?: boolean;
-  readonly error?: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly options: readonly Choice[];
-  readonly placeholder?: string;
-  readonly hint?: ReactNode;
-  readonly disabled?: boolean;
-}): ReactElement {
-  return (
-    <PageField id={id} label={label} required={required} error={error} hint={hint}>
-      <Select
-        items={[...options]}
-        value={value || null}
-        onValueChange={(value) => onChange(value ?? '')}
-        disabled={disabled}
-      >
-        <SelectTrigger id={id} aria-label={typeof label === 'string' ? label : undefined}>
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </PageField>
-  );
-}
+export { Dash, PageField, SelectField };

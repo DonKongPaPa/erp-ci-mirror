@@ -41,23 +41,27 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
     icon: ShoppingBasket,
     // 缺料查询（R-019 W3-5）是计划用的查询，当前没有「计划」分组，先归「采购」；
     // 它的请购下游就在同组，将来有「计划」分组时再挪，路由与页面授权 id 不变。
-    pages: ['purchaseOrders', 'purchaseRequests', 'materialShortages'],
+    // R-071 条目 10 / R-015：供应商报价是采购比价的进价来源，归进本组末尾。
+    pages: ['purchaseOrders', 'purchaseRequests', 'materialShortages', 'supplierQuotations'],
   },
   {
     name: 'businessSales',
     titleKey: 'navigation.businessSales',
     // 首选 ReceiptText 与第一个子页「销售订单」重复；取调研给的备选。
     icon: Handshake,
-    pages: ['salesOrders', 'quotations', 'quotationParams', 'quotationFormulas', 'orderLedger', 'contactRecords', 'followUps', 'contactRecordReports'],
+    // RS-SAL-037：员工目标管理紧跟销售订单，仍收在销售分组。
+    pages: ['salesOrders', 'salesTargets', 'quotations', 'quotationParams', 'quotationFormulas', 'orderLedger', 'contactRecords', 'followUps', 'contactRecordReports'],
   },
   {
     name: 'businessFinance',
     titleKey: 'navigation.businessFinance',
     icon: Wallet,
     // R-065 第二片的四张财务页（收入、销项发票、应收对账、应付对账）排在到票记录后。
+    // RS-FIN-019：到货追踪是财务域只读页，按路由次序放在支出与到票之间。
     pages: [
       'financeRequests',
       'expenses',
+      'deliveryTracking',
       'invoiceReceipts',
       'incomeRecords',
       'saleInvoiceRecords',
@@ -91,6 +95,8 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
       'processDocChanges',
       'mesOperationPrices',
       'mesWorkTimes',
+      // RS-MFG-015：内部生产单是工单的上游，排在工单之前。
+      'internalProductionOrders',
       // W3-3 工单与 W3-4 报工：排在 MES 设置页之后，先工单后报工。
       'workOrders',
       'workReports',

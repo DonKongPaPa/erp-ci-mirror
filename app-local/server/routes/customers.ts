@@ -12,6 +12,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  emptyResponse,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
 import {
@@ -338,6 +339,36 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       },
     );
 
+    // P0：删联系人。沿用父档案的 update 动作；按 ownerId 限定，别的档案的 id 回 404。
+    router.delete(
+      '/customers/:id/contacts/:contactId',
+      describeRoute({
+        tags: ['Customers'],
+        summary: 'Remove a contact from a customer',
+        description:
+          'Requires customers.update. The contact must belong to this customer profile; an id of another profile returns 404. Removing the primary contact clears primaryContactId and leaves no contact marked primary.',
+        operationId: 'removeCustomerContact',
+        responses: {
+          '204': emptyResponse('The contact was removed.'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      authorizeFirst('update'),
+      async (context) => {
+        await withMappedErrors(context, async () =>
+          service.deleteContact(
+            context.req.param('id'),
+            context.req.param('contactId'),
+            operationOf(context),
+          ),
+        );
+        return context.body(null, 204);
+      },
+    );
+
     router.post(
       '/customers/:id/addresses',
       describeRoute({
@@ -397,6 +428,36 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           ),
         );
         return context.json(address);
+      },
+    );
+
+    // P0：删交货地址。沿用父档案的 update 动作；按 customerId 限定，别的档案的 id 回 404。
+    router.delete(
+      '/customers/:id/addresses/:addressId',
+      describeRoute({
+        tags: ['Customers'],
+        summary: 'Remove a delivery address from a customer',
+        description:
+          'Requires customers.update. The address must belong to this customer profile; an id of another profile returns 404. Removing the default address leaves no address of this customer marked default.',
+        operationId: 'removeCustomerAddress',
+        responses: {
+          '204': emptyResponse('The address was removed.'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      authorizeFirst('update'),
+      async (context) => {
+        await withMappedErrors(context, async () =>
+          service.deleteAddress(
+            context.req.param('id'),
+            context.req.param('addressId'),
+            operationOf(context),
+          ),
+        );
+        return context.body(null, 204);
       },
     );
 

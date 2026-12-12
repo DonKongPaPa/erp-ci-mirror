@@ -9,7 +9,7 @@ import {
 import { expect } from 'vitest';
 
 import { createStandaloneServer } from '../../server/standalone.js';
-import { get, write, type Row } from '../helpers/orders.js';
+import { createEmployee, get, write, type Row } from '../helpers/orders.js';
 import { createAppTest } from '../helpers/test-app.js';
 
 /**
@@ -61,13 +61,17 @@ async function makeUser(
 }
 
 /** root 建单并提交；simple 工作流单节点，审批人放在提交快照的 approvers 里。 */
-async function makeApproval(admin: TestSession, approverId: string): Promise<string> {
+async function makeApproval(
+  admin: TestSession,
+  approverId: string,
+  candidates: readonly string[] = [approverId],
+): Promise<string> {
   const body = await jsonOf(
     await admin.fetch('/approvals', write({
       collectionName: 'purchaseRequests',
       dataKey: `cnt-${marker()}`,
       workflowKey: 'simple',
-      data: { amount: 1, approvers: [approverId], candidates: [approverId] },
+      data: { amount: 1, approvers: [approverId], candidates: [...candidates] },
       submit: true,
     })),
     201,
@@ -127,4 +131,93 @@ test('我的申请 21 条：countOnly 回真实总数 21，回包不带明细', 
   );
   expect(counted.meta?.total).toBe(total);
   expect(counted.data, '只回计数，不回明细').toEqual([]);
+}, TIMEOUT);
+
+test('待办 25 条：分页 meta.total 是真实总数，第二页能打开第 21–25 条', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const approver = await makeUser(admin, testApp, 'pg');
+  const total = 25;
+  for (let index = 0; index < total; index += 1) {
+    await makeApproval(admin, approver.id);
+  }
+
+  const first = await jsonOf(
+    await approver.session.fetch('/approvals/tasks?scope=pending&page=1&pageSize=20', get()),
+    200,
+  );
+  expect(first.meta?.total, '第一页 total 是全量 25，不是本页 20').toBe(total);
+  expect(first.data ?? []).toHaveLength(20);
+  const second = await jsonOf(
+    await approver.session.fetch('/approvals/tasks?scope=pending&page=2&pageSize=20', get()),
+    200,
+  );
+  expect(second.meta?.total, '第二页 total 仍是全量 25，不是本页 5').toBe(total);
+  expect(second.data ?? [], '第二页要能打开剩下的 5 条').toHaveLength(5);
+  const ids = [...(first.data ?? []), ...(second.data ?? [])].map((row) => String(row.id));
+  expect(new Set(ids).size, '两页合起来是 25 条不同的待办').toBe(total);
+}, TIMEOUT);
+
+test('我的申请 25 条：分页 meta.total 是真实总数，第二页能打开', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const applicant = await makeUser(admin, testApp, 'selfpg');
+  const total = 25;
+  for (let index = 0; index < total; index += 1) {
+    await makeApproval(applicant.session, applicant.id);
+  }
+
+  const first = await jsonOf(
+    await applicant.session.fetch('/approvals/mine?scope=active&page=1&pageSize=20', get()),
+    200,
+  );
+  expect(first.meta?.total, '第一页 total 是全量 25').toBe(total);
+  expect(first.data ?? []).toHaveLength(20);
+  const second = await jsonOf(
+    await applicant.session.fetch('/approvals/mine?scope=active&page=2&pageSize=20', get()),
+    200,
+  );
+  expect(second.meta?.total, '第二页 total 仍是全量 25').toBe(total);
+  expect(second.data ?? []).toHaveLength(5);
+}, TIMEOUT);
+
+test('已处理 3 条：分页 meta.total 是真实总数，不是本页行数', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const approver = await makeUser(admin, testApp, 'done');
+  const target = await makeUser(admin, testApp, 'target');
+  await createEmployee(connection, target.id, 'active');
+  const total = 3;
+  for (let index = 0; index < total; index += 1) {
+    await makeApproval(admin, approver.id, [target.id]);
+  }
+  const pending = await jsonOf(
+    await approver.session.fetch('/approvals/tasks?scope=pending&pageSize=20', get()),
+    200,
+  );
+  expect(pending.data ?? []).toHaveLength(total);
+  // 转交让原记录进入 done，审批单仍在进行中 —— 已处理列表按这类记录计数。
+  for (const task of pending.data ?? []) {
+    const id = String(task.id);
+    const delegated = await approver.session.fetch(
+      `/approvals/tasks/${id}/delegate`,
+      write({ toUserId: target.id, comment: '转交复核' }),
+    );
+    expect(delegated.status, `转交待办 ${id} 失败：${await delegated.clone().text()}`).toBe(200);
+  }
+  const countedDone = await jsonOf(
+    await approver.session.fetch('/approvals/tasks?countOnly=true&scope=done', get()),
+    200,
+  );
+  expect(countedDone.meta?.total, '转交后已处理数是 3').toBe(total);
+
+  const first = await jsonOf(
+    await approver.session.fetch('/approvals/tasks?scope=done&page=1&pageSize=2', get()),
+    200,
+  );
+  expect(first.meta?.total, '已处理 total 是 3，不是本页 2').toBe(total);
+  expect(first.data ?? []).toHaveLength(2);
+  const second = await jsonOf(
+    await approver.session.fetch('/approvals/tasks?scope=done&page=2&pageSize=2', get()),
+    200,
+  );
+  expect(second.meta?.total).toBe(total);
+  expect(second.data ?? []).toHaveLength(1);
 }, TIMEOUT);

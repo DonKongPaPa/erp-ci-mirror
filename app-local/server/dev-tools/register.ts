@@ -6,6 +6,7 @@ import DevAccountSwitcherProvider from '../providers/dev-account-switcher.js';
 import { apiRoutes as devAccountSwitcherRoutes } from '../routes/dev-account-switcher.js';
 import { apiRoutes as devRequirementsBoardRoutes } from '../routes/dev-requirements-board.js';
 import { apiRoutes as devConfirmationsRoutes } from '../routes/dev-confirmations.js';
+import { apiRoutes as devAcceptanceRoutes } from '../routes/dev-acceptance.js';
 import { apiRoutes as devFeedbackRoutes } from '../routes/dev-feedback.js';
 import { apiRoutes as devTendenciesRoutes } from '../routes/dev-tendencies.js';
 
@@ -31,6 +32,7 @@ export function registerDevTools(
   app.addRoutes(devAccountSwitcherRoutes);
   app.addRoutes(devRequirementsBoardRoutes);
   app.addRoutes(devConfirmationsRoutes);
+  app.addRoutes(devAcceptanceRoutes);
   app.addRoutes(devFeedbackRoutes);
   app.addRoutes(devTendenciesRoutes);
 }

@@ -1,7 +1,11 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import { PlusIcon, Trash2Icon } from 'lucide-react';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 
+import { ConfirmDialog } from '#components/erp/confirm';
+import { ContactTable } from '#components/erp/contact-table';
+import { DataError } from '#components/erp/data-error';
+import { DictEmptyHint, DictSelect } from '#components/erp/dict-select';
 import {
   CheckRow,
   FormApi,
@@ -14,13 +18,20 @@ import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
-import { FormSelect } from '../items/form-parts.js';
+import { FormSelect } from '#components/erp/form-select';
 import { useDesktopAutofocus } from '../../hooks/use-desktop-autofocus.js';
 import type { CustomerDictionaries } from './dictionaries.js';
 import { customerOptions, replicaOptions } from './dictionaries.js';
 import type { CustomerDetail } from './client.js';
 import type { CustomerFormValues } from './model.js';
-import { addressRowOf, contactRowOf, customFieldRowOf } from './model.js';
+import {
+  addressRowOf,
+  contactRowOf,
+  customFieldRowOf,
+  nextRowKey,
+  type AddressRow,
+  type ContactRow,
+} from './model.js';
 
 /**
  * 客户表单字段，新建与编辑共用。实体信息与档案字段来自两个地方：名称、税号、地址、
@@ -42,6 +53,18 @@ export function CustomerFields({
   const { t } = useTranslation();
   const firstInputRef = useDesktopAutofocus();
   const values = form.values;
+  // 已有行（有服务端 id）先从表单移走，保存时按缺失行发 DELETE；移走前二次确认。
+  const [removing, setRemoving] = useState<
+    | { readonly kind: 'contact'; readonly row: ContactRow }
+    | { readonly kind: 'address'; readonly row: AddressRow }
+    | undefined
+  >();
+  const dropContact = (key: string): void => {
+    form.set('contacts', values.contacts.filter((entry) => entry.key !== key));
+  };
+  const dropAddress = (key: string): void => {
+    form.set('addresses', values.addresses.filter((entry) => entry.key !== key));
+  };
   const { groups, people } = customerOptions(
     options,
     values.group,
@@ -57,7 +80,7 @@ export function CustomerFields({
 
   const text = (
     name: 'taxId' | 'registeredAddress' | 'phone' | 'email'
-      | 'alias' | 'website' | 'legalPerson',
+      | 'alias' | 'website' | 'legalPerson' | 'legacyAccount',
     label: string,
   ) => (
     <FormField
@@ -78,6 +101,7 @@ export function CustomerFields({
 
   return (
     <div className='flex flex-col gap-6'>
+      <DataError error={options.error} onRetry={options.reload} />
       <section aria-label={t('customers.sections.basic')} className='flex flex-col gap-2'>
         <h3 className='text-sm font-medium'>{t('customers.sections.basic')}</h3>
       <FormGrid>
@@ -102,9 +126,10 @@ export function CustomerFields({
           label={t('customers.fields.tradeType')}
         >
           {(id, invalid) => (
-            <FormSelect
+            <DictSelect
               id={id}
               invalid={invalid}
+              dictType='trade_type'
               value={values.tradeType}
               options={dictOptions('trade_type')}
               onChange={(next) => form.set('tradeType', next)}
@@ -143,42 +168,49 @@ export function CustomerFields({
         <FormGrid>
           <FormField name='sourceCode' label={t('customers.fields.sourceCode')}>
             {(id, invalid) => (
-              <FormSelect id={id} invalid={invalid} value={values.sourceCode}
+              <DictSelect id={id} invalid={invalid} dictType='customer_source'
+                value={values.sourceCode}
                 options={dictOptions('customer_source')}
                 onChange={(next) => form.set('sourceCode', next)} />
             )}
           </FormField>
           <FormField name='levelCode' label={t('customers.fields.levelCode')}>
             {(id, invalid) => (
-              <FormSelect id={id} invalid={invalid} value={values.levelCode}
+              <DictSelect id={id} invalid={invalid} dictType='customer_level'
+                value={values.levelCode}
                 options={dictOptions('customer_level')}
                 onChange={(next) => form.set('levelCode', next)} />
             )}
           </FormField>
           <FormField name='sizeCode' label={t('customers.fields.sizeCode')}>
             {(id, invalid) => (
-              <FormSelect id={id} invalid={invalid} value={values.sizeCode}
+              <DictSelect id={id} invalid={invalid} dictType='company_scale'
+                value={values.sizeCode}
                 options={dictOptions('company_scale')}
                 onChange={(next) => form.set('sizeCode', next)} />
             )}
           </FormField>
           <FormField name='tagCodes' label={t('customers.fields.tagCodes')}>
-            {() => (
-              <div className='flex flex-wrap gap-3'>
-                {replica.customer_tag.map((entry) => (
-                  <CheckRow
-                    key={entry.code}
-                    label={entry.name}
-                    checked={values.tagCodes.includes(entry.code)}
-                    onCheckedChange={(checked) =>
-                      form.set('tagCodes', checked
-                        ? [...values.tagCodes, entry.code]
-                        : values.tagCodes.filter((code) => code !== entry.code))
-                    }
-                  />
-                ))}
-              </div>
-            )}
+            {() =>
+              replica.customer_tag.length === 0 ? (
+                <DictEmptyHint dictType='customer_tag' />
+              ) : (
+                <div className='flex flex-wrap gap-3'>
+                  {replica.customer_tag.map((entry) => (
+                    <CheckRow
+                      key={entry.code}
+                      label={entry.name}
+                      checked={values.tagCodes.includes(entry.code)}
+                      onCheckedChange={(checked) =>
+                        form.set('tagCodes', checked
+                          ? [...values.tagCodes, entry.code]
+                          : values.tagCodes.filter((code) => code !== entry.code))
+                      }
+                    />
+                  ))}
+                </div>
+              )
+            }
           </FormField>
         </FormGrid>
       </section>
@@ -187,15 +219,18 @@ export function CustomerFields({
         <h3 className='text-sm font-medium'>{t('customers.sections.domestic')}</h3>
         <FormGrid>
           {text('legalPerson', t('customers.fields.legalPerson'))}
+          {/* RS-CUS-013：只记旧系统的外部账号标识，不对接、不校验、不联动。 */}
+          {text('legacyAccount', t('customers.fields.legacyAccount'))}
         </FormGrid>
       </section>
 
       <FormGrid>
         <FormField name='group' label={t('customers.fields.group')}>
           {(id, invalid) => (
-            <FormSelect
+            <DictSelect
               id={id}
               invalid={invalid}
+              dictType='customer_group'
               value={values.group}
               options={groups}
               onChange={(next) => form.set('group', next)}
@@ -224,7 +259,8 @@ export function CustomerFields({
         <FormGrid>
           <FormField name='followUpStatusCode' label={t('customers.fields.followUpStatusCode')}>
             {(id, invalid) => (
-              <FormSelect id={id} invalid={invalid} value={values.followUpStatusCode}
+              <DictSelect id={id} invalid={invalid} dictType='follow_up_status'
+                value={values.followUpStatusCode}
                 options={dictOptions('follow_up_status')}
                 onChange={(next) => form.set('followUpStatusCode', next)} />
             )}
@@ -246,9 +282,9 @@ export function CustomerFields({
         </FormGrid>
       </section>
 
-      <section aria-label={t('customers.address.title')} className='flex flex-col gap-2'>
+      <section aria-label={t('customers.address.formTitle')} className='flex flex-col gap-2'>
         <div className='flex items-center justify-between gap-2'>
-          <h3 className='text-sm font-medium'>{t('customers.address.title')}</h3>
+          <h3 className='text-sm font-medium'>{t('customers.address.formTitle')}</h3>
           <Button
             type='button'
             size='sm'
@@ -261,6 +297,43 @@ export function CustomerFields({
             {t('customers.address.add')}
           </Button>
         </div>
+        {/* RS-CUS-018：交货地址下拉引用 delivery_address 字典；选中即填进详细地址行。 */}
+        <FormField
+          name='deliveryAddressCode'
+          label={t('customers.address.fromDictionary')}
+        >
+          {(id) => (
+            <DictSelect
+              id={id}
+              invalid={false}
+              dictType='delivery_address'
+              value={values.deliveryAddressCode}
+              options={[
+                { value: '', label: t('customers.form.noSelection') },
+                ...options.deliveryAddresses.map((entry) => ({
+                  value: entry.code,
+                  label: entry.name,
+                })),
+              ]}
+              onChange={(next) => {
+                form.set('deliveryAddressCode', next);
+                const entry = options.deliveryAddresses.find(
+                  (candidate) => candidate.code === next,
+                );
+                if (entry === undefined || entry.name === '') return;
+                const rows = [...values.addresses];
+                if (rows.length === 0)
+                  rows.push({
+                    key: nextRowKey(),
+                    address: entry.name,
+                    isDefault: true,
+                  });
+                else rows[0] = { ...rows[0], address: entry.name };
+                form.set('addresses', rows);
+              }}
+            />
+          )}
+        </FormField>
         {form.errors.addresses ? (
           <p role='alert' className='text-sm text-destructive'>
             {form.errors.addresses}
@@ -295,14 +368,10 @@ export function CustomerFields({
                     variant='ghost'
                     size='sm'
                     aria-label={`${t('customers.address.remove')} ${index + 1}`}
-                    onClick={() =>
-                      form.set(
-                        'addresses',
-                        values.addresses.filter(
-                          (entry) => entry.key !== row.key,
-                        ),
-                      )
-                    }
+                    onClick={() => {
+                      if (row.id === undefined) dropAddress(row.key);
+                      else setRemoving({ kind: 'address', row });
+                    }}
                   >
                     <Trash2Icon aria-hidden='true' />
                   </Button>
@@ -339,22 +408,32 @@ export function CustomerFields({
         ) : null}
         {values.customFields.map((row, index) => (
           <div key={row.key} className='flex items-end gap-2'>
-            <Input className='min-w-0 flex-1'
-              aria-label={`${t('customers.customField.name')} ${index + 1}`}
-              value={row.name}
-              onChange={(event) => form.set('customFields', [
-                ...values.customFields.slice(0, index),
-                { ...row, name: event.target.value },
-                ...values.customFields.slice(index + 1),
-              ])} />
-            <Input className='min-w-0 flex-1'
-              aria-label={`${t('customers.customField.value')} ${index + 1}`}
-              value={row.value}
-              onChange={(event) => form.set('customFields', [
-                ...values.customFields.slice(0, index),
-                { ...row, value: event.target.value },
-                ...values.customFields.slice(index + 1),
-              ])} />
+            <label className='flex min-w-0 flex-1 flex-col gap-1'>
+              <span className='text-xs text-muted-foreground'>
+                {t('customers.customField.name')}
+              </span>
+              <Input
+                aria-label={`${t('customers.customField.name')} ${index + 1}`}
+                value={row.name}
+                onChange={(event) => form.set('customFields', [
+                  ...values.customFields.slice(0, index),
+                  { ...row, name: event.target.value },
+                  ...values.customFields.slice(index + 1),
+                ])} />
+            </label>
+            <label className='flex min-w-0 flex-1 flex-col gap-1'>
+              <span className='text-xs text-muted-foreground'>
+                {t('customers.customField.value')}
+              </span>
+              <Input
+                aria-label={`${t('customers.customField.value')} ${index + 1}`}
+                value={row.value}
+                onChange={(event) => form.set('customFields', [
+                  ...values.customFields.slice(0, index),
+                  { ...row, value: event.target.value },
+                  ...values.customFields.slice(index + 1),
+                ])} />
+            </label>
             <Button type='button' variant='ghost' size='sm'
               aria-label={`${t('customers.customField.remove')} ${index + 1}`}
               onClick={() => form.set('customFields',
@@ -398,139 +477,52 @@ export function CustomerFields({
             {t('customers.contact.empty')}
           </p>
         ) : (
-          <div className='flex flex-col gap-3'>
-            {values.contacts.map((row, index) => (
-              <div
-                key={row.key}
-                className='grid gap-2 rounded-lg border p-3 sm:grid-cols-2'
-              >
-                <Input
-                  aria-label={`${t('erp.fields.name')} ${index + 1}`}
-                  aria-invalid={form.errors[`contacts.${row.key}.name`] !== undefined}
-                  value={row.name}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, name: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <Input
-                  aria-label={`${t('customers.contact.title')} ${index + 1}`}
-                  value={row.title}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, title: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <Input
-                  aria-label={`${t('erp.fields.phone')} ${index + 1}`}
-                  value={row.phone}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, phone: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <Input
-                  aria-label={`${t('erp.fields.email')} ${index + 1}`}
-                  value={row.email}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, email: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <FormSelect
-                  id={`contact-social-${index}`}
-                  invalid={false}
-                  ariaLabel={`${t('customers.contact.socialMediaType')} ${index + 1}`}
-                  value={row.socialMediaType}
-                  options={dictOptions('social_media_type')}
-                  onChange={(next) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, socialMediaType: next },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <Input
-                  aria-label={`${t('customers.contact.socialAccount')} ${index + 1}`}
-                  value={row.socialAccount}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, socialAccount: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <Input
-                  aria-label={`${t('customers.contact.department')} ${index + 1}`}
-                  value={row.department}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, department: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <FormSelect
-                  id={`contact-role-${index}`}
-                  invalid={false}
-                  ariaLabel={`${t('customers.contact.decisionRole')} ${index + 1}`}
-                  value={row.decisionRole}
-                  options={dictOptions('decision_role')}
-                  onChange={(next) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, decisionRole: next },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <div className='flex items-center justify-between gap-2 sm:col-span-2'>
-                  <CheckRow
-                    label={t('customers.contact.setPrimary')}
-                    checked={row.isPrimary}
-                    onCheckedChange={(checked) =>
-                      form.set('contacts', [
-                        ...values.contacts.slice(0, index),
-                        { ...row, isPrimary: checked },
-                        ...values.contacts.slice(index + 1),
-                      ])
-                    }
-                  />
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    aria-label={`${t('customers.contact.remove')} ${index + 1}`}
-                    onClick={() =>
-                      form.set(
-                        'contacts',
-                        values.contacts.filter((entry) => entry.key !== row.key),
-                      )
-                    }
-                  >
-                    <Trash2Icon aria-hidden='true' />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
+          <ContactTable
+            rows={values.contacts}
+            errors={form.errors}
+            onChange={(next) => form.set('contacts', next)}
+            onRemove={(row, index) => {
+              if (row.id === undefined) dropContact(row.key);
+              else {
+                setRemoving({
+                  kind: 'contact',
+                  row: values.contacts[index],
+                });
+              }
+            }}
+            socialMediaOptions={dictOptions('social_media_type')}
+            decisionRoleOptions={dictOptions('decision_role')}
+          />
         )}
       </section>
+
+      <ConfirmDialog
+        open={removing !== undefined}
+        title={
+          removing?.kind === 'contact'
+            ? t('customers.contact.removeTitle', { name: removing.row.name })
+            : removing?.kind === 'address'
+              ? t('customers.address.removeTitle', { address: removing.row.address })
+              : ''
+        }
+        description={
+          removing?.kind === 'contact'
+            ? t('customers.contact.removeDescription')
+            : t('customers.address.removeDescription')
+        }
+        confirmLabel={
+          removing?.kind === 'contact'
+            ? t('customers.contact.remove')
+            : t('customers.address.remove')
+        }
+        busy={false}
+        onCancel={() => setRemoving(undefined)}
+        onConfirm={() => {
+          if (removing?.kind === 'contact') dropContact(removing.row.key);
+          else if (removing?.kind === 'address') dropAddress(removing.row.key);
+          setRemoving(undefined);
+        }}
+      />
 
    </div>
   );

@@ -89,7 +89,7 @@ export default function FeedbackPanel(): ReactElement | null {
     {},
   );
   const [registryId, setRegistryId] = useState('');
-  const [registry, setRegistry] = useState<FeedbackSnapshot['registry']>([]);
+  const [checklist, setChecklist] = useState<FeedbackSnapshot['checklist']>([]);
   const [registryQuery, setRegistryQuery] = useState('');
   const [picking, setPicking] = useState(false);
   const [attachmentId, setAttachmentId] = useState<string | null>(null);
@@ -119,7 +119,7 @@ export default function FeedbackPanel(): ReactElement | null {
   const loadRegistry = useCallback((): void => {
     void api
       .request<{ data: FeedbackSnapshot }>({ path: '/dev/feedback' })
-      .then((body) => setRegistry(body.data.registry))
+      .then((body) => setChecklist(body.data.checklist))
       .catch(() => undefined);
   }, [api]);
 
@@ -145,7 +145,7 @@ export default function FeedbackPanel(): ReactElement | null {
         highlightedRef.current.style.outline = '';
       }
       highlightedRef.current = target;
-      target.style.outline = '2px solid hsl(var(--primary))';
+      target.style.outline = '2px solid var(--primary)';
     };
     const onClick = (event: MouseEvent): void => {
       const target = event.target;
@@ -310,12 +310,12 @@ export default function FeedbackPanel(): ReactElement | null {
     updatePreference({ kinds: [...kinds, kind] });
   };
 
-  const choices = registry
+  const choices = checklist
     .filter((row) => {
       const query = registryQuery.trim().toLowerCase();
       if (!query) return true;
-      return [row.module, row.page, row.feature, row.route ?? ''].some(
-        (value) => value.toLowerCase().includes(query),
+      return [row.id, row.domain, row.name, row.criteria].some((value) =>
+        value.toLowerCase().includes(query),
       );
     })
     .slice(0, 30);
@@ -420,12 +420,13 @@ export default function FeedbackPanel(): ReactElement | null {
                     type='button'
                     variant={registryId === row.id ? 'secondary' : 'ghost'}
                     size='sm'
+                    aria-pressed={registryId === row.id}
                     className='h-auto min-w-0 w-full justify-start font-normal'
                     data-testid={`dev-feedback-registry-${row.id}`}
                     onClick={() => setRegistryId(row.id)}
                   >
                     <span className='min-w-0 truncate'>
-                      {row.module} · {row.page} · {row.feature}
+                      {row.id} · {row.name}
                     </span>
                   </Button>
                 ))}

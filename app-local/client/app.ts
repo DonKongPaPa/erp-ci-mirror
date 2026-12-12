@@ -11,6 +11,7 @@ import {
   type ReactElement,
 } from 'react';
 
+import { DocumentLanguage } from './document-language.js';
 import {
   createAppSidebarPreferenceStore,
   SidebarPreferenceProvider,
@@ -38,6 +39,7 @@ export function createApp(runtime: AppRuntimeContext): ClientApplication {
         basename: runtime.basename,
         reactProviders: [
           AppI18nProvider,
+          DocumentLanguage,
           AppSidebarPreferenceProvider,
           ...runtime.reactProviders.map((provider) => provider.component),
         ],

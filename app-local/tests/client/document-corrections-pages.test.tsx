@@ -19,6 +19,8 @@ import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useApprovedCorrections } from '../../client/components/erp/correction-data.js';
+import type { DetailField } from '../../client/components/erp/detail.js';
 import { DocumentPage } from '../../client/components/erp/document.js';
 import enUS from '../../client/locales/en-US.js';
 import zhCN from '../../client/locales/zh-CN.js';
@@ -81,6 +83,17 @@ const requested = {
   approvalId: null,
 };
 
+/** 申请更正的选择项：标签给人看，原始值自动带进「改前」。 */
+const correctionFields: readonly DetailField[] = [
+  {
+    label: 'Remark',
+    value: 'OldText',
+    fieldKey: 'remark',
+    fieldType: 'text',
+    rawValue: 'OldText',
+  },
+];
+
 let permissions: AuthorizationSnapshot;
 let answer: (call: ApiCall) => unknown;
 const api = vi.fn((call: ApiCall) =>
@@ -115,7 +128,12 @@ async function renderAt(
           element={
             <DocumentPage
               title='PO-1'
-              correction={{ docType: 'purchaseOrders', docId: 'o1', editable: false }}
+              correction={{
+                docType: 'purchaseOrders',
+                docId: 'o1',
+                editable: false,
+                fields: correctionFields,
+              }}
             >
               <p>body content</p>
             </DocumentPage>
@@ -130,6 +148,20 @@ async function renderAt(
             >
               <p>body content</p>
             </DocumentPage>
+          }
+        />
+        <Route
+          path='/doc-empty'
+          element={
+            <>
+              <CorrectionReadyProbe docId='o1' />
+              <DocumentPage
+                title='PO-1'
+                correction={{ docType: 'purchaseOrders', docId: 'o1', editable: true }}
+              >
+                <p>body content</p>
+              </DocumentPage>
+            </>
           }
         />
         <Route path='/document-corrections' element={<DocumentCorrectionsPage />} />
@@ -153,6 +185,12 @@ async function renderAt(
       },
     },
   );
+}
+
+/** 和页面共用一次取数的同一路径；只给测试一个「数据已到」的稳定信号。 */
+function CorrectionReadyProbe({ docId }: { readonly docId: string }): ReactElement {
+  const { list } = useApprovedCorrections('purchaseOrders', docId);
+  return <span data-testid='correction-loaded'>{list.data === undefined ? 'pending' : 'ready'}</span>;
 }
 
 function callsTo(path: string): ApiCall[] {
@@ -227,18 +265,18 @@ describe('发起更正对话框 (R-080)', () => {
     ).toBeVisible();
     expect(postCalls()).toHaveLength(0);
 
-    await user.type(
-      within(dialog).getByRole('textbox', {
+    await user.click(
+      within(dialog).getByRole('combobox', {
         name: enUS.documentCorrections.request.field,
       }),
-      'remark',
     );
-    await user.type(
-      within(dialog).getByRole('textbox', {
-        name: enUS.documentCorrections.request.before,
-      }),
-      'OldText',
+    await user.click(
+      await screen.findByRole('option', { name: 'Remark' }, WAIT),
     );
+    // 「改前」由选中的字段自动带出，不再手填。
+    expect(
+      await within(dialog).findByLabelText(enUS.documentCorrections.request.before),
+    ).toHaveValue('OldText');
     await user.type(
       within(dialog).getByRole('textbox', {
         name: enUS.documentCorrections.request.after,
@@ -299,28 +337,22 @@ describe('单据详情的更正标注 (R-080)', () => {
     expect(document.body.textContent).not.toMatch(/1[3-9]\d{9}/u);
   });
 
-  it('只有申请中的更正时不出「更」，记录页签为空', async () => {
+  it('草稿态没有已通过的更正时，「更正记录」整块不渲染（连空表都不留）', async () => {
     answer = (call) =>
       call.path === 'document-corrections'
         ? { items: [], total: 0, page: 1, pageSize: 20 }
         : new Response(null, { status: 404 });
-    await renderAt('/doc', full);
-    expect(await screen.findByText('body content', {}, WAIT)).toBeVisible();
-    await waitFor(
-      () =>
-        expect(
-          callsTo('document-corrections').some((call) => call.method === 'GET'),
-        ).toBe(true),
-      WAIT,
-    );
-    expect(screen.queryByTestId('correction-badge')).not.toBeInTheDocument();
+    await renderAt('/doc-empty', full);
+    // 先等到共用的那次取数真的回来，再断言「不存在」，否则空断言恒真。
+    const probe = await screen.findByTestId('correction-loaded', {}, WAIT);
+    await waitFor(() => expect(probe).toHaveTextContent('ready'), WAIT);
+    expect(screen.getByText('body content')).toBeVisible();
+    expect(screen.queryByTestId('correction-records')).not.toBeInTheDocument();
     expect(
-      await screen.findByText(
-        enUS.documentCorrections.records.empty,
-        {},
-        WAIT,
-      ),
-    ).toBeVisible();
+      screen.queryByRole('tab', { name: enUS.documentCorrections.records.tab }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('correction-badge')).not.toBeInTheDocument();
+    expect(screen.queryByText(enUS.documentCorrections.records.empty)).not.toBeInTheDocument();
   });
 });
 

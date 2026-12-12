@@ -34,8 +34,18 @@ import { orderReaderToken, type OrderReader } from './orders.js';
 import { quotationReaderToken, type QuotationReader } from './quotations.js';
 import { reconciliationReaderToken, type DatabaseReconciliationReader } from './reconciliation.js';
 import { returnsReaderToken, type ReturnsReader } from './returns.js';
+import {
+  salesGoalServiceToken,
+  type SalesGoalService,
+} from './sales-goals.js';
 import { stockReaderToken, type StockReader } from './inventory.js';
-import { dateOnly } from '../helpers/date-only.js';
+import {
+  stockReportsToken,
+  type SlowMovingRow,
+  type StockReports,
+} from './stock-reports.js';
+import { AGING_TIERS } from '../helpers/aging.js';
+import { dateOnly, todayOnly } from '../helpers/date-only.js';
 
 /** 白名单被破坏、越权或分页越界时抛；路由把 code 翻成规则码与 HTTP 状态。 */
 export type ReportRuleCode =
@@ -113,6 +123,11 @@ interface SourceInput {
   readonly definition: LoadedDefinition;
   readonly filters: Readonly<Record<string, FilterValue>>;
   readonly allows: ActionChecker;
+  /**
+   * 发起人的账号标识。只有需要按本人范围取数的报表用（员工目标）；
+   * 其它源不用它，直接调引擎的测试也不传。
+   */
+  readonly actorId?: string;
 }
 type ReportSource = (input: SourceInput) => Promise<readonly SourceRow[]>;
 
@@ -144,10 +159,65 @@ const text = (value: unknown): string => {
 };
 const dateOf = (value: string | Date | null | undefined): string =>
   value === null || value === undefined ? '' : dateOnly(value);
+const dayDiff = (later: string, earlier: string): number =>
+  Math.round((Date.parse(later) - Date.parse(earlier)) / 86_400_000);
+/** 订单行交付日期取最晚的一行：订单全部入齐的截止日。 */
+const latestDay = (values: readonly (string | null)[]): string | null => {
+  let latest: string | null = null;
+  for (const value of values) {
+    if (value !== null && value !== '' && (latest === null || value > latest)) latest = value;
+  }
+  return latest;
+};
+/**
+ * RS-FIN-019：超期天数。已入齐按实际入库日期减交付日期（早交按 0）；
+ * 未入齐且交付日期已过按今天减交付日期；未到期或没有交付日期为 0。
+ */
+const overdueDaysOf = (
+  deliveryDate: string | null, receivedOn: string | null,
+  totalQty: number, doneQty: number, today: string,
+): number => {
+  if (deliveryDate === null) return 0;
+  if (totalQty > 0 && doneQty >= totalQty) {
+    return receivedOn === null ? 0 : Math.max(0, dayDiff(receivedOn, deliveryDate));
+  }
+  return today > deliveryDate ? Math.max(0, dayDiff(today, deliveryDate)) : 0;
+};
+
+type RateStrategy =
+  | { readonly kind: 'weighted'; readonly numerator: string; readonly denominator: readonly string[] }
+  | {
+      /** 分子/分母累加后相除，再乘 100 变成百分数（如目标完成率）。 */
+      readonly kind: 'weightedPercent';
+      readonly numerator: string;
+      readonly denominator: readonly string[];
+    }
+  | { readonly kind: 'first' }
+  | { readonly kind: 'attribute' };
+
+/**
+ * 比率类度量分组时一律不能相加，口径集中在这里定义，不散落到各处。
+ * - weighted：分子/分母的原始计数分别累加后再相除；多行分组的源行没给计数就给 null（不冒充整组的率），单行保留原值。
+ * - weightedPercent：与 weighted 同口径，结果乘 100；员工目标完成率是 25 而不是 0.25。
+ * - first：顺序相关的占比属性（如累计占比），取组内第一行。
+ * - attribute：不带权重的行属性（如税率），取第一行；组内出现不同值标 null（混合）。
+ * 逐项的判断理由见 report-rate-aggregation.test.ts 与本片合并请求正文。
+ */
+const RATE_MEASURES: Readonly<Record<string, RateStrategy>> = {
+  qualifiedRate: {
+    kind: 'weighted', numerator: 'qualifiedQty', denominator: ['qualifiedQty', 'unqualifiedQty'],
+  },
+  defectRate: { kind: 'weighted', numerator: 'defectQty', denominator: ['inspectionQty'] },
+  completionRate: {
+    kind: 'weightedPercent', numerator: 'actualAmount', denominator: ['targetAmount'],
+  },
+  cumulativeRate: { kind: 'first' },
+  taxRate: { kind: 'attribute' },
+};
 
 function definitionOf(row: DefinitionRow): LoadedDefinition {
-  // 定义随种子入库，已执行的种子不改；类型与 ref 是代码常量这一份的追加元数据，
-  // 读定义时按 key 合进来。老库的行没有这两个字段，合入后行为与代码常量一致。
+  // 定义随种子入库，已执行的种子不改；类型、ref 与金额标记是代码常量这一份的追加元数据，
+  // 读定义时按 key 合进来。老库的行没有这些字段，合入后行为与代码常量一致。
   const authored = REPORT_DEFINITION_BY_KEY.get(row.key);
   const stored = JSON.parse(row.columns) as ReportColumn[];
   const columns = stored.map((column) => {
@@ -156,6 +226,7 @@ function definitionOf(row: DefinitionRow): LoadedDefinition {
       ...column,
       ...(source?.filter === undefined ? {} : { filter: source.filter }),
       ...(source?.ref === undefined ? {} : { ref: source.ref }),
+      ...(source?.money === undefined ? {} : { money: source.money }),
     };
   });
   return {
@@ -205,6 +276,14 @@ export function matchFilter(
   }
   if (spec?.type === 'date') {
     return String(actual).slice(0, 10) === String(expected);
+  }
+  // RS-RPT-019 的「至少 N 天」阈值：空值（还没成交过）不算流失，不参与比较。
+  if (spec?.type === 'minimum') {
+    if (actual === '' || actual === null) return false;
+    const threshold = Number(expected);
+    if (!Number.isFinite(threshold)) return false;
+    const value = Number(actual);
+    return Number.isFinite(value) && value >= threshold;
   }
   if (Array.isArray(expected)) {
     return expected.some((one) => String(one) === String(actual));
@@ -405,12 +484,15 @@ export interface ReportEngineServices {
   readonly database: DatabaseManager;
   readonly orderReader: OrderReader;
   readonly stockReader: StockReader;
+  readonly stockReports: StockReports;
   readonly financeReader: FinanceReader;
   readonly reconciliationReader: DatabaseReconciliationReader;
   readonly orderLedger: OrderLedgerReader;
   readonly returnsReader: ReturnsReader;
   readonly inspectionReader: InspectionReader;
   readonly quotationReader: QuotationReader;
+  /** RS-SAL-039：目标完成情况表复用员工目标的 progress 服务，不另写一套汇总口径。 */
+  readonly salesGoals: SalesGoalService;
 }
 
 export interface ReportLogCall {
@@ -423,7 +505,7 @@ export class DatabaseReportEngine {
   private readonly sources: Readonly<Record<string, ReportSource>>;
 
   public constructor(private readonly services: ReportEngineServices) {
-    const { orderReader, stockReader, financeReader, reconciliationReader, orderLedger, returnsReader, inspectionReader, quotationReader } = services;
+    const { orderReader, stockReader, stockReports, financeReader, reconciliationReader, orderLedger, returnsReader, inspectionReader, quotationReader } = services;
     const loadCategoryIds = async (): Promise<ReadonlyMap<string, string>> =>
       await categoryIdsByItem(await this.services.database.connection().client<Knex>());
     /** 物品主档的显示字段：编码、规格、单位名称、品牌、制造商型号；按 id 批量查一次。 */
@@ -441,6 +523,32 @@ export class DatabaseReportEngine {
       return new Map(rows.map((row) => [String(row.id), {
         code: row.code ?? '', spec: row.spec ?? '', unit: row.unit ?? '',
         brand: row.brand ?? '', manufacturerModel: row.manufacturerModel ?? '',
+      }]));
+    };
+    /**
+     * 采5 合格率的判定数：按采购订单 + 物品一次批量聚合 IQC 检验明细，避免逐行查库。
+     * 只取 IQC 检验单，作废单不计；未完成的检验单按当前明细取数，与采8 的口径一致。
+     */
+    const loadInspectionTotals = async (): Promise<ReadonlyMap<string, {
+      qualified: number; unqualified: number;
+    }>> => {
+      const knex = await this.services.database.connection().client<Knex>();
+      const rows: {
+        purchaseOrderId: string; itemId: string;
+        qualified: string | number; unqualified: string | number;
+      }[] = await knex('inspection_lines as il')
+        .join('inspection_orders as io', 'io.id', 'il.order_id')
+        .where('io.scene', 'iqc')
+        .whereNot('io.status', 'void')
+        .whereNotNull('io.purchase_order_id')
+        .groupBy('io.purchase_order_id', 'il.item_id')
+        .select(
+          'io.purchase_order_id as purchaseOrderId', 'il.item_id as itemId',
+          knex.raw('SUM(il.qualified_qty) as qualified'),
+          knex.raw('SUM(il.unqualified_qty) as unqualified'),
+        );
+      return new Map(rows.map((row) => [`${row.purchaseOrderId}|${row.itemId}`, {
+        qualified: num(row.qualified), unqualified: num(row.unqualified),
       }]));
     };
     /** 销售员当前主部门名称；同一人多行时优先 is_primary。 */
@@ -463,6 +571,7 @@ export class DatabaseReportEngine {
       const withPrice = await allows('purchaseOrders.viewPrice');
       const categoryById = await loadCategoryIds();
       const itemInfo = await loadItemInfo();
+      const inspectionTotals = await loadInspectionTotals();
       const orders = (await allPages((page) => orderReader.list('purchase', {
         ...purchaseOrderQuery(filters), page,
       }, withPrice))).filter((order) => order.status !== 'draft' && order.status !== 'cancelled');
@@ -473,6 +582,12 @@ export class DatabaseReportEngine {
           const totalQty = num(line.qty);
           const received = num(line.receivedQty);
           const info = itemInfo.get(String(line.itemId));
+          const judged = inspectionTotals.get(`${order.id}|${String(line.itemId)}`);
+          const judgedQty = judged === undefined ? 0 : judged.qualified + judged.unqualified;
+          // 没检验过给 null（界面画「—」）；全不合格才是真的 0，两者不能混。
+          const qualifiedRate = judgedQty > 0 && judged !== undefined
+            ? Math.round((judged.qualified / judgedQty) * 10_000) / 10_000
+            : null;
           rows.push({
             orderId: order.id,
             date: order.orderDate, warehouse: order.warehouseId ?? '',
@@ -491,7 +606,9 @@ export class DatabaseReportEngine {
             orderCount: 1,
             receivedQty: received, actualQty: received,
             returnQty: 0, pendingQty: Math.max(0, totalQty - received),
-            qualifiedRate: 0,
+            qualifiedRate,
+            qualifiedQty: judged?.qualified ?? 0,
+            unqualifiedQty: judged?.unqualified ?? 0,
             paidAmount: order.paidAmount,
             unpaidAmount: Math.max(0, num(order.payableTotal) - order.paidAmount),
           });
@@ -551,7 +668,27 @@ export class DatabaseReportEngine {
         const qty = doc.lines.reduce((sum, line) => sum + num(line.returnQty), 0);
         returnsByOrder.set(doc.sourceId, (returnsByOrder.get(doc.sourceId) ?? 0) + qty);
       }
+      // RS-FIN-019：采购侧的入库日期取该订单最近一张已过账采购入库单的单据日期。
+      // 库存单据行没有 sourceLineId（见 order-progress），只能按订单头取最近一次入库。
+      const receivedOnByOrder = new Map<string, string>();
+      if (purchase) {
+        const knex = await this.services.database.connection().client<Knex>();
+        const receipts: { source_id: string | null; doc_date: string | Date }[] =
+          await knex('stock_docs')
+            .where({ source_type: 'purchase_order', doc_type: 'in', status: 'posted' })
+            .whereNotNull('doc_date')
+            .select('source_id', 'doc_date');
+        for (const receipt of receipts) {
+          if (receipt.source_id === null) continue;
+          const receivedOn = dateOnly(receipt.doc_date);
+          const current = receivedOnByOrder.get(receipt.source_id);
+          if (current === undefined || receivedOn > current) {
+            receivedOnByOrder.set(receipt.source_id, receivedOn);
+          }
+        }
+      }
       const rows: SourceRow[] = [];
+      const today = todayOnly();
       const departmentNames = purchase ? new Map<string, string>() : await loadDepartmentNames();
       for (const order of orders) {
         const detail = await orderReader.detail(kind, order.id, withPrice);
@@ -589,6 +726,15 @@ export class DatabaseReportEngine {
           preDiscountAmount: withPrice ? num(order.taxIncludedTotal) : 0,
           postDiscountAmount: withPrice ? total : 0,
         };
+        if (purchase) {
+          // 多行订单取最晚一行的交付日期；销售侧不加键，保持原有行形状。
+          const deliveryDate = latestDay(lines.map((line) => line.deliveryDate))
+            ?? order.latestDeliveryDate ?? null;
+          base.deliveryDate = deliveryDate;
+          base.overdueDays = overdueDaysOf(
+            deliveryDate, receivedOnByOrder.get(order.id) ?? null, totalQty, doneQty, today,
+          );
+        }
         rows.push({
           ...base,
           receivedAmount: paid,
@@ -672,6 +818,55 @@ export class DatabaseReportEngine {
         }
       }
       return rows;
+    };
+    /**
+     * RS-RPT-026：报表中心的批次 / 呆滞料查询表直接调 INV 独立页用的 provider，
+     * 不在报表侧另写 SQL。筛选项下推给 provider，行内也保留同名标识，供 matches 复核。
+     */
+    const stockBatchQuery: ReportSource = async ({ filters }) => {
+      const itemId = single(filters.item);
+      const warehouseId = single(filters.warehouse);
+      const batchNo = single(filters.batchNo);
+      const qty = typeof filters.qty === 'number' ? filters.qty : undefined;
+      const itemInfo = await loadItemInfo();
+      const rows = await allPages((page) => stockReports.listBatches({
+        page, pageSize: 1000,
+        ...(itemId === undefined ? {} : { itemId }),
+        ...(warehouseId === undefined ? {} : { warehouseId }),
+        ...(batchNo === undefined ? {} : { batchNo }),
+        ...(qty === undefined ? {} : { qty }),
+      }));
+      return rows.map((row) => {
+        const info = itemInfo.get(String(row.itemId));
+        return {
+          item: row.itemId, warehouse: row.warehouseId, batchNo: row.batchNo, qty: row.qty,
+          itemCode: info?.code ?? '', itemSpec: info?.spec ?? '', itemUnit: info?.unit ?? '',
+        };
+      });
+    };
+    const stockSlowMovingQuery: ReportSource = async ({ filters }) => {
+      const itemId = single(filters.item);
+      const warehouseId = single(filters.warehouse);
+      const qty = typeof filters.qty === 'number' ? filters.qty : undefined;
+      const tier = single(filters.agingTier);
+      const agingTier = AGING_TIERS.find((candidate) => candidate === tier);
+      const itemInfo = await loadItemInfo();
+      const rows = await allPages((page) => stockReports.listSlowMoving({
+        page, pageSize: 1000,
+        ...(itemId === undefined ? {} : { itemId }),
+        ...(warehouseId === undefined ? {} : { warehouseId }),
+        ...(qty === undefined ? {} : { qty }),
+        ...(agingTier === undefined ? {} : { agingTier }),
+      }));
+      return rows.map((row: SlowMovingRow) => {
+        const info = itemInfo.get(String(row.itemId));
+        return {
+          item: row.itemId, warehouse: row.warehouseId, batchNo: row.batchNo,
+          qty: row.qty, agingTier: row.agingTier ?? '', idleDays: row.idleDays,
+          itemCode: info?.code ?? '', itemSpec: info?.spec ?? '',
+          lastOutboundAt: row.lastOutboundAt ?? '',
+        };
+      });
     };
     const financeRecords: ReportSource = async ({ definition, filters }) => {
       const query = financeQuery(filters);
@@ -782,6 +977,118 @@ export class DatabaseReportEngine {
         deliveryDays: row.overdueDays ?? 0, overdueDays: row.overdueDays ?? 0,
       }));
     };
+    /**
+     * RS-RPT-019：客户级别与跟进状态取 R-096 已建的客户档案列；
+     * 上次交易按任务书的最简口径取最近一笔未作废销售订单的 order_date，
+     * 不算出库与收款；「间隔天数」相对服务端当天。
+     */
+    const customerChurn: ReportSource = async () => {
+      const knex = await this.knex();
+      const [customers, orders] = await Promise.all([
+        knex('customers as c')
+          .join('business_entities as e', 'e.id', 'c.entity_id')
+          .select(
+            'c.id as id', 'c.level_code as levelCode',
+            'c.follow_up_status_code as followUpStatusCode',
+          ) as Promise<{ id: string; levelCode: string | null; followUpStatusCode: string | null }[]>,
+        knex('sales_orders')
+          .whereNotIn('status', ['draft', 'cancelled'])
+          .select(
+            'customer_id as customerId', 'order_date as orderDate',
+            'handler_user_id as handlerUserId',
+          )
+          .orderBy('order_date', 'desc') as Promise<{
+            customerId: string; orderDate: string; handlerUserId: string | null;
+          }[]>,
+      ]);
+      const lastByCustomer = new Map<string, { date: string; handler: string }>();
+      for (const order of orders) {
+        const key = String(order.customerId ?? '');
+        if (key === '' || lastByCustomer.has(key)) continue;
+        lastByCustomer.set(key, {
+          date: dateOf(order.orderDate), handler: String(order.handlerUserId ?? ''),
+        });
+      }
+      const today = Date.parse(dateOnly(new Date()));
+      return customers.map((customer) => {
+        const last = lastByCustomer.get(String(customer.id));
+        const days = last === undefined ? null : Math.max(
+          0, Math.floor((today - Date.parse(dateOf(last.date))) / 86_400_000),
+        );
+        return {
+          customer: String(customer.id),
+          customerLevel: String(customer.levelCode ?? ''),
+          followUpStatus: String(customer.followUpStatusCode ?? ''),
+          salesperson: last?.handler ?? '',
+          churnDays: days ?? '',
+          lastTransactionDays: days,
+        };
+      });
+    };
+
+    /** RS-RPT-025 生15：不良数量取检验退货行，占比与累计占比按不良品项聚合。 */
+    const defectAnalysis: ReportSource = async ({ filters }) => {
+      const summaries = await allPages((page) => inspectionReader.list({
+        page, pageSize: 1000, ...(dayRange(filters.date) ?? {}),
+      }));
+      const byItem = new Map<string, {
+        date: string; defect: number; inspected: number;
+      }>();
+      for (const summary of summaries) {
+        const detail = await inspectionReader.detail(summary.id);
+        for (const line of detail?.lines ?? []) {
+          const key = String(line.itemId);
+          const current = byItem.get(key) ?? {
+            date: summary.inspectionDate, defect: 0, inspected: 0,
+          };
+          current.defect += num(line.returnQty);
+          current.inspected += num(line.inspectionQty);
+          current.date = summary.inspectionDate;
+          byItem.set(key, current);
+        }
+      }
+      const totalDefect = [...byItem.values()].reduce((sum, row) => sum + row.defect, 0);
+      let running = 0;
+      return [...byItem.entries()].map(([item, row]) => {
+        running += row.defect;
+        const rate = row.inspected > 0 ? (row.defect / row.inspected) * 100 : 0;
+        return {
+          date: row.date,
+          defectItem: item,
+          defectQty: row.defect,
+          defectRate: Math.round(rate * 100) / 100,
+          cumulativeRate: totalDefect > 0 ? Math.round((running / totalDefect) * 10000) / 100 : 0,
+        };
+      });
+    };
+
+    /**
+     * RS-SAL-039 目标完成情况表：与服务端 `GET /sales-targets/progress` 走同一份服务。
+     * 目标行左连进度、缺进度记 0、目标为 0 时完成率 null；销售 / 部门经理只看自己，
+     * root 用 viewAll 看全部。金额列是否出现由定义的 requiredActions 在裁列时决定，
+     * 这里保留原始金额供 completionRate 加权计算，不提前抹零。
+     */
+    const targetProgress: ReportSource = async ({ allows, actorId }) => {
+      const viewer = {
+        userId: actorId ?? '',
+        all: actorId === undefined || (await allows('salesTargets.viewAll')),
+      };
+      const items = await this.services.salesGoals.progress({}, viewer, true);
+      return items.map((row) => ({
+        year: row.periodKey.slice(0, 4),
+        periodKey: row.periodKey,
+        salesperson: row.userId,
+        period: row.period,
+        targetAmount: row.targetAmount ?? 0,
+        actualAmount: row.actualAmount ?? 0,
+        actualQty: row.actualQty,
+        completionRate: row.completionRate,
+      }));
+    };
+
+    /** 列骨架报表：旧系统列头读到，但本应用还没有对应数据；先给列、不出数。 */
+    const emptySkeleton: ReportSource = async () => [];
+
     this.sources = {
       purchaseOrderLines: purchaseLines,
       purchaseTracking: tracking,
@@ -790,8 +1097,14 @@ export class DatabaseReportEngine {
       salesTracking: tracking,
       quotations,
       salesLedger: ledger,
+      salesTargetProgress: targetProgress,
       stockDocs,
+      stockBatchQuery,
+      stockSlowMovingQuery,
       financeRecords,
+      customerChurn,
+      defectAnalysis,
+      emptySkeleton,
     };
   }
 
@@ -872,6 +1185,8 @@ export class DatabaseReportEngine {
     definition: LoadedDefinition,
     input: RunReportInput,
     allows: ActionChecker,
+    /** 按本人范围取数的源需要它；不传时源按无范围限制处理（引擎的单元测试）。 */
+    actorId?: string,
   ): Promise<{ columns: readonly ReportColumn[]; rows: readonly Record<string, string | number | null>[] }> {
     this.validate(definition, input);
     await assertFilterRead(definition, input.filters, allows);
@@ -880,14 +1195,44 @@ export class DatabaseReportEngine {
     const columns = await this.columnsFor(definition, dimensions, measures, allows);
     const source = this.sources[definition.source];
     if (source === undefined) throw new ReportRuleError('export-failed', `unknown source ${definition.source}`);
-    const sourceRows = (await source({ definition, filters: input.filters, allows }))
+    const sourceRows = (await source({
+      definition,
+      filters: input.filters,
+      allows,
+      ...(actorId === undefined ? {} : { actorId }),
+    }))
       .filter((row) => matches(definition, input.filters, row));
     const grouped = new Map<string, SourceRow>();
     const needsAvg = measures.includes('avgPrice');
     const needsOrderCount = measures.includes('orderCount');
+    const weightedRates: {
+      measure: string;
+      strategy: Extract<RateStrategy, { kind: 'weighted' | 'weightedPercent' }>;
+    }[] = [];
+    const attributeRates: string[] = [];
+    for (const measure of measures) {
+      const strategy = RATE_MEASURES[measure];
+      if (strategy?.kind === 'weighted' || strategy?.kind === 'weightedPercent')
+        weightedRates.push({ measure, strategy });
+      else if (strategy?.kind === 'attribute') attributeRates.push(measure);
+    }
+    const countFields = [...new Set(weightedRates.flatMap(({ strategy }) =>
+      [strategy.numerator, ...strategy.denominator]))];
+    const mixedRatesByGroup = new Map<string, Set<string>>();
+    const missingCountRatesByGroup = new Map<string, Set<string>>();
+    const groupSizes = new Map<string, number>();
     const orderIdsByGroup = new Map<string, Set<string>>();
     for (const row of sourceRows) {
       const key = dimensions.map((dimension) => String(row[dimension] ?? '')).join('\u0000');
+      groupSizes.set(key, (groupSizes.get(key) ?? 0) + 1);
+      for (const { measure, strategy } of weightedRates) {
+        // 任意一行缺分子或分母，这一组就算不出可信的加权率。
+        if (![strategy.numerator, ...strategy.denominator].every((field) => field in row)) {
+          const missing = missingCountRatesByGroup.get(key) ?? new Set<string>();
+          missing.add(measure);
+          missingCountRatesByGroup.set(key, missing);
+        }
+      }
       if (needsOrderCount && row.orderId !== undefined && row.orderId !== null) {
         const seen = orderIdsByGroup.get(key) ?? new Set<string>();
         seen.add(String(row.orderId));
@@ -899,13 +1244,49 @@ export class DatabaseReportEngine {
         continue;
       }
       for (const measure of measures) {
+        // 比率不走相加：加权另算，first / attribute 保留第一行的值。
+        if (RATE_MEASURES[measure] !== undefined) continue;
         current[measure] = num(current[measure]) + num(row[measure]);
+      }
+      // 比率的原始计数与均价基数一样：即使没被请求也要累加。
+      for (const field of countFields) {
+        if (field in current || field in row) {
+          current[field] = num(current[field]) + num(row[field]);
+        }
+      }
+      for (const measure of attributeRates) {
+        if (String(current[measure]) !== String(row[measure])) {
+          const mixed = mixedRatesByGroup.get(key) ?? new Set<string>();
+          mixed.add(measure);
+          mixedRatesByGroup.set(key, mixed);
+        }
       }
       // 均价的两项基数即使没被请求也要累加，否则会拿第一行的数量与金额算。
       if (needsAvg) {
         if (!measures.includes('amount')) current.amount = num(current.amount) + num(row.amount);
         if (!measures.includes('qty')) current.qty = num(current.qty) + num(row.qty);
       }
+    }
+    // 比率按集中定义收口：缺原始计数的多行分组宁可给 null（界面「—」），也不拿第一行的率冒充整组。
+    for (const [key, row] of grouped) {
+      const missing = missingCountRatesByGroup.get(key) ?? new Set<string>();
+      for (const { measure, strategy } of weightedRates) {
+        // 只有一行时第一行的率就是它自己，不算冒充；多行且源没给计数才算不出来。
+        if (missing.has(measure)) {
+          if ((groupSizes.get(key) ?? 0) > 1) row[measure] = null;
+          continue;
+        }
+        const denominator = strategy.denominator.reduce((sum, field) => sum + num(row[field]), 0);
+        if (denominator === 0) {
+          row[measure] = null;
+          continue;
+        }
+        const ratio = num(row[strategy.numerator]) / denominator;
+        row[measure] = strategy.kind === 'weightedPercent'
+          ? Math.round(ratio * 10_000) / 100
+          : Math.round(ratio * 10_000) / 10_000;
+      }
+      for (const measure of mixedRatesByGroup.get(key) ?? []) row[measure] = null;
     }
     // 次数按订单去重：同一订单同一物品多行只算一次。
     if (needsOrderCount) {
@@ -936,7 +1317,13 @@ export class DatabaseReportEngine {
     allows: ActionChecker,
     log?: ReportLogCall,
   ): Promise<ReportResult> {
-    const { columns, rows } = await this.table(definition, input, allows);
+    // 留痕里已经有发起人；按本人范围取数的源（员工目标）用它，不用再传一遍。
+    const { columns, rows } = await this.table(
+      definition,
+      input,
+      allows,
+      log?.actor.actorId,
+    );
     if (log !== undefined) {
       await this.recordActivity(log, 'run', definition.key, {
         changed: [{ field: 'reportKey', after: definition.key }],
@@ -1080,12 +1467,14 @@ export default class ReportEngineProvider extends ServiceProvider<Application> {
         database: this.app.container.resolve(databaseManagerToken),
         orderReader: this.app.container.resolve(orderReaderToken),
         stockReader: this.app.container.resolve(stockReaderToken),
+        stockReports: this.app.container.resolve(stockReportsToken),
         financeReader: this.app.container.resolve(financeReaderToken),
         reconciliationReader: this.app.container.resolve(reconciliationReaderToken),
         orderLedger: this.app.container.resolve(orderLedgerToken),
         returnsReader: this.app.container.resolve(returnsReaderToken),
         inspectionReader: this.app.container.resolve(inspectionReaderToken),
         quotationReader: this.app.container.resolve(quotationReaderToken),
+        salesGoals: this.app.container.resolve(salesGoalServiceToken),
       });
       // 定义随种子入库；已有环境由升级命令补齐，运行时以代码常量为兜底。
       return engine;

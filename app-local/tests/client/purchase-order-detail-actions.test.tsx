@@ -315,7 +315,7 @@ describe('R-021 条目 11 采购订单详情下游动作', () => {
     await renderAt('/purchase-orders/new?copyFrom=o1', allActions);
     // 预填：供应商与明细行来自原单。供应商名称要等选项端点回来才画得出来。
     const partnerBox = await screen.findByRole(
-      'combobox', { name: enUS.purchaseOrders.partnerLabel }, WAIT,
+      'button', { name: enUS.purchaseOrders.partnerLabel }, WAIT,
     );
     await waitFor(() => expect(partnerBox).toHaveTextContent(SUPPLIER.name), WAIT);
     expect(await screen.findByDisplayValue('5', {}, WAIT)).toBeInTheDocument();
@@ -331,6 +331,8 @@ describe('R-021 条目 11 采购订单详情下游动作', () => {
     expect(body.lines).toEqual([{
       itemId: ITEM.id, qty: 5, price: 24,
       deliveryDate: null, taxRate: 13, taxExcludedPrice: null, note: null,
+      // RS-SAL-005：复制走的编辑通道会显式送 null，清掉加片前的旧值。
+      unitRelation: null, baseQty: null, auxUnit: null,
     }]);
     // 复制不带原单的附件；入库 / 到票 / 付款是别的表，新建订单根本不发它们的请求。
     expect(body.fileIds).toEqual([]);

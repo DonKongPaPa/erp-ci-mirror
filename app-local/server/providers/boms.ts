@@ -156,6 +156,7 @@ export interface BomHeader {
   readonly effectiveTo: string | Date | null;
   readonly dailyOutput: number | string | null;
   readonly status: string;
+  readonly groupCode: string | null;
   readonly remark: string;
   readonly createdById: string;
   readonly createdAt: string | Date;
@@ -266,6 +267,7 @@ export interface BomView {
   readonly effectiveTo: string | null;
   readonly dailyOutput: number | null;
   readonly status: string;
+  readonly groupCode: string | null;
   readonly remark: string;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -312,6 +314,7 @@ export interface CreateBomInput {
   readonly effectiveFrom: string;
   readonly effectiveTo?: string | null;
   readonly dailyOutput?: number | null;
+  readonly groupCode?: string | null;
   readonly remark?: string;
   readonly fileIds?: readonly string[];
   readonly lines: readonly BomLineInput[];
@@ -325,6 +328,7 @@ export interface UpdateBomInput {
   readonly effectiveTo?: string | null;
   readonly dailyOutput?: number | null;
   readonly status?: string;
+  readonly groupCode?: string | null;
   readonly remark?: string;
   readonly fileIds?: readonly string[];
   readonly lines?: readonly BomLineInput[];
@@ -346,9 +350,34 @@ export interface BomsReader extends BomStore {
 }
 
 export interface BomsMutations {
-  create(input: CreateBomInput, actorId: string, op?: OperationContext): Promise<BomView>;
-  update(id: string, input: UpdateBomInput, op?: OperationContext): Promise<BomView>;
+  create(
+    input: CreateBomInput,
+    actorId: string,
+    op?: OperationContext,
+    transaction?: DatabaseConnection,
+  ): Promise<BomView>;
+  update(
+    id: string,
+    input: UpdateBomInput,
+    op?: OperationContext,
+    transaction?: DatabaseConnection,
+  ): Promise<BomView>;
   void(id: string, op?: OperationContext, reason?: string): Promise<BomView>;
+  /** RS-ITM-023：复制生成一张新 BOM；重发单号、换新版本名，行与损耗率一起复制。 */
+  copy(id: string, actorId: string, op?: OperationContext): Promise<BomView>;
+  /** 导入工具用：在调用方的事务里建 / 改，只回新 id / 不回读详情。 */
+  createInTransaction(
+    tx: DatabaseConnection,
+    input: CreateBomInput,
+    actorId: string,
+    op?: OperationContext,
+  ): Promise<string>;
+  updateInTransaction(
+    tx: DatabaseConnection,
+    id: string,
+    input: UpdateBomInput,
+    op?: OperationContext,
+  ): Promise<void>;
 }
 
 export function brief(header: BomHeader): BomBrief {
@@ -420,7 +449,7 @@ export interface OperationContext {
 
 const BOM_WHITELIST: readonly string[] = [
   'docNo', 'version', 'productId', 'isDefault', 'effectiveFrom',
-  'effectiveTo', 'dailyOutput', 'status', 'remark',
+  'effectiveTo', 'dailyOutput', 'status', 'groupCode', 'remark',
 ];
 
 async function logOperation(
@@ -553,6 +582,7 @@ export class DatabaseBomsReader implements BomsReader {
       effectiveTo: header.effectiveTo === null ? null : isoDate(header.effectiveTo),
       dailyOutput: header.dailyOutput === null ? null : Number(header.dailyOutput),
       status: header.status,
+      groupCode: header.groupCode ?? null,
       remark: header.remark,
       createdAt: isoTime(header.createdAt),
       updatedAt: isoTime(header.updatedAt),
@@ -625,7 +655,21 @@ export class DatabaseBomsMutations implements BomsMutations {
     actorId: string,
     op?: OperationContext,
   ): Promise<BomView> {
-    const id = await this.inTransaction(async (tx) => {
+    const id = await this.inTransaction(undefined, async (tx) =>
+      await this.createInTransaction(tx, input, actorId, op));
+    return (await this.reader.detail(id)) ?? fail('bom-not-found');
+  }
+
+  /**
+   * 导入工具用：在调用方的整批事务里建一张 BOM，只回新 id。
+   * 不在这里读详情 —— 外层事务还没提交，走全局连接的 reader 看不到这一行。
+   */
+  public async createInTransaction(
+    tx: DatabaseConnection,
+    input: CreateBomInput,
+    actorId: string,
+    op?: OperationContext,
+  ): Promise<string> {
       await this.lock(tx);
       await this.requireProduct(tx, input.productId);
       const from = date(input.effectiveFrom, 'effectiveFrom');
@@ -638,6 +682,9 @@ export class DatabaseBomsMutations implements BomsMutations {
         ? null
         : nonNegative(input.dailyOutput, 'dailyOutput');
       const remark = input.remark === undefined ? '' : text(input.remark, 'remark', 1000);
+      const groupCode = input.groupCode === undefined || input.groupCode === null
+        ? null
+        : text(input.groupCode, 'groupCode', 64);
       const isDefault = input.isDefault === true;
       const lines = await this.validateLines(tx, input.lines);
       // 先清掉别的默认再插：部分唯一索引不允许两条在用默认同时存在。
@@ -656,6 +703,7 @@ export class DatabaseBomsMutations implements BomsMutations {
             effectiveTo: to,
             dailyOutput,
             status: 'active',
+            groupCode,
             remark,
             createdById: actorId,
             createdAt: now,
@@ -683,6 +731,7 @@ export class DatabaseBomsMutations implements BomsMutations {
           { field: 'effectiveTo', after: to },
           { field: 'dailyOutput', after: dailyOutput },
           { field: 'status', after: 'active' },
+          { field: 'groupCode', after: groupCode },
           { field: 'remark', after: remark },
         ] },
       });
@@ -692,8 +741,6 @@ export class DatabaseBomsMutations implements BomsMutations {
         );
       }
       return row.record.id;
-    });
-    return (await this.reader.detail(id)) ?? fail('bom-not-found');
   }
 
   public async update(
@@ -701,7 +748,18 @@ export class DatabaseBomsMutations implements BomsMutations {
     input: UpdateBomInput,
     op?: OperationContext,
   ): Promise<BomView> {
-    await this.inTransaction(async (tx) => {
+    await this.inTransaction(undefined, async (tx) =>
+      await this.updateInTransaction(tx, id, input, op));
+    return (await this.reader.detail(id)) ?? fail('bom-not-found');
+  }
+
+  /** 导入工具用：在调用方的整批事务里改一张 BOM，不读回详情。 */
+  public async updateInTransaction(
+    tx: DatabaseConnection,
+    id: string,
+    input: UpdateBomInput,
+    op?: OperationContext,
+  ): Promise<void> {
       await this.lock(tx);
       const current = await this.reader.header(id);
       if (current === undefined) return fail('bom-not-found');
@@ -728,6 +786,9 @@ export class DatabaseBomsMutations implements BomsMutations {
       const remark = input.remark === undefined
         ? current.remark
         : text(input.remark, 'remark', 1000);
+      const groupCode = input.groupCode === undefined
+        ? current.groupCode
+        : (input.groupCode === null ? null : text(input.groupCode, 'groupCode', 64));
       const isDefault = input.isDefault ?? current.isDefault;
       const lines = input.lines === undefined
         ? undefined
@@ -746,6 +807,7 @@ export class DatabaseBomsMutations implements BomsMutations {
             effectiveTo: to,
             dailyOutput,
             status,
+            groupCode,
             remark,
             isDefault,
             updatedAt: new Date(),
@@ -774,18 +836,17 @@ export class DatabaseBomsMutations implements BomsMutations {
         docType: 'boms', docId: id, action: 'update', changeSummary: { changed: [
           { field: 'version', before: current.version, after: version },
           { field: 'status', before: current.status, after: status },
+          { field: 'groupCode', before: current.groupCode, after: groupCode },
           { field: 'remark', before: current.remark, after: remark },
           { field: 'isDefault', before: current.isDefault, after: isDefault },
           ...(input.lines === undefined ? [] : [{ field: 'lines', after: 'replaced' }]),
           ...(input.operations === undefined ? [] : [{ field: 'operations', after: 'replaced' }]),
         ] },
       });
-    });
-    return (await this.reader.detail(id)) ?? fail('bom-not-found');
   }
 
   public async void(id: string, op?: OperationContext, reason?: string): Promise<BomView> {
-    await this.inTransaction(async (tx) => {
+    await this.inTransaction(undefined, async (tx) => {
       await this.lock(tx);
       const current = await this.reader.header(id);
       if (current === undefined) return fail('bom-not-found');
@@ -803,8 +864,65 @@ export class DatabaseBomsMutations implements BomsMutations {
     return (await this.reader.detail(id)) ?? fail('bom-not-found');
   }
 
-  private async inTransaction<T>(work: (tx: DatabaseConnection) => Promise<T>): Promise<T> {
-    return await this.database.transaction(work);
+  /**
+   * RS-ITM-023：复制一张 BOM。单号由发号器重发、版本名换成 `<原版本>-copy[N]`；
+   * 成品、生效区间、日产量、分组、备注与明细（含损耗率）照抄；默认位、工序区与附件不复制，
+   * 避免抢走原版的默认位、或把无关的工序与文件带进新版本。
+   */
+  public async copy(
+    id: string,
+    actorId: string,
+    op?: OperationContext,
+  ): Promise<BomView> {
+    const newId = await this.inTransaction(undefined, async (tx) => {
+      await this.lock(tx);
+      const current = await this.reader.header(id);
+      if (current === undefined) return fail('bom-not-found');
+      const lines = (await this.reader.lines(id)).map((line) => ({
+        itemId: line.itemId,
+        qty: Number(line.qty),
+        lossRate: Number(line.lossRate),
+        ...(line.childBomId === null ? {} : { childBomId: line.childBomId }),
+        note: line.note,
+      }));
+      return await this.createInTransaction(tx, {
+        version: await this.nextCopyVersion(tx, current.productId, current.version),
+        productId: current.productId,
+        isDefault: false,
+        effectiveFrom: isoDate(current.effectiveFrom),
+        effectiveTo: current.effectiveTo === null ? null : isoDate(current.effectiveTo),
+        dailyOutput: current.dailyOutput === null ? null : Number(current.dailyOutput),
+        groupCode: current.groupCode,
+        remark: current.remark,
+        lines,
+      }, actorId, op);
+    });
+    return (await this.reader.detail(newId)) ?? fail('bom-not-found');
+  }
+
+  /** 同一成品下版本名唯一：`-copy`、`-copy2`…… 直到空位；超长截断原版本部分。 */
+  private async nextCopyVersion(
+    tx: DatabaseConnection,
+    productId: string,
+    version: string,
+  ): Promise<string> {
+    for (let attempt = 1; attempt <= 99; attempt += 1) {
+      const suffix = attempt === 1 ? '-copy' : `-copy${attempt}`;
+      const candidate = `${version.slice(0, MAX_VERSION_LENGTH - suffix.length)}${suffix}`;
+      const found = await tx.repository<BomHeader>('boms')
+        .findOne({ filter: { productId, version: candidate } });
+      if (found === undefined) return candidate;
+    }
+    return fail('version-taken', version);
+  }
+
+  private async inTransaction<T>(
+    transaction: DatabaseConnection | undefined,
+    work: (tx: DatabaseConnection) => Promise<T>,
+  ): Promise<T> {
+    return transaction === undefined
+      ? await this.database.transaction(work)
+      : await work(transaction);
   }
 
   /** 默认位切换串行化；锁随事务释放，部分唯一索引兜底。 */

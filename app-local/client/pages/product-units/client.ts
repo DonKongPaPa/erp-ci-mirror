@@ -1,6 +1,5 @@
-import type { ApiClient } from '@nocobase/app-client';
-
 import type { EntityPage } from '#components/erp/list-state';
+import { createEntityClient, queryStringOf } from '#lib/entity-client';
 
 /** R-092：端点直接回对象或一页，没有 `{ data }` 外层。人员只回 `{ userId, name }`。 */
 export type UnitStatus = 'generated' | 'reported' | 'received' | 'void';
@@ -82,23 +81,12 @@ export interface TraceResponse {
   } | null;
 }
 
-function searchOf(query: object): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(query)) {
-    if (value !== undefined && value !== '') search.set(key, String(value));
-  }
-  return search.toString();
-}
-
-export class ProductUnitsClient {
-  constructor(private readonly api: ApiClient) {}
-
-  list(query: ProductUnitQuery): Promise<EntityPage<ProductUnitRow>> {
-    return this.api.request<EntityPage<ProductUnitRow>>({
-      path: `product-units?${searchOf(query)}`,
-    });
-  }
-
+/** 这里只有 list 属于标准 CRUD，建码、作废、 lookup、反查都是本页独有的。 */
+export class ProductUnitsClient extends createEntityClient<
+  ProductUnitRow,
+  never,
+  never
+>('product-units') {
   generate(workOrderId: string, qty: number): Promise<{ codes: string[] }> {
     return this.api.request<{ codes: string[] }>({
       path: `work-orders/${encodeURIComponent(workOrderId)}/product-units`,
@@ -117,7 +105,7 @@ export class ProductUnitsClient {
 
   lookup(code: string): Promise<ProductUnitLookup> {
     return this.api.request<ProductUnitLookup>({
-      path: `product-units/lookup?${searchOf({ code })}`,
+      path: `product-units/lookup?${queryStringOf({ code })}`,
     });
   }
 
@@ -129,7 +117,7 @@ export class ProductUnitsClient {
 
   traceByBatch(query: TraceByBatchQuery): Promise<EntityPage<TraceByBatchRow>> {
     return this.api.request<EntityPage<TraceByBatchRow>>({
-      path: `product-units/trace-by-batch?${searchOf(query)}`,
+      path: `product-units/trace-by-batch?${queryStringOf(query)}`,
     });
   }
 }

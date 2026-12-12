@@ -130,13 +130,15 @@ async function fixture(admin: TestSession, app: App, connection: Conn): Promise<
   };
 }
 
-async function createRecon(f: Fixture): Promise<Row> {
+/** settled 是用户裁决后逐单明示的核销金额；默认 100，不填时传 null。 */
+async function createRecon(f: Fixture, settled: number | null = 100): Promise<Row> {
   return await expectStatus(await f.finance.fetch('/payable-recons', write({
     reconDate: '2026-11-28',
     supplierId: f.supplierId,
     periodAmount: 100,
     purchaseStockDocIds: [f.postedDocId],
     invoiceTypeCode: f.invoiceTypeCode,
+    settledAmounts: { [f.postedDocId]: settled },
   })), 201);
 }
 
@@ -197,7 +199,7 @@ async function amountsOf(admin: TestSession, orderId: string): Promise<{ paid: n
 
 /**
  * 多订单应付对账单的夹具：每张订单一张已过账的采购入库单，来源指回订单；
- * 快照明细的金额就是这里给的 amount，分摊测试按它算占比。
+ * 快照明细的金额就是这里给的 amount；核销金额逐单明示，不必等于快照金额。
  */
 interface MultiFixture {
   readonly finance: TestSession;
@@ -283,6 +285,7 @@ async function createReconDocs(
   f: MultiFixture,
   docIds: readonly string[],
   periodAmount: number,
+  settled: readonly (number | null)[] = docIds.map(() => 100),
 ): Promise<Row> {
   return await expectStatus(await f.finance.fetch('/payable-recons', write({
     reconDate: '2026-11-28',
@@ -290,6 +293,7 @@ async function createReconDocs(
     periodAmount,
     purchaseStockDocIds: [...docIds],
     invoiceTypeCode: f.invoiceTypeCode,
+    settledAmounts: Object.fromEntries(docIds.map((id, index) => [id, settled[index] ?? null])),
   })), 201);
 }
 
@@ -353,7 +357,7 @@ test('第2步 到票绑定应付对账单并确认，到票金额独立回写', 
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await fixture(admin, testApp, connection);
-  const recon = await createRecon(f);
+  const recon = await createRecon(f, 40);
   await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write());
   const before = await logRows(connection);
 
@@ -377,7 +381,7 @@ test('第3步 部分付款跨月续登，付款与到票两列各自独立', asy
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await fixture(admin, testApp, connection);
-  const recon = await createRecon(f);
+  const recon = await createRecon(f, 70);
   await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write());
 
   await expense(f, String(recon.id), '2026-11-28', 70);
@@ -399,7 +403,7 @@ test('第4步 两腿齐备才核销完成，累计金额等于登记金额之和
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await fixture(admin, testApp, connection);
-  const recon = await createRecon(f);
+  const recon = await createRecon(f, 70);
   await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write());
 
   await expense(f, String(recon.id), '2026-11-28', 70);
@@ -419,7 +423,7 @@ test('第4步 核销完成后采购订单的已付与已到票随对账单核销
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await fixture(admin, testApp, connection);
-  const recon = await createRecon(f);
+  const recon = await createRecon(f, 70);
   await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write());
   await expense(f, String(recon.id), '2026-11-28', 70);
   await expense(f, String(recon.id), '2026-12-28', 30);
@@ -429,26 +433,26 @@ test('第4步 核销完成后采购订单的已付与已到票随对账单核销
   const detail = await reconDetail(f, String(recon.id));
   expect(detail.reconStatus).toBe('settled');
   const amounts = await orderAmounts(admin, f);
-  expect(amounts.paid, '对账单已核销 100，订单侧的已付应能读到').toBe(100);
-  expect(amounts.invoiced, '对账单已核销 100，订单侧的已到票应能读到').toBe(100);
+  expect(amounts.paid, '逐单明示 70').toBe(70);
+  expect(amounts.invoiced, '同一列核销金额也回写到已到票').toBe(70);
 });
 
-test('经对账单登记的支出作废一笔，采购订单已付回落到剩下的数', async ({
+test('逐单明示金额不随单笔支出作废而变：订单已付仍是对账单写明的数', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await fixture(admin, testApp, connection);
-  const recon = await createRecon(f);
+  const recon = await createRecon(f, 70);
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write()), 200);
 
   const first = await expense(f, String(recon.id), '2026-11-28', 70);
   await expense(f, String(recon.id), '2026-12-28', 30);
-  expect((await orderAmounts(admin, f)).paid).toBe(100);
+  expect((await orderAmounts(admin, f)).paid).toBe(70);
 
   await expectStatus(await f.finance.fetch(`/expenses/${String(first.id)}/void`, write({
     reason: 'S-30-006 作废一笔经对账单登记的付款',
   })), 200);
-  expect((await orderAmounts(admin, f)).paid, '作废 70 之后只剩 30').toBe(30);
+  expect((await orderAmounts(admin, f)).paid, '逐单核销金额是对账单明示的 70，不按剩余支出重算').toBe(70);
   const detail = await reconDetail(f, String(recon.id));
   expect(detail.reconciledPaidAmount, '对账单核销列同一事务里重算').toBe(30);
 });
@@ -458,7 +462,7 @@ test('对账单作废后，采购订单已付回到只剩直接登记的支出',
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await fixture(admin, testApp, connection);
-  const recon = await createRecon(f);
+  const recon = await createRecon(f, 70);
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write()), 200);
 
   await directExpense(f, '2026-11-27', 25);
@@ -478,7 +482,7 @@ test('直接登记与经对账单登记的支出、到票混合时按同一口�
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await fixture(admin, testApp, connection);
-  const recon = await createRecon(f);
+  const recon = await createRecon(f, 60);
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write()), 200);
 
   await directExpense(f, '2026-11-27', 40);
@@ -487,8 +491,8 @@ test('直接登记与经对账单登记的支出、到票混合时按同一口�
   await invoice(f, String(recon.id), '2026-11-28', 30);
 
   const amounts = await orderAmounts(admin, f);
-  expect(amounts.paid, '直接 40 + 经对账单 60').toBe(100);
-  expect(amounts.invoiced, '直接 20 + 经对账单 30').toBe(50);
+  expect(amounts.paid, '直接 40 + 逐单明示 60').toBe(100);
+  expect(amounts.invoiced, '一张对账单只有一列核销金额，两腿都按明示的 60 回写').toBe(80);
 });
 
 test('没有价格查看权限的会话读不到采购订单的价格与合计列', async ({
@@ -496,7 +500,7 @@ test('没有价格查看权限的会话读不到采购订单的价格与合计�
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await fixture(admin, testApp, connection);
-  const recon = await createRecon(f);
+  const recon = await createRecon(f, 70);
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write()), 200);
   await expense(f, String(recon.id), '2026-11-28', 70);
 
@@ -521,49 +525,49 @@ test('没有价格查看权限的会话读不到采购订单的价格与合计�
   expect([403, 404]).toContain((await f.outsider.fetch('/purchase-orders/payable', get())).status);
 });
 
-test('先经对账单分摊、再确认一笔直接支出：订单金额 = 分摊 + 直接', async ({
+test('先经对账单逐单核销、再确认一笔直接支出：订单金额 = 明示金额 + 直接', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await multiOrderFixture(admin, testApp, connection, [60, 40]);
-  const recon = await createReconDocs(f, f.docIds, 100);
+  const recon = await createReconDocs(f, f.docIds, 100, [60, 40]);
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write()), 200);
 
   await expenseVia(f.finance, String(recon.id), '2026-11-28', 100);
   expect((await amountsOf(admin, f.orderIds[0]!)).paid).toBe(60);
 
-  // 直接登记的行触发重算时，必须把这张订单上已有的对账单分摊一起算进来。
+  // 直接登记的行触发重算时，必须把这张订单上已有的逐单核销金额一起算进来。
   const direct = await expectStatus(await f.finance.fetch('/expenses', write({
     expenseDate: '2026-11-29',
     bindMode: 'purchase_order',
     lines: [{ purchaseOrderId: f.orderIds[0]!, amount: 20 }],
   })), 201);
   expect((await f.finance.fetch(`/expenses/${String(direct.id)}/confirm`, write())).status).toBe(200);
-  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '分摊 60 + 直接 20').toBe(80);
+  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '明示 60 + 直接 20').toBe(80);
   expect((await amountsOf(admin, f.orderIds[1]!)).paid, '另一张订单不受直接支出影响').toBe(40);
 });
 
-test('一张对账单摊开两张订单 60/40：支出按快照占比分摊，作废一笔后回落', async ({
+test('一张对账单两张订单逐单写明 60/40：再登记、作废都不改变明示金额', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await multiOrderFixture(admin, testApp, connection, [60, 40]);
-  const recon = await createReconDocs(f, f.docIds, 100);
+  const recon = await createReconDocs(f, f.docIds, 100, [60, 40]);
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write()), 200);
 
   const first = await expenseVia(f.finance, String(recon.id), '2026-11-28', 100);
-  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '100 的 60%').toBe(60);
-  expect((await amountsOf(admin, f.orderIds[1]!)).paid, '100 的 40%').toBe(40);
+  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '逐单明示 60').toBe(60);
+  expect((await amountsOf(admin, f.orderIds[1]!)).paid, '逐单明示 40').toBe(40);
 
   await expenseVia(f.finance, String(recon.id), '2026-12-28', 20);
-  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '再登记 20：72').toBe(72);
-  expect((await amountsOf(admin, f.orderIds[1]!)).paid, '再登记 20：48').toBe(48);
+  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '明示金额不随再次登记变化').toBe(60);
+  expect((await amountsOf(admin, f.orderIds[1]!)).paid).toBe(40);
 
   await expectStatus(await f.finance.fetch(`/expenses/${String(first.id)}/void`, write({
     reason: 'S-30-006 作废经多订单对账单登记的 100',
   })), 200);
-  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '作废 100 后只剩 20 的 60%').toBe(12);
-  expect((await amountsOf(admin, f.orderIds[1]!)).paid, '作废 100 后只剩 20 的 40%').toBe(8);
+  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '明示金额不随作废变化').toBe(60);
+  expect((await amountsOf(admin, f.orderIds[1]!)).paid).toBe(40);
 });
 
 test('多订单对账单作废后，订单已付回到只剩直接登记的数', async ({
@@ -571,7 +575,7 @@ test('多订单对账单作废后，订单已付回到只剩直接登记的数',
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await multiOrderFixture(admin, testApp, connection, [60, 40]);
-  const recon = await createReconDocs(f, f.docIds, 100);
+  const recon = await createReconDocs(f, f.docIds, 100, [60, 40]);
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write()), 200);
 
   const direct = await expectStatus(await f.finance.fetch('/expenses', write({
@@ -581,7 +585,7 @@ test('多订单对账单作废后，订单已付回到只剩直接登记的数',
   })), 201);
   expect((await f.finance.fetch(`/expenses/${String(direct.id)}/confirm`, write())).status).toBe(200);
   await expenseVia(f.finance, String(recon.id), '2026-11-28', 100);
-  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '直接 25 + 分摊 60').toBe(85);
+  expect((await amountsOf(admin, f.orderIds[0]!)).paid, '直接 25 + 明示 60').toBe(85);
   expect((await amountsOf(admin, f.orderIds[1]!)).paid).toBe(40);
 
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/void`, write({
@@ -591,35 +595,34 @@ test('多订单对账单作废后，订单已付回到只剩直接登记的数',
   expect((await amountsOf(admin, f.orderIds[1]!)).paid, '经对账单的 40 不再计入').toBe(0);
 });
 
-test('三张订单各占 1/3：支出 0.01 与 0.02 向下取整后各为 0.00，余数不分', async ({
+test('三张订单都不填核销金额：登记多少都不回写，不再有向下取整与余数', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await multiOrderFixture(admin, testApp, connection, [30, 30, 30]);
-  const recon = await createReconDocs(f, f.docIds, 90);
+  const recon = await createReconDocs(f, f.docIds, 90, [null, null, null]);
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write()), 200);
 
   await expenseVia(f.finance, String(recon.id), '2026-11-28', 0.01);
   for (const orderId of f.orderIds) {
-    expect((await amountsOf(admin, orderId)).paid, '1 分按 1/3 向下取整是 0').toBe(0);
+    expect((await amountsOf(admin, orderId)).paid, '没填就不回写').toBe(0);
   }
 
-  // 2 分按 1/3 是 0.66 分：向下取整仍是 0；四舍五入会变成 1 分。
   await expenseVia(f.finance, String(recon.id), '2026-12-28', 0.02);
   for (const orderId of f.orderIds) {
-    expect((await amountsOf(admin, orderId)).paid, '2 分按 1/3 向下取整仍是 0').toBe(0);
+    expect((await amountsOf(admin, orderId)).paid).toBe(0);
   }
 });
 
-test('对账单有来源单据指不到订单：不回写任何订单，只记一行原因码日志', async ({
+test('对账单有来源单据指不到订单：只按填了金额的两张订单回写，不猜也不牵连', async ({
   testApp, connection, app,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const f = await multiOrderFixture(admin, testApp, connection, [100, 100]);
-  // 第三张入库单没有来源订单：整张对账单都不分摊。
+  // 第三张入库单没有来源订单，也没填核销金额：不参与回写。
   const unmappedItem = await createItem(connection);
   const unmappedDoc = await postedPurchaseDoc(connection, { itemId: unmappedItem, amount: 100 });
-  const recon = await createReconDocs(f, [...f.docIds, unmappedDoc], 300);
+  const recon = await createReconDocs(f, [...f.docIds, unmappedDoc], 300, [60, 40, null]);
   await expectStatus(await f.finance.fetch(`/payable-recons/${String(recon.id)}/confirm`, write()), 200);
 
   const warn = vi.spyOn(
@@ -628,17 +631,13 @@ test('对账单有来源单据指不到订单：不回写任何订单，只记�
   ).mockImplementation(() => undefined);
   try {
     await expenseVia(f.finance, String(recon.id), '2026-11-28', 100);
-    expect((await amountsOf(admin, f.orderIds[0]!)).paid, '指不到订单就不猜比例').toBe(0);
-    expect((await amountsOf(admin, f.orderIds[1]!)).paid).toBe(0);
+    expect((await amountsOf(admin, f.orderIds[0]!)).paid, '明示 60').toBe(60);
+    expect((await amountsOf(admin, f.orderIds[1]!)).paid, '明示 40').toBe(40);
 
+    // 没填金额的不可映射行不产生原因码日志；不再有「整张不分摊」的日志。
     const skipped = warn.mock.calls.filter(([bindings]) =>
       (bindings as Record<string, unknown>).reconId === String(recon.id));
-    expect(skipped, `应有这张对账单的提示；实际 ${JSON.stringify(warn.mock.calls)}`).toHaveLength(1);
-    expect(skipped[0]![0]).toEqual({
-      event: 'finance-recon-writeback-skip',
-      reconId: String(recon.id),
-      reason: 'source-unmapped',
-    });
+    expect(skipped, `不应有这张对账单的跳过提示；实际 ${JSON.stringify(warn.mock.calls)}`).toHaveLength(0);
   } finally {
     warn.mockRestore();
   }

@@ -10,14 +10,15 @@ import FeedbackPage from '../../client/extensions/dev-feedback/index.js';
 import FeedbackPanel from '../../client/extensions/dev-feedback/panel.js';
 import {
   buildFeedbackRequestBody,
-  daysSince,
   locateElement,
   type FeedbackSnapshot,
 } from '../../client/extensions/dev-feedback/model.js';
 import { CreateSchema } from '../../server/dev-tools/feedback-schema.js';
 import { buildSnapshot } from '../../server/dev-tools/feedback.js';
 import {
+  FIXTURE_CHECKLIST,
   FIXTURE_ITEMS,
+  FIXTURE_NO_LINK_ROW,
   FIXTURE_REGISTRY,
   FIXTURE_STATE,
 } from '../fixtures/feedback.js';
@@ -29,7 +30,7 @@ import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
  */
 
 const snapshot: FeedbackSnapshot = buildSnapshot(
-  FIXTURE_REGISTRY,
+  FIXTURE_CHECKLIST,
   FIXTURE_STATE,
   '2026-11-28T08:00:00+08:00',
 );
@@ -186,6 +187,10 @@ describe('截图附件走真实应用端点', () => {
       path.join(repo, 'HANDOFF', 'tasks', 'feature-registry.json'),
       `${JSON.stringify(FIXTURE_REGISTRY, null, 2)}\n`,
     );
+    writeFileSync(
+      path.join(repo, 'HANDOFF', 'tasks', 'acceptance-checklist.json'),
+      `${JSON.stringify(FIXTURE_CHECKLIST, null, 2)}\n`,
+    );
     previousRepo = process.env.FEEDBACK_REPO_ROOT;
     process.env.FEEDBACK_REPO_ROOT = repo;
   });
@@ -248,142 +253,124 @@ describe('截图附件走真实应用端点', () => {
   }, 90_000);
 });
 
-describe('功能登记视图用夹具渲染', () => {
-  it('有反馈、看过没意见、未反馈三组分开，未反馈显示天数', async () => {
-    await renderPage({
-      ...snapshot,
-      registry: [
-        ...snapshot.registry,
-        {
-          id: 'warehouses',
-          module: '库存',
-          page: 'warehouses',
-          feature: '页面主体',
-          route: '/warehouses',
-          source: 'client/pages/warehouses/index.tsx',
-          status: 'unfeedbacked',
-          betaAt: '2026-11-20T00:00:00+08:00',
-        },
-      ],
-    });
+describe('验收清单视图用夹具渲染', () => {
+  async function openChecklist(origin: FeedbackSnapshot = snapshot) {
+    const view = await renderPage(origin);
     fireEvent.click(
-      await screen.findByTestId('tab-registry', {}, { timeout: 15_000 }),
-    );
-    expect(
-      await screen.findByTestId(
-        'registry-group-feedbacked',
-        {},
-        { timeout: 15_000 },
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId('registry-group-seen')).toBeInTheDocument();
-    expect(
-      screen.getByTestId('registry-group-unfeedbacked'),
-    ).toBeInTheDocument();
-    // 服务端快照里的 seen 决定分组：items 有反馈、shifts 看过没意见、warehouses 未反馈。
-    expect(
-      within(screen.getByTestId('registry-group-feedbacked')).getByTestId(
-        'registry-row-items',
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByTestId('registry-group-seen')).getByTestId(
-        'registry-row-shifts',
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByTestId('registry-group-unfeedbacked')).getByTestId(
-        'registry-row-warehouses',
-      ),
-    ).toBeInTheDocument();
-    // 天数按页面用的同一时钟算；写死「8 天」会在跨日之后变成假红。
-    const betaAt = '2026-11-20T00:00:00+08:00';
-    expect(screen.getByTestId('registry-group-unfeedbacked')).toHaveTextContent(
-      `${daysSince(betaAt)} days since beta`,
-    );
-  });
-
-  it('搜索把不匹配的模块折叠掉', async () => {
-    await renderPage(snapshot);
-    fireEvent.click(
-      await screen.findByTestId('tab-registry', {}, { timeout: 15_000 }),
+      await screen.findByTestId('tab-checklist', {}, { timeout: 15_000 }),
     );
     await screen.findByTestId(
-      'registry-group-feedbacked',
+      'checklist-group-feedbacked',
       {},
       { timeout: 15_000 },
     );
-    fireEvent.change(screen.getByLabelText('Search module, page or feature'), {
-      target: { value: '人力' },
+    return view;
+  }
+
+  it('每条功能点显示验收标准原文，两条不同行都要有', async () => {
+    await openChecklist();
+    const cus = await screen.findByTestId(
+      'checklist-card-RS-CUS-001',
+      {},
+      { timeout: 15_000 },
+    );
+    const inv = await screen.findByTestId(
+      'checklist-card-RS-STK-001',
+      {},
+      { timeout: 15_000 },
+    );
+    expect(
+      within(cus).getByTestId('checklist-criteria-RS-CUS-001'),
+    ).toHaveTextContent('②选定某来源后列表只显示该来源客户');
+    expect(
+      within(inv).getByTestId('checklist-criteria-RS-STK-001'),
+    ).toHaveTextContent('②选定仓库后列表只显示该仓库库存');
+  });
+
+  it('路径是应用基地址下的完整 URL，且是可点的链接', async () => {
+    const view = await openChecklist();
+    const card = await screen.findByTestId(
+      'checklist-card-RS-CUS-001',
+      {},
+      { timeout: 15_000 },
+    );
+    const link = within(card).getByTestId('checklist-link-RS-CUS-001');
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAttribute(
+      'href',
+      `${window.location.origin}${view.server.publicBasePath.replace(/\/$/u, '')}/customers`,
+    );
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('没有链接的条目显示无直达页面，不造链接', async () => {
+    await openChecklist({
+      ...snapshot,
+      checklist: [...snapshot.checklist, FIXTURE_NO_LINK_ROW],
+    });
+    const card = await screen.findByTestId(
+      'checklist-card-RS-HOM-001',
+      {},
+      { timeout: 15_000 },
+    );
+    expect(within(card).getByText('No direct page')).toBeInTheDocument();
+    expect(within(card).queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('验收结论直接显示清单原文', async () => {
+    await openChecklist();
+    const card = await screen.findByTestId(
+      'checklist-card-RS-CUS-001',
+      {},
+      { timeout: 15_000 },
+    );
+    expect(
+      within(card).getByTestId('checklist-verdict-RS-CUS-001'),
+    ).toHaveTextContent('验收通过');
+  });
+
+  it('三组分开、按域分节，搜索按编号与名称过滤', async () => {
+    await openChecklist();
+    const feedbacked = await screen.findByTestId(
+      'checklist-group-feedbacked',
+      {},
+      { timeout: 15_000 },
+    );
+    const seen = await screen.findByTestId(
+      'checklist-group-seen',
+      {},
+      { timeout: 15_000 },
+    );
+    const unfeedbacked = await screen.findByTestId(
+      'checklist-group-unfeedbacked',
+      {},
+      { timeout: 15_000 },
+    );
+    expect(
+      await within(feedbacked).findByTestId('checklist-card-RS-CUS-001'),
+    ).toBeInTheDocument();
+    expect(
+      await within(seen).findByTestId('checklist-card-RS-SAL-001'),
+    ).toBeInTheDocument();
+    expect(
+      await within(unfeedbacked).findByTestId('checklist-card-RS-STK-001'),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Search id, name or criteria'), {
+      target: { value: 'RS-CUS' },
     });
     await waitFor(() => {
       expect(
-        screen.queryByTestId('registry-row-items'),
+        screen.queryByTestId('checklist-card-RS-STK-001'),
       ).not.toBeInTheDocument();
     });
-    expect(screen.getByTestId('registry-row-customers')).toBeInTheDocument();
+    expect(screen.getByTestId('checklist-card-RS-CUS-001')).toBeInTheDocument();
   });
 
-  it('「看过，没意见」把行从未反馈移到看过组', async () => {
-    await renderPage({
-      ...snapshot,
-      registry: [
-        ...snapshot.registry,
-        {
-          id: 'warehouses',
-          module: '库存',
-          page: 'warehouses',
-          feature: '页面主体',
-          route: '/warehouses',
-          source: 'client/pages/warehouses/index.tsx',
-          status: 'unfeedbacked',
-          betaAt: '',
-        },
-      ],
-    });
-    fireEvent.click(
-      await screen.findByTestId('tab-registry', {}, { timeout: 15_000 }),
-    );
-    await screen.findByTestId(
-      'registry-group-unfeedbacked',
-      {},
-      { timeout: 15_000 },
-    );
-    const row = screen.getByTestId('registry-row-warehouses');
-    fireEvent.click(within(row).getByTestId('registry-seen-warehouses'));
-    await waitFor(() => {
-      expect(
-        within(screen.getByTestId('registry-group-seen')).getByTestId(
-          'registry-row-warehouses',
-        ),
-      ).toBeInTheDocument();
-    });
-    expect(
-      screen.queryByTestId('registry-group-unfeedbacked'),
-    ).not.toBeInTheDocument();
-  });
-
-  it('页面以端点返回为准，请求体不夹带 seen', async () => {
-    const at = '2026-11-28T10:00:00+08:00';
-    let current: FeedbackSnapshot = {
-      ...snapshot,
-      registry: [
-        ...snapshot.registry,
-        {
-          id: 'warehouses',
-          module: '库存',
-          page: 'warehouses',
-          feature: '页面主体',
-          route: '/warehouses',
-          source: 'client/pages/warehouses/index.tsx',
-          status: 'unfeedbacked',
-          betaAt: '',
-        },
-      ],
-    };
-    const posted: readonly { path: string; body: Record<string, unknown> }[] =
-      [];
+  it('「看过，没意见」把行从未反馈移到看过组，请求体只带编号', async () => {
     const seenBodies: Record<string, unknown>[] = [];
+    const at = '2026-11-28T09:00:00+08:00';
+    let current = snapshot;
     await renderAuthenticatedClient(<FeedbackPage />, {
       route: '/dev/feedback',
       afterResponse: async (request, response) => {
@@ -404,44 +391,53 @@ describe('功能登记视图用夹具渲染', () => {
             ...current,
             seen: { ...current.seen, [String(body.registryId)]: at },
           };
-          return json({ data: { registryId: body.registryId, at } }, 201);
-        }
-        if (request.method === 'POST') {
-          posted.push({
-            path: pathname,
-            body: (await request.clone().json()) as Record<string, unknown>,
-          });
+          return json({ registryId: body.registryId, at }, 201);
         }
         return response;
       },
     });
-
     fireEvent.click(
-      await screen.findByTestId('tab-registry', {}, { timeout: 15_000 }),
+      await screen.findByTestId('tab-checklist', {}, { timeout: 15_000 }),
     );
     await screen.findByTestId(
-      'registry-group-unfeedbacked',
+      'checklist-group-unfeedbacked',
       {},
       { timeout: 15_000 },
     );
-    expect(
-      within(screen.getByTestId('registry-group-unfeedbacked')).getByTestId(
-        'registry-row-warehouses',
-      ),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('registry-seen-warehouses'));
+    const card = screen.getByTestId('checklist-card-RS-STK-001');
+    fireEvent.click(
+      within(card).getByTestId('checklist-seen-RS-STK-001'),
+    );
     await waitFor(() => {
       expect(
-        within(screen.getByTestId('registry-group-seen')).getByTestId(
-          'registry-row-warehouses',
+        within(screen.getByTestId('checklist-group-seen')).getByTestId(
+          'checklist-card-RS-STK-001',
         ),
       ).toBeInTheDocument();
     });
-    // 只有显式的 seen 端点被写；它的请求体只有 registryId，没有任何 seen 映射夹带。
-    expect(seenBodies).toEqual([{ registryId: 'warehouses' }]);
-    for (const entry of [...posted, ...seenBodies]) {
-      expect(entry).not.toHaveProperty('seen');
+    expect(seenBodies).toEqual([{ registryId: 'RS-STK-001' }]);
+    for (const body of seenBodies) expect(body).not.toHaveProperty('seen');
+  });
+
+  it('「针对这一条反馈」派发这一条的 RS- 编号', async () => {
+    const targeted: string[] = [];
+    const onTarget = (event: Event): void => {
+      targeted.push((event as CustomEvent<string>).detail);
+    };
+    window.addEventListener('dev-feedback:target', onTarget);
+    try {
+      await openChecklist();
+      const card = await screen.findByTestId(
+        'checklist-card-RS-CUS-001',
+        {},
+        { timeout: 15_000 },
+      );
+      fireEvent.click(
+        within(card).getByTestId('checklist-feedback-RS-CUS-001'),
+      );
+      expect(targeted).toEqual(['RS-CUS-001']);
+    } finally {
+      window.removeEventListener('dev-feedback:target', onTarget);
     }
   });
 });
@@ -475,6 +471,40 @@ describe('头像菜单弹出的反馈面板', () => {
         ).not.toBeInTheDocument(),
       { timeout: 15_000 },
     );
+  });
+
+  it('收到 RS- 编号的 target 事件后打开面板并预选这一条', async () => {
+    // locate 是本机偏好：这一条把它切到登记模式，退出时一定还原，不污染后面的用例。
+    localStorage.removeItem('dev-feedback.preference');
+    try {
+      await renderAuthenticatedClient(<FeedbackPanel />, {
+        route: '/items',
+        afterResponse: async (request, response) =>
+          request.method === 'GET' &&
+          new URL(request.url).pathname.endsWith('/dev/feedback')
+            ? json(snapshot)
+            : response,
+      });
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('dev-feedback:target', { detail: 'RS-CUS-001' }),
+        );
+      });
+      const panel = await screen.findByTestId(
+        'dev-feedback-panel',
+        {},
+        { timeout: 15_000 },
+      );
+      const row = await within(panel).findByTestId(
+        'dev-feedback-registry-RS-CUS-001',
+        {},
+        { timeout: 15_000 },
+      );
+      expect(row).toHaveAttribute('aria-pressed', 'true');
+      expect(row).toHaveTextContent('客户列表按来源筛选');
+    } finally {
+      localStorage.removeItem('dev-feedback.preference');
+    }
   });
 });
 
@@ -1016,7 +1046,7 @@ describe('反馈面板收尾修复', () => {
       timeout: 15_000,
     });
     const row = await within(panel).findByTestId(
-      'dev-feedback-registry-items',
+      'dev-feedback-registry-RS-CUS-001',
       {},
       { timeout: 15_000 },
     );

@@ -17,9 +17,12 @@ import type { Knex } from 'knex';
  *
  * 这里不扫请求体（自动扫会把敏感值带进来），字段由各写端点按登记表逐项传。
  */
-/** 凡让单据进入终态的请求都要原因；草稿放弃单独走 abandonDraft，不在这里。 */
+/**
+ * 凡让单据进入终态的请求都要原因；草稿放弃单独走 abandonDraft，不在这里。
+ * R-117：`oqc-waive` 是绕过 OQC 闸门的特批，同属不可无理由的终态放行。
+ */
 export const REASON_REQUIRED_ACTIONS = [
-  'void', 'withdraw', 'correct', 'cancel', 'abort', 'discard',
+  'void', 'withdraw', 'correct', 'cancel', 'abort', 'discard', 'oqc-waive',
 ] as const;
 
 export type OperationLogErrorCode = 'reason-required';
@@ -28,7 +31,7 @@ export class OperationLogRuleError extends Error {
   public constructor(readonly code: OperationLogErrorCode) {
     super(
       code === 'reason-required'
-        ? 'A reason is required for void, withdraw, correct, cancel, abort and discard actions.'
+        ? 'A reason is required for void, withdraw, correct, cancel, abort, discard and oqc-waive actions.'
         : 'Operation log rule violated: reason-required',
     );
     this.name = 'OperationLogRuleError';
@@ -144,7 +147,7 @@ export async function recordOperation(
       status: 'INVALID_ARGUMENT',
       reason: 'OPLOG_REASON_REQUIRED',
       domain: 'operationLogs',
-      message: 'A reason is required for void, withdraw, correct, cancel, abort and discard actions.',
+      message: 'A reason is required for void, withdraw, correct, cancel, abort, discard and oqc-waive actions.',
     });
   }
   const id = randomUUID();

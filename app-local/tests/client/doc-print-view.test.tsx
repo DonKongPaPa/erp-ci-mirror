@@ -181,7 +181,7 @@ it('印出合计与人民币大写；没有金额时画破折号', async () => {
   for (const copy of [1, 2, 3]) {
     const totals = screen.getByTestId(`doc-print-totals-${copy}`);
     expect(totals).toHaveTextContent('Total qty: 2');
-    expect(screen.getByTestId(`doc-print-amount-${copy}`)).toHaveTextContent('Amount payable: 37.5');
+    expect(screen.getByTestId(`doc-print-amount-${copy}`)).toHaveTextContent('Amount payable: ¥37.50');
     expect(screen.getByTestId(`doc-print-amount-words-${copy}`)).toHaveTextContent('叁拾柒元伍角整');
   }
 });

@@ -59,7 +59,8 @@ export type ReconciliationRuleCode =
   | 'supplier-mixed'
   | 'dict-code-invalid'
   | 'person-invalid'
-  | 'partner-invalid';
+  | 'partner-invalid'
+  | 'settled-overpaid';
 
 export class ReconciliationRuleError extends Error {
   public constructor(
@@ -96,6 +97,7 @@ const REASON: Readonly<Record<ReconciliationRuleCode, string>> = {
   'dict-code-invalid': 'FINANCE_DICT_CODE_INVALID',
   'person-invalid': 'FINANCE_PERSON_INVALID',
   'partner-invalid': 'FINANCE_PARTNER_INVALID',
+  'settled-overpaid': 'FINANCE_SETTLED_AMOUNT_EXCEEDED',
 };
 
 export const reasonOf = (code: ReconciliationRuleCode): string => REASON[code];
@@ -208,6 +210,8 @@ export interface SnapshotLine {
   readonly taxRate: number | null;
   readonly taxIncludedPrice: number | null;
   readonly taxIncludedAmount: number | null;
+  /** 用户 2026-12-03 裁决：逐单明示的核销金额；null 表示不回写该订单。 */
+  readonly settledAmount: number | null;
   readonly note: string | null;
   readonly warehouse: { readonly id: string; readonly name: string } | null;
   readonly docDate: string | null;
@@ -319,6 +323,9 @@ export interface ReconOption {
   readonly docNo: string;
   readonly reconDate: string;
   readonly periodAmount: number;
+  /** RS-FIN-010：应收对账单的客户摘要，收入 / 开票绑单时带出只读客户框；应付侧没有。 */
+  customerId?: string | null;
+  customer?: PartnerRef | null;
   reconciledIncomeAmount?: number;
   reconciledInvoiceAmount?: number;
   reconciledPaidAmount?: number;
@@ -339,6 +346,8 @@ export interface PageQuery {
   readonly fundAccountCode?: string;
   readonly handlerUserId?: string;
   readonly currencyCode?: string;
+  /** RS-SAL-022：开票 / 收款页签按明细行上的销售订单反查。 */
+  readonly salesOrderId?: string;
 }
 
 export interface DocLineInput {
@@ -378,6 +387,8 @@ export interface CreateReconInput {
   readonly outStockDocIds?: readonly string[];
   readonly returnDocIds?: readonly string[];
   readonly purchaseStockDocIds?: readonly string[];
+  /** 来源单据 id → 明示核销金额；null 表示清空。按来源单据落在它的第一张快照行上。 */
+  readonly settledAmounts?: Readonly<Record<string, number | null>>;
   readonly handlerUserId?: string | null;
   readonly projectCode?: string | null;
   readonly remark?: string;
@@ -510,6 +521,7 @@ interface SnapshotRow {
   item_id: string; item_code: string; item_name: string; item_spec: string | null;
   unit_code: string; qty: string | number; tax_rate: string | number | null;
   tax_included_price: string | number | null; tax_included_amount: string | number | null;
+  settled_amount: string | number | null;
   note: string | null;
   warehouse_id: string | null; doc_date: string | Date | null; project_code: string | null;
   base_unit_code: string | null; base_qty: string | number | null; unit_relation: string | null;
@@ -551,6 +563,13 @@ export class DatabaseReconciliationReader {
             .orWhereILike('remark', `%${query.q}%`);
           if (kind === 'saleInvoice') inner.orWhereILike('invoice_no', `%${query.q}%`);
         });
+      }
+      // RS-SAL-022：行上绑了这张销售订单的单据才回；不带时行为逐字不变。
+      if (query.salesOrderId !== undefined) {
+        void builder.whereIn(
+          'id',
+          knex(config.lineTable).select('record_id').where('sales_order_id', query.salesOrderId),
+        );
       }
     });
     const total = await countOf(base);
@@ -899,6 +918,7 @@ export class DatabaseReconciliationReader {
       taxRate: nullableNum(line.tax_rate),
       taxIncludedPrice: nullableNum(line.tax_included_price),
       taxIncludedAmount: nullableNum(line.tax_included_amount),
+      settledAmount: nullableNum(line.settled_amount),
       note: line.note,
       warehouse: line.warehouse_id === null || line.warehouse_id === undefined
         ? null
@@ -1018,20 +1038,23 @@ export class DatabaseReconciliationReader {
     const total = await countOf(base);
     const rows = (await base.clone().orderBy('recon_date', 'desc').orderBy('id', 'asc')
       .limit(query.pageSize).offset((query.page - 1) * query.pageSize)) as ReconHeaderRow[];
-    const items: ReconOption[] = rows.map((row) => {
+    const items: ReconOption[] = [];
+    for (const row of rows) {
       const option: ReconOption = {
         id: row.id, docNo: row.doc_no, reconDate: day(row.recon_date),
         periodAmount: num(row.period_amount),
       };
       if (kind === 'receivable') {
+        option.customerId = row.customer_id;
+        option.customer = await partnerOf(knex, 'customers', row.customer_id);
         option.reconciledIncomeAmount = num(row.reconciled_income_amount ?? 0);
         option.reconciledInvoiceAmount = num(row.reconciled_invoice_amount ?? 0);
       } else {
         option.reconciledPaidAmount = num(row.reconciled_paid_amount ?? 0);
         option.reconciledInvoiceAmount = num(row.reconciled_invoice_amount ?? 0);
       }
-      return option;
-    });
+      items.push(option);
+    }
     return { items, total };
   }
 }
@@ -1368,6 +1391,31 @@ export class DatabaseReconciliationMutations {
     });
   }
 
+  /** 销售侧同口径：对账单逐单明示金额之和不能超过已登记的收款 / 开票金额之和。 */
+  private async assertSettledWithinRecords(knex: Knex, reconIds: readonly string[]): Promise<void> {
+    for (const reconId of [...new Set(reconIds)].filter((id) => id !== '')) {
+      const declared = await knex.raw<{ rows?: readonly { total: string | number }[] }>(
+        'select coalesce(sum(settled_amount), 0) as total from recon_snapshot_lines where recon_id = ?',
+        [reconId],
+      );
+      const settled = num(declared.rows?.[0]?.total ?? 0);
+      if (settled <= 0) continue;
+      const recorded = await knex.raw<{ rows?: readonly { total: string | number }[] }>(
+        `select coalesce(sum(amounts.amount), 0) as total from (
+           select l.amount from income_record_lines l
+             join income_records r on r.id = l.record_id
+            where l.receivable_recon_id = ? and r.status = 'confirmed'
+           union all
+           select l.amount from sale_invoice_record_lines l
+             join sale_invoice_records r on r.id = l.record_id
+            where l.receivable_recon_id = ? and r.status = 'confirmed'
+         ) amounts`,
+        [reconId, reconId],
+      );
+      if (settled > num(recorded.rows?.[0]?.total ?? 0) + 0.005) fail('settled-overpaid', reconId);
+    }
+  }
+
   private async confirmIn(knex: Knex, kind: DocKind, id: string): Promise<void> {
     const header = await this.requireDoc(knex, kind, id);
     if (header.status === 'void') return fail('voided');
@@ -1379,6 +1427,7 @@ export class DatabaseReconciliationMutations {
     });
     const orderIds = lines.map((line) => line.salesOrderId).filter((id): id is string => id !== null && id !== undefined);
     const reconIds = lines.map((line) => line.receivableReconId).filter((id): id is string => id !== null && id !== undefined);
+    await this.assertSettledWithinRecords(knex, reconIds);
     await this.writeBack(knex, kind, orderIds, reconIds);
   }
 
@@ -1532,6 +1581,35 @@ export class DatabaseReconciliationMutations {
     }
   }
 
+  /** 逐单明示核销金额落在来源单据的第一张快照行；同一来源单据的多行只记一次，汇总时不会翻倍。 */
+  private async applySettledAmounts(
+    knex: Knex, reconId: string, settled: Readonly<Record<string, number | null>> | undefined,
+  ): Promise<void> {
+    if (settled === undefined) return;
+    const ids = Object.keys(settled);
+    if (ids.length === 0) return;
+    await knex('recon_snapshot_lines').where({ recon_id: reconId })
+      .whereIn('source_doc_id', ids).update({ settled_amount: null });
+    for (const sourceDocId of ids) {
+      const amount = settled[sourceDocId] ?? null;
+      if (amount === null) continue;
+      const first = await knex('recon_snapshot_lines')
+        .select('id').where({ recon_id: reconId, source_doc_id: sourceDocId })
+        .orderBy('id', 'asc').first() as { id: string } | undefined;
+      if (first === undefined) continue;
+      await knex('recon_snapshot_lines').where({ id: first.id }).update({ settled_amount: amount });
+    }
+  }
+
+  private assertSettledAmounts(settled: Readonly<Record<string, number | null>> | undefined): void {
+    if (settled === undefined) return;
+    for (const [sourceDocId, amount] of Object.entries(settled)) {
+      if (sourceDocId === '' || amount === null) continue;
+      if (!Number.isFinite(amount) || amount < 0 || roundAmount(amount, 2) !== amount)
+        return fail('line-invalid', 'settledAmount');
+    }
+  }
+
   public async createRecon(
     kind: ReconKind, input: CreateReconInput, byUserId: string,
     log?: ReconciliationLogCall,
@@ -1575,7 +1653,9 @@ export class DatabaseReconciliationMutations {
         created_at: now,
         updated_at: now,
       });
+      this.assertSettledAmounts(input.settledAmounts);
       await this.buildSnapshot(knex, kind, id, input);
+      await this.applySettledAmounts(knex, id, input.settledAmounts);
       if (log !== undefined) {
         await recordOperation(knex, log.actor, {
           docType: OPLOG_RECON_TYPE[kind], docId: id, docNo,
@@ -1630,10 +1710,12 @@ export class DatabaseReconciliationMutations {
       ]);
       const hasSources = input.outStockDocIds !== undefined || input.returnDocIds !== undefined ||
         input.purchaseStockDocIds !== undefined;
+      this.assertSettledAmounts(input.settledAmounts);
       if (hasSources) {
         await knex('recon_snapshot_lines').where({ recon_id: id }).delete();
         await this.buildSnapshot(knex, kind, id, input);
       }
+      await this.applySettledAmounts(knex, id, input.settledAmounts);
       patch.updated_at = new Date();
       await knex(config.table).where({ id }).update(patch);
       if (log !== undefined) {

@@ -166,7 +166,7 @@ async function makeDraft(
   return body;
 }
 
-test('正向：建 → 提交 → 审批通过 → 转一张支出记录草稿（金额、类型、经办人、事由一致）', async ({
+test('正向：建 → 提交 → 审批通过 → 自动生成一张支出草稿（金额、类型、经办人、事由一致）', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -210,15 +210,11 @@ test('正向：建 → 提交 → 审批通过 → 转一张支出记录草稿�
   const before = await expectStatus(await staff.session.fetch(`${PATH}/${String(draft.id)}`, get()), 200);
   expect(before.status, '审批通过之前状态不变').toBe('approving');
   await approveAll({ id: approver.id, session: approver.session }, testApp, String(submitted.approvalId ?? ''), connection);
-  expect((await expectStatus(await staff.session.fetch(`${PATH}/${String(draft.id)}`, get()), 200)).status).toBe('approved');
-
-  const converted = await expectStatus(
-    await approver.session.fetch(`${PATH}/${String(draft.id)}/create-expense`, write()), 200,
-  );
-  const expenseRecordId = String(converted.expenseRecordId ?? '');
+  const after = await expectStatus(await staff.session.fetch(`${PATH}/${String(draft.id)}`, get()), 200);
+  // RS-FIN-018：批准即自动生成草稿，无需再点「转支出」。
+  expect(after.status).toBe('converted');
+  const expenseRecordId = String(after.expenseRecordId ?? '');
   expect(expenseRecordId).not.toBe('');
-  expect(converted.request?.status).toBe('converted');
-  expect(converted.request?.expenseRecordId).toBe(expenseRecordId);
 
   const record = await expectStatus(await admin.fetch(`/expenses/${expenseRecordId}`, get()), 200);
   expect(record.status).toBe('draft');
@@ -235,7 +231,7 @@ test('正向：建 → 提交 → 审批通过 → 转一张支出记录草稿�
   expect((await expectStatus(await staff.session.fetch(`${PATH}/${String(draft.id)}`, get()), 200)).expenseRecordId).toBe(expenseRecordId);
 }, TIMEOUT);
 
-test('报销单走同一条流程；没批不能转、重复转被拒、非 finance 转 403', async ({ testApp, connection }) => {
+test('报销单走同一条流程；批准后自动生成；没批不能转、重复转被拒、非 finance 转 403', async ({ testApp, connection }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const staff = await makeUser(admin, testApp, ['staff']);
   const approver = await makeUser(admin, testApp, ['finance']);
@@ -261,9 +257,9 @@ test('报销单走同一条流程；没批不能转、重复转被拒、非 fina
     await approver.session.fetch(`${PATH}/${String(draft.id)}/create-expense`, write()), 422,
   )).error?.reason).toBe('FINANCE_REQUEST_NOT_APPROVED');
   await approveAll({ id: approver.id, session: approver.session }, testApp, String(submitted.approvalId ?? ''), connection);
-  await expectStatus(
-    await approver.session.fetch(`${PATH}/${String(draft.id)}/create-expense`, write()), 200,
-  );
+  const after = await expectStatus(await staff.session.fetch(`${PATH}/${String(draft.id)}`, get()), 200);
+  expect(after.status).toBe('converted');
+  expect(String(after.expenseRecordId ?? '')).not.toBe('');
   const again = await expectStatus(
     await approver.session.fetch(`${PATH}/${String(draft.id)}/create-expense`, write()), 422,
   );
@@ -360,7 +356,16 @@ test('并发：同一张单同时转出，只有一个成功；草稿与回链�
   const submitted = await expectStatus(
     await staff.session.fetch(`${PATH}/${id}/submit`, write()), 200,
   );
+  // RS-FIN-018：批准后会自动生成草稿；本例要测人工并发兜底路径，
+  // 先让经办人离职使自动生成失败，单据停在 approved，再恢复在岗。
+  await connection.query.updateTable('employees').set({ status: 'left' })
+    .where('userId', '=', staff.id).execute();
   await approveAll({ id: approver.id, session: approver.session }, testApp, String(submitted.approvalId ?? ''), connection);
+  const beforeConvert = await expectStatus(await staff.session.fetch(`${PATH}/${id}`, get()), 200);
+  expect(beforeConvert.status).toBe('approved');
+  expect(beforeConvert.expenseRecordId ?? null).toBeNull();
+  await connection.query.updateTable('employees').set({ status: 'active' })
+    .where('userId', '=', staff.id).execute();
 
   const service = app.container.resolve(financeRequestsServiceToken);
   // 直接测服务层：端点已授权，这里只核对两个真事务的回写与草稿不重复。

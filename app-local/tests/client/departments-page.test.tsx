@@ -393,6 +393,52 @@ it('deactivates an empty department', async () => {
   ).toBeVisible();
 });
 
+it('详情字段块：名称/编码/排序的标签与值成对渲染', async () => {
+  const user = userEvent.setup();
+  const suffix = unique();
+  const title = `Root${suffix}`;
+  const code = `ROOT${suffix}`;
+  const memberName = `Bob${suffix}`;
+
+  // 只读会话才看到 DetailFields 字段块；有 manage 的人看到的是编辑表单。
+  await renderAuthenticatedClient(<DepartmentsPage />, {
+    route: '/settings/departments',
+    member: true,
+    grants: [pageAccessGrant, viewGrant],
+    prepare: async (server: TestApp) => {
+      const admin = await signIn(server, DEFAULT_ADMIN_CREDENTIALS);
+      const department = await createDepartment(admin, { title, code });
+      const member = await createUser(admin, memberName, `bob${suffix}`);
+      await addMembers(admin, department.id, [member.id]);
+    },
+  });
+
+  await user.click(await treeRow(title));
+  // 标题也出现在卡片头里，光断言值不会红；这里断言每个标签在 dt 里、
+  // 值就在同组的 dd 里——删掉任何一个字段这条都红。
+  // 详情按 updatedAt 重挂，区域引用会变游离：每轮 waitFor 里重新取区域。
+  const expectField = async (
+    label: string,
+    value: string | RegExp,
+  ): Promise<void> => {
+    await waitFor(
+      () => {
+        const details = screen.getByRole('region', {
+          name: 'Department details',
+        });
+        const dt = within(details).getByText(label, { selector: 'dt' });
+        const pair = dt.closest('div');
+        expect(pair).not.toBeNull();
+        expect(within(pair as HTMLElement).getByText(value)).toBeVisible();
+      },
+      { timeout: 20_000 },
+    );
+  };
+  await expectField('Name', title);
+  await expectField('Code', code);
+  await expectField('Sort order', /\d/);
+});
+
 it('refuses the page to a member without departments.view', async () => {
   await renderAuthenticatedClient(<DepartmentsPage />, {
     route: '/settings/departments',

@@ -10,6 +10,7 @@ import {
   type OnChangeFn,
   type ColumnFiltersState,
   type Row,
+  type RowData,
   type RowSelectionState,
   type SortingState,
   type Table as TableInstance,
@@ -34,6 +35,9 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { useRouteTrail } from '../../routing/route-context.js';
+
+
 import { DataTableFilterSheet, DataTableInlineFilters } from './filters.js';
 import { DataTablePagination } from './pagination.js';
 import { DataTableSortMenu } from './sort-menu.js';
@@ -49,6 +53,26 @@ import {
 } from '#components/ui/table';
 import { cn } from 'cn';
 
+declare module '@tanstack/react-table' {
+  // A column declares which scroll edge to pin to with `meta: { sticky: 'left' | 'right' }`.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  interface ColumnMeta<TData extends RowData, TValue> {
+    readonly sticky?: 'left' | 'right';
+  }
+}
+
+/** The classes that pin one column to an edge of the table's horizontal scroll container. */
+function stickyClassName<TData, TValue>(
+  column: Column<TData, TValue>,
+): string {
+  const sticky = column.columnDef.meta?.sticky;
+  if (sticky === 'left')
+    return 'sticky left-0 z-10 bg-card shadow-[8px_0_12px_-10px_var(--border)]';
+  if (sticky === 'right')
+    return 'sticky right-0 z-10 bg-card shadow-[-8px_0_12px_-10px_var(--border)]';
+  return '';
+}
+
 export interface DataTableProps<TData, TValue = unknown> {
   readonly columns: ColumnDef<TData, TValue>[];
   readonly data: readonly TData[];
@@ -59,6 +83,12 @@ export interface DataTableProps<TData, TValue = unknown> {
   readonly manualSorting?: boolean;
   readonly sortingState?: SortingState;
   readonly onSortingChange?: OnChangeFn<SortingState>;
+  /**
+   * Controlled column visibility, for lists that persist the choice outside
+   * this component (for example in sessionStorage). Omit to keep the local state.
+   */
+  readonly columnVisibilityState?: VisibilityState;
+  readonly onColumnVisibilityChange?: OnChangeFn<VisibilityState>;
   readonly showSelectedCount?: boolean;
   /**
    * The current request is in flight. With rows of the current query and permission scope this is a background
@@ -434,6 +464,8 @@ export function DataTable<TData, TValue = unknown>({
   manualSorting = false,
   sortingState,
   onSortingChange,
+  columnVisibilityState,
+  onColumnVisibilityChange,
   showSelectedCount = true,
   loading,
   loadingIdentity,
@@ -457,6 +489,13 @@ export function DataTable<TData, TValue = unknown>({
   summaryRow,
 }: DataTableProps<TData, TValue>): ReactElement {
   const { t } = useTranslation();
+  const trail = useRouteTrail();
+  const current = [...trail].reverse().find((entry) => entry.route.breadcrumb?.title);
+  const pageTitle = current?.route.breadcrumb?.title;
+  const tableLabel =
+    current && pageTitle
+      ? t(pageTitle, { ns: current.route.packageName, defaultValue: pageTitle })
+      : document.title;
   const [setRoot, narrowContainer] = useNarrowContainer();
   // The viewport query keeps the first paint stable; the container catches what
   // it cannot see (an open sidebar, a split pane). Either one opts into cards.
@@ -494,14 +533,14 @@ export function DataTable<TData, TValue = unknown>({
     state: {
       sorting: sortingState ?? sorting,
       columnFilters,
-      columnVisibility,
+      columnVisibility: columnVisibilityState ?? columnVisibility,
       rowSelection,
       ...(paginationState ? { pagination: paginationState } : {}),
     },
     initialState: { pagination: { pageSize } },
     onSortingChange: onSortingChange ?? setSorting,
     onColumnFiltersChange: setColumnFilters,
-    onColumnVisibilityChange: setColumnVisibility,
+    onColumnVisibilityChange: onColumnVisibilityChange ?? setColumnVisibility,
     onRowSelectionChange: setRowSelection,
     getCoreRowModel: getCoreRowModel(),
     ...(!manualSorting ? { getSortedRowModel: getSortedRowModel() } : {}),
@@ -764,7 +803,7 @@ export function DataTable<TData, TValue = unknown>({
             identity={loadingIdentity}
           />
           {/* Only retained rows are busy; a loading body owns its own busy region and status. */}
-          <Table aria-busy={loading && showRows}>
+          <Table aria-busy={loading && showRows} aria-label={tableLabel}>
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
                 <TableRow key={headerGroup.id}>
@@ -772,6 +811,7 @@ export function DataTable<TData, TValue = unknown>({
                     <TableHead
                       key={header.id}
                       colSpan={header.colSpan}
+                      className={stickyClassName(header.column)}
                       aria-sort={
                         header.column.getCanSort()
                           ? header.column.getIsSorted() === 'asc'
@@ -826,7 +866,10 @@ export function DataTable<TData, TValue = unknown>({
                         onClick={onRowClick ? () => onRowClick(row) : undefined}
                       >
                         {row.getVisibleCells().map((cell) => (
-                          <TableCell key={cell.id}>
+                          <TableCell
+                            key={cell.id}
+                            className={stickyClassName(cell.column)}
+                          >
                             {flexRender(
                               cell.column.columnDef.cell,
                               cell.getContext(),

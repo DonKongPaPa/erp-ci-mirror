@@ -30,7 +30,9 @@ import { productUnitsToken, type ProductUnitsMutations } from './product-units.j
  */
 
 /** R-079 接入批次⑥b：报工白名单只放数量/日期/状态/班次，经办人只记「改过」。 */
-const OPLOG_FIELDS = ['goodQty', 'badQty', 'reportedAt', 'status', 'shiftId'] as const;
+const OPLOG_FIELDS = [
+  'goodQty', 'badQty', 'reportedAt', 'status', 'shiftId', 'equipment', 'note',
+] as const;
 const OPLOG_SENSITIVE = ['employeeUserId'] as const;
 const textOrNull = (value: unknown): string | null =>
   typeof value === 'string' ? value : null;
@@ -71,6 +73,8 @@ export interface WorkReportInput {
   // 复刻补齐 第 6 条：工作中心与设备随报工记录写入；质检状态不由此端点收。
   readonly workCenterId?: string | null;
   readonly equipment?: string | null;
+  /** RS-MFG-013：报工备注，可空。 */
+  readonly note?: string | null;
   readonly workOrderOperationId: string;
   readonly shiftId: string;
   readonly employeeUserId?: string | null;
@@ -92,6 +96,9 @@ export interface WorkReportPatch {
   readonly defectItemId?: string | null;
   readonly simultaneousComplete?: boolean;
   readonly reportedAt?: string | null;
+  /** RS-MFG-013：设备与备注在草稿上可改；过账后仍然只读。 */
+  readonly equipment?: string | null;
+  readonly note?: string | null;
 }
 export interface WorkReportQuery {
   readonly workOrderId?: string;
@@ -171,6 +178,7 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
       employee: await this.person(String(row.employeeUserId)),
       workCenter: await this.workCenterSummary(row.workCenterId),
       equipment: asText(row.equipment) === '' ? null : row.equipment ?? null,
+      note: asText(row.note) === '' ? null : row.note ?? null,
       inspectionStatus: asText(row.inspectionStatus) === '' ? null : row.inspectionStatus ?? null,
       goodQty: good,
       badQty: bad,
@@ -404,6 +412,7 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
           employeeUserId,
           workCenterId: asText(input.workCenterId) === '' ? null : input.workCenterId ?? null,
           equipment: asText(input.equipment) === '' ? null : input.equipment ?? null,
+          note: asText(input.note) === '' ? null : input.note ?? null,
           goodQty: input.goodQty,
           badQty: input.badQty,
           defectItemId: input.badQty > 0 ? input.defectItemId ?? null : null,
@@ -429,10 +438,11 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
             { field: 'status', after: postNow ? 'posted' : 'draft' },
             { field: 'shiftId', after: input.shiftId },
             ...(input.equipment === undefined ? [] : [{ field: 'equipment', after: input.equipment }]),
+            ...(input.note === undefined ? [] : [{ field: 'note', after: input.note }]),
             { field: 'employeeUserId', changed: true },
           ] },
           requestId: log.requestId,
-          whitelist: [...OPLOG_FIELDS, 'workCenterId', 'equipment'],
+          whitelist: [...OPLOG_FIELDS, 'workCenterId'],
           sensitiveFields: OPLOG_SENSITIVE,
         });
       }
@@ -451,7 +461,7 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
     if (current.status !== 'draft') fail('not-draft', String(current.status));
     const allowed = new Set([
       'shiftId', 'employeeUserId', 'goodQty', 'badQty', 'defectItemId',
-      'simultaneousComplete', 'reportedAt',
+      'simultaneousComplete', 'reportedAt', 'equipment', 'note',
     ]);
     // body 里的会话类字段一律忽略，不让调用方借它们冒充 actor。
     const sessionFields = new Set([
@@ -489,6 +499,10 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
           ...(patch.simultaneousComplete === undefined
             ? {} : { simultaneousComplete: patch.simultaneousComplete }),
           ...(patch.reportedAt === undefined ? {} : { reportedAt: patch.reportedAt }),
+          ...(patch.equipment === undefined
+            ? {} : { equipment: asText(patch.equipment) === '' ? null : patch.equipment }),
+          ...(patch.note === undefined
+            ? {} : { note: asText(patch.note) === '' ? null : patch.note }),
           updatedAt: new Date().toISOString(),
         } as never,
       });
@@ -509,6 +523,12 @@ export class DatabaseWorkReportsService implements WorkReportsReader {
             }]),
             ...(patch.shiftId === undefined ? [] : [{
               field: 'shiftId', before: String(current.shiftId), after: patch.shiftId,
+            }]),
+            ...(patch.equipment === undefined ? [] : [{
+              field: 'equipment', before: current.equipment ?? null, after: patch.equipment,
+            }]),
+            ...(patch.note === undefined ? [] : [{
+              field: 'note', before: current.note ?? null, after: patch.note,
             }]),
             ...(employeeUserId === undefined ? [] : [{ field: 'employeeUserId', changed: true as const }]),
           ] },

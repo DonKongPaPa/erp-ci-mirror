@@ -26,6 +26,7 @@ import AuthzUpgradeR021Price from './upgrade-r021-price.js';
 import AuthzUpgradeR021Page from './upgrade-r021-page.js';
 import AuthzUpgradeR021PurchaseRequest from './upgrade-r021-purchase-request.js';
 import AuthzUpgradeR021PurchaseFromSales from './upgrade-r021-purchase-from-sales.js';
+import AuthzUpgradeR015SupplierQuotation from './upgrade-r015-supplier-quotation.js';
 import AuthzUpgradeR022Quotation from './upgrade-r022-quotation.js';
 import AuthzUpgradeR026 from './upgrade-r026.js';
 import AuthzUpgradeR065 from './upgrade-r065.js';
@@ -46,6 +47,7 @@ import AuthzUpgradeR070Iqc from './upgrade-r070-iqc.js';
 import AuthzUpgradeR078Reports from './upgrade-r078-reports.js';
 import AuthzUpgradeR078Pages from './upgrade-r078-pages.js';
 import AuthzUpgradeR070IqcPages from './upgrade-r070-iqc-pages.js';
+import AuthzUpgradeR071InspectionResultsPages from './upgrade-r071-inspection-results-pages.js';
 import AuthzUpgradeR023Mes from './upgrade-r023-mes.js';
 import AuthzUpgradeR067ProcessDocs from './upgrade-r067-process-docs.js';
 import AuthzUpgradeR067ProcessDocChangesItemView from './upgrade-r067-process-doc-changes-item-view.js';
@@ -140,6 +142,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r021-purchase-request': AuthzUpgradeR021PurchaseRequest,
     // R-021 条目 8：给已有环境的采购补「从销售订单选择」窄读动作，可单独跑、可重跑。
     'upgrade-r021-purchase-from-sales': AuthzUpgradeR021PurchaseFromSales,
+    // R-071 条目 10 / R-015：给已有环境的采购补供应商报价四动作与页面授权，可单独跑、可重跑。
+    'upgrade-r015-supplier-quotation': AuthzUpgradeR015SupplierQuotation,
     // R-022 复刻波 1：给已有环境的 sales 补报价单六个动作，可单独跑、可重跑。
     'upgrade-r022-quotation': AuthzUpgradeR022Quotation,
     // R-076：给已有环境的仓管、采购、销售补三类单据的打印授权（仓管不给价格）。可单独跑、可重跑。
@@ -164,6 +168,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r078-pages': AuthzUpgradeR078Pages,
     // R-070 页面片：给质量员、质量主管、采购补检验单页的页面授权（仓管不补）。可单独跑、可重跑。
     'upgrade-r070-iqc-pages': AuthzUpgradeR070IqcPages,
+    // R-071 检验侧条目 6：给质量员、质量主管、采购补检验结果页的页面授权（仓管不补）。可单独跑、可重跑。
+    'upgrade-r071-inspection-results-pages': AuthzUpgradeR071InspectionResultsPages,
     // R-023 W3-1：建 production 权限集并补 mesSettings 的三个窄动作，可单独跑、可重跑。
     'upgrade-r023-mes': AuthzUpgradeR023Mes,
     // R-067 第一片：给五个现成角色补 processDocuments 动作，可单独跑、可重跑。

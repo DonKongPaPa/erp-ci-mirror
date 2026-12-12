@@ -68,6 +68,10 @@ export interface CustomerFormValues {
   readonly tagCodes: readonly string[];
   readonly legalPerson: string;
   readonly followUpStatusCode: string;
+  /** RS-CUS-013：旧系统绑定百卓账号的纯文本标识，不校验、不联动。 */
+  readonly legacyAccount: string;
+  /** RS-CUS-018：交货地址下拉选中的字典码；只作界面态，选中即写进地址行。 */
+  readonly deliveryAddressCode: string;
   readonly customFields: readonly CustomFieldRow[];
   readonly fileIds: readonly string[];
   readonly contacts: readonly ContactRow[];
@@ -129,6 +133,8 @@ export const emptyCustomerForm = (): CustomerFormValues => ({
   tagCodes: [],
   legalPerson: '',
   followUpStatusCode: '',
+  legacyAccount: '',
+  deliveryAddressCode: '',
   customFields: [],
   fileIds: [],
   contacts: [],
@@ -155,6 +161,8 @@ export const customerFormOf = (detail: CustomerDetail): CustomerFormValues => ({
   tagCodes: detail.tagCodes ?? [],
   legalPerson: detail.legalPerson ?? '',
   followUpStatusCode: detail.followUpStatusCode ?? '',
+  legacyAccount: detail.legacyAccount ?? '',
+  deliveryAddressCode: '',
   customFields: (detail.customFields ?? []).map((field) => customFieldRowOf(field)),
   fileIds: (detail.files ?? []).map((file) => file.id),
   contacts: detail.contacts.map((contact) => contactRowOf(contact)),
@@ -177,10 +185,14 @@ export function validateCustomer(
   if (Object.keys(custom).length > 0) errors.customFields = t('customers.errors.customFieldRows');
   const contacts: Record<string, string> = {};
   for (const row of values.contacts) {
-    if (!row.name.trim()) contacts[row.key] = t('erp.form.required');
+    if (!row.name.trim()) {
+      contacts[`contacts.${row.key}.name`] = t('erp.form.required');
+    }
   }
-  if (Object.keys(contacts).length > 0)
+  if (Object.keys(contacts).length > 0) {
     errors.contacts = t('customers.errors.contactRows');
+    Object.assign(errors, contacts);
+  }
   const addresses: Record<string, string> = {};
   for (const row of values.addresses) {
     if (!row.address.trim()) addresses[row.key] = t('erp.form.required');
@@ -210,6 +222,7 @@ export function createInputOf(values: CustomerFormValues): CreateCustomerInput {
     tagCodes: values.tagCodes.length > 0 ? [...values.tagCodes] : null,
     legalPerson: optional(values.legalPerson),
     followUpStatusCode: optional(values.followUpStatusCode),
+    legacyAccount: optional(values.legacyAccount),
     customFields: values.customFields.length > 0
       ? values.customFields.map((row) => ({ name: row.name.trim(), value: row.value }))
       : null,
@@ -235,7 +248,7 @@ export function updateInputOf(
   text('note', values.note, original.note);
   text('salespersonUserId', values.salespersonUserId, original.salesperson);
   for (const key of ['tradeType', 'alias', 'website', 'sourceCode', 'levelCode',
-    'sizeCode', 'legalPerson', 'followUpStatusCode'] as const) {
+    'sizeCode', 'legalPerson', 'followUpStatusCode', 'legacyAccount'] as const) {
     text(key, values[key], original[key]);
   }
   if (values.tagCodes.length > 0 || (original.tagCodes?.length ?? 0) > 0)

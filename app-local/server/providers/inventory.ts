@@ -16,7 +16,12 @@ import type { Knex } from 'knex';
 import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
 
 import { legacyLinksOf, type LegacyDocLinkView } from '../legacy-doc-links.js';
-import { IqcRuleError, reserveFqcInspection, reserveInspection } from './iqc.js';
+import {
+  IqcRuleError,
+  reserveFqcInspection,
+  reserveInspection,
+  reserveOqcInspection,
+} from './iqc.js';
 import { productUnitsToken, type ProductUnitsMutations } from './product-units.js';
 
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
@@ -313,6 +318,8 @@ export interface StockDocRecord {
   readonly inspectionId?: string;
   /** R-070 加片二：带 FQC 建的完工入库单才带这个键；明细不写检验列。 */
   readonly fqcInspectionId?: string;
+  /** R-117：带 OQC 要求的销售出库单才带这个键；过账时按它拦放行。 */
+  readonly oqcInspectionId?: string;
   readonly files?: readonly DocFileView[];
   /** R-071 条目 4：列表行由明细联物料拼出的物品概要；详情与行上没有这个键。 */
   readonly itemSummary?: readonly ItemSummary[];
@@ -381,6 +388,8 @@ export interface DocListQuery extends PageQuery {
   /** R-021 条目 11：按来源单反查入库单（订单详情的台账页签）；两个参数各自独立。 */
   readonly sourceType?: SourceType;
   readonly sourceId?: string;
+  /** RS-SAL-022：销售订单详情的出库页签按来源销售单反查。 */
+  readonly salesOrderId?: string;
 }
 export interface BalanceListQuery extends PageQuery {
   readonly itemId?: string;
@@ -461,6 +470,8 @@ interface DocExtraInput {
   readonly inspectionId?: string;
   /** R-070 加片二：只在带该可选键建完工入库单时写入，不带时行为逐字节不变。 */
   readonly fqcInspectionId?: string;
+  /** R-117：只在带该可选键建销售出库单时写入，不带时行为逐字节不变。 */
+  readonly oqcInspectionId?: string;
   /** 完工入库挂的工单：R-020 复刻波 3 用它锁定入库上限并写进 stock_docs.work_order_id；
    *  R-092 扫单台码时与 productUnitCodes 一起带。领料/退料单由各自服务内部写入另两列。 */
   readonly workOrderId?: string;
@@ -544,6 +555,8 @@ export interface StockMutations {
     byUserId: string,
     transaction?: DatabaseConnection,
     op?: OperationContext,
+    /** R-117 特批：必须带原因，留痕由 recordOperation 在同一事务里守。 */
+    waiver?: { readonly reason: string },
   ): Promise<StockDocRecord>;
   void(
     id: string,
@@ -641,6 +654,7 @@ interface DocRow {
   outsourcing_order_id: string | null;
   inspection_id: string | null;
   fqc_inspection_id: string | null;
+  oqc_inspection_id: string | null;
   work_order_id: string | null;
   production_issue_id: string | null;
   material_return_id: string | null;
@@ -864,6 +878,9 @@ function docView(
     ...(row.fqc_inspection_id === null || row.fqc_inspection_id === undefined
       ? {}
       : { fqcInspectionId: row.fqc_inspection_id }),
+    ...(row.oqc_inspection_id === null || row.oqc_inspection_id === undefined
+      ? {}
+      : { oqcInspectionId: row.oqc_inspection_id }),
     ...(row.work_order_id === null || row.work_order_id === undefined
       ? {}
       : { workOrderId: row.work_order_id }),
@@ -1254,6 +1271,58 @@ async function assertSourceRules(
   }
 }
 
+interface SourcePriceRow {
+  readonly item_id: string;
+  readonly order_id: string;
+  readonly price: string | number | null;
+  readonly tax_rate: string | number | null;
+  readonly tax_excluded_price: string | number | null;
+}
+
+/**
+ * R-020 验收标准 5：从订单生成的草稿要带入订单行的价格。
+ * 出入库表单选行只带 sourceId 与行的 itemId/qty，不带单价、税率写的是统一默认值；
+ * 服务端按源单行补齐并覆盖价格三键，让两条建单路径产生的行逐字段一致。
+ * 只对「只给了税率、没给单价」的表单选行生效；订单详情生成路径已算好的价格原样保留，
+ * 不带任何价格键的老请求也不动。匹配键用 itemId，与 assertSourceRules 的来源校验同一口径；
+ * 订单本身不许重复物料。价格从库里读、客户端改不了，窄读端点仍不带价格；
+ * 单据读的价格裁剪仍走 stockPriceView。
+ */
+async function pricedLinesFromSource(
+  knex: Knex,
+  input: CreateDocInput,
+): Promise<readonly StockLineInput[]> {
+  if (
+    (input.sourceType !== 'purchase_order' && input.sourceType !== 'sales_order') ||
+    input.sourceId === undefined
+  ) return input.lines;
+  const table = input.sourceType === 'purchase_order'
+    ? 'purchase_order_lines'
+    : 'sales_order_lines';
+  const rows = await knex<SourcePriceRow>(table)
+    .select('item_id', 'price', 'tax_rate', 'tax_excluded_price')
+    .where({ order_id: input.sourceId });
+  const byItem = new Map(rows.map((row) => [row.item_id, row]));
+  return input.lines.map((line) => {
+    const source = byItem.get(line.itemId);
+    // 表单选行的形状：有税率、两个单价都没给。别的形状（服务端已定价、老客户端）不碰。
+    if (source === undefined || line.taxRate === undefined ||
+        line.taxIncludedPrice !== undefined || line.taxExcludedPrice !== undefined) return line;
+    const hasPrice = source.price !== null && source.price !== undefined;
+    const hasTaxRate = source.tax_rate !== null && source.tax_rate !== undefined;
+    return {
+      ...line,
+      taxIncludedPrice: hasPrice ? num(source.price) : null,
+      taxRate: hasTaxRate ? num(source.tax_rate) : null,
+      // 没税率时不带未税单价，否则金额算法会按 line-price-invalid 拒掉整单。
+      taxExcludedPrice: hasTaxRate && source.tax_excluded_price !== null &&
+        source.tax_excluded_price !== undefined
+        ? num(source.tax_excluded_price)
+        : undefined,
+    };
+  });
+}
+
 /**
  * R-020 复刻波 3：完工入库只对末道工序（stepNo 最大）的累计良品负责，
  * 已经入库的数量按已过账的 production_receipt 单据求和；不把各工序良品相加。
@@ -1410,6 +1479,10 @@ export class DatabaseStockReader implements StockReader {
       // R-021 条目 11：按来源单反查（采购订单详情的入库页签）；不带时行为逐字不变。
       if (query.sourceType !== undefined) void builder.where('source_type', query.sourceType);
       if (query.sourceId !== undefined) void builder.where('source_id', query.sourceId);
+      // RS-SAL-022：只给 sales_order 来源的这一张单；不带时行为逐字不变。
+      if (query.salesOrderId !== undefined) {
+        void builder.where({ source_type: 'sales_order', source_id: query.salesOrderId });
+      }
     });
     const total = await countOf(base);
     const rows = (await base
@@ -1633,6 +1706,12 @@ export class DatabaseStockMutations implements StockMutations {
           input.lines.reduce((sum, line) => sum + line.qty, 0),
         );
       }
+      // R-117：OQC 回链只允许挂在销售出库草稿上；过账时才校验检验是否通过，
+      // 建草稿这一步不卡，不带这个键的建单逐字节照旧。
+      if (input.oqcInspectionId !== undefined &&
+          (input.docType !== 'out' || input.reason !== 'sales_issue')) {
+        throw new IqcRuleError('oqc-not-releasable', 'reason-or-docType');
+      }
       await reserveInspection(knex, {
         inspectionId: input.inspectionId,
         sourceId: input.sourceType === 'purchase_order' ? input.sourceId : undefined,
@@ -1672,7 +1751,9 @@ export class DatabaseStockMutations implements StockMutations {
       if (input.salespersonUserId !== undefined && input.salespersonUserId !== null) {
         await requireActivePerson(knex, input.salespersonUserId);
       }
-      const amounts = computedAmounts(input.lines);
+      // 带订单来源时按源单行补齐价格三键；没有来源或不是订单来源时逐字段照旧。
+      const lines = await pricedLinesFromSource(knex, { ...input, sourceType, sourceId });
+      const amounts = computedAmounts(lines);
       const totals = headerTotals(amounts, input.discountAmount ?? 0);
       const now = new Date();
       // RS-INV-002：勾选（或缺省）走发号器；显式手填时不消耗发号器序列。
@@ -1719,6 +1800,7 @@ export class DatabaseStockMutations implements StockMutations {
           outsourcing_order_id: input.outsourcingOrderId ?? null,
           inspection_id: input.inspectionId ?? null,
           fqc_inspection_id: input.fqcInspectionId ?? null,
+          oqc_inspection_id: input.oqcInspectionId ?? null,
           work_order_id: workOrderId,
           production_issue_id: input.productionIssueId ?? null,
           material_return_id: input.materialReturnId ?? null,
@@ -1733,7 +1815,7 @@ export class DatabaseStockMutations implements StockMutations {
         if (isUniqueConstraintViolation(error)) return fail('doc-no-taken');
         throw error;
       }
-      await this.insertLines(knex, id, input.lines, amounts);
+      await this.insertLines(knex, id, lines, amounts);
       if (input.productUnitCodes !== undefined) {
         // R-092：先有行 id 才能把批次与入库行回填到码上；绑定与建单同一事务。
         const boundLines = await knex('stock_doc_lines')
@@ -1756,7 +1838,7 @@ export class DatabaseStockMutations implements StockMutations {
         docType: 'stockDocs', docId: id, docNo, action: 'create',
         changeSummary: {
           changed: [
-            ...lineChanges(input.lines),
+            ...lineChanges(lines),
             ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
             { field: 'status', after: 'draft' },
           ],
@@ -1914,6 +1996,8 @@ export class DatabaseStockMutations implements StockMutations {
     byUserId: string,
     transaction?: DatabaseConnection,
     op?: OperationContext,
+    /** R-117 特批：只由持窄动作的端点传入，必须带原因，落库前写操作记录。 */
+    waiver?: { readonly reason: string },
   ): Promise<StockDocRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
@@ -1937,6 +2021,37 @@ export class DatabaseStockMutations implements StockMutations {
       const lines = await knex<LineRow>('stock_doc_lines')
         .where({ doc_id: id })
         .orderBy('id', 'asc');
+      // R-117：带 OQC 回链的销售出库，过账这一刻校验 OQC 是否已通过。
+      // 不带回链时这段完全不执行，老路径逐字节照旧。特批跳过闸门，但必须在同一事务
+      // 里写一条带原因的 oqc-waive 操作记录；没有回链时不许凭空特批。
+      const oqcInspectionId = header.oqc_inspection_id;
+      if (oqcInspectionId !== null && oqcInspectionId !== undefined) {
+        if (waiver !== undefined) {
+          await recordOperation(
+            knex,
+            op?.actor ?? { actorId: byUserId, actorName: byUserId },
+            {
+              docType: 'stockDocs', docId: id, docNo: String(header.doc_no),
+              action: 'oqc-waive', reason: waiver.reason,
+              changeSummary: {
+                changed: [{ field: 'oqcInspectionId', after: oqcInspectionId }],
+              },
+              requestId: op?.requestId ?? randomUUID(),
+              whitelist: ['oqcInspectionId', 'status'],
+              sensitiveFields: [],
+            },
+          );
+        } else {
+          await reserveOqcInspection(knex, {
+            oqcInspectionId,
+            reason: header.reason,
+            excludeDocId: id,
+            lines: lines.map((line) => ({ itemId: line.item_id, qty: num(line.qty) })),
+          });
+        }
+      } else if (waiver !== undefined) {
+        throw new IqcRuleError('oqc-not-releasable', 'no-oqc-inspection');
+      }
       // R-020 复刻波 3：完工入库在过账这一刻再锁工单重查一次上限，
       // 两张草稿分别建单后同时过账也不能把末道工序良品入库两遍。
       if (header.reason === 'production_receipt' && header.work_order_id !== null) {
@@ -2086,6 +2201,7 @@ export class DatabaseStockMutations implements StockMutations {
     taker_department_id: string | null;
     taker_user_id: string | null;
     work_order_id: string | null;
+    oqc_inspection_id: string | null;
   }> {
     const result = await knex.raw<{
       rows?: readonly {
@@ -2098,10 +2214,11 @@ export class DatabaseStockMutations implements StockMutations {
         taker_department_id: string | null;
         taker_user_id: string | null;
         work_order_id: string | null;
+        oqc_inspection_id: string | null;
       }[];
     }>(
       `select doc_no, doc_type, status, reason, source_type, source_id,
-              taker_department_id, taker_user_id, work_order_id
+              taker_department_id, taker_user_id, work_order_id, oqc_inspection_id
          from stock_docs where id = ? for update`,
       [id],
     );
@@ -2126,7 +2243,8 @@ export class DatabaseStockMutations implements StockMutations {
         warehouse_id: line.warehouseId.trim(),
         batch_no: line.batchNo ?? '',
         qty: line.qty,
-        tax_included_price: amount.taxRate === null ? null : (amount.price ?? line.taxIncludedPrice ?? null),
+        // 单价与税率是两件事：没税率时金额不算，但带过来的含税单价仍要落库。
+        tax_included_price: amount.price ?? line.taxIncludedPrice ?? null,
         tax_excluded_price: amount.taxExcludedPrice,
         tax_rate: amount.taxRate,
         tax_excluded_amount: amount.taxExcludedAmount,

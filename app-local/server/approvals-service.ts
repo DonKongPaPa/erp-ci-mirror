@@ -703,9 +703,11 @@ export class ApprovalsService {
             .filter((id): id is string => typeof id === 'string')
         : []),
     ];
+    // 只按名单还不够：people.search 只滤账号停用，不滤离职档案，这里按同一口径收窄。
+    const eligible = await this.activeUserIds(allowed);
     const result = await this.people.search({
       q,
-      userIds: allowed.length === 0 ? [] : allowed,
+      userIds: eligible.length === 0 ? [] : eligible,
       excludeUserIds: exclude,
       page,
       pageSize,
@@ -721,6 +723,29 @@ export class ApprovalsService {
   }
 
   // ---- 内部 -------------------------------------------------------------
+
+  /**
+   * 批量查在职：employees 里有档案且 status === 'active' 才算在职。一次查询，
+   * 不按目标逐行查；没有档案或已离职的标识都不返回。
+   */
+  private async activeUserIds(
+    userIds: readonly string[],
+    connection: DatabaseConnection = this.connection(),
+  ): Promise<readonly string[]> {
+    if (userIds.length === 0) return [];
+    const profiles = await connection
+      .repository<{ userId: string; status: string }>('employees')
+      .findMany({
+        filter: (filter) =>
+          filter.or(userIds.map((id) => filter.string('userId').eq(id))),
+      });
+    const active = new Set(
+      profiles
+        .filter((row) => row.status === 'active')
+        .map((row) => String(row.userId)),
+    );
+    return userIds.filter((id) => active.has(id));
+  }
 
   private async readApproval(tx: DatabaseConnection, id: string): Promise<ApprovalRow> {
     const row = await tx.repository<ApprovalRow>('approvals').findOne({ filter: { id } });
@@ -876,6 +901,11 @@ export class ApprovalsService {
         targets.includes(task.assigneeId))
     ) {
       throw approvalError('FAILED_PRECONDITION', 'CANDIDATE_OUT_OF_SCOPE', 'The target is outside this node’s candidate scope.', 422);
+    }
+    // 范围校验通过后才有资格问在职状态：对名单外的人报「已离职」会泄露人员状态。
+    const activeTargets = await this.activeUserIds(targets, tx);
+    if (new Set(activeTargets).size !== new Set(targets).size) {
+      throw approvalError('FAILED_PRECONDITION', 'CANDIDATE_INACTIVE', 'The target is not an active employee.', 422);
     }
     const records = await this.recordsOfRound(tx, task.roundId);
     const maxSeq = records.reduce((max, row) => Math.max(max, Number(row.seq) || 0), 0);

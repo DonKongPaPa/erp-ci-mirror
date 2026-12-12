@@ -1,0 +1,3 @@
+itemCode,warehouseCode,qty,batchNo,taxRate,note
+M-DEMO-0001,WH01,5,BATCH-DEMO-01,13,样例数据请按实际修改
+M-DEMO-0002,WH01,2,,,样例数据请按实际修改

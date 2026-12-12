@@ -39,24 +39,25 @@ export interface FeedbackItem {
   readonly updatedAt: string;
 }
 
-export interface RegistryRow {
+/** 页面行读验收清单：RS- 编号、域、名称、验收口径原文与可点路径，每条都有。 */
+export interface ChecklistRow {
   readonly id: string;
-  readonly module: string;
-  readonly page: string;
-  readonly feature: string;
-  readonly route?: string;
-  readonly source: string;
+  readonly domain: string;
+  readonly name: string;
+  readonly lane: string;
   readonly status: string;
-  readonly betaAt: string;
+  readonly criteria: string;
+  readonly verdict: string;
+  readonly links: readonly { readonly title: string; readonly url: string }[];
 }
 
 export interface FeedbackSnapshot {
   readonly generatedAt: string;
   readonly items: readonly FeedbackItem[];
-  readonly registry: readonly RegistryRow[];
+  readonly checklist: readonly ChecklistRow[];
   readonly seen: Readonly<Record<string, string>>;
   readonly counts: Readonly<Record<FeedbackStatus, number>>;
-  /** R-088：功能分，端点总会给；夹具里的旧快照可以没有，页面按无分显示。 */
+  /** R-088：功能分，端点总会给；夹具里的旧快照可以没有，页面不显示这一列。 */
   readonly scores?: Readonly<Record<string, number>>;
 }
 
@@ -124,18 +125,15 @@ export function targetLabel(item: FeedbackItem): string {
   return target.locator || target.text || item.route;
 }
 
-export interface RegistryViewRow extends RegistryRow {
+export interface ChecklistViewRow extends ChecklistRow {
   readonly feedbackCount: number;
   readonly openCount: number;
   readonly seenAt: string | null;
-  readonly daysSinceBeta: number | null;
 }
 
-/** 一条反馈指向哪条登记表行：登记目标按 id，页面目标按路由，元素目标按所属页面路由。 */
-function targetsRow(item: FeedbackItem, row: RegistryRow): boolean {
-  if (item.target.kind === 'registry') return item.target.registryId === row.id;
-  if (row.route === undefined) return false;
-  return item.route === row.route || item.target.route === row.route;
+/** 一条反馈指向哪条清单行：登记目标按 RS- 编号；页面/元素目标不归到任何清单行。 */
+function targetsRow(item: FeedbackItem, row: ChecklistRow): boolean {
+  return item.target.kind === 'registry' && item.target.registryId === row.id;
 }
 
 export function daysSince(
@@ -149,13 +147,12 @@ export function daysSince(
   return Math.floor((end - start) / 86_400_000);
 }
 
-export function registryViews(
-  registry: readonly RegistryRow[],
+export function checklistViews(
+  checklist: readonly ChecklistRow[],
   items: readonly FeedbackItem[],
   seen: Readonly<Record<string, string>>,
-  now: string = new Date().toISOString(),
-): readonly RegistryViewRow[] {
-  return registry.map((row) => {
+): readonly ChecklistViewRow[] {
+  return checklist.map((row) => {
     const targeting = items.filter((item) => targetsRow(item, row));
     return {
       ...row,
@@ -164,17 +161,16 @@ export function registryViews(
         (item) => item.status === 'new' || item.status === 'accepted',
       ).length,
       seenAt: seen[row.id] ?? null,
-      daysSinceBeta: daysSince(row.betaAt, now),
     };
   });
 }
 
-export type RegistryGroup = 'feedbacked' | 'seen' | 'unfeedbacked';
+export type ChecklistGroup = 'feedbacked' | 'seen' | 'unfeedbacked';
 
-export function inRegistryGroup(
-  rows: readonly RegistryViewRow[],
-  group: RegistryGroup,
-): readonly RegistryViewRow[] {
+export function inChecklistGroup(
+  rows: readonly ChecklistViewRow[],
+  group: ChecklistGroup,
+): readonly ChecklistViewRow[] {
   if (group === 'feedbacked')
     return rows.filter((row) => row.feedbackCount > 0);
   if (group === 'seen')
@@ -182,16 +178,16 @@ export function inRegistryGroup(
   return rows.filter((row) => row.feedbackCount === 0 && row.seenAt === null);
 }
 
-export function byModule(
-  rows: readonly RegistryViewRow[],
-): readonly { module: string; rows: readonly RegistryViewRow[] }[] {
-  const groups = new Map<string, RegistryViewRow[]>();
+export function byDomain(
+  rows: readonly ChecklistViewRow[],
+): readonly { domain: string; rows: readonly ChecklistViewRow[] }[] {
+  const groups = new Map<string, ChecklistViewRow[]>();
   for (const row of rows) {
-    const list = groups.get(row.module) ?? [];
+    const list = groups.get(row.domain) ?? [];
     list.push(row);
-    groups.set(row.module, list);
+    groups.set(row.domain, list);
   }
-  return [...groups].map(([module, list]) => ({ module, rows: list }));
+  return [...groups].map(([domain, list]) => ({ domain, rows: list }));
 }
 
 /** 悬浮入口的本机偏好；「看过，没意见」不在这里，真相在服务端 state.json。 */

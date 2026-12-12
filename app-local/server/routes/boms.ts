@@ -390,6 +390,38 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       },
     );
 
+    // RS-ITM-023：详情「复制」。先授权 boms.create（它已含两张表的读授权），再碰源单。
+    router.post(
+      '/boms/:id/copy',
+      describeRoute({
+        tags: ['BOM'],
+        summary: 'Copy a BOM into a new active version',
+        description:
+          'Requires boms.create. Issues a new docNo and a new version name (`-copy`, `-copy2`, ...), copies the product, effective range, daily output, group, remark and lines with their loss rates; the default flag, operations and files are not copied. A missing source is 404 BOM_NOT_FOUND.',
+        operationId: 'copyBom',
+        responses: {
+          '201': objectResponse(BomSchema, 'The copied BOM'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '409': apiErrorResponse(409),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context) => {
+        await authorizeBoms(context, 'create');
+        const session = context.get('auth');
+        if (session?.user?.id === undefined || session.user.id === null) {
+          throw bomRuleError(context, 'invalid-input', 'auth');
+        }
+        const row = await withBomErrors(context, async () =>
+          await mutations.copy(
+            context.req.param('id'), String(session.user.id), operationOf(context),
+          ));
+        return context.json(row, 201);
+      },
+    );
+
     router.patch(
       '/boms/:id',
       describeRoute({

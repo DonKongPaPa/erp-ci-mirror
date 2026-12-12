@@ -1,3 +1,4 @@
+import { labelOrDash } from '../../lib/display-values.js';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
@@ -112,8 +113,8 @@ export function IssueDetailPage(): ReactElement {
 
   const fields: (DetailField | false)[] = doc
     ? [
-        { label: t('productionMaterials.fields.workOrder'), value: doc.workOrderId },
-        { label: t('productionMaterials.fields.warehouse'), value: doc.warehouseId },
+        { label: t('productionMaterials.fields.workOrder'), value: labelOrDash(doc.workOrderId) },
+        { label: t('productionMaterials.fields.warehouse'), value: labelOrDash(doc.warehouseId) },
         { label: t('productionMaterials.fields.issueDate'), value: doc.issueDate },
         { label: t('productionMaterials.fields.remark'), value: doc.remark, wide: true },
       ]
@@ -216,7 +217,7 @@ export function ReturnDetailPage(): ReactElement {
         </span>
       ),
     },
-    { id: 'issueLineId', header: t('productionMaterials.fields.issueLine'), cell: ({ row }) => row.original.issueLineId },
+    { id: 'issueLineId', header: t('productionMaterials.fields.issueLine'), cell: ({ row }) => labelOrDash(row.original.issueLineId) },
     { id: 'qty', header: t('productionMaterials.fields.returnQty'), cell: ({ row }) => qty(row.original.qty, locale) },
     { id: 'note', header: t('productionMaterials.fields.note'), cell: ({ row }) => row.original.note ?? <Dash /> },
   ], [t, locale]);
@@ -239,8 +240,8 @@ export function ReturnDetailPage(): ReactElement {
 
   const fields: (DetailField | false)[] = doc
     ? [
-        { label: t('productionMaterials.fields.workOrder'), value: doc.workOrderId },
-        { label: t('productionMaterials.fields.warehouse'), value: doc.warehouseId },
+        { label: t('productionMaterials.fields.workOrder'), value: labelOrDash(doc.workOrderId) },
+        { label: t('productionMaterials.fields.warehouse'), value: labelOrDash(doc.warehouseId) },
         { label: t('productionMaterials.fields.returnDate'), value: doc.returnDate },
         { label: t('productionMaterials.fields.remark'), value: doc.remark, wide: true },
       ]

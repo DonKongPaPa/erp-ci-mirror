@@ -5,13 +5,23 @@ import {
   ShieldCheck,
   KeyRound,
   ListFilter,
+  GitBranch,
+  Clock,
+  BellRing,
+  Download,
+  Hash,
+  Printer,
 } from 'lucide-react';
 import {
   defineAppRoutes,
   type AppClientRouteContribution,
 } from '@nocobase/app-client/plugins';
 
-import { EMPLOYEES_PAGE_ID } from './employees/page-id.js';
+import {
+  EMPLOYEE_DICTIONARIES_PAGE_ID,
+  EMPLOYEES_PAGE_ID,
+} from './employees/page-id.js';
+import { SALES_FLOW_STAGES_PAGE_ID } from './sales-flow-stages/page-id.js';
 
 /**
  * Users and Permission management, in the Accounts and permissions category of the System settings shell
@@ -88,6 +98,58 @@ const systemSettingsRoutes: AppClientRouteContribution = defineAppRoutes([
     },
     breadcrumb: { title: 'settings.employees' },
     componentLoader: () => import('./employees/index.js'),
+  },
+  {
+    // 用户反馈：岗位与职级字典是低频维护，不该和高频查看的员工列表并排占位。
+    // 独立设置子页，两个页签共用一套字典面板；页面授权与员工页同口径，默认只有 root。
+    parent: 'settingsAccount',
+    name: 'settingsEmployeeDictionaries',
+    path: '/employees/dictionaries',
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: EMPLOYEE_DICTIONARIES_PAGE_ID },
+      action: 'access',
+    },
+    navigation: {
+      title: 'settings.employeeDictionaries',
+      description: 'settings.employeeDictionariesDescription',
+      icon: ListFilter,
+    },
+    breadcrumb: { title: 'settings.employeeDictionaries' },
+    componentLoader: () => import('./employees/dictionaries.js'),
+  },
+  {
+    // RS-SAL-036：销售流程设置。页面授权默认只有 root；读、建、改停用分别再要
+    // salesFlowStages 资源的 view / create / update 动作。
+    parent: 'settingsBusiness',
+    name: 'salesFlowStages',
+    path: '/sales-flow-stages',
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: SALES_FLOW_STAGES_PAGE_ID },
+      action: 'access',
+    },
+    navigation: {
+      title: 'settings.salesFlowStages',
+      description: 'settings.salesFlowStagesDescription',
+      icon: GitBranch,
+    },
+    breadcrumb: { title: 'settings.salesFlowStages' },
+    componentLoader: () => import('./sales-flow-stages/index.js'),
+    children: [
+      {
+        name: 'salesFlowStageNew',
+        path: 'new',
+        presentation: { kind: 'dialog', title: 'salesFlowStages.form.newTitle' },
+        componentLoader: () => import('./sales-flow-stages/new.js'),
+      },
+      {
+        name: 'salesFlowStageEdit',
+        path: ':stageId/edit',
+        presentation: { kind: 'dialog', title: 'salesFlowStages.form.editTitle' },
+        componentLoader: () => import('./sales-flow-stages/edit.js'),
+      },
+    ],
   },
   {
     parent: 'settingsAccount',
@@ -200,6 +262,82 @@ const systemSettingsRoutes: AppClientRouteContribution = defineAppRoutes([
     },
     breadcrumb: { title: 'settings.applicationApiKeys' },
     componentLoader: () => import('./application-api-keys.js'),
+  },
+  {
+    // RS-SET-026：全局提醒天数。页面授权不写进业务角色 seed，默认只有 root 能进。
+    parent: 'settingsSystem',
+    name: 'reminderDays',
+    path: '/reminder-days',
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'reminderDays' }, action: 'access' },
+    navigation: {
+      title: 'reminderDays.title',
+      description: 'reminderDays.description',
+      icon: Clock,
+    },
+    breadcrumb: { title: 'reminderDays.title' },
+    componentLoader: () => import('./reminder-days/index.js'),
+  },
+  {
+    // RS-SET-025：业务通知规则。可配单据类型、触发条件，通知人固定为审批人。
+    parent: 'settingsSystem',
+    name: 'notificationRules',
+    path: '/notification-rules',
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'notificationRules' }, action: 'access' },
+    navigation: {
+      title: 'notificationRules.title',
+      description: 'notificationRules.description',
+      icon: BellRing,
+    },
+    breadcrumb: { title: 'notificationRules.title' },
+    componentLoader: () => import('./notification-rules/index.js'),
+  },
+  {
+    // RS-SET-019：全局数据精度；页面授权不写进业务角色 seed，默认只有 root 能进。
+    parent: 'settingsSystem',
+    name: 'precisionSettings',
+    path: '/precision',
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'precisionSettings' }, action: 'access' },
+    navigation: {
+      title: 'precisionSettings.title',
+      description: 'precisionSettings.description',
+      icon: Hash,
+    },
+    breadcrumb: { title: 'precisionSettings.title' },
+    componentLoader: () => import('./precision/index.js'),
+  },
+  {
+    // RS-SET-027：三张内置打印模板的列表与默认设置；没有设计器入口。
+    parent: 'settingsSystem',
+    name: 'docPrintTemplates',
+    path: '/doc-print-templates',
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'docPrintTemplates' }, action: 'access' },
+    navigation: {
+      title: 'docPrintTemplates.title',
+      description: 'docPrintTemplates.description',
+      icon: Printer,
+    },
+    breadcrumb: { title: 'docPrintTemplates.title' },
+    componentLoader: () => import('./doc-print-templates/index.js'),
+  },
+  {
+    // RS-SET-030：下载中心，只读现成的报表导出留痕端点。
+    // 权限按「能导出报表的人」收窄：复用 reports.export，不另设页面授权。
+    parent: 'settingsSystem',
+    name: 'downloadCenter',
+    path: '/download-center',
+    auth: 'required',
+    authz: { resource: { type: 'composite', id: 'reports' }, action: 'export' },
+    navigation: {
+      title: 'downloadCenter.title',
+      description: 'downloadCenter.description',
+      icon: Download,
+    },
+    breadcrumb: { title: 'downloadCenter.title' },
+    componentLoader: () => import('./download-center/index.js'),
   },
 ]);
 export default systemSettingsRoutes;

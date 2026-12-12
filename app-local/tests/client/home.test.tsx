@@ -14,7 +14,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ROLE_DEFAULTS } from '../../client/pages/home/dashboard-config.js';
+import { ROLE_DEFAULTS, WIDGETS } from '../../client/pages/home/dashboard-config.js';
 import enUS from '../../client/locales/en-US.js';
 import { Dashboard } from '../../client/pages/home/dashboard.js';
 import HomePage from '../../client/pages/home/index.js';
@@ -338,7 +338,7 @@ describe('home workbench (R-086)', () => {
       { name: enUS.dashboard.adjustTitle },
       WAIT,
     );
-    expect(panel.querySelectorAll('input[type="checkbox"]')).toHaveLength(5);
+    expect(panel.querySelectorAll('input[type="checkbox"]')).toHaveLength(WIDGETS.length);
 
     await user.click(
       screen.getByRole('checkbox', { name: enUS.dashboard.widgets.myTasks }),
@@ -346,9 +346,12 @@ describe('home workbench (R-086)', () => {
     expect(onChange).toHaveBeenCalledWith({
       widgets: [
         { id: 'quickActions', collapsed: false },
+        { id: 'financeStats', collapsed: false },
         { id: 'deliveryReminders', collapsed: false },
         { id: 'favoriteReports', collapsed: false },
         { id: 'inventoryShortcuts', collapsed: false },
+        { id: 'reminderTabs', collapsed: false },
+        { id: 'calendar', collapsed: false },
       ],
     });
 

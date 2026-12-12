@@ -403,7 +403,7 @@ describe('详情操作按钮按状态与权限显隐', () => {
 });
 
 describe('复制工单', () => {
-  it('有 create 与 view 时显示复制，确认后发出 copy 并提示新单号；没有导出与打印', async () => {
+  it('有 create 与 view 时显示复制，确认后发出 copy 并提示新单号', async () => {
     const user = userEvent.setup();
     const answerBefore = writeAnswer;
     writeAnswer = (call) =>
@@ -428,8 +428,6 @@ describe('复制工单', () => {
         WAIT,
       );
       expect(await screen.findByText('已复制工单 GD-0009', {}, WAIT)).toBeVisible();
-      for (const label of ['导出', '打印'])
-        expect(screen.queryByRole('button', { name: label }), `不该有 ${label}`).toBeNull();
     } finally {
       writeAnswer = answerBefore;
     }
@@ -665,4 +663,46 @@ describe('新建工单的错误出口', () => {
 it('计划起止默认日期按 Asia/Shanghai 取日（00:00–07:59 不早一天）', () => {
   // 2026-12-31 02:00 +08；UTC 取日会得到 12-30。
   expect(dayText(new Date('2026-12-30T18:00:00Z'))).toBe('2026-12-31');
+});
+
+describe('RS-MFG-012：工单导出与打印', () => {
+  it('列表按当前筛选导出工单行，逐页取完再下载 CSV', async () => {
+    const createObjectURL = vi.fn(() => 'blob:work-orders');
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+    await renderAt('/work-orders?status=online', viewer);
+    await screen.findByText('GD-0002', {}, WAIT);
+    await userEvent.click(screen.getByRole('button', { name: '导出' }));
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.filter(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'work-orders' &&
+              call.query?.status === 'online' &&
+              String(call.query?.page) === '1',
+          ).length,
+        ).toBeGreaterThan(0),
+      WAIT,
+    );
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1), WAIT);
+  });
+
+  it('详情出现打印入口，指向 doc-print 的 work-order 版式', async () => {
+    await renderAt('/work-orders/wo1', viewer);
+    await screen.findAllByText('GD-0001', {}, WAIT);
+    const label = await screen.findByText('打印', {}, WAIT);
+    expect(label.closest('a')?.getAttribute('href')).toBe(
+      '/main/doc-print/work-order/GD-0001',
+    );
+  });
 });

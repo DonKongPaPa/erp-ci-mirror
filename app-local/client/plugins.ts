@@ -1,5 +1,19 @@
 import foundation from '@nocobase/app-plugin-foundation/client';
 import applicationManifest from '../package.json' with { type: 'json' };
+
+// Foundation 的能力目录按四组依赖列包，缺一组就会静默少列。这里只把四组依赖交给它，
+// 不读 name/version 等字段；不能用命名导入取后两组——本项目 package.json 没有这两个键，
+// TS 会报 TS2305，ESM 也没有对应的具名导出。缺组时传 undefined，foundation 侧按 isRecord 守卫。
+type DependencySections = Partial<
+  Record<
+    | 'dependencies'
+    | 'devDependencies'
+    | 'optionalDependencies'
+    | 'peerDependencies',
+    Record<string, string>
+  >
+>;
+const dependencySections = applicationManifest as DependencySections;
 import defaultAccess from '@nocobase/app-plugin-authz-default-access/client';
 import sharingRules from '@nocobase/app-plugin-authz-sharing-rules/client';
 import restrictionRules from '@nocobase/app-plugin-authz-restriction-rules/client';
@@ -61,7 +75,12 @@ const clientPlugins: AppClientPlugins = defineClientPlugins([
   // The manifest is what the capability guide lists: every plugin this application declares.
   foundation({
     settingsGroup: true,
-    manifest: applicationManifest,
+    manifest: {
+      dependencies: dependencySections.dependencies,
+      devDependencies: dependencySections.devDependencies,
+      optionalDependencies: dependencySections.optionalDependencies,
+      peerDependencies: dependencySections.peerDependencies,
+    },
     guideSettingsPath: '/settings',
     navigation: false,
   }),

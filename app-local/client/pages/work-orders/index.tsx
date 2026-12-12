@@ -1,3 +1,4 @@
+import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -5,6 +6,11 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
+import {
+  downloadCsv,
+  toCsv,
+  type ExportColumn,
+} from '#components/erp/list-import-export-csv';
 import {
   FilterRow,
   FilterToggle,
@@ -21,9 +27,11 @@ import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
 import { StatusBadge } from '#components/status-badge';
 import { DateField } from '#components/erp/date-field';
+import { Button } from '#components/ui/button';
 
 import { useOptionPage } from '#components/erp/options';
 import { formatNumber } from '../orders/model.js';
+import { WorkOrdersClient } from './client.js';
 import { WORK_ORDERS_LIST_KEYS, WORK_ORDERS_PATH } from './page-id.js';
 import { statusTone, type WorkOrder } from './model.js';
 
@@ -41,6 +49,9 @@ export default function WorkOrdersPage(): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
   const location = useLocation();
+  const api = useApiClient();
+  const toaster = useToaster();
+  const client = useMemo(() => new WorkOrdersClient(api), [api]);
   const view = useCan({
     resource: { type: 'composite', id: 'workOrders' },
     action: 'view',
@@ -185,6 +196,66 @@ export default function WorkOrdersPage(): ReactElement {
     [t, locale, location.search],
   );
 
+  // RS-MFG-012：按当前筛选导出工单行；逐页取完再拼 CSV，不只导当前页。
+  const [exporting, setExporting] = useState(false);
+  const exportCsv = async (): Promise<void> => {
+    setExporting(true);
+    try {
+      const pageSize = 100;
+      const rows: WorkOrder[] = [];
+      for (let page = 1; ; page += 1) {
+        const result = await client.list({
+          ...(list.filters.status ? { status: list.filters.status } : {}),
+          ...(list.filters.salesOrderId
+            ? { salesOrderId: list.filters.salesOrderId }
+            : {}),
+          ...(list.filters.productId
+            ? { productId: list.filters.productId }
+            : {}),
+          ...(list.filters.from ? { from: list.filters.from } : {}),
+          ...(list.filters.to ? { to: list.filters.to } : {}),
+          page,
+          pageSize,
+        });
+        rows.push(...result.items);
+        if (result.items.length === 0 || rows.length >= result.total) break;
+      }
+      const exportColumns: readonly ExportColumn<WorkOrder>[] = [
+        { key: 'docNo', label: t('workOrders.fields.docNo'), value: (row) => row.docNo },
+        { key: 'salesOrder', label: t('workOrders.fields.salesOrder'), value: (row) => row.salesOrder?.orderNo ?? '' },
+        { key: 'product', label: t('workOrders.fields.product'), value: (row) => `${row.product.code} ${row.product.name}` },
+        { key: 'planQty', label: t('workOrders.fields.planQty'), value: (row) => row.planQty },
+        {
+          key: 'goodProgress',
+          label: t('workOrders.fields.goodProgress'),
+          value: (row) =>
+            (row.goodProgress ?? [])
+              .map((block) =>
+                block.percent === null ? '' : `${Math.round(block.percent * 100)}%`)
+              .join(' / '),
+        },
+        { key: 'goodQty', label: t('workOrders.fields.goodQty'), value: (row) => row.goodQty ?? '' },
+        { key: 'badQty', label: t('workOrders.fields.badQty'), value: (row) => row.badQty ?? '' },
+        {
+          key: 'goodRate',
+          label: t('workOrders.fields.goodRate'),
+          value: (row) =>
+            row.goodQty === 0 && row.badQty === 0
+              ? ''
+              : `${Math.round((row.goodRate ?? 0) * 100)}%`,
+        },
+        { key: 'demandDate', label: t('workOrders.fields.demandDate'), value: (row) => row.demandDate?.slice(0, 10) ?? '' },
+        { key: 'status', label: t('erp.fields.status'), value: (row) => t(`workOrders.status.${row.status}`) },
+      ];
+      downloadCsv('work-orders.csv', toCsv(exportColumns, rows));
+      toaster.show({ type: 'success', title: t('workOrders.exportSuccess') });
+    } catch {
+      toaster.show({ type: 'error', title: t('workOrders.exportFailed') });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <ListPage
       title={t('workOrders.title')}
@@ -223,11 +294,22 @@ export default function WorkOrdersPage(): ReactElement {
         showSelectedCount={false}
         emptyMessage={t('workOrders.empty')}
         toolbar={() => (
-          <FilterToggle
-            expanded={filtersOpen}
-            applied={applied}
-            onClick={() => setFiltersOpen((open) => !open)}
-          />
+          <>
+            <FilterToggle
+              expanded={filtersOpen}
+              applied={applied}
+              onClick={() => setFiltersOpen((open) => !open)}
+            />
+            {view.can ? (
+              <Button
+                variant='outline'
+                disabled={exporting}
+                onClick={() => void exportCsv()}
+              >
+                {t('workOrders.actions.export')}
+              </Button>
+            ) : null}
+          </>
         )}
         filterPanel={
           filtersOpen ? (

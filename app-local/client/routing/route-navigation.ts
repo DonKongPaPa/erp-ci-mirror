@@ -63,8 +63,23 @@ export function selectedNavigationId(
   pathname: string,
   denied: ReadonlySet<string> = new Set(),
 ): string | undefined {
-  const matches = matchRouteTree(routes, pathname);
-  const items = buildRouteNavigation(routes, denied);
+  return selectedNavigationIdFrom(
+    buildRouteNavigation(routes, denied),
+    matchRouteTree(routes, pathname),
+    pathname,
+  );
+}
+
+/**
+ * 与 `selectedNavigationId` 相同的判定，但接收已经构建好的导航树与路由匹配：调用方可以各自记忆化，
+ * 不必每次选中态变化都重建整棵树。`undefined` 的 matches 与没有匹配到路由时等价；
+ * pathname 只在没有匹配结果时用于旧式的按页路径兜底。
+ */
+export function selectedNavigationIdFrom(
+  items: readonly RouteNavigationItem[],
+  matches: ReturnType<typeof matchRouteTree>,
+  pathname: string,
+): string | undefined {
   const represented = (
     nodes: readonly RouteNavigationItem[],
   ): AppClientRegisteredRoute | undefined => {
@@ -172,11 +187,21 @@ export function useRouteNavigation(
   );
   // A stable empty set keeps consumers that memoize on `denied` from recomputing on every render.
   const denied = (guards.length && result?.denied) || NONE_DENIED;
-  return {
-    loading,
-    items: loading ? [] : buildRouteNavigation(routes, denied),
-    denied,
-  };
+  // `denied` is a Set: a fresh Set with the same keys must not rebuild the tree. Reconstruct from the
+  // content key so the dependency is the content, not the object identity.
+  const deniedKey = useMemo(
+    () => [...denied].sort().join('\u0000'),
+    [denied],
+  );
+  const visibleDenied = useMemo(
+    () => new Set(deniedKey ? deniedKey.split('\u0000') : []),
+    [deniedKey],
+  );
+  const items = useMemo(
+    () => (loading ? [] : buildRouteNavigation(routes, visibleDenied)),
+    [routes, visibleDenied, loading],
+  );
+  return { loading, items, denied };
 }
 
 export function matchRouteTree(

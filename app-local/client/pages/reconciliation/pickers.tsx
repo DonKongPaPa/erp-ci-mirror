@@ -1,6 +1,6 @@
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 
 import { FeedbackForm } from '#components/feedback-form';
@@ -12,6 +12,7 @@ import {
 import { Input } from '#components/ui/input';
 
 import { ReconciliationClient, type ReceivableOrder, type ReconOption, type SourceDoc } from './client.js';
+import { formatAmount } from '../orders/model.js';
 import type { ReconKind } from './kinds.js';
 import { SALES_ORDERS_RESOURCE } from '../sales-orders/page-id.js';
 
@@ -208,6 +209,7 @@ export function ReconPicker({
   readonly onPick: (option: ReconOption) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const api = useApiClient();
   const client = useMemo(() => new ReconciliationClient(api), [api]);
   const view = useCan({ resource: { type: 'composite', id: resourceId }, action: 'view' });
@@ -261,10 +263,10 @@ export function ReconPicker({
                 <span className='font-medium tabular-nums'>{row.docNo}</span>
                 <span className='text-sm text-muted-foreground'>{row.reconDate}</span>
                 <span className='text-sm tabular-nums'>
-                  {t('reconciliation.reconciledIncomeAmount')} {row.reconciledIncomeAmount ?? 0}
+                  {t('reconciliation.reconciledIncomeAmount')} {formatAmount(row.reconciledIncomeAmount ?? 0, locale)}
                 </span>
                 <span className='text-sm tabular-nums'>
-                  {t('reconciliation.reconciledInvoiceAmount')} {row.reconciledInvoiceAmount ?? 0}
+                  {t('reconciliation.reconciledInvoiceAmount')} {formatAmount(row.reconciledInvoiceAmount ?? 0, locale)}
                 </span>
                 <Button
                   size='sm' variant='outline' className='ml-auto'

@@ -28,10 +28,13 @@ import {
  */
 export type WidgetId =
   | 'quickActions'
+  | 'financeStats'
   | 'myTasks'
   | 'deliveryReminders'
   | 'favoriteReports'
-  | 'inventoryShortcuts';
+  | 'inventoryShortcuts'
+  | 'reminderTabs'
+  | 'calendar';
 
 export type WidgetCondition = 'all' | 'unrestricted' | AuthorizationCheck;
 
@@ -50,14 +53,16 @@ export const INVENTORY_SHORTCUTS_CONDITION: AuthorizationCheck = {
 
 export const WIDGETS: readonly WidgetDefinition[] = [
   { id: 'quickActions', titleKey: 'dashboard.widgets.quickActions', condition: 'all' },
+  // R-086 复刻补齐（RS-HOM-001）：统计卡显示条件是 all；部件里两张卡各自按
+  // incomeRecords.view / expenses.view 显隐，两份都没有时整块不渲染、也不发请求。
+  { id: 'financeStats', titleKey: 'dashboard.widgets.financeStats', condition: 'all' },
   { id: 'myTasks', titleKey: 'dashboard.widgets.myTasks', condition: 'all' },
   {
     id: 'deliveryReminders',
     titleKey: 'dashboard.widgets.deliveryReminders',
-    condition: {
-      resource: { type: 'composite', id: 'salesOrders' },
-      action: 'ledgerView',
-    },
+    // RS-HOM-008：外壳不能只看 salesOrders.ledgerView，否则只有采购授权的人
+    // 连采购交付提醒都看不到。两块来源各自在部件内判 ledgerView，都没授权才不渲染。
+    condition: 'all',
   },
   // R-078：报表入口动作是显示这道部件的前提；没设过常用的由部件自己留一句引导。
   {
@@ -70,35 +75,99 @@ export const WIDGETS: readonly WidgetDefinition[] = [
     titleKey: 'dashboard.widgets.inventoryShortcuts',
     condition: INVENTORY_SHORTCUTS_CONDITION,
   },
+  // R-086 复刻补齐（RS-HOM-007）：八个提醒页签。显示条件只是外壳；每个页签的
+  // 数据仍由服务端按各自资源的授权裁剪，没授权的来源回空数组、不泄露行数。
+  {
+    id: 'reminderTabs',
+    titleKey: 'dashboard.widgets.reminderTabs',
+    condition: 'all',
+  },
+  // RS-HOM-006 日程提醒月历：外壳对所有登录用户显示；交期与待办两份数据
+  // 仍由 home/reminders 按各自资源的授权裁剪，没授权的来源回空数组。
+  {
+    id: 'calendar',
+    titleKey: 'dashboard.widgets.calendar',
+    condition: 'all',
+  },
 ];
 
 export const DEFAULT_ROLE = 'staff';
 
 /** 角色可用的部件（调整面板的上限）；偏好只能从中取交集。 */
 export const ROLE_WIDGETS: Readonly<Record<string, readonly WidgetId[]>> = {
-  root: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports', 'inventoryShortcuts'],
-  purchase: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports'],
-  sales: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports'],
-  warehouse: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports', 'inventoryShortcuts'],
-  finance: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports'],
-  planning: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports'],
-  quality_inspector: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports'],
-  quality_manager: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports'],
-  staff: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports'],
+  root: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'inventoryShortcuts', 'reminderTabs', 'calendar'],
+  purchase: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'reminderTabs', 'calendar'],
+  sales: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'reminderTabs', 'calendar'],
+  warehouse: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'inventoryShortcuts', 'reminderTabs', 'calendar'],
+  finance: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'reminderTabs', 'calendar'],
+  planning: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'reminderTabs', 'calendar'],
+  quality_inspector: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'reminderTabs', 'calendar'],
+  quality_manager: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'reminderTabs', 'calendar'],
+  staff: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'reminderTabs', 'calendar'],
 };
 
 /** 角色默认部件与顺序；没有登记的角色用普通员工的那一套。 */
 export const ROLE_DEFAULTS: Readonly<Record<string, readonly WidgetId[]>> = {
-  root: ['quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports', 'inventoryShortcuts'],
-  purchase: ['quickActions', 'deliveryReminders', 'myTasks', 'favoriteReports'],
-  sales: ['quickActions', 'deliveryReminders', 'myTasks', 'favoriteReports'],
-  warehouse: ['inventoryShortcuts', 'quickActions', 'deliveryReminders', 'myTasks'],
-  finance: ['quickActions', 'deliveryReminders', 'myTasks', 'favoriteReports'],
-  planning: ['quickActions', 'myTasks', 'deliveryReminders'],
-  quality_inspector: ['quickActions', 'myTasks', 'deliveryReminders'],
-  quality_manager: ['quickActions', 'myTasks', 'deliveryReminders'],
-  staff: ['quickActions', 'myTasks', 'deliveryReminders'],
+  root: ['quickActions', 'financeStats', 'myTasks', 'deliveryReminders', 'favoriteReports', 'inventoryShortcuts', 'reminderTabs', 'calendar'],
+  purchase: ['quickActions', 'deliveryReminders', 'myTasks', 'favoriteReports', 'reminderTabs', 'calendar'],
+  sales: ['quickActions', 'deliveryReminders', 'myTasks', 'favoriteReports', 'reminderTabs', 'calendar'],
+  warehouse: ['inventoryShortcuts', 'quickActions', 'deliveryReminders', 'myTasks', 'reminderTabs', 'calendar'],
+  finance: ['quickActions', 'financeStats', 'deliveryReminders', 'myTasks', 'favoriteReports', 'reminderTabs', 'calendar'],
+  planning: ['quickActions', 'myTasks', 'deliveryReminders', 'reminderTabs', 'calendar'],
+  quality_inspector: ['quickActions', 'myTasks', 'deliveryReminders', 'reminderTabs', 'calendar'],
+  quality_manager: ['quickActions', 'myTasks', 'deliveryReminders', 'reminderTabs', 'calendar'],
+  staff: ['quickActions', 'myTasks', 'deliveryReminders', 'reminderTabs', 'calendar'],
 };
+
+/**
+ * R-086 复刻补齐（RS-HOM-001）：统计卡的四个时间档。设计只定「可切时间范围」，
+ * 档位取常用的本月 / 上月 / 本季 / 本年，起止都是本地时区的 YYYY-MM-DD。
+ */
+export type StatsPeriod = 'month' | 'lastMonth' | 'quarter' | 'year';
+
+export const STATS_PERIODS: readonly StatsPeriod[] = [
+  'month',
+  'lastMonth',
+  'quarter',
+  'year',
+];
+
+const localDay = (date: Date): string =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+
+export function statsPeriodRange(
+  period: StatsPeriod,
+  now: Date,
+): { readonly from: string; readonly to: string } {
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  switch (period) {
+    case 'month':
+      return {
+        from: localDay(new Date(year, month, 1)),
+        to: localDay(new Date(year, month + 1, 0)),
+      };
+    case 'lastMonth':
+      return {
+        from: localDay(new Date(year, month - 1, 1)),
+        to: localDay(new Date(year, month, 0)),
+      };
+    case 'quarter': {
+      const firstMonth = Math.floor(month / 3) * 3;
+      return {
+        from: localDay(new Date(year, firstMonth, 1)),
+        to: localDay(new Date(year, firstMonth + 3, 0)),
+      };
+    }
+    case 'year':
+      return {
+        from: localDay(new Date(year, 0, 1)),
+        to: localDay(new Date(year, 12, 0)),
+      };
+  }
+}
 
 export interface QuickAction {
   readonly id: string;
@@ -183,7 +252,31 @@ export interface WidgetState {
   readonly collapsed: boolean;
 }
 
+/**
+ * 偏好结构版本。v1 是 R-086 第一批的五个部件；v2 加入统计卡与八个提醒页签。
+ *
+ * 偏好存的是「显示清单」，调整面板取消勾选就是 R-086 验收第 2 条的「隐藏一件」，
+ * 写回时清单里没有那件。没有版本字段的老偏好按 v1 读：v2 的部件是后来才有的，
+ * 不是用户藏掉的，于是补进有效清单；写回时带上当前版本，之后用户再主动藏掉的
+ * 部件就不会被当成「新增」反复补回来。
+ */
+export const WIDGET_PREFERENCES_VERSION = 2;
+const LEGACY_WIDGET_PREFERENCES_VERSION = 1;
+
+const WIDGET_SINCE: Readonly<Record<WidgetId, number>> = {
+  quickActions: 1,
+  myTasks: 1,
+  deliveryReminders: 1,
+  favoriteReports: 1,
+  inventoryShortcuts: 1,
+  financeStats: 2,
+  reminderTabs: 2,
+  calendar: 2,
+};
+
 export interface DashboardPreference {
+  /** 老偏好没有这个字段，读取时按 v1 处理；写回一律带上当前版本。 */
+  readonly version?: number;
   readonly widgets: readonly WidgetState[];
 }
 
@@ -241,6 +334,36 @@ export function parseIgnoredReminders(raw: unknown): readonly string[] | undefin
   return values;
 }
 
+/**
+ * R-086 复刻补齐（RS-HOM-007）：八个提醒页签的固定编号。顺序与旧系统首页一致；
+ * 数据来源表在设计 R-086「复刻补齐」节，无来源的页签由服务端回空数组、前端画空态。
+ */
+export const REMINDER_TABS = [
+  'delivery',
+  'tasks',
+  'production',
+  'workOrders',
+  'operations',
+  'expiring',
+  'expired',
+  'returns',
+] as const;
+export type ReminderTab = (typeof REMINDER_TABS)[number];
+
+/** 全局提醒天数：0–99 整数，只管显示的默认天数，不授予任何权限。 */
+export const REMINDER_DAYS_KEY = 'dashboard.reminderDays';
+export const DEFAULT_REMINDER_DAYS = 7;
+export const MAX_REMINDER_DAYS = 99;
+
+export function parseReminderDays(raw: unknown): number | undefined {
+  return typeof raw === 'number' &&
+    Number.isInteger(raw) &&
+    raw >= 0 &&
+    raw <= MAX_REMINDER_DAYS
+    ? raw
+    : undefined;
+}
+
 function isWidgetState(value: unknown): value is WidgetState {
   if (!value || typeof value !== 'object') return false;
   const entry = value as { id?: unknown; collapsed?: unknown };
@@ -255,20 +378,40 @@ const ids = WIDGETS.map((widget) => widget.id);
 
 export function parseDashboardPreference(raw: unknown): DashboardPreference | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
-  const widgets = (raw as { widgets?: unknown }).widgets;
+  const record = raw as { widgets?: unknown; version?: unknown };
+  const widgets = record.widgets;
   // `widgets: null` 是「恢复默认」写入的形状，不是一份覆盖。
   if (widgets === null) return undefined;
   if (!Array.isArray(widgets) || !widgets.every(isWidgetState)) return undefined;
   if (new Set(widgets.map((entry) => entry.id)).size !== widgets.length)
     return undefined;
-  if (new TextEncoder().encode(JSON.stringify({ widgets })).length > MAX_PREFERENCE_BYTES)
+  // 没有版本的老偏好按 v1；将来的版本或写坏的版本整份按没有覆盖处理，
+  // 不让它把新部件误判成「用户藏掉的」。
+  const version =
+    record.version === undefined ? LEGACY_WIDGET_PREFERENCES_VERSION : record.version;
+  if (
+    typeof version !== 'number' ||
+    !Number.isInteger(version) ||
+    version < LEGACY_WIDGET_PREFERENCES_VERSION ||
+    version > WIDGET_PREFERENCES_VERSION
+  )
     return undefined;
-  return { widgets };
+  if (
+    new TextEncoder().encode(JSON.stringify({ version, widgets })).length >
+    MAX_PREFERENCE_BYTES
+  )
+    return undefined;
+  return { version, widgets };
 }
 
 /**
- * 有效清单 = 按账户的覆盖 ∩ 这个角色允许的部件；没有覆盖就用角色默认。
- * 顺序与收起状态来自覆盖，未知编号与重复编号已在解析时丢掉。
+ * 有效清单 = (按账户的覆盖 + 偏好写好之后才新增的部件) ∩ 这个角色允许的部件；
+ * 没有覆盖就用角色默认。
+ *
+ * 用户的次序与收起状态原样保留；补进来的部件按角色默认的相对顺序追加在后面，
+ * 收起状态为 false。只补版本高于偏好版本的部件：老账号因此能看到后来新增的
+ * 部件，而带当前版本的偏好里被用户主动隐藏的部件不会被当新增塞回来。
+ * 未知编号与重复编号已在解析时丢掉，这里仍按 allowed 再交一次并去重。
  */
 export function resolveWidgets(
   roleKey: string,
@@ -277,13 +420,25 @@ export function resolveWidgets(
 ): readonly WidgetState[] {
   const allowedSet = new Set(allowed);
   const role = ROLE_DEFAULTS[roleKey] ? roleKey : DEFAULT_ROLE;
-  const source = preference
-    ? preference.widgets
-    : (ROLE_DEFAULTS[role] ?? []).map((id) => ({ id, collapsed: false }));
-  return source
-    .filter((entry) => allowedSet.has(entry.id))
-    .filter(
-      (entry, index, all) =>
-        all.findIndex((other) => other.id === entry.id) === index,
-    );
+  const seen = new Set<WidgetId>();
+  const effective: WidgetState[] = [];
+  const add = (entry: WidgetState) => {
+    if (allowedSet.has(entry.id) && !seen.has(entry.id)) {
+      seen.add(entry.id);
+      effective.push(entry);
+    }
+  };
+
+  if (!preference) {
+    for (const id of ROLE_DEFAULTS[role] ?? []) add({ id, collapsed: false });
+    return effective;
+  }
+
+  for (const entry of preference.widgets) add(entry);
+  const version = preference.version ?? LEGACY_WIDGET_PREFERENCES_VERSION;
+  for (const id of ROLE_DEFAULTS[role] ?? []) {
+    if ((WIDGET_SINCE[id] ?? LEGACY_WIDGET_PREFERENCES_VERSION) > version)
+      add({ id, collapsed: false });
+  }
+  return effective;
 }

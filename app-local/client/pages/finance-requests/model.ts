@@ -12,9 +12,21 @@ import type {
 } from './client.js';
 
 /**
- * 请款 / 报销表单的纯逻辑。一单一金额、一段事由，没有明细行；金额只收原始输入并校验
- * 正数与两位小数，类型、项目只回码，附件整组提交。经办人留空时端点默认登录人。
+ * 请款 / 报销表单的纯逻辑（RS-FIN-017：可填多行）。金额收原始输入并校验
+ * 正数与两位小数；带明细行时行合计是单据金额，类型、项目只回码，附件整组提交。
+ * 经办人留空时端点默认登录人。
  */
+
+let lineSequence = 0;
+export interface RequestLineDraft {
+  readonly key: string;
+  readonly expenseTypeCode: string;
+  readonly amount: string;
+  readonly note: string;
+}
+export const emptyLine = (): RequestLineDraft => ({
+  key: `new-${(lineSequence += 1)}`, expenseTypeCode: '', amount: '', note: '',
+});
 
 export interface RequestFormValues {
   readonly docType: string;
@@ -25,6 +37,7 @@ export interface RequestFormValues {
   readonly handlerUserId: string;
   readonly projectCode: string;
   readonly fileIds: readonly string[];
+  readonly lines: readonly RequestLineDraft[];
 }
 
 export function emptyRequestForm(): RequestFormValues {
@@ -37,6 +50,7 @@ export function emptyRequestForm(): RequestFormValues {
     handlerUserId: '',
     projectCode: '',
     fileIds: [],
+    lines: [],
   };
 }
 
@@ -50,6 +64,12 @@ export function requestFormOf(request: FinanceRequest): RequestFormValues {
     handlerUserId: request.handler.userId,
     projectCode: request.projectCode ?? '',
     fileIds: request.files.map((file) => file.id),
+    lines: request.lines.map((line) => ({
+      key: line.id,
+      expenseTypeCode: line.expenseTypeCode ?? '',
+      amount: String(line.amount),
+      note: line.note ?? '',
+    })),
   };
 }
 
@@ -67,15 +87,28 @@ export function validateRequestForm(
     errors.requestDate = t('financeRequestDocs.errors.dateRequired');
   else if (!parseDate(values.requestDate))
     errors.requestDate = t('financeRequestDocs.errors.dateInvalid');
-  const amount = values.amount.trim()
-    ? parseDecimal(values.amount.trim())
-    : undefined;
-  if (
-    amount === undefined ||
-    amount <= 0 ||
-    Math.round(amount * 100) !== amount * 100
-  )
-    errors.amount = t('financeRequestDocs.errors.amountInvalid');
+  // RS-FIN-017：有明细行时逐行校验，合计由行算；没有明细时保持原的一单一金额。
+  if (values.lines.length > 0) {
+    values.lines.forEach((line, index) => {
+      const amount = line.amount.trim() ? parseDecimal(line.amount.trim()) : undefined;
+      if (
+        amount === undefined ||
+        amount <= 0 ||
+        Math.round(amount * 100) !== amount * 100
+      )
+        errors[`line.${index}.amount`] = t('financeRequestDocs.errors.amountInvalid');
+    });
+  } else {
+    const amount = values.amount.trim()
+      ? parseDecimal(values.amount.trim())
+      : undefined;
+    if (
+      amount === undefined ||
+      amount <= 0 ||
+      Math.round(amount * 100) !== amount * 100
+    )
+      errors.amount = t('financeRequestDocs.errors.amountInvalid');
+  }
   return errors;
 }
 
@@ -91,7 +124,10 @@ export function createInputOf(
   return {
     docType: values.docType as RequestDocType,
     requestDate: values.requestDate.trim(),
-    amount: Number(values.amount),
+    // RS-FIN-017：有明细行时表头金额就是行合计；服务端仍会按行重算一次。
+    amount: values.lines.length > 0
+      ? values.lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0)
+      : Number(values.amount),
     reason: values.reason.trim(),
     fileIds: [...values.fileIds],
     ...(text(values.expenseTypeCode)
@@ -101,6 +137,17 @@ export function createInputOf(
       ? { handlerUserId: text(values.handlerUserId) }
       : {}),
     ...(text(values.projectCode) ? { projectCode: text(values.projectCode) } : {}),
+    ...(values.lines.length > 0
+      ? {
+          lines: values.lines.map((line) => ({
+            ...(text(line.expenseTypeCode)
+              ? { expenseTypeCode: text(line.expenseTypeCode) }
+              : {}),
+            amount: Number(line.amount),
+            ...(text(line.note) ? { note: text(line.note) } : {}),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -110,13 +157,24 @@ export function updateInputOf(
 ): UpdateFinanceRequestInput {
   return {
     requestDate: values.requestDate.trim(),
-    amount: Number(values.amount),
+    amount: values.lines.length > 0
+      ? values.lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0)
+      : Number(values.amount),
     reason: values.reason.trim(),
     fileIds: [...values.fileIds],
     expenseTypeCode: text(values.expenseTypeCode) ?? null,
     projectCode: text(values.projectCode) ?? null,
     ...(text(values.handlerUserId)
       ? { handlerUserId: text(values.handlerUserId) }
+      : {}),
+    ...(values.lines.length > 0
+      ? {
+          lines: values.lines.map((line) => ({
+            expenseTypeCode: text(line.expenseTypeCode) ?? null,
+            amount: Number(line.amount),
+            ...(text(line.note) ? { note: text(line.note) } : {}),
+          })),
+        }
       : {}),
   };
 }

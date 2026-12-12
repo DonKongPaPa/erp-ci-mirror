@@ -1,12 +1,15 @@
 import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useApiClient } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
-import { useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { Input } from '#components/ui/input';
 import { DataTable } from '#components/data-table';
 import { ActiveBadge } from '#components/erp/detail';
+import { ListImportExport } from '#components/erp/list-import-export';
+import type { ExportColumn } from '#components/erp/list-import-export-csv';
 import {
   FilterRow,
   FilterToggle,
@@ -24,8 +27,9 @@ import {
 import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
+import { StatusBadge } from '#components/status-badge';
 
-import type { SupplierRow } from './client.js';
+import { SuppliersClient, type SupplierRow } from './client.js';
 import { SUPPLIERS_LIST_KEYS, SUPPLIERS_RESOURCE } from './page-id.js';
 import { PURCHASE_ORDERS_RESOURCE } from '../purchase-orders/page-id.js';
 
@@ -37,6 +41,10 @@ export default function SuppliersPage(): ReactElement {
   const create = useCan({ resource: SUPPLIERS_RESOURCE, action: 'create' });
   const update = useCan({ resource: SUPPLIERS_RESOURCE, action: 'update' });
   const orderView = useCan({ resource: PURCHASE_ORDERS_RESOURCE, action: 'view' });
+  // 导入页只在系统设置露出，页面授权同样不给业务角色。
+  const importAccess = useCan({
+    resource: { type: 'page', id: 'imports' }, action: 'access',
+  });
   const pending = view.isPending || orderView.isPending;
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -51,6 +59,28 @@ export default function SuppliersPage(): ReactElement {
   const applied = SUPPLIERS_LIST_KEYS.filter(
     (key) => Boolean(list.filters[key] ?? ''),
   ).length;
+
+  const api = useApiClient();
+  const client = useMemo(() => new SuppliersClient(api), [api]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  /** RS-PUR-007：只发送被切换的那一个键；成功后回读列表，状态徽标随之变化。 */
+  const setFlag = useCallback(
+    async (
+      supplier: SupplierRow,
+      patch: { readonly hiddenFromMall?: boolean; readonly isRecommended?: boolean },
+    ) => {
+      if (busyId !== null) return;
+      setBusyId(supplier.id);
+      try {
+        await client.update(supplier.id, patch);
+        list.reload();
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [busyId, client, list],
+  );
+
   const statuses = [
     { value: 'active', label: t('erp.status.active') },
     { value: 'inactive', label: t('erp.status.inactive') },
@@ -69,7 +99,24 @@ export default function SuppliersPage(): ReactElement {
       {
         id: 'name',
         header: t('erp.fields.name'),
-        cell: ({ row }) => row.original.name,
+        cell: ({ row }) => (
+          <span className='flex min-w-0 flex-wrap items-center gap-1'>
+            <span className='min-w-0 truncate'>{row.original.name}</span>
+            {row.original.hiddenFromMall ? (
+              <StatusBadge size='sm'>{t('suppliers.hidden')}</StatusBadge>
+            ) : null}
+            {row.original.isRecommended ? (
+              <StatusBadge size='sm'>{t('suppliers.recommended')}</StatusBadge>
+            ) : null}
+          </span>
+        ),
+      },
+      {
+        id: 'legacyAccount',
+        header: t('suppliers.fields.legacyAccount'),
+        cell: ({ row }) => row.original.legacyAccount ?? (
+          <span className='text-muted-foreground'>—</span>
+        ),
       },
       {
         id: 'primaryContact',
@@ -150,12 +197,53 @@ export default function SuppliersPage(): ReactElement {
                 label: t('erp.actions.edit'),
                 render: <Link to={`${detailLink(row.original)}/edit`} />,
               },
+              // RS-PUR-007：两项状态标记按 suppliers.update 裁切，只发被切换的键。
+              update.can && {
+                key: 'toggleHidden',
+                label: t(row.original.hiddenFromMall
+                  ? 'suppliers.actions.showInMall'
+                  : 'suppliers.actions.hideFromMall'),
+                disabled: busyId === row.original.id,
+                onClick: () => void setFlag(row.original, {
+                  hiddenFromMall: !row.original.hiddenFromMall,
+                }),
+              },
+              update.can && {
+                key: 'toggleRecommend',
+                label: t(row.original.isRecommended
+                  ? 'suppliers.actions.unrecommend'
+                  : 'suppliers.actions.recommend'),
+                disabled: busyId === row.original.id,
+                onClick: () => void setFlag(row.original, {
+                  isRecommended: !row.original.isRecommended,
+                }),
+              },
             ]}
           />
         ),
       });
     return base;
-  }, [t, orderView.can, update.can, location.search]);
+  }, [t, orderView.can, update.can, location.search, busyId, setFlag]);
+
+  // RS-PUR-005：导出当前页的供应商行；列与列表一致，联系方式照列表原样暴露，不额外取档案。
+  const exportColumns = useMemo<ExportColumn<SupplierRow>[]>(() => [
+    { key: 'code', label: t('erp.fields.code'), value: (row) => row.code },
+    { key: 'name', label: t('erp.fields.name'), value: (row) => row.name },
+    {
+      key: 'primaryContact',
+      label: t('suppliers.fields.contact'),
+      value: (row) => row.primaryContact?.name,
+    },
+    { key: 'group', label: t('suppliers.fields.group'), value: (row) => row.group },
+    { key: 'phone', label: t('erp.fields.phone'), value: (row) => row.phone },
+    { key: 'email', label: t('erp.fields.email'), value: (row) => row.email },
+    {
+      key: 'buyer',
+      label: t('suppliers.fields.buyer'),
+      value: (row) => row.buyer?.name,
+    },
+    { key: 'status', label: t('erp.fields.status'), value: (row) => row.status },
+  ], [t]);
 
   const skeleton = list.skeleton;
   return (
@@ -163,9 +251,18 @@ export default function SuppliersPage(): ReactElement {
       title={t('suppliers.title')}
       description={t('suppliers.description')}
       actions={
-        create.can ? (
-          <NewButton to='/suppliers/new' label={t('suppliers.newTitle')} />
-        ) : undefined
+        <div className='flex flex-wrap items-center gap-2'>
+          {create.can ? (
+            <NewButton to='/suppliers/new' label={t('suppliers.newTitle')} />
+          ) : null}
+          <ListImportExport
+            kind='partners'
+            columns={exportColumns}
+            rows={list.rows}
+            canImport={importAccess.can}
+            disabled={list.loading}
+          />
+        </div>
       }
     >
       <DataTable<SupplierRow>

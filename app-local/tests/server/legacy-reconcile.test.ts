@@ -237,7 +237,8 @@ test('导入后对账：行数、单号集合与金额合计一致；差异只�
     const purchaseAmount = amount.domains.find((domain) => domain.domain === 'purchase_order');
     expect(purchaseAmount?.amount).toBe('mismatch');
     expect(purchaseAmount?.codes).toContain('AMOUNT_MISMATCH');
-    expect(JSON.stringify(amount)).not.toContain('999');
+    // 只查 domains 里的数值泄漏：整份报告含随机批次 UUID，UUID 里出现 999 会让本断言偶发假红（2026-12-04 实测）。
+    expect(JSON.stringify(amount.domains)).not.toContain('999');
 
     // 主数据行与期初成本也走同一张对照表。
     await db('legacy_code_mappings').where({ domain: 'item', legacy_key: 'L1' }).del();

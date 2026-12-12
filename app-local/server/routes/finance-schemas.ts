@@ -9,8 +9,11 @@ const code = z.string().min(1).max(32);
 const money = z.number();
 const status = z.enum(['draft', 'confirmed', 'void']);
 const bindMode = z.enum(['purchase_order', 'none', 'payable_recon']);
+// RS-FIN-004：销售订单只在支出单上开放；到票仍用原来的三种绑定方式。
+const expenseBindMode = z.enum(['purchase_order', 'sale_order', 'payable_recon', 'none']);
 const line = z.object({
   purchaseOrderId: id.optional(), payableReconId: id.optional(),
+  salesOrderId: id.optional(),
   amount: money, note: z.string().max(500).optional(),
 });
 const fileIds = z.array(z.string().min(1).max(64)).optional();
@@ -33,7 +36,7 @@ const bankBody = {
 
 export const CreateExpenseBody = z.object({
   expenseDate: day,
-  bindMode,
+  bindMode: expenseBindMode,
   expenseTypeCode: code.nullable().optional(),
   fundAccountCode: code.nullable().optional(),
   confirm: z.boolean().optional(),
@@ -44,7 +47,7 @@ export const UpdateExpenseBody = z.object({
   expenseDate: day.optional(),
   expenseTypeCode: code.nullable().optional(),
   fundAccountCode: code.nullable().optional(),
-  bindMode: bindMode.optional(),
+  bindMode: expenseBindMode.optional(),
   ...commonBody,
   ...bankBody,
 });
@@ -83,6 +86,8 @@ const commonList = {
 };
 export const ExpenseListQuery = z.object({
   ...commonList,
+  // RS-SAL-022：销售订单详情的支出页签按行上的销售订单反查。
+  salesOrderId: id.optional(),
   expenseTypeCode: code.optional(),
   fundAccountCode: code.optional(),
 });
@@ -115,7 +120,7 @@ const supplier = z.object({
 const person = z.object({ userId: z.string(), name: z.string() });
 const financeLine = z.object({
   id: z.string(), recordId: z.string(), purchaseOrderId: z.string(),
-  payableReconId: z.string().nullable(), orderNo: z.string(),
+  payableReconId: z.string().nullable(), salesOrderId: z.string().nullable(), orderNo: z.string(),
   orderPayableAmount: z.number(), paidBefore: z.number().optional(),
   invoicedBefore: z.number().optional(), amount: z.number(), note: z.string().nullable(),
   requestAmount: z.number().nullable(), requestPaidAmount: z.number().nullable(),
@@ -154,3 +159,21 @@ export const PayableSchema = z.object({
 });
 export const PayableListSchema = paged(PayableSchema);
 export const SupplierOptionsSchema = paged(supplier);
+
+/** RS-FIN-019：采购物品入库追踪表（财务侧只读）。行形状照 R-065.md:672-700。 */
+const deliveryItem = z.object({
+  id: z.string(), code: z.string(), name: z.string(), spec: z.string().nullable(),
+  unitCode: z.string(), barcode: z.string().nullable(), categoryCode: z.string().nullable(),
+});
+export const DeliveryTrackingSchema = z.object({
+  order: z.object({ id: z.string(), no: z.string(), date: z.string() }),
+  partner: z.object({ id: z.string(), code: z.string(), name: z.string() }).nullable(),
+  item: deliveryItem,
+  taxIncludedPrice: z.number().nullable(), qty: z.number(),
+  taxIncludedAmount: z.number().nullable(),
+  doneQty: z.number(), returnQty: z.number(), actualQty: z.number(), pendingQty: z.number(),
+  projectCode: z.string().nullable(), deliveryDate: z.string().nullable(),
+  deliveryStatus: z.enum(['shipped', 'partial', 'none']),
+  overdue: z.boolean(), overdueDays: z.number().nullable(),
+});
+export const DeliveryTrackingListSchema = z.array(DeliveryTrackingSchema);

@@ -293,6 +293,18 @@ export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocTyp
     notFoundReason: 'QUOTATION_NOT_FOUND',
     priceActions: [],
   },
+  // R-071 条目 10 / R-015：供应商报价的读取登记——操作记录详情按 suppliers 的 view
+  // 之外单独走报价自己的读动作；价格沿用销售报价口径只回「改过」（宁可少报）。
+  supplierQuotations: {
+    docType: 'supplierQuotations',
+    resource: 'supplierQuotations',
+    action: 'view',
+    collection: 'supplierQuotations',
+    table: 'supplier_quotations',
+    useRecordAccess: false,
+    notFoundReason: 'QUOTATION_NOT_FOUND',
+    priceActions: [],
+  },
   orderReviews: {
     docType: 'orderReviews',
     resource: 'orderReviews',
@@ -534,6 +546,9 @@ export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocTyp
  * 打印与附件没有通用 view，读动作随被打印/归属的单据类型走。
  */
 export const OPERATION_LOG_READ_EXEMPT_DOC_TYPES: Readonly<Record<string, string>> = {
+  // R-086 第 8 条：销售流程与员工目标没有单据详情读端点，操作记录只走管理员全局查询。
+  salesFlowStages: '销售流程阶段是设置项，没有单据详情读端点，只走管理员全局查询。',
+  salesTargets: '员工目标是设置项，没有单据详情读端点，只走管理员全局查询。',
   agents: '平台智能体资源，没有单据详情读动作，按 R-079 兜底一节只走管理员全局查询。',
   apiKeys: '平台密钥资源，没有业务单据详情读动作，只走管理员全局查询。',
   'application-api-keys': '平台应用密钥资源，没有业务单据详情读动作，只走管理员全局查询。',
@@ -541,6 +556,7 @@ export const OPERATION_LOG_READ_EXEMPT_DOC_TYPES: Readonly<Record<string, string
   foundation: '平台基础资源，没有业务单据详情读动作，只走管理员全局查询。',
   i18n: '平台多语言资源，没有业务单据详情读动作，只走管理员全局查询。',
   imports: '平台导入资源，没有业务单据详情读动作，只走管理员全局查询。',
+  appSettings: '全局设置键值表，没有单据详情读端点；设置页用 bizDict.view 另判，操作记录只走管理员全局查询。',
   knowledge: '平台知识库资源，没有业务单据详情读动作，只走管理员全局查询。',
   mail: '平台邮件资源，没有业务单据详情读动作，只走管理员全局查询。',
   notificationInApp: '平台站内通知资源，没有业务单据详情读动作，只走管理员全局查询。',

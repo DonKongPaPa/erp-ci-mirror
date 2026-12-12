@@ -169,13 +169,21 @@ function withStock(
   return { ...row, currentStock, stockStatus: derivedStatus(row, currentStock) };
 }
 
-/** 选项端点的窄行：标识、编码、名称、规格与已解析的单位名，不含价格等任何其它列。 */
+/**
+ * 选项端点的窄行：标识、编码、名称、规格与已解析的单位名，加上明细要展示的五个主档属性
+ * （RS-SAL-005：品牌、制造商型号、英文名称、条码、类目编码）；不含价格等其它列。
+ */
 export interface ItemOption {
   readonly id: string;
   readonly code: string;
   readonly name: string;
   readonly spec: string | null;
   readonly unit: string;
+  readonly englishName: string | null;
+  readonly barcode: string | null;
+  readonly brand: string | null;
+  readonly manufacturerModel: string | null;
+  readonly categoryCode: string | null;
 }
 
 export interface ItemOptionsQuery {
@@ -681,6 +689,12 @@ export class DatabaseItemsReader implements ItemsReader {
         name: row.name,
         spec: row.spec,
         unit: unitNames.get(row.unitCode) ?? row.unitCode,
+        // RS-SAL-005：明细五列随选项回包带出，选中后不用逐行再读物品。
+        englishName: row.englishName ?? null,
+        barcode: row.barcode ?? null,
+        brand: row.brand ?? null,
+        manufacturerModel: row.manufacturerModel ?? null,
+        categoryCode: row.categoryCode ?? null,
       })),
     };
   }

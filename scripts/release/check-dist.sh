@@ -142,17 +142,18 @@ printf '%s\n' "$PLATFORM_OUT"
 # devTools），写宽了只能靠排除来放行，那是给自己留口子。
 #
 #   路径   dist/ 下不许有：文件名含 dev-account-switcher、dev-requirements-board、dev-confirmations、
-#          dev-feedback、dev-tendencies 或 dev-design-samples、路径含 /dev-tools/、名为 dev-tools.<扩展名>；
+#          dev-acceptance、dev-feedback、dev-tendencies 或 dev-design-samples、路径含 /dev-tools/、名为 dev-tools.<扩展名>；
 #   服务端 dist/server 全文不许出现：switch-account、dev-account-switcher、dev/requirements-board、
-#          requirements-board、dev/confirmations、dev-confirmations、dev/feedback、dev-feedback、
-#          dev/tendencies、dev-tendencies、十一个演示账户的用户名；
+#          requirements-board、dev/confirmations、dev-confirmations、dev/acceptance、dev-acceptance、
+#          dev/feedback、dev-feedback、dev/tendencies、dev-tendencies、十一个演示账户的用户名；
 #   客户端 dist/client 全文不许出现：dev-account-switcher、dev-design-samples、需求池看板、待确认事项、
-#          测试反馈、功能登记表、倾向画像、列表搜索与密度打样、这条不对、建议次序与切换器、看板、
-#          待确认事项与测试反馈的词条文案。
+#          待验收事项、测试反馈、功能登记表、倾向画像、列表搜索与密度打样、这条不对、建议次序与切换器、看板、
+#          待确认事项、待验收事项与测试反馈的词条文案。
 DEV_TOOLS_PATH_FIND=(
   -name '*dev-account-switcher*'
   -o -name '*dev-requirements-board*'
   -o -name '*dev-confirmations*'
+  -o -name '*dev-acceptance*'
   -o -name '*dev-feedback*'
   -o -name '*dev-tendencies*'
   -o -name '*dev-design-samples*'
@@ -167,6 +168,8 @@ DEV_TOOLS_SERVER_MARKERS=(
   requirements-board
   dev/confirmations
   dev-confirmations
+  dev/acceptance
+  dev-acceptance
   dev/feedback
   dev-feedback
   dev/tendencies
@@ -189,6 +192,8 @@ DEV_TOOLS_CLIENT_MARKERS=(
   建议次序
   待确认事项
   'Pending confirmations'
+  待验收事项
+  'Acceptance checklist'
   测试反馈
   功能登记表
   倾向画像
@@ -239,10 +244,62 @@ printf '[check-dist] 开发与演示功能：未命中（路径、服务端全�
   "$(( ${#DEV_TOOLS_SERVER_MARKERS[@]} + ${#DEV_TOOLS_CLIENT_MARKERS[@]} ))"
 
 # 敏感信息规则只有 scripts/dev/sensitive-scan.sh 这一份，这里不另写判定。
-# 三处排除在索引之外，主会话已接受这一收窄：
+# 四处排除在索引之外，主会话已接受这一收窄：
 #   dist/node_modules/ —— 上游依赖，pdf-parse 的图片路径（@2x.png 命名）会被邮箱规则误报；
 #   dist/client/assets/ —— 构建产物，客户端本地化资源里的示例邮箱与数字串会误报。
 #   dist/database/main/migrations/.manifest.json —— 迁移的校验和清单，数字串是内容散列不是个人信息；只点名这一个文件，同目录其它文件照扫。
+#   dist/database/main/seeds/.manifest.json —— 种子清单，与迁移清单是同一份构建生成物：只有
+#     `sourceChecksum` / `artifactChecksum` 两个 64 位十六进制 SHA-256 字段，手机号规则命中的
+#     11 位连续数字只是摘要里偶然出现的数字段，不是个人信息；同样只点名这一个文件，同目录其它文件照扫。
+# 这两份清单在跳过敏感扫描之前必须先过形状断言：一旦生成器往里写手机号/证件号等真实数据，
+# 形状就不再是「两个 64 位十六进制校验和」，按敏感信息拒绝，不能靠窄例外蒙混过关。
+checksum_manifest_ok() {
+  local file="$1" rel="$2" detail
+  if ! detail="$(node - "$file" 2>&1 <<'EOF'
+const fs = require('node:fs');
+const [file] = process.argv.slice(2);
+const problems = [];
+let manifest;
+try {
+  manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+} catch {
+  problems.push('不是合法的 JSON');
+}
+if (problems.length === 0) {
+  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    problems.push('顶层不是对象');
+  } else if (manifest.version !== 1) {
+    problems.push('version 不是 1');
+  } else if (manifest.files === null || typeof manifest.files !== 'object' || Array.isArray(manifest.files)) {
+    problems.push('files 不是对象');
+  } else {
+    const hex64 = /^[0-9a-f]{64}$/;
+    for (const [name, entry] of Object.entries(manifest.files)) {
+      if (name.length === 0) problems.push('files 里有空文件名');
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+        problems.push(`${name} 不是对象`);
+        continue;
+      }
+      const keys = Object.keys(entry).sort().join(',');
+      if (keys !== 'artifactChecksum,sourceChecksum') {
+        problems.push(`${name} 的字段不是 sourceChecksum/artifactChecksum`);
+        continue;
+      }
+      for (const [key, value] of Object.entries(entry)) {
+        if (!hex64.test(value)) problems.push(`${name}.${key} 不是 64 位小写十六进制校验和`);
+      }
+    }
+  }
+}
+if (problems.length > 0) {
+  console.error(problems.join('；'));
+  process.exit(1);
+}
+EOF
+)"; then
+    fail "敏感信息检查未通过：${rel} 的校验和清单形状不符（可能夹带手机号/证件号）：${detail//$'\n'/ }。"
+  fi
+}
 # 兜底：入库文件在每一档闸门前已由 scripts/dev/sensitive-scan.sh 扫过源文件（gate.sh 的敏感信息预检），
 # 产物根下的 config.example.yml、Dockerfile、Dockerfile.dockerignore 与 dist 元数据仍在本次扫描范围内；
 # 排除的只是上游依赖与由已扫源文件生成的构建资源，共享规则文件一字未改。
@@ -256,7 +313,11 @@ EXPECTED_LIST="$WORK/expected-files"
 for file in "${all_files[@]}"; do
   rel="${file#"$TREE"/}"
   case "$rel" in
-    dist/node_modules/* | dist/client/assets/* | dist/database/main/migrations/.manifest.json) continue ;;
+    dist/node_modules/* | dist/client/assets/*) continue ;;
+    dist/database/main/migrations/.manifest.json | dist/database/main/seeds/.manifest.json)
+      checksum_manifest_ok "$file" "$rel"
+      continue
+      ;;
   esac
   base="${rel##*/}"
   if [ "$base" = '.gitignore' ] || [ "$base" = '.gitattributes' ]; then
@@ -266,11 +327,11 @@ for file in "${all_files[@]}"; do
 done
 
 git -C "$TREE" init -q
-printf 'dist/node_modules/\ndist/client/assets/\ndist/database/main/migrations/.manifest.json\n' >"$TREE/.git/info/exclude"
+printf 'dist/node_modules/\ndist/client/assets/\ndist/database/main/migrations/.manifest.json\ndist/database/main/seeds/.manifest.json\n' >"$TREE/.git/info/exclude"
 # -f 压过产物里残留的忽略规则；core.excludesFile 置空，不认调用方的全局忽略文件。
 git -c core.excludesFile=/dev/null -c core.attributesFile=/dev/null -C "$TREE" add -A -f -- .
-# -f 也会把上面三条排除项加进索引，显式撤掉，保持既定的收窄范围。
-git -C "$TREE" rm -r --cached -q --ignore-unmatch -- dist/node_modules dist/client/assets dist/database/main/migrations/.manifest.json
+# -f 也会把上面四条排除项加进索引，显式撤掉，保持既定的收窄范围。
+git -C "$TREE" rm -r --cached -q --ignore-unmatch -- dist/node_modules dist/client/assets dist/database/main/migrations/.manifest.json dist/database/main/seeds/.manifest.json
 sort -o "$EXPECTED_LIST" "$EXPECTED_LIST"
 # 与 sensitive-scan.sh 同口径：默认 quotePath 会把非 ASCII 路径转义成带引号的八进制形式，
 # 和 find 列出的原样路径对不上，合法产物会被误判为「清单不一致」。

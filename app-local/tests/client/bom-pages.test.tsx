@@ -203,6 +203,61 @@ beforeEach(() => {
 });
 
 describe('R-019 波 2 BOM 页面', () => {
+  it('RS-ITM-023：列表有导入入口与导出，导入跳到系统设置并预选 BOM', async () => {
+    const user = userEvent.setup();
+    await renderAt('/boms', admin);
+    expect(await screen.findByRole('button', { name: enUS.erp.listImport }, WAIT))
+      .toBeVisible();
+    expect(screen.getByRole('button', { name: enUS.erp.listExport })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: enUS.erp.listImport }));
+    await waitFor(
+      () => expect(screen.getByTestId('location')).toHaveTextContent('/settings/imports'),
+      WAIT,
+    );
+  });
+
+  it('RS-ITM-023：没有导入页授权的会话看不到导入，但仍能导出', async () => {
+    await renderAt('/boms', craft);
+    expect(await screen.findByText('BOM-20261128-0001', {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: enUS.erp.listImport }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: enUS.erp.listExport })).toBeVisible();
+  });
+
+  it('RS-ITM-023：详情复制生成新 BOM 并落到新单详情', async () => {
+    const user = userEvent.setup();
+    const copied = rawBom({
+      id: 'b2',
+      docNo: 'BOM-20261128-0002',
+      version: 'A-copy',
+      isDefault: false,
+    });
+    handlers = {
+      ...handlers,
+      'POST boms/b1/copy': () => copied,
+      'GET boms/b2': () => copied,
+    };
+    await renderAt('/boms/b1', admin);
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.copy }, WAIT),
+    );
+    await waitFor(
+      () => expect(calls('POST', 'boms/b1/copy')).toHaveLength(1),
+      WAIT,
+    );
+    expect(await screen.findByText('BOM-20261128-0002', {}, WAIT)).toBeVisible();
+    expect(screen.getByTestId('location')).toHaveTextContent('/boms/b2');
+  });
+
+  it('RS-ITM-023：没有 boms.create 的会话看不到复制按钮', async () => {
+    await renderAt('/boms/b1', craft);
+    expect(await screen.findByText('BOM-20261128-0001', {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: L.actions.copy }),
+    ).not.toBeInTheDocument();
+  });
+
   it('列表按成品与状态筛选，只发端点支持的查询参数', async () => {
     const user = userEvent.setup();
     await renderAt('/boms', admin);
@@ -283,6 +338,8 @@ describe('R-019 波 2 BOM 页面', () => {
       productId: PRODUCT.id,
       effectiveFrom: '2026-01-01',
       effectiveTo: '2026-12-31',
+      // RS-ITM-024：未选分组也显式提交 null，让编辑能清空分组。
+      groupCode: null,
       lines: [{ itemId: STEEL.id, qty: 2, lossRate: 0, note: null }],
       operations: [],
     });

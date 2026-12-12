@@ -58,6 +58,8 @@ export const DocListQuery = z.object({
   projectCode: code.optional(), fundAccountCode: code.optional(),
   handlerUserId: id.optional(), currencyCode: code.optional(),
   q: z.string().min(1).max(128).optional(),
+  // RS-SAL-022：销售详情的开票 / 收款页签按明细行上的销售订单反查。
+  salesOrderId: id.optional(),
   page, pageSize,
 });
 
@@ -73,6 +75,8 @@ const reconBody = {
   outStockDocIds: z.array(id).optional(),
   returnDocIds: z.array(id).optional(),
   purchaseStockDocIds: z.array(id).optional(),
+  // 用户 2026-12-03 裁决：来源单据 id → 逐单明示核销金额；null 表示清空。
+  settledAmounts: z.record(z.string(), money.nullable()).optional(),
 };
 export const CreateReceivableReconBody = z.object({
   reconDate: day, customerId: id, ...reconBody,
@@ -85,6 +89,7 @@ export const UpdateReceivableReconBody = z.object({
   handlerUserId: id.nullable().optional(), projectCode: code.nullable().optional(),
   remark: z.string().max(1000).optional(), fileIds,
   outStockDocIds: z.array(id).optional(), returnDocIds: z.array(id).optional(),
+  settledAmounts: z.record(z.string(), money.nullable()).optional(),
 });
 export const CreatePayableReconBody = z.object({
   reconDate: day, supplierId: id, invoiceTypeCode: code.nullable().optional(), ...reconBody,
@@ -97,8 +102,12 @@ export const UpdatePayableReconBody = z.object({
   handlerUserId: id.nullable().optional(), projectCode: code.nullable().optional(),
   remark: z.string().max(1000).optional(), fileIds,
   purchaseStockDocIds: z.array(id).optional(),
+  settledAmounts: z.record(z.string(), money.nullable()).optional(),
 });
 
+/** 下拉把空关键词原样发成 `?q=`；空串等价于不传。 */
+const optionQuery = z.string().max(128).optional()
+  .transform((value) => (value === undefined || value.trim() === '' ? undefined : value));
 export const ReconListQuery = z.object({
   status: status.optional(),
   customerId: id.optional(), supplierId: id.optional(), invoiceTypeCode: code.optional(),
@@ -107,11 +116,8 @@ export const ReconListQuery = z.object({
 });
 export const ReceivableListQuery = z.object({
   customerId: id.optional(), status: z.string().optional(),
-  q: z.string().min(1).max(128).optional(), page, pageSize,
+  q: optionQuery, page, pageSize,
 });
-/** 下拉把空关键词原样发成 `?q=`；空串等价于不传。 */
-const optionQuery = z.string().max(128).optional()
-  .transform((value) => (value === undefined || value.trim() === '' ? undefined : value));
 export const ReconOptionsQuery = z.object({
   customerId: id.optional(), supplierId: id.optional(), q: optionQuery, page, pageSize,
 });
@@ -149,6 +155,7 @@ export const SnapshotLineSchema = z.object({
   sourceDocId: z.string(), sourceDocNo: z.string(), itemId: z.string(), item: ItemSnapshot,
   qty: z.number(), taxRate: z.number().nullable(),
   taxIncludedPrice: z.number().nullable(), taxIncludedAmount: z.number().nullable(),
+  settledAmount: z.number().nullable(),
   note: z.string().nullable(),
   warehouse: z.object({ id: z.string(), name: z.string() }).nullable(),
   docDate: z.string().nullable(), projectCode: z.string().nullable(),
@@ -183,6 +190,7 @@ export const ReceivableOrderSchema = z.object({
 });
 export const ReconOptionSchema = z.object({
   id: z.string(), docNo: z.string(), reconDate: z.string(), periodAmount: z.number(),
+  customerId: z.string().nullable().optional(), customer: partner.nullable().optional(),
   reconciledIncomeAmount: z.number().optional(), reconciledInvoiceAmount: z.number().optional(),
   reconciledPaidAmount: z.number().optional(),
 });

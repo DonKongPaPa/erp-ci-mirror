@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactElement } from 're
 import { Link, useParams } from 'react-router';
 
 import { RouteDialog } from '#components/route-dialog';
+import { dateTimeText } from '#lib/format';
 import { useRouteOverlay } from '#components/use-route-overlay';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
@@ -147,9 +148,7 @@ function FeedbackDetailSheet(): ReactElement {
               {t('feedbacks.detail.submitter', { name: item.submitterName ?? '-' })}
             </StatusBadge>
             <span className='text-xs text-muted-foreground'>
-              {new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
-                new Date(item.createdAt),
-              )}
+              {dateTimeText(item.createdAt, locale)}
             </span>
           </div>
 
@@ -184,9 +183,7 @@ function FeedbackDetailSheet(): ReactElement {
                     <span className='text-muted-foreground'>
                       {file.filename} ·{' '}
                       {t('feedbacks.attachmentPurged', {
-                        date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
-                          new Date(file.purgedAt),
-                        ),
+                        date: dateTimeText(file.purgedAt, locale),
                       })}
                     </span>
                   ) : (

@@ -1,3 +1,4 @@
+import { labelOrDash } from '../../lib/display-values.js';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
@@ -208,7 +209,7 @@ export function ReturnsListPage({ def }: { readonly def: ReturnKindDef }): React
         header: t('returns.columns.returnDate'),
         cell: ({ row }) => row.original.returnDate ?? '—',
       },
-      { id: 'customerId', header: t('returns.columns.customer'), cell: ({ row }) => row.original.customerId ?? '—' },
+      { id: 'customerId', header: t('returns.columns.customer'), cell: ({ row }) => labelOrDash(row.original.customerId) },
       {
         id: 'qty',
         header: t('returns.columns.returnedQty'),
@@ -253,7 +254,7 @@ export function ReturnsListPage({ def }: { readonly def: ReturnKindDef }): React
       <article aria-label={doc.docNo} className='flex flex-col gap-1 text-sm'>
         <span className='font-medium'>{doc.docNo}</span>
         <span className='text-muted-foreground'>{doc.returnDate ?? '—'}</span>
-        <span>{doc.customerId ?? '—'}</span>
+        <span>{labelOrDash(doc.customerId)}</span>
         <span className='tabular-nums'>{doc.lines.reduce((sum, line) => sum + line.qty, 0)}</span>
         <ReturnStatusBadge status={doc.status} />
       </article>

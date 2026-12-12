@@ -2,6 +2,8 @@
  * 全站共享的金额框（批 0 地基）。默认两位小数、千分位显示，`inputMode='decimal'`
  * 在手机上弹数字键盘。对外回传与现有 `AmountInput` 一致的**数字字符串**给服务端
  * （例如 `1234567.5` / `1234.50`，不带千分位逗号），显示时才加千分位。
+ * 金额框带货币符号（默认 `¥`，与 `formatAmount` 的显示口径一致）；符号只是框内的前缀提示，
+ * 输入值本身不带符号，也不参与提交。
  * 文案全部由调用方以 props 传入，控件内不调用 `t()`。
  *
  * 用法：
@@ -15,7 +17,12 @@
  */
 import { useState } from 'react';
 
-import { Input } from '#components/ui/input';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from '#components/ui/input-group';
 
 export interface AmountFieldProps {
   readonly id?: string;
@@ -26,6 +33,8 @@ export interface AmountFieldProps {
   readonly min?: number;
   /** 允许的小数位数；默认 2（金额列），单价这类 decimal(18,4) 列传 4。 */
   readonly precision?: number;
+  /** 框内的货币符号；默认 `¥`。只影响显示，不进输入值。 */
+  readonly currency?: string;
   readonly required?: boolean;
   readonly disabled?: boolean;
   readonly error?: string;
@@ -73,6 +82,7 @@ export function AmountField({
   onChange,
   min,
   precision = 2,
+  currency = '¥',
   required,
   disabled,
   error,
@@ -95,22 +105,26 @@ export function AmountField({
 
   return (
     <div className='flex min-w-0 flex-col gap-1'>
-      <Input
-        id={id}
-        aria-label={label}
-        aria-required={required || undefined}
-        aria-invalid={invalid || undefined}
-        type='text'
-        inputMode='decimal'
-        autoComplete='off'
-        disabled={disabled}
-        placeholder={placeholder}
-        className={className}
-        value={editing ? value : formatAmount(value, precision)}
-        onFocus={() => setEditing(true)}
-        onBlur={onBlur}
-        onChange={(event) => onChange(cleanAmountInput(event.target.value, min, precision))}
-      />
+      <InputGroup className={className}>
+        <InputGroupAddon align='inline-start'>
+          <InputGroupText>{currency}</InputGroupText>
+        </InputGroupAddon>
+        <InputGroupInput
+          id={id}
+          aria-label={label}
+          aria-required={required || undefined}
+          aria-invalid={invalid || undefined}
+          type='text'
+          inputMode='decimal'
+          autoComplete='off'
+          disabled={disabled}
+          placeholder={placeholder}
+          value={editing ? value : formatAmount(value, precision)}
+          onFocus={() => setEditing(true)}
+          onBlur={onBlur}
+          onChange={(event) => onChange(cleanAmountInput(event.target.value, min, precision))}
+        />
+      </InputGroup>
       {message ? (
         <p role='alert' className='text-sm text-destructive'>
           {message}

@@ -8,7 +8,9 @@
         "app-local/client/routes.ts",
         "app-local/client/pages/settings/page-permission-titles.ts"
       ],
-      "tests": ["tests/client/page-permission-titles.test.ts"]
+      "tests": [
+        "tests/client/page-permission-titles.test.ts"
+      ]
     },
     {
       "id": "partnerPicker",
@@ -24,7 +26,9 @@
     },
     {
       "id": "optionChoices",
-      "sources": ["app-local/client/components/erp/options.ts"],
+      "sources": [
+        "app-local/client/components/erp/options.ts"
+      ],
       "tests": [
         "tests/client/department-select.test.tsx",
         "tests/client/person-select.test.tsx",
@@ -84,7 +88,9 @@
     },
     {
       "id": "seeds",
-      "sources": ["app-local/database/main/seeds/**"],
+      "sources": [
+        "app-local/database/main/seeds/**"
+      ],
       "tests": [
         "tests/database/seeds-immutable.test.ts",
         "tests/server/business-permission-sets.test.ts",
@@ -93,18 +99,131 @@
     },
     {
       "id": "routesOrder",
-      "sources": ["app-local/server/routes/**"],
-      "tests": ["tests/server/routes-order-guard.test.ts"]
+      "sources": [
+        "app-local/server/routes/**"
+      ],
+      "tests": [
+        "tests/server/routes-order-guard.test.ts"
+      ]
     },
     {
       "id": "confirmationsList",
-      "sources": ["app-local/server/dev-tools/confirmations-validation.mjs"],
-      "tests": ["tests/project/confirmations-list-validation.test.ts"]
+      "sources": [
+        "app-local/server/dev-tools/confirmations-validation.mjs"
+      ],
+      "tests": [
+        "tests/project/confirmations-list-validation.test.ts"
+      ]
     },
     {
       "id": "rowActionIcons",
-      "sources": ["app-local/client/lib/row-action-icons.ts", "app-local/client/lib/action-icons.ts", "app-local/client/lib/page-icons.ts"],
-      "tests": ["tests/client/navigation-icons.test.tsx"]
+      "sources": [
+        "app-local/client/lib/row-action-icons.ts",
+        "app-local/client/lib/action-icons.ts",
+        "app-local/client/lib/page-icons.ts"
+      ],
+      "tests": [
+        "tests/client/navigation-icons.test.tsx"
+      ]
+    },
+    {
+      "id": "syncQueryGuard",
+      "sources": [
+        "app-local/eslint.config.js",
+        "app-local/eslint-rules/no-sync-query-after-action.js"
+      ],
+      "tests": [
+        "tests/project/sync-query-guard.test.ts"
+      ]
+    },
+    {
+      "id": "shellHtml",
+      "sources": [
+        "app-local/index.html"
+      ],
+      "tests": [
+        "tests/project/bootstrap-loading.test.ts",
+        "tests/project/pwa-installable.test.ts",
+        "tests/project/a11y-html-lang.test.ts"
+      ]
+    },
+    {
+      "id": "settingsCatalog",
+      "sources": [
+        "app-local/client/routes.ts",
+        "app-local/client/runtime.ts",
+        "app-local/client/pages/settings/shell-routes.ts",
+        "app-local/client/pages/settings/routes.ts",
+        "app-local/client/pages/settings/page-permissions.ts",
+        "app-local/client/pages/settings/permissions-model.ts",
+        "app-local/client/routing/route-navigation.ts",
+        "app-local/client/lib/business-navigation.ts"
+      ],
+      "tests": [
+        "tests/client/foundation-integration.test.ts"
+      ]
+    },
+    {
+      "id": "settingsHome",
+      "sources": [
+        "app-local/client/components/breadcrumbs.tsx",
+        "app-local/client/pages/settings/routes.ts",
+        "app-local/client/pages/settings/settings-home.tsx",
+        "app-local/client/pages/settings/shell-routes.ts",
+        "app-local/client/routing/route-context.tsx",
+        "app-local/client/routing/route-navigation.ts"
+      ],
+      "tests": [
+        "tests/client/settings-home.test.tsx"
+      ]
+    },
+    {
+      "id": "iqcPages",
+      "sources": [
+        "app-local/client/routes.ts",
+        "app-local/client/pages/inspections/**",
+        "app-local/server/providers/iqc.ts"
+      ],
+      "tests": [
+        "tests/client/iqc-pages.test.tsx"
+      ]
+    },
+    {
+      "id": "sidebarProviderOrder",
+      "sources": [
+        "app-local/client/app.ts",
+        "app-local/client/document-language.tsx",
+        "app-local/client/layouts/use-sidebar-preference.ts"
+      ],
+      "tests": [
+        "tests/client/sidebar-preference.test.tsx"
+      ]
+    },
+    {
+      "id": "salesTargetsPage",
+      "sources": [
+        "app-local/client/pages/sales-targets/index.tsx",
+        "app-local/client/pages/sales-targets/new.tsx",
+        "app-local/client/pages/sales-targets/edit.tsx"
+      ],
+      "tests": [
+        "tests/client/sales-targets.test.tsx"
+      ]
+    },
+    {
+      "id": "suppliersPages",
+      "sources": [
+        "app-local/client/pages/suppliers/client.ts",
+        "app-local/client/pages/suppliers/detail.tsx",
+        "app-local/client/pages/suppliers/edit.tsx",
+        "app-local/client/pages/suppliers/index.tsx",
+        "app-local/client/pages/suppliers/model.ts",
+        "app-local/client/pages/suppliers/new.tsx",
+        "app-local/client/pages/suppliers/save-rows.ts"
+      ],
+      "tests": [
+        "tests/client/suppliers-page.test.tsx"
+      ]
     }
   ]
 }

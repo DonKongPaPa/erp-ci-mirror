@@ -1,3 +1,4 @@
+import { labelOrDash } from '../../lib/display-values.js';
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
@@ -21,6 +22,10 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
+import {
+  RecordCard,
+  RecordCardSkeleton,
+} from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { DateField } from '#components/erp/date-field';
 
@@ -163,7 +168,7 @@ function ProductionDocList({ config }: { readonly config: ListConfig }): ReactEl
         id: 'workOrder',
         header: t('productionMaterials.columns.workOrder'),
         cell: ({ row }) => workOrders.find((wo) => wo.id === row.original.workOrderId)?.docNo
-          ?? row.original.workOrderId,
+          ?? labelOrDash(row.original.workOrderId),
       },
       {
         id: dateKey,
@@ -225,16 +230,38 @@ function ProductionDocList({ config }: { readonly config: ListConfig }): ReactEl
   };
 
   const card = (row: Row<IssueDoc | ReturnDoc>) => (
-    <article aria-label={row.original.docNo} className='flex flex-col gap-1 text-sm'>
-      <RecordLink to={{ pathname: `${config.base}/${encodeURIComponent(row.original.id)}`, search: location.search }}>
-        {row.original.docNo}
-      </RecordLink>
-      <span className='text-muted-foreground'>{row.original.workOrderId}</span>
-      <span className='text-right tabular-nums'>
-        {formatNumber((row.original.lines ?? []).reduce((sum, line) => sum + line.qty, 0), locale, 2)}
-      </span>
-      <ProductionStatusBadge status={row.original.status} />
-    </article>
+    <RecordCard
+      to={{
+        pathname: `${config.base}/${encodeURIComponent(row.original.id)}`,
+        search: location.search,
+      }}
+      title={row.original.docNo}
+      status={<ProductionStatusBadge status={row.original.status} />}
+      fields={[
+        {
+          label: t('productionMaterials.columns.workOrder'),
+          value:
+            workOrders.find((wo) => wo.id === row.original.workOrderId)?.docNo ??
+            labelOrDash(row.original.workOrderId),
+        },
+        {
+          label: t(config.dateKey),
+          value: <span className='tabular-nums'>{docDate(row.original)}</span>,
+        },
+        {
+          label: t('productionMaterials.columns.qty'),
+          value: (
+            <span className='tabular-nums'>
+              {formatNumber(
+                (row.original.lines ?? []).reduce((sum, line) => sum + line.qty, 0),
+                locale,
+                2,
+              )}
+            </span>
+          ),
+        },
+      ]}
+    />
   );
 
   return (
@@ -273,7 +300,9 @@ function ProductionDocList({ config }: { readonly config: ListConfig }): ReactEl
         emptyAction={create.can
           ? <NewButton to={`${config.base}/new`} label={t(config.newKey)} />
           : undefined}
-        renderCard={list.skeleton ? undefined : card}
+        renderCard={(row) =>
+          list.skeleton ? <RecordCardSkeleton /> : card(row)
+        }
         getColumnLabel={(column) => labels[column.id] ?? column.id}
         search={<ListSearch value={list.q} onSearch={list.setSearch} label={t(config.searchKey)} />}
         toolbar={() =>

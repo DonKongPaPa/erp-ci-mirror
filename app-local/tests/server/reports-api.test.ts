@@ -13,6 +13,7 @@ import { createAppTest } from '../helpers/test-app.js';
 import { createItem } from '../helpers/inventory.js';
 import { createOrder, createWarehouse } from '../helpers/orders.js';
 import { createStandaloneServer } from '../../server/standalone.js';
+import { todayOnly } from '../../server/helpers/date-only.js';
 
 /**
  * R-078 验收 2、4、5、9：正向出数、白名单与分页、常用幂等、口径一致。
@@ -86,8 +87,10 @@ test('财1：两笔收入一笔支出，列键与 items 键一致、合计逐列
     filters: {}, dimensions: [], measures,
   });
   expect(response.status).toBe(200);
-  const columns = body.columns as { key: string }[];
+  const columns = body.columns as { key: string; money?: boolean }[];
   expect(columns.map((column) => column.key)).toEqual(measures);
+  // 财1 的四个度量都是金额：页面据此加 ¥；数量/百分比类不带这个标记。
+  for (const column of columns) expect(column.money).toBe(true);
   const item = firstItem(body);
   expect(Object.keys(item).sort()).toEqual([...measures].sort());
   expect(Number(item.receivedAmount)).toBe(180);
@@ -114,7 +117,15 @@ test('采1 / 入1 / 销2：采购、仓管、计划各自出数，列的键与�
     filters: {}, dimensions: [], measures: ['qty', 'taxIncludedPrice', 'taxRate', 'taxIncludedAmount'],
   });
   expect(detail.response.status).toBe(200);
-  expect((detail.body.columns as { key: string }[]).map((column) => column.key)).toContain('taxIncludedAmount');
+  const detailColumns = detail.body.columns as { key: string; money?: boolean }[];
+  expect(detailColumns.map((column) => column.key)).toContain('taxIncludedAmount');
+  // 金额列带 money 标记；数量与税率不带，否则报表会把 3 件 / 13% 画成 ¥。
+  const moneyOf = (key: string) =>
+    detailColumns.find((column) => column.key === key)?.money;
+  expect(moneyOf('taxIncludedPrice')).toBe(true);
+  expect(moneyOf('taxIncludedAmount')).toBe(true);
+  expect(moneyOf('qty')).toBeUndefined();
+  expect(moneyOf('taxRate')).toBeUndefined();
   expect(Number(firstItem(detail.body).qty)).toBe(3);
 
   const stock = await admin.fetch('/stock-docs', write({
@@ -375,5 +386,73 @@ test('其余来源都出数：采8 检验、销10 报价、销16 台账、财2-5
       (sum, item) => sum + Number(item[measure]), 0,
     );
     expect(total).toBeGreaterThanOrEqual(expected);
+  }
+});
+
+/** 纯日期按天偏移；报表的今天是 Asia/Shanghai，跟它用同一个基准。 */
+const dayShift = (from: string, days: number): string =>
+  new Date(Date.parse(`${from}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+test('RS-FIN-019 采2：交付日期与超期天数按早交 / 准交 / 超期 / 未交付四种情况出数', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const itemId = await createItem(connection);
+  const warehouseId = String((await createWarehouse(admin)).id);
+  const today = todayOnly();
+
+  const makeOrder = async (deliveryDate: string): Promise<Row> => {
+    const order = await createOrder(admin, 'purchase', {
+      lines: [{ itemId, qty: 10, price: 100, deliveryDate }],
+    });
+    expect((await admin.fetch(`/purchase-orders/${String(order.id)}/submit`, write())).status)
+      .toBe(200);
+    return order;
+  };
+  const receive = async (order: Row, receiptDate: string): Promise<void> => {
+    const receipt = await jsonOf(await admin.fetch(
+      `/purchase-orders/${String(order.id)}/create-receipt`, write({ warehouseId }),
+    ));
+    expect((await admin.fetch(`/stock-docs/${String(receipt.id)}/post`, write())).status)
+      .toBe(200);
+    // 过账日期跟交付日期拉开，才能区分早交 / 准交 / 晚交。
+    await connection.query.updateTable('stock_docs')
+      .set({ docDate: receiptDate })
+      .where('id', '=', String(receipt.id)).execute();
+  };
+
+  const early = await makeOrder(dayShift(today, 10));
+  await receive(early, today);
+  const onTime = await makeOrder(dayShift(today, -2));
+  await receive(onTime, dayShift(today, -2));
+  const late = await makeOrder(dayShift(today, -5));
+  await receive(late, dayShift(today, -2));
+  const overdue = await makeOrder(dayShift(today, -4));
+  const pending = await makeOrder(dayShift(today, 3));
+  const orders = [early, onTime, late, overdue, pending];
+
+  const result = await run(admin, 'purchase_tracking', {
+    // 同库还有别的用例建的单；只筛本次五张单的供应商。
+    filters: { supplier: orders.map((order) => String(order.supplierId)) },
+    dimensions: ['supplier'], measures: ['receivedQty', 'unreceivedQty'],
+  });
+  expect(result.response.status).toBe(200);
+  const columns = (result.body.columns as { key: string }[]).map((column) => column.key);
+  expect(columns).toContain('deliveryDate');
+  expect(columns).toContain('overdueDays');
+  const items = result.body.items as Row[];
+  expect(items).toHaveLength(5);
+  const bySupplier = new Map(items.map((item) => [String(item.supplierRaw), item]));
+  for (const [order, deliveryDate, overdueDays] of [
+    [early, dayShift(today, 10), 0],
+    [onTime, dayShift(today, -2), 0],
+    [late, dayShift(today, -5), 3],
+    [overdue, dayShift(today, -4), 4],
+    [pending, dayShift(today, 3), 0],
+  ] as const) {
+    const row = bySupplier.get(String(order.supplierId));
+    expect(row, `供应商 ${String(order.supplierId)} 的行`).toBeDefined();
+    expect(row?.deliveryDate, `${String(order.id)} 的交付日期`).toBe(deliveryDate);
+    expect(row?.overdueDays, `${String(order.id)} 的超期天数`).toBe(overdueDays);
   }
 });

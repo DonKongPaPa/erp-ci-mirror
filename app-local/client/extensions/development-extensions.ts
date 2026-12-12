@@ -53,6 +53,14 @@ const developmentExtensions = /* @__PURE__ */ defineClientPlugin({
         authz: 'unrestricted',
         componentLoader: () => import('./dev-confirmations/index.js'),
       },
+      // 待验收事项页（开发工具）：272 条复刻验收基线的逐条判断，挂法与待确认页一致。
+      {
+        name: 'devAcceptance',
+        path: '/dev/acceptance',
+        auth: 'required',
+        authz: 'unrestricted',
+        componentLoader: () => import('./dev-acceptance/index.js'),
+      },
       // R-087：测试反馈页，挂法同上。
       {
         name: 'devFeedback',

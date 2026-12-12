@@ -1,0 +1,3 @@
+itemCode,qty,price,taxRate,deliveryDate,note
+M-DEMO-0001,10,12.50,13,2026-12-20,样例数据请按实际修改
+M-DEMO-0002,4.5,8.00,13,,样例数据请按实际修改

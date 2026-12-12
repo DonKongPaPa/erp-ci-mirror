@@ -9,10 +9,10 @@ import {
 } from '@nocobase/app-plugin-authorization/client';
 import { apiClientToken } from '@nocobase/app-client';
 import { answerApi, renderWithApp, type ApiCall } from '@nocobase/app-testing/client';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveAppClientContributions } from '@nocobase/app-client/plugins';
 import applicationRoutes from '../../client/routes.js';
@@ -238,7 +238,7 @@ describe('R-020 工单领料 / 退料页面：路由与入口', () => {
     expect(group?.pages).toEqual([
       'mesWorkCenters', 'mesOperations', 'mesProcessRoutes', 'mesDefectItems',
       'mesReportRules', 'processDocChanges', 'mesOperationPrices', 'mesWorkTimes',
-      'workOrders', 'workReports',
+      'internalProductionOrders', 'workOrders', 'workReports',
       'productionBoard', 'productionStats', 'outsourcingOrders',
       'productionIssueDocs', 'materialReturnDocs', 'productUnits',
     ]);
@@ -252,6 +252,18 @@ describe('R-020 工单领料 / 退料页面：路由与入口', () => {
 });
 
 describe('R-020 工单领料 / 退料页面：列表', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** jsdom 没有布局：按查询串回答断点，手机认 max-width。 */
+  function viewport(width: number): void {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: width >= 768 ? !query.includes('max-width') : query.includes('max-width'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  }
+
   it('两张列表显示中文状态徽标与两位小数、右对齐的数量', async () => {
     const first = await renderAt('/production-issue-docs', maker, 'zh-CN');
     expect(await screen.findByText('LL-20261129-0001', {}, WAIT)).toBeVisible();
@@ -266,6 +278,35 @@ describe('R-020 工单领料 / 退料页面：列表', () => {
     await renderAt('/material-return-docs', maker, 'zh-CN');
     expect(await screen.findByText('TL-20261129-0001', {}, WAIT)).toBeVisible();
     expect(screen.getByText('4.00')).toBeVisible();
+  });
+
+  it('手机卡片：单号链接 + 状态 + 工单/日期/数量上卡', async () => {
+    viewport(375);
+    await renderAt('/production-issue-docs', maker, 'en-US');
+
+    const title = await screen.findByRole(
+      'link',
+      { name: 'LL-20261129-0001' },
+      WAIT,
+    );
+    // 手机宽不吃表格，吃卡片；先等到真实记录（不是骨架卡）再断言。
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const card = title.closest('[data-slot="record-card"]');
+    expect(card).not.toBeNull();
+    // 关键字段：工单号（options 异步到，等到文档号替换裸 id）、单据日期、数量合计。
+    expect(
+      await within(card!).findByText('WO-20261129-0001', {}, WAIT),
+    ).toBeVisible();
+    expect(
+      within(card!).getByText(enUS.productionMaterials.columns.workOrder),
+    ).toBeVisible();
+    expect(
+      within(card!).getByText(enUS.productionMaterials.fields.issueDate),
+    ).toBeVisible();
+    expect(within(card!).getByText('6.00')).toBeVisible();
+    expect(
+      within(card!).getByText(enUS.productionMaterials.status.draft),
+    ).toBeVisible();
   });
 });
 

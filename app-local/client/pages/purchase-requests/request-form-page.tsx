@@ -1,3 +1,4 @@
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import {
   ApiClientError,
   useApiClient,
@@ -246,6 +247,7 @@ function RequestForm({
   onNotEditable,
 }: RequestFormProps): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const toaster = useToaster();
   const navigate = useNavigate();
   const location = useLocation();
@@ -519,7 +521,9 @@ function RequestForm({
                           min={0}
                           step={1}
                           precision={4}
-                          unit={(items ?? []).find((item) => item.id === line.itemId)?.unitCode}
+                          unit={(items ?? []).find((item) => item.id === line.itemId)?.unitCode
+                            ? unitName(dictionaries.data, (items ?? []).find((item) => item.id === line.itemId)!.unitCode)
+                            : undefined}
                           disabled={busy}
                         />
                       </CellField>
@@ -542,6 +546,7 @@ function RequestForm({
                           min={0}
                           step={1}
                           precision={2}
+                          unit='¥'
                           disabled={busy}
                         />
                       </CellField>

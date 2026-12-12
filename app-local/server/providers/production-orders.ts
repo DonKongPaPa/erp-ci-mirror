@@ -117,6 +117,8 @@ export interface WorkOrderQuery {
   readonly status?: string;
   readonly salesOrderId?: string;
   readonly productId?: string;
+  /** RS-MFG-015：内部生产单详情用它列出其下工单。 */
+  readonly internalProductionOrderId?: string;
   readonly from?: string;
   readonly to?: string;
   readonly page: number;
@@ -676,6 +678,9 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
     if (query.status !== undefined) filter.status = query.status;
     if (query.salesOrderId !== undefined) filter.salesOrderId = query.salesOrderId;
     if (query.productId !== undefined) filter.productId = query.productId;
+    if (query.internalProductionOrderId !== undefined) {
+      filter.internalProductionOrderId = query.internalProductionOrderId;
+    }
     const rows = await this.database.repository<Row>('workOrders').findMany({
       filter: Object.keys(filter).length === 0 ? undefined : filter as never,
     });

@@ -17,7 +17,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import ExpenseDetailPage from '../../client/pages/expenses/detail/index.js';
@@ -54,6 +54,18 @@ const notFound = () => new Response(null, { status: 404 });
 const pageOf = (items: unknown[]) => ({
   items, total: items.length, page: 1, pageSize: 20,
 });
+
+/** jsdom 没有布局：按查询串回答断点，手机认 max-width。 */
+function viewport(width: number): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: width >= 768 ? !query.includes('max-width') : query.includes('max-width'),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
+afterEach(() => vi.unstubAllGlobals());
 
 const supplier = {
   id: 's1', code: 'SU1', name: 'Sample Vendor',
@@ -312,13 +324,19 @@ describe('R-065 finance pages', () => {
     };
     await renderAt('/expenses', finance());
 
-    const amount = await screen.findByText('1,200.00', {}, WAIT);
-    expect(amount).toHaveClass('text-right');
-    expect(amount).toHaveClass('tabular-nums');
+    // RS-FIN-001：总金额与「本币总金额」两列同值，各自右对齐、带千分位。
+    const amounts = await screen.findAllByText('¥1,200.00', {}, WAIT);
+    expect(amounts).toHaveLength(2);
+    for (const amount of amounts) {
+      expect(amount).toHaveClass('text-right');
+      expect(amount).toHaveClass('tabular-nums');
+    }
     const header = await screen.findByRole('columnheader', { name: 'Total amount' }, WAIT);
     expect(header.querySelector('.text-right')).not.toBeNull();
+    const localHeader = await screen.findByRole('columnheader', { name: 'Local total amount' }, WAIT);
+    expect(localHeader.querySelector('.text-right')).not.toBeNull();
     // 空金额留空，不能补成 0.00。
-    expect(screen.queryByText('0.00')).toBeNull();
+    expect(screen.queryByText('¥0.00')).toBeNull();
   });
 
   it('registers an invoice receipt with no binding in one step', async () => {
@@ -724,5 +742,106 @@ describe('复刻补齐：财务列表的资金账户/经办人/项目/币种', (
     for (const name of ['Handler', 'Project', 'Currency', enUS.erp.fields.note]) {
       expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
     }
+  });
+
+  it('手机卡片：单号 + 状态 + 收款方与金额，其余列不上卡', async () => {
+    viewport(375);
+    answer = (call) => {
+      if (call.path === 'expenses' || call.path.startsWith('expenses?'))
+        return pageOf([record({
+          expenseDate: '2026-11-20',
+          remark: 'Hidden remark',
+          fundAccountCode: 'BANK-A',
+          fundAccountLabel: 'Hidden fund account',
+          handler: { userId: 'u1', name: 'Sam Finance' },
+          projectCode: 'PRJ-1',
+          projectLabel: 'Hidden project',
+          currencyCode: 'USD',
+          totalAmount: 1200,
+        })]);
+      return lookups(call);
+    };
+    await renderAt('/expenses', finance());
+
+    // 先等到真实记录（不是骨架卡），再做卡片断言。
+    const title = await screen.findByRole(
+      'link',
+      { name: 'EXP-20261128-0001' },
+      WAIT,
+    );
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const card = title.closest('li')!;
+    expect(title).toHaveAttribute('href', '/expenses/f1');
+    expect(within(card).getByText('Draft')).toBeVisible();
+    expect(within(card).getByText('Payee')).toBeVisible();
+    expect(within(card).getByText('Sample Vendor')).toBeVisible();
+    expect(within(card).getByText('Total amount')).toBeVisible();
+    expect(within(card).getByText('¥1,200.00')).toBeVisible();
+    expect(within(card).getAllByRole('term')).toHaveLength(2);
+    expect(within(card).getByRole('button', {
+      name: 'Actions for EXP-20261128-0001',
+    })).toBeVisible();
+    // 规则 43：不重复所有列 —— 日期、类型、资金账户、经办人、项目、币种与备注留在表格与详情。
+    for (const hidden of [
+      'Expense date',
+      '2026-11-20',
+      'Expense type',
+      'Fund account',
+      'Hidden fund account',
+      'Handler',
+      'Sam Finance',
+      'Project',
+      'Hidden project',
+      'Currency',
+      'USD',
+      'Hidden remark',
+      'Supplier',
+    ]) {
+      expect(within(card).queryByText(hidden)).toBeNull();
+    }
+  });
+});
+
+/** RS-FIN-008：到票列表的「开票方」「发票号码」两列；开票方读 issuerName，不是 payeeName。 */
+describe('RS-FIN-008：到票记录列表的开票方与发票号码', () => {
+  const invoiceRecord = () => record({
+    id: 'r1', docNo: 'RCV-20261128-0001', invoiceDate: '2026-11-28',
+    expenseDate: undefined,
+    invoiceTypeCode: null, invoiceTypeLabel: null,
+    issuerName: 'Fictional Issuer Co', invoiceNo: 'INV-FICTIONAL-001',
+    payeeName: 'Wrong Payee Name', supplier: { ...supplier, name: 'Fictional Supplier' },
+    handler: null, projectLabel: null, currencyCode: null,
+    remark: '', totalAmount: 80,
+  });
+
+  it('到票列表显示开票方与发票号码两列，值取自 issuerName / invoiceNo', async () => {
+    answer = (call) => {
+      if (call.path === 'invoice-receipts' || call.path.startsWith('invoice-receipts?'))
+        return pageOf([invoiceRecord()]);
+      return lookups(call);
+    };
+    await renderAt('/invoice-receipts', finance());
+
+    expect(await screen.findByRole('columnheader', { name: 'Issuer' }, WAIT)).toBeVisible();
+    expect(await screen.findByRole('columnheader', { name: 'Invoice number' }, WAIT)).toBeVisible();
+    // 先等到真实记录行（不是骨架），再断言单元格值。
+    const link = await screen.findByRole('link', { name: 'RCV-20261128-0001' }, WAIT);
+    const row = link.closest('tr')!;
+    expect(within(row).getByText('Fictional Issuer Co')).toBeVisible();
+    expect(within(row).getByText('INV-FICTIONAL-001')).toBeVisible();
+    // payeeName 只是供应商列的回退，不得冒充开票方。
+    expect(within(row).queryByText('Wrong Payee Name')).toBeNull();
+  });
+
+  it('支出记录列表不显示开票方与发票号码列', async () => {
+    answer = (call) => {
+      if (call.path === 'expenses' || call.path.startsWith('expenses?'))
+        return pageOf([record()]);
+      return lookups(call);
+    };
+    await renderAt('/expenses', finance());
+    expect(await screen.findByRole('columnheader', { name: 'Expense number' }, WAIT)).toBeVisible();
+    expect(screen.queryByRole('columnheader', { name: 'Issuer' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Invoice number' })).toBeNull();
   });
 });

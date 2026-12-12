@@ -71,7 +71,7 @@ const expectCreated = async (response: Response): Promise<Row> => {
 // R-096 第五片之二：旧适配层的窄选项端点已下线；等价断言在 customers-api /
 // suppliers-api 的 options 测试里（只回 id/code/name、无读动作 403）。
 
-test('物料选项：只回 id/code/name/spec/unit，q 搜编码与名称，无读动作 403', async ({
+test('物料选项：回 id/code/name/spec/unit 与五个明细属性，q 搜编码与名称，无读动作 403', async ({
   testApp,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -84,12 +84,20 @@ test('物料选项：只回 id/code/name/spec/unit，q 搜编码与名称，无�
   })));
   const tag = unique('ITEM');
   const price = 987654.32;
+  const brand = `品牌${tag}`;
+  const manufacturerModel = `型号${tag}`;
+  const englishName = `English ${tag}`;
+  const barcode = `BC${tag}`;
   const item = await expectCreated(await admin.fetch('/items', write({
     name: `物料${tag}`,
     itemType: 'material',
     unitCode,
     spec: `规格${tag}`,
     basePurchasePrice: price,
+    brand,
+    manufacturerModel,
+    englishName,
+    barcode,
   })));
   const otherName = `物料${unique('OTHER')}`;
   await expectCreated(await admin.fetch('/items', write({
@@ -106,8 +114,24 @@ test('物料选项：只回 id/code/name/spec/unit，q 搜编码与名称，无�
   const body = await jsonOf(byName);
   expect(body.items?.map((row) => String(row.id))).toEqual([String(item.id)]);
   for (const row of body.items ?? []) {
-    expect(Object.keys(row).sort()).toEqual(['code', 'id', 'name', 'spec', 'unit']);
+    expect(Object.keys(row).sort()).toEqual([
+      'barcode',
+      'brand',
+      'categoryCode',
+      'code',
+      'englishName',
+      'id',
+      'manufacturerModel',
+      'name',
+      'spec',
+      'unit',
+    ]);
     expect(String(row.unit)).toBe(`单位${unitCode}`);
+    expect(row.brand).toBe(brand);
+    expect(row.manufacturerModel).toBe(manufacturerModel);
+    expect(row.englishName).toBe(englishName);
+    expect(row.barcode).toBe(barcode);
+    expect(row.categoryCode).toBeNull();
   }
   // 价格不能出现在窄读回包里。
   expect(JSON.stringify(body).includes(String(price))).toBe(false);

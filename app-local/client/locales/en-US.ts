@@ -5,10 +5,12 @@ import systemEnUS from './system/en-US.js';
 import devTools from '../extensions/dev-account-switcher/locales/en-US.js';
 import requirementsBoard from '../extensions/dev-requirements-board/locales/en-US.js';
 import confirmations from '../extensions/dev-confirmations/locales/en-US.js';
+import acceptance from '../extensions/dev-acceptance/locales/en-US.js';
 import feedback from '../extensions/dev-feedback/locales/en-US.js';
 import designSamples from '../extensions/dev-design-samples/locales/en-US.js';
 
 const enUS = {
+  combobox: { remove: 'Remove chip' },
   // The template's own copy: the shell, the sign-in pages, shared components and the homepage. Keep it in
   // `./system/` so a template upgrade can replace it without touching the application's copy below.
   ...systemEnUS,
@@ -57,6 +59,8 @@ const enUS = {
     // R-096 第四片：供应商管理分组与供应商页；往来单位入口已从侧栏移除。
     supplierManagement: 'Supplier management',
     suppliers: 'Suppliers',
+    // R-071 条目 10 / R-015：供应商报价列表。
+    supplierQuotations: 'Supplier quotations',
     inventory: 'Items & inventory',
     items: 'Items',
     stock: 'Stock',
@@ -70,6 +74,7 @@ const enUS = {
     inspections: 'Incoming inspections',
     financeRequests: 'Payment requests & expense claims',
     salesOrders: 'Sales orders',
+    salesTargets: 'Employee targets',
     quotations: 'Quotations',
     quotationParams: 'Quotation parameters',
     quotationFormulas: 'Quotation formulas',
@@ -112,6 +117,8 @@ const enUS = {
     productionStats: 'Production statistics board',
     workReports: 'Work reports',
     workOrders: 'Work orders',
+    // RS-MFG-015: client entry for internal production orders.
+    internalProductionOrders: 'Internal production orders',
     // R-020 W3-2：按工单领料单与退料单。
     productionIssueDocs: 'Issue documents',
     materialReturnDocs: 'Material returns',
@@ -119,6 +126,14 @@ const enUS = {
     productUnits: 'Product unit codes',
     // R-067: the read-only change list sits after the five MES setting pages.
     processDocChanges: 'Recent process document changes',
+    skipToMain: 'Skip to main content',
+  },
+  commandPalette: {
+    title: 'Search pages',
+    description: 'Jump to a page by name',
+    placeholder: 'Search pages…',
+    searchLabel: 'Search pages',
+    empty: 'No matching pages',
   },
   settings: {
     ...systemEnUS.settings,
@@ -139,9 +154,127 @@ const enUS = {
     employees: 'Employees',
     employeesDescription:
       'Maintain employee profiles, positions, job grades and reporting lines.',
+    // Dictionary maintenance moved off the employee list onto its own settings page.
+    employeeDictionaries: 'Positions & grades',
+    employeeDictionariesDescription:
+      'Maintain the position and job-grade dictionaries used by employee profiles.',
+    // RS-SAL-036: sales flow stage administration under the business settings category.
+    salesFlowStages: 'Sales flow stages',
+    salesFlowStagesDescription:
+      'Maintain the stages of the sales flow. At most 15 stages; deactivate a stage instead of deleting it.',
     imports: 'Data import',
     importsDescription:
       'Import UTF-8 CSV files into master data and opening stock. Root only.',
+  },
+  // RS-SET-026: global reminder days, five groups with legacy defaults.
+  reminderDays: {
+    title: 'Reminder settings',
+    description: 'Five global reminder groups (0-99). The home delivery reminder uses the sales delivery value as its default.',
+    pendingConfirmation: 'The production delivery, work order and operation groups now drive the home reminder tabs; the scope in use is pending customer confirmation.',
+    salesDelivery: 'Sales order delivery',
+    purchaseDelivery: 'Purchase order delivery',
+    productionDelivery: 'Production delivery',
+    workOrder: 'Work orders',
+    operation: 'Operations',
+    save: 'Save settings',
+    saving: 'Saving',
+    saved: 'Reminder days saved',
+    saveFailed: 'Save failed',
+    loadFailed: 'Failed to load reminder days',
+  },
+  // RS-SET-025: business notification rules.
+  notificationRules: {
+    title: 'Notification settings',
+    description: 'Configure rules by document type, trigger and recipient. The recipient can be the approvers (default), a role, or one person.',
+    docTypeLabel: 'Document type',
+    triggerLabel: 'Trigger',
+    notifierLabel: 'Recipient',
+    notifier: { approver: 'Approvers' },
+    recipientLabel: 'Notify',
+    recipient: {
+      approver: 'Approvers',
+      role: 'A role',
+      user: 'One person',
+      roleValue: 'Role: {{name}}',
+      userValue: 'Person: {{name}}',
+    },
+    roleLabel: 'Role',
+    rolePlaceholder: 'Select a role',
+    personLabel: 'Person',
+    personPlaceholder: 'Select a person',
+    personSearch: 'Search by name',
+    personEmpty: 'No matching active employee',
+    personLoading: 'Loading people',
+    personLoadFailed: 'Failed to load people',
+    personRetry: 'Retry',
+    personClear: 'Clear',
+    status: 'Status',
+    actions: 'Actions',
+    active: 'Active',
+    inactive: 'Inactive',
+    create: 'Create rule',
+    deactivate: 'Deactivate',
+    activate: 'Activate',
+    empty: 'No notification rules yet.',
+    docType: {
+      financeRequestDocs: 'Expense and reimbursement',
+      purchaseRequests: 'Purchase request',
+      documentCorrections: 'Document correction',
+    },
+    trigger: { submit: 'Submit', approve: 'Approved', reject: 'Rejected' },
+    created: 'Rule created',
+    saveFailed: 'Save failed',
+    loadFailed: 'Failed to load notification rules',
+  },
+  // RS-SET-019: global precision. Legacy default is 3 for qty and price; never lower it.
+  precisionSettings: {
+    title: 'Data precision',
+    description: 'Set decimal places for quantity and price on newly opened documents (default 3). Existing documents are not recalculated.',
+    qty: 'Quantity decimal places',
+    price: 'Price decimal places',
+    rule: 'Precision can only be raised, never lowered: going back would drop digits already entered at the higher precision.',
+    save: 'Save settings',
+    saving: 'Saving',
+    saved: 'Precision settings saved',
+    saveFailed: 'Save failed',
+    loadFailed: 'Failed to load precision settings',
+    cannotDecrease: 'Precision cannot be lowered',
+  },
+  // RS-SET-027: three built-in print templates; set the default, no designer.
+  docPrintTemplates: {
+    title: 'Print templates',
+    description: 'One triplicate template for each of the three documents printed every day; only the default is configurable here.',
+    name: {
+      internalUse: 'Internal issue',
+      salesIssue: 'Sales issue',
+      purchaseReceipt: 'Purchase receipt',
+    },
+    docType: {
+      'internal-use': 'Internal issue',
+      'sales-issue': 'Sales issue',
+      'purchase-receipt': 'Purchase receipt',
+    },
+    maxLines: 'Max lines: {{count}}',
+    default: 'Current default',
+    setDefault: 'Set as default',
+    noDesigner: 'Layouts are code constants; the legacy designer fields were never captured, so no designer is offered.',
+    saved: 'Default template saved',
+    saveFailed: 'Failed to save the default template',
+    loadFailed: 'Failed to load print templates',
+  },
+  // RS-SET-030: download center.
+  downloadCenter: {
+    title: 'Download center',
+    description: 'View export records generated by the system.',
+    note: 'Only export metadata is kept; exported files are not stored. Re-export from Reports when you need the file.',
+    report: 'Report',
+    user: 'User',
+    at: 'Exported at',
+    rowCount: 'Rows',
+    actions: 'Actions',
+    reexport: 'Re-export',
+    empty: 'No export records yet.',
+    loadFailed: 'Failed to load export records',
   },
   // The quality page's own copy, one group for the whole feature.
   quality: {
@@ -216,6 +349,7 @@ const enUS = {
         confirm: 'Confirm',
         dispatch: 'Dispatch',
         rejudge: 'Rejudge',
+        triage: 'Triage',
       },
       transitions: 'History',
       transitionsEmpty: 'No transitions yet.',
@@ -374,6 +508,9 @@ const enUS = {
       unavailable: 'You cannot view screening details.',
       // R-003：草稿唯一的动作「确认并派单」，表单里四项都能改；单独的「确认」没有入口。
       reviewDispatch: 'Confirm & dispatch',
+      // R-117: the shipping-quality owner's first-pass triage, between review and dispatch.
+      triage: 'Triage',
+      triageDone: 'Triage recorded',
       // R-002: where each draft came from — which engine, and why the model did not run.
       engines: {
         rules: 'Rules',
@@ -570,6 +707,17 @@ const enUS = {
       retryUpload: 'Retry upload',
       removeFailedUpload: 'Remove',
       removeAttachment: 'Remove attachment',
+      attachmentImages: 'Images',
+      attachmentFiles: 'Files',
+      attachmentPending: 'Files to send',
+      attachmentUpload: 'Upload',
+      attachmentPreview: 'Preview {name}',
+      attachmentDownload: 'Download {name}',
+      attachmentRemoveTitle: 'Remove this attachment?',
+      attachmentRemoveDescription: '“{name}” will be removed from this feedback sheet.',
+      attachmentRemoveConfirm: 'Remove',
+      attachmentPrevious: 'Previous attachment',
+      attachmentNext: 'Next attachment',
       submit: 'Submit feedback',
       save: 'Save changes',
       created: 'Feedback sheet submitted',
@@ -657,6 +805,9 @@ const enUS = {
     activate: 'Activate',
     positions: 'Positions',
     grades: 'Job grades',
+    dictionaries: 'Positions & grades',
+    batchImport: 'Bulk import',
+    downloadTemplate: 'Download template',
     inactive: 'Inactive',
     create: 'Create',
     created: 'Dictionary entry created',
@@ -914,6 +1065,9 @@ const enUS = {
     expenseAmount: 'Expense amount',
     invoiceAmount: 'Invoice amount',
     totalAmount: 'Total amount',
+    localTotalAmount: 'Local total amount',
+    systemSupplier: 'System supplier',
+    bindSalesOrder: 'Bind sales orders',
     orderPayable: 'Order payable amount',
     paidBefore: 'Paid before',
     invoicedBefore: 'Invoiced before',
@@ -953,13 +1107,31 @@ const enUS = {
       orderDuplicated: 'The same order can appear on only one line.',
       reconRequired: 'Select a payable reconciliation.',
       reconDuplicated: 'The same reconciliation can appear on only one line.',
+      saleOrderRequired: 'Select a sales order.',
+      saleOrderDuplicated: 'The same sales order can appear on only one line.',
       amountRequired: 'Fill in the amount.',
       amountInvalid:
         'Enter an amount greater than 0, with at most two decimals.',
     },
   },
   erp: {
-    partyPick: { supplier: 'Select supplier', customer: 'Select customer' },
+    partyPick: {
+      supplier: 'Select supplier',
+      customer: 'Select customer',
+      search: 'Search by code or name',
+      pick: 'Pick',
+      emptyDetail: 'Select a row to see its details',
+      titleSupplier: 'Select a supplier',
+      titleCustomer: 'Select a customer',
+      titleWarehouse: 'Select a warehouse',
+      titleProject: 'Select a project',
+      titleItem: 'Select an item',
+    },
+    // R-022 复刻补齐（第三批）RS-SAL-008：连续新建勾选框。
+    continueCreate: 'Continue creating',
+    // RS-PUR-005 / RS-INV-010 / 017: list import and export entries.
+    listImport: 'Import',
+    listExport: 'Export',
     actions: {
       create: 'Create',
       save: 'Save',
@@ -984,6 +1156,27 @@ const enUS = {
       actions: 'Actions',
       actionsFor: 'Actions for {{name}}',
     },
+    // P0: contact row columns and narrow-card labels shared by customers and suppliers.
+    contactColumns: {
+      primary: 'Primary contact',
+      name: 'Name',
+      phone: 'Phone',
+      email: 'Email',
+      socialMediaType: 'Social media type',
+      socialAccount: 'Social media account',
+      department: 'Department',
+      title: 'Title',
+      decisionRole: 'Decision role',
+      actions: 'Actions',
+      setPrimary: 'Set as primary contact',
+      remove: 'Remove contact',
+      card: 'Contact',
+    },
+    // P0: an empty dictionary shows this instead of a dead dropdown, plus the maintenance link.
+    dictSelect: {
+      empty: 'No values yet',
+      manage: 'Add in the business dictionary',
+    },
     archiveSelect: {
       placeholder: 'Select…',
       search: 'Search by code or name',
@@ -992,6 +1185,9 @@ const enUS = {
       error: 'Failed to load options',
       retry: 'Retry',
       clear: 'Clear',
+    },
+    listData: {
+      stale: 'Could not refresh this data. The values shown may be out of date.',
     },
     list: {
       filters: 'Filters',
@@ -1014,6 +1210,7 @@ const enUS = {
       images: 'Images',
       files: 'Files',
       unknown: 'File',
+      empty: 'No attachments',
       pending: 'Files to attach',
       upload: 'Upload',
       preview: 'Preview {{name}}',
@@ -1063,6 +1260,11 @@ const enUS = {
     actions: {
       addContactRecord: 'Add contact record',
       addContactRecordDescription: 'Add a contact record for this customer.',
+      // RS-CUS-009: the row-end state toggles (no sub-account action).
+      hideFromMall: 'Hide from mall',
+      showInMall: 'Unhide',
+      recommend: 'Recommend',
+      unrecommend: 'Remove recommendation',
     },
     // R-096 第二批：客户详情的页签、往来页签与收款动作。
     ledger: {
@@ -1094,6 +1296,8 @@ const enUS = {
       tagCodes: 'Customer tags',
       legalPerson: 'Legal representative',
       followUpStatusCode: 'Follow-up status',
+      // RS-CUS-013: legacy external account id, recorded as plain text only.
+      legacyAccount: 'Bound account',
       customFields: 'Custom fields',
       entityType: 'Entity type',
       primaryContact: 'Primary contact / phone / title',
@@ -1103,7 +1307,21 @@ const enUS = {
       level: 'Level',
       followUpStatus: 'Follow-up status',
       lastContactAt: 'Contact record',
+      // RS-CUS-022: the details section follows the legacy order.
+      companyAddress: 'Company address',
+      creditCode: 'Credit code',
+      createdBy: 'Created by',
+      updatedAt: 'Last modified',
+      // RS-CUS-009: row-end state markers.
+      hiddenFromMall: 'Hidden',
+      isRecommended: 'Recommended',
     },
+    // RS-CUS-006: list export.
+    export: 'Export',
+    hidden: 'Hidden',
+    recommended: 'Recommended',
+    // RS-CUS-022: the customer detail "Details" section (legacy order).
+    info: { title: 'Details' },
     // 复刻补齐第 2 条：列表筛选面板。
     filters: {
       source: 'Source',
@@ -1128,16 +1346,26 @@ const enUS = {
       primary: 'Primary',
       setPrimary: 'Set as primary contact',
       add: 'Add contact',
+      addDescription: 'Add a contact person to this customer; it appears in the contact list right after saving.',
       remove: 'Remove contact',
+      removeTitle: 'Remove contact "{{name}}"?',
+      removeDescription: 'It will be deleted from the server when you save; it will not come back after refreshing. Removing it here only takes it off the form until then.',
       empty: 'No contacts yet',
     },
     address: {
       title: 'Delivery addresses',
+      // P0: the form names the dictionary picker and this customer's address list differently.
+      formTitle: "This customer's delivery addresses",
+      fromDictionary: 'Pick from the address dictionary',
+      // RS-CUS-018: the delivery-address dropdown referencing the delivery_address dict.
+      deliveryAddress: 'Delivery address',
       address: 'Address',
       isDefault: 'Default address',
       default: 'Default',
       add: 'Add address',
       remove: 'Remove address',
+      removeTitle: 'Remove delivery address "{{address}}"?',
+      removeDescription: 'It will be deleted from the server when you save; it will not come back after refreshing. Removing it here only takes it off the form until then.',
       setDefault: 'Set as default',
       empty: 'No delivery addresses yet',
     },
@@ -1201,6 +1429,50 @@ const enUS = {
       createdToast: 'Contact record added',
     },
   },
+  // R-071 条目 10 / R-015：供应商报价列表与新建弹窗。
+  supplierQuotations: {
+    title: 'Supplier quotations',
+    description:
+      'Item prices quoted by suppliers. Voiding only flips the status; nothing is deleted.',
+    newTitle: 'New quotation',
+    newFromSupplier: 'New quotation',
+    searchLabel: 'Search by quotation no. or item code / name',
+    empty: 'No supplier quotations yet',
+    voidAction: 'Void',
+    createdToast: 'Quotation {{no}} created',
+    voidedToast: 'Quotation voided',
+    voidFailedToast: 'Void failed. Try again.',
+    form: {
+      description: 'The quotation number is issued as a BJ number; the validity window is optional.',
+      supplierPlaceholder: 'Pick a supplier',
+      quoteMethodPlaceholder: 'Defaults to standard',
+    },
+    fields: {
+      quotationNo: 'Quotation no.',
+      supplier: 'Supplier',
+      item: 'Item',
+      itemCode: 'Item code',
+      itemName: 'Item name',
+      quoteMethod: 'Quote method',
+      quoteDate: 'Quote date',
+      taxIncludedPrice: 'Tax-included price',
+      validity: 'Price validity',
+      validFrom: 'Valid from',
+      validUntil: 'Valid until',
+    },
+    filters: {
+      from: 'Quote date from',
+      to: 'Quote date to',
+      validOn: 'Valid on',
+    },
+    status: { void: 'Voided' },
+    errors: {
+      dateInvalid: 'Dates must be written as YYYY-MM-DD.',
+      dateOrder: 'Valid-until cannot be earlier than valid-from.',
+      priceRequired: 'The tax-included price must be zero or more.',
+      priceDecimals: 'The tax-included price allows at most four decimals.',
+    },
+  },
   // R-096 第四片：供应商档案与联系人小表；没有交货地址，状态承接供应商准入。
   suppliers: {
     title: 'Suppliers',
@@ -1216,6 +1488,13 @@ const enUS = {
     profile: { title: 'Supplier profile' },
     relatedOrders: 'Related orders',
     relatedOrdersCount: 'Related orders ({{count}})',
+    // RS-PUR-007: row-end state toggles (no sub-account action).
+    actions: {
+      hideFromMall: 'Hide from mall',
+      showInMall: 'Unhide',
+      recommend: 'Recommend',
+      unrecommend: 'Remove recommendation',
+    },
     form: {
       editTitle: 'Edit supplier',
       editDescription: 'The code {{code}} cannot be changed.',
@@ -1230,7 +1509,12 @@ const enUS = {
       payeeBankName: 'Payee bank',
       payeeBankCode: 'Bank code',
       legalPerson: 'Legal person',
+      // RS-PUR-012: legacy external account id, recorded as plain text only.
+      legacyAccount: 'Bound account',
     },
+    // RS-PUR-007: row-end state markers.
+    hidden: 'Hidden',
+    recommended: 'Recommended',
     // R-015 batch 3: the form's custom-fields section, attachments, list filters and the pay action.
     custom: {
       title: 'Custom fields',
@@ -1254,6 +1538,8 @@ const enUS = {
       setPrimary: 'Set as primary contact',
       add: 'Add contact',
       remove: 'Remove contact',
+      removeTitle: 'Remove contact "{{name}}"?',
+      removeDescription: 'It will be deleted from the server when you save; it will not come back after refreshing. Removing it here only takes it off the form until then.',
       empty: 'No contacts yet',
     },
     createdToast: 'Created supplier "{{name}}"',
@@ -1283,6 +1569,7 @@ const enUS = {
       stockTransactions: 'Stock movements',
       boms: 'BOM',
       printLabel: 'Print label',
+      supplierQuotations: 'Supplier quotations',
     },
     relations: {
       purchases: 'Purchase records',
@@ -1294,6 +1581,10 @@ const enUS = {
     stockTransactions: { empty: 'No stock movements yet' },
     boms: { empty: 'No BOM yet', yes: 'Yes', no: 'No', none: '—' },
     printLabel: { button: 'Print label', unavailable: 'Label printing is not enabled.' },
+    supplierQuotations: {
+      placeholder: 'Supplier quotations are maintained in the purchasing module and are not shown here.',
+      viewList: 'View supplier quotations',
+    },
     view: {
       list: 'Item list',
       units: 'Units of measure',
@@ -1309,6 +1600,18 @@ const enUS = {
       supplierQuoteUnavailable: 'Supplier quotations (quotation list not available yet)',
       setService: 'Set as service item',
       continuousCreate: 'Keep creating',
+      import: 'Import',
+      export: 'Export',
+    },
+    exportFailed: 'Could not export the items. Try again.',
+    // RS-ITM-015: downstream document entries on the item detail drawer.
+    orderActions: {
+      title: 'Create a document',
+      description: 'Jump to the new document form with this item as the query parameter.',
+      purchase: 'Purchase order',
+      sales: 'Sales order',
+      inbound: 'Inbound document',
+      outbound: 'Outbound document',
     },
     searchLabel: 'Search by code, name, specification, legacy code or barcode',
     empty: 'No items yet',
@@ -1433,15 +1736,31 @@ const enUS = {
       // SIMU-F06：回链文案自述「请购单 + 单据号」；没有请购单读权限的会话只看到不带编号的一句。
       sourceRequestLink: 'Purchase request {{docNo}}',
       sourceRequestPlain: 'Purchase request',
+      // RS-PUR-023：采购详情的上游销售订单回链。
+      upstreamSalesOrder: 'Upstream sales order',
       orderDate: 'Order date',
       submittedAt: 'Submitted at',
       item: 'Item',
       itemInLine: 'Item, line {{row}}',
       unit: 'Unit',
+      // RS-PUR-015：采购明细的目录与条码，从物品档案联读。
+      category: 'Category',
+      barcode: 'Barcode',
+      // RS-SAL-005：明细五列只读物品属性，买卖两侧共用。
+      brand: 'Brand',
+      manufacturerModel: 'Manufacturer model',
+      englishName: 'English name',
       price: 'Unit price',
       priceInLine: 'Unit price, line {{row}}',
       qty: 'Quantity',
       qtyInLine: 'Quantity, line {{row}}',
+      // RS-SAL-005: unit relation / base quantity / auxiliary unit, recorded only.
+      unitRelation: 'Unit relation',
+      unitRelationInLine: 'Unit relation, line {{row}}',
+      baseQty: 'Base quantity',
+      baseQtyInLine: 'Base quantity, line {{row}}',
+      auxUnit: 'Auxiliary unit',
+      auxUnitInLine: 'Auxiliary unit, line {{row}}',
       amount: 'Amount',
       totalAmount: 'Total amount',
       lines: 'Lines',
@@ -1470,13 +1789,35 @@ const enUS = {
       taxRateInLine: 'Tax rate, line {{row}}',
       deliveryDateInLine: 'Delivery date, line {{row}}',
       noteInLine: 'Line note, line {{row}}',
+      pickDeliveryAddress: 'Pick a preset address',
+      noDeliveryAddressPreset: 'No preset address yet — type the address directly.',
+      pickContact: 'Change contact',
     },
     actions: {
+      changeHandler: 'Change handler',
+      // 列头「一键填充」的按钮文字：要和行内的日期输入框一眼区分。
+      fillDeliveryDate: 'Fill all rows',
       cancelOrder: 'Cancel order',
       addLine: 'Add line',
       removeLine: 'Remove line {{row}}',
       saveDraft: 'Save draft',
       generate: 'Generate',
+      // R-022 第三批 RS-SAL-016：销售订单列表行末复制。
+      copy: 'Copy',
+    },
+    // RS-SAL-007 / RS-PUR-017: batch import and template download on the new form.
+    importLines: {
+      label: 'Batch import',
+      template: 'Download template',
+      imported: 'Imported {{count}} line(s)',
+      failed: 'Import failed',
+      rowError: 'Line {{row}}: {{message}}',
+    },
+    // R-022 第三批 RS-SAL-003：销售订单新建页的扫码录单。
+    scan: {
+      label: 'Scan item into order',
+      placeholder: 'Scan or type an item barcode / code, press Enter to add',
+      action: 'Add',
     },
     // R-021 条目 8：采购从销售订单选择。
     pickSalesOrderAction: 'Select from sales orders',
@@ -1493,6 +1834,8 @@ const enUS = {
     form: {
       header: 'Header',
       choose: 'Select',
+      // 2026-12-04 proxy entry: the handler may be someone else, but who entered it stays visible.
+      handlerProxyHint: 'Entered by {{actor}} on behalf of {{handler}}',
       linesHint:
         'Choosing an item fills in its unit. The price is optional. An item can appear on only one line.',
       linesEmpty: 'No lines yet. Select "Add line" to add one.',
@@ -1519,6 +1862,8 @@ const enUS = {
       taxRateInvalid:
         'The tax rate must be between 0 and 100, with at most two decimals.',
       noteTooLong: 'The line note is too long.',
+      auxUnitTooLong:
+        'The unit relation and auxiliary unit are limited to 32 characters.',
     },
     money: '¥{{amount}}',
   },
@@ -1535,6 +1880,20 @@ const enUS = {
       '{{orderNo}} · Only a draft can be changed; it stays a draft after saving.',
     detailTitle: 'Purchase order details',
     handlerLabel: 'Buyer',
+    // RS-PUR-023：上游销售订单只给有采购订单写权限的人改；其他人只读。
+    upstream: {
+      pick: 'Bind upstream sales order',
+      empty: 'Not bound',
+      link: 'Sales order {{orderNo}}',
+    },
+    // RS-PUR-023：这是记录状态，不接打印功能。
+    printStatus: {
+      label: 'Print status',
+      unprinted: 'Not printed',
+      printed: 'Printed',
+      markPrinted: 'Mark as printed',
+      updated: 'Print status saved',
+    },
     deliveryAddress: 'Delivery address',
     payableLabel: 'Payable total',
     paidLabel: 'Paid amount',
@@ -1679,6 +2038,7 @@ const enUS = {
       edit: 'Edit',
       submit: 'Submit for approval',
       void: 'Void',
+      withdraw: 'Withdraw',
       convert: 'Convert to purchase order',
       saveDraft: 'Save draft',
       addLine: 'Add line',
@@ -1692,6 +2052,7 @@ const enUS = {
       saved: 'Saved purchase request "{{name}}"',
       submitted: 'Submitted purchase request "{{name}}"',
       voided: 'Voided purchase request "{{name}}"',
+      withdrawn: 'Withdrew purchase request "{{name}}"',
       converted: 'Converted purchase request "{{name}}" into a purchase order',
     },
     voidTitle: 'Void purchase request "{{name}}"?',
@@ -1711,6 +2072,16 @@ const enUS = {
       priceInvalid: 'Enter a valid expected price.',
     },
   },
+  // R-071 inspection-side item 6 (RS-IQC-007): read-only purchase inspection results; column and
+  // filter labels reuse the inspections group.
+  inspectionResults: {
+    title: 'Inspection results',
+    description: 'Read-only results of completed purchase inspections.',
+    empty: 'No inspection results yet.',
+    filters: {
+      all: 'All results',
+    },
+  },
   // R-070: incoming inspection orders. The four derived quantity columns are computed by the server.
   inspections: {
     title: 'Incoming inspections',
@@ -1726,6 +2097,7 @@ const enUS = {
       'No inspections yet. Create one to inspect a received purchase order.',
     search: 'Search inspection number or remark',
     actionsFor: 'Actions for {{name}}',
+    resultsLink: 'Inspection results',
     actions: {
       new: 'New inspection',
       edit: 'Edit',
@@ -1734,6 +2106,9 @@ const enUS = {
       void: 'Void',
       save: 'Save inspection',
       pickOrder: 'Choose purchase order',
+      pickSource: 'Choose source document',
+      // R-117: non-IQC scenes have no upstream to bring lines in; add them by item.
+      addLine: 'Add line',
       removeLine: 'Remove line',
       discard: 'Discard changes',
     },
@@ -1780,6 +2155,8 @@ const enUS = {
       workOrderOperation: 'Operation',
       workOrderOperationSummary: 'Inspected operation',
       referencedBy: 'Receipts referencing this inspection',
+      // R-117: the sales issue linked from an OQC inspection.
+      salesOut: 'Sales issue',
     },
     filters: {
       status: 'Status',
@@ -1792,14 +2169,20 @@ const enUS = {
     form: {
       header: 'Header',
       chooseOrder: 'Choose a purchase order',
+      // R-117: scene select and upstream field that changes with the scene.
+      chooseScene: 'Choose an inspection scene',
+      chooseSource: 'Choose {{scene}} document',
       choose: 'Choose',
       linesEmpty: 'Choose a purchase order to bring in its lines.',
+      linesEmptyManual: 'Pick an item, then choose Add line.',
       notEditable: 'Only a pending inspection can be edited.',
     },
     discardTitle: 'Discard changes to inspection "{{name}}"?',
     discardDescription: 'Your unsaved changes will be lost.',
     errors: {
       orderRequired: 'Choose a purchase order.',
+      // R-117: upstream is required for IPQC/FQC/OQC only; free skips it.
+      sourceRequired: 'Choose the upstream document.',
       dateRequired: 'Enter the inspection date.',
       dateInvalid: 'Enter a valid inspection date.',
       linesRequired: 'Add at least one inspection line.',
@@ -1824,6 +2207,8 @@ const enUS = {
       verdictInvalid: 'The verdict must be pass or fail.',
       fqcNotReleasable: 'This inspection cannot be used for production receipt yet.',
       fqcReleasableExceed: 'The receipt quantity exceeds the releasable balance.',
+      oqcNotReleasable: 'Outgoing inspection has not passed; this sales issue cannot be posted.',
+      oqcReleasableExceed: 'The issued quantity exceeds the OQC releasable balance.',
       orderInvalid: 'This purchase order cannot be used for an inspection.',
       operationRequired: 'Choose an operation.',
     },
@@ -1842,7 +2227,8 @@ const enUS = {
       void: 'Voided',
     },
     // R-070 加片二：三种场景与两种判定，颜色只作辅助，文字始终在。
-    scene: { iqc: 'IQC', ipqc: 'IPQC', fqc: 'FQC' },
+    // R-117: OQC and free inspections share the same table and endpoints.
+    scene: { iqc: 'IQC', ipqc: 'IPQC', fqc: 'FQC', oqc: 'OQC', free: 'Free' },
     verdict: { pass: 'Pass', fail: 'Fail' },
     inspectionType: {
       full: 'Full inspection',
@@ -1862,6 +2248,19 @@ const enUS = {
     pickOrder: 'Choose order {{orderNo}}',
     pick: 'Choose',
     noOrdersToPick: 'No purchase orders to inspect.',
+    pickSourceTitle: 'Choose the source document',
+    pickSourceHint:
+      'Only documents valid as this inspection source are listed. A short summary helps tell them apart.',
+    pickSourceSearch: 'Search by document number',
+    pickSource: 'Select {{docNo}}',
+    noSourcesToPick: 'No source documents to select.',
+    pickSourceColumns: {
+      docDate: 'Document date',
+      status: 'Status',
+      product: 'Product',
+      warehouse: 'Warehouse',
+      customer: 'Customer',
+    },
     voidTitle: 'Void {{name}}',
     voidDescription:
       'This inspection will be voided. This cannot be undone here.',
@@ -1895,6 +2294,9 @@ const enUS = {
       project: 'Project',
       approval: 'Approval',
       convertedRecord: 'Expense record',
+      lines: 'Lines',
+      lineAmount: 'Line amount',
+      lineNote: 'Line note',
     },
     status: {
       draft: 'Draft',
@@ -1938,6 +2340,8 @@ const enUS = {
       openRequest: 'Open finance request',
       openApproval: 'Open approval',
       openRecord: 'Open expense record',
+      addLine: 'Add line',
+      removeLine: 'Remove line',
     },
     toasts: {
       created: 'Created {{name}}',
@@ -1997,6 +2401,68 @@ const enUS = {
       done: 'Shipped',
       remaining: 'Not shipped',
       doneWord: 'shipped',
+      // RS-SAL-021 downstream actions: jump to the prefilled create form of each document.
+      invoice: 'Create invoice',
+      receive: 'Receive payment',
+      expense: 'Record expense',
+      requestFunds: 'Request payment',
+      returnDoc: 'Create return',
+    },
+    // RS-SAL-017: bulk downstream actions after selecting order rows. The old
+    // system lists the actions; its merge rules were not recoverable, so the
+    // merged documents follow the acceptance wording ("one document").
+    batch: {
+      selectAll: 'Select all orders on this page',
+      selectOrder: 'Select {{name}}',
+      selected: '{{count}} orders selected',
+      issue: 'Batch issue',
+      invoice: 'Merge invoice',
+      receipt: 'Merge receipt',
+      warehouse: 'Warehouse',
+      chooseWarehouse: 'Choose a warehouse',
+      date: 'Document date',
+      amountFor: 'Amount for {{name}}',
+      amountRange: 'Amount must be zero or more',
+      issueDescription: 'One draft outbound document is created per selected order.',
+      invoiceDescription: 'One invoice record is created with one line per selected order.',
+      receiptDescription: 'One receipt record is created with one line per selected order.',
+      currencyMixed: 'Selected orders must share one currency.',
+      submit: 'Create',
+      cancel: 'Cancel',
+      issued: 'Created {{count}} draft outbound documents',
+      issuedPartial: '{{succeeded}} created, {{failed}} failed',
+      issueFailedRows: 'Failed orders: {{rows}}. They are still selected.',
+      invoiced: 'Created one invoice record',
+      received: 'Created one receipt record',
+    },
+    // RS-SAL-022/023: six ledger tabs and the to-do list of the same order.
+    ledger: {
+      outbound: 'Outbound records',
+      invoice: 'Invoice records',
+      income: 'Receipt records',
+      requestFunds: 'Payment request records',
+      expense: 'Expense records',
+      return: 'Return records',
+      docNo: 'Document no.',
+      date: 'Date',
+      partner: 'Customer',
+      amount: 'Amount',
+      status: 'Status',
+      warehouse: 'Warehouse',
+      empty: 'No related documents yet',
+    },
+    todo: {
+      tab: 'To-do',
+      empty: 'No pending tasks for this order',
+      add: 'Add task',
+      createTitle: 'Add a to-do',
+      submit: 'Save task',
+      cancel: 'Cancel',
+      date: 'Completion date',
+      saveDate: 'Save date',
+      saved: 'Completion date saved',
+      created: 'Task added',
+      reviewer: 'Reviewer',
     },
     // R-022 replica 4: list columns, six filters and the footer totals.
     fields: {
@@ -2006,6 +2472,10 @@ const enUS = {
       payableTotal: 'Post-discount total',
       paidAmount: 'Received',
       invoicedAmount: 'Invoiced',
+      // RS-SAL-004: the seller comes from the sales_party business dictionary.
+      salesParty: 'Sales party',
+      // RS-CUS-018 (order side): copy one of the customer's active addresses into the text snapshot.
+      pickCustomerAddress: 'Pick from customer addresses',
     },
     filters: {
       handler: 'Salesperson',
@@ -2014,6 +2484,7 @@ const enUS = {
       invoiceStatus: 'Invoice status',
       settlement: 'Settlement',
       currency: 'Currency',
+      salesParty: 'Sales party',
     },
     receiptStatus: { none: 'Not shipped', partial: 'Partially shipped', done: 'Fully shipped' },
     invoiceStatus: { none: 'Not invoiced', partial: 'Partially invoiced', done: 'Fully invoiced' },
@@ -2068,6 +2539,7 @@ const enUS = {
       effectiveFrom: 'Effective from',
       effectiveTo: 'Effective to',
       dailyOutput: 'Daily output',
+      group: 'BOM group',
       remark: 'Remark',
       item: 'Item',
       unit: 'Unit',
@@ -2113,12 +2585,14 @@ const enUS = {
     filters: { product: 'Product', status: 'Status' },
     linesEmpty: 'No component lines yet.',
     operationsEmpty: 'This BOM has no operations yet.',
-    form: { choose: 'Select' },
+    form: { choose: 'Select', noGroup: 'No group' },
     actions: {
       new: 'New BOM',
       edit: 'Edit',
       void: 'Void',
       explode: 'Explode structure',
+      // RS-ITM-023: copy the detail into a new BOM.
+      copy: 'Copy',
       createChild: 'Create child BOM',
       addLine: 'Add line',
       removeLine: 'Remove line {{row}}',
@@ -2129,6 +2603,7 @@ const enUS = {
     },
     toasts: {
       voided: 'Voided BOM "{{name}}"',
+      copied: 'Copied to BOM "{{name}}"',
     },
     voidTitle: 'Void BOM "{{name}}"?',
     voidDescription:
@@ -2311,7 +2786,13 @@ const enUS = {
       convert: 'Convert to sales order',
       saveDraft: 'Save draft',
       openOrder: 'Open sales order',
+      // RS-SAL-032: the list imports the template directly (no detour to settings).
+      import: 'Import',
+      downloadTemplate: 'Download template',
     },
+    importFailed: 'Import failed',
+    importDone: 'Imported {{count}} quotation(s)',
+    importRowError: 'Line {{row}}: {{message}}',
     toasts: {
       created: 'Created quotation "{{name}}"',
       saved: 'Saved quotation "{{name}}"',
@@ -2427,6 +2908,10 @@ const enUS = {
     title: 'Order delivery reminders',
     scopeOverdue: 'Overdue',
     scopeUpcoming: 'Upcoming',
+    // RS-HOM-008：销售与采购两块交付提醒各自判授权。
+    kind: 'Order source',
+    kindSales: 'Sales orders',
+    kindPurchase: 'Purchase orders',
     days: 'Days ahead',
     empty: 'No orders to remind you about.',
     // The server computes days as "today - baseline": negative is in the future, 0 is today, positive is past.
@@ -2454,10 +2939,13 @@ const enUS = {
     toggle: 'Collapse or expand {{title}}',
     widgets: {
       quickActions: 'Quick actions',
+      financeStats: 'Statistics',
       myTasks: 'My work',
       deliveryReminders: 'Order delivery reminders',
       favoriteReports: 'Favorite reports',
       inventoryShortcuts: 'Inventory shortcuts',
+      reminderTabs: 'Reminders',
+      calendar: 'Schedule calendar',
     },
     quick: {
       newPurchaseOrder: 'New purchase order',
@@ -2479,6 +2967,58 @@ const enUS = {
     reports: {
       empty: 'No favorite reports yet. Set them in the report center.',
       open: 'Open the report center',
+    },
+    // R-086 backlog (RS-HOM-001): sales revenue and purchase expense stat cards.
+    stats: {
+      salesRevenue: 'Sales revenue',
+      purchaseExpense: 'Purchase expense',
+      periodGroup: 'Time range for {{label}}',
+      period: {
+        month: 'This month',
+        lastMonth: 'Last month',
+        quarter: 'This quarter',
+        year: 'This year',
+      },
+    },
+    // R-086 复刻补齐（RS-HOM-007）：八个提醒页签。空态写清为什么空、下一步做什么。
+    reminderTabs: {
+      tabList: 'Reminder tabs',
+      tab: {
+        delivery: 'Order delivery',
+        tasks: 'My tasks',
+        production: 'Production delivery',
+        workOrders: 'Work orders',
+        operations: 'Operations',
+        expiring: 'Expiring items',
+        expired: 'Expired items',
+        returns: 'Returns',
+      },
+      empty: {
+        delivery: 'No delivery reminders in this range.',
+        tasks: 'No tasks due in this range.',
+        production: 'No production orders due in this range.',
+        workOrders: 'No work orders due in this range.',
+        operations: 'No operation reminders to show.',
+        expiring: 'No batch data is available for expiring items.',
+        expired: 'No batch data is available for expired items.',
+        returns: 'No return reminders to show.',
+      },
+      // 无数据源页签的显式空态：与「有数据源但今天没数据」分开。
+      noDataSource: 'This tab has no data source yet',
+      noDataSourceHint: 'The source is not connected; the scope is pending customer confirmation.',
+      emptyNext: 'Check the source list, or widen the days ahead above.',
+      open: 'Open the list',
+    },
+    // RS-HOM-006 日程提醒月历：数据来自已有的交期与待办提醒。
+    calendar: {
+      emptyMonth: 'No schedule items this month.',
+      emptyDay: 'No schedule items on this day.',
+      eventsOn: 'Schedule on {{date}}',
+      count: '{{count}} items',
+      kind: {
+        delivery: 'Delivery',
+        tasks: 'Task',
+      },
     },
     // R-086 第三批复刻：库存状态入口与头部审批入口。
     inventory: {
@@ -2578,6 +3118,71 @@ const enUS = {
     docType: { in: 'Inbound order', out: 'Outbound order' },
     lookupDenied:
       'Item and warehouse names cannot be shown because your role cannot read their lists; identifiers are shown instead.',
+    unknownItem: 'Unknown item',
+    unknownWarehouse: 'Unknown warehouse',
+    // The catalog lookup reads at most 10 pages of 100; longer catalogs leave some names unresolved.
+    lookupTruncated: {
+      items: 'The item catalog has more than 1,000 entries; some names could not be resolved.',
+      warehouses:
+        'The warehouse catalog has more than 1,000 entries; some names could not be resolved.',
+      both: 'The item and warehouse catalogs have more than 1,000 entries; some names could not be resolved.',
+    },
+  },
+  // RS-INV-029 / RS-INV-030: batch and slow-moving query pages, read-only, generate then export.
+  batchQuery: {
+    title: 'Batch query',
+    description: 'On hand by item, warehouse and batch. Six filters; generate the report before exporting it.',
+    filters: {
+      item: 'Item',
+      warehouse: 'Warehouse',
+      batchNo: 'Batch number',
+      from: 'From (outbound date)',
+      to: 'To (outbound date)',
+      qty: 'On hand',
+    },
+    columns: {
+      itemCode: 'Item code',
+      itemName: 'Item name',
+      spec: 'Specification',
+      unit: 'Unit',
+      warehouse: 'Warehouse',
+      batch: 'Batch',
+      qty: 'On hand',
+    },
+    empty: 'No batches match',
+    generate: 'Generate report',
+    export: 'Export results',
+  },
+  slowMoving: {
+    title: 'Slow-moving stock',
+    description: 'Stock by batch with last outbound date and idle days. Idle days are computed when you query; never-outbound batches are treated as the most idle.',
+    filters: {
+      item: 'Item name',
+      warehouse: 'Warehouse',
+      category: 'Item category',
+      qty: 'Total stock',
+      agingTier: 'Idle days tier',
+    },
+    tierOptions: {
+      '30': '30–59 days',
+      '60': '60–89 days',
+      '90': '90–179 days',
+      '180': '180 days or more (including never outbound)',
+    },
+    columns: {
+      itemCode: 'Item code',
+      itemName: 'Item name',
+      spec: 'Specification',
+      warehouse: 'Warehouse',
+      batch: 'Batch',
+      totalQty: 'Total stock',
+      lastOutboundAt: 'Last outbound date',
+      idleDays: 'Idle days',
+    },
+    neverOutbound: 'Never outbound',
+    empty: 'No slow-moving stock matches',
+    generate: 'Generate report',
+    export: 'Export results',
   },
   // RS-INV-020: the column-config common piece. A shared group is extended by spreading the system one first.
   dataTable: {
@@ -2693,6 +3298,12 @@ const enUS = {
     saveDraft: 'Save draft',
     cancel: 'Cancel',
     addLine: 'Add line',
+    importLines: 'Import lines from file',
+    importLinesTemplate: 'Download template',
+    importLinesDone: 'Imported {{count}} line(s)',
+    importLinesFailed: 'Import failed',
+    importLinesRowError: 'Line {{row}}: {{message}}',
+    importWholeDoc: 'Import whole documents',
     removeLine: 'Remove line {{row}}',
     lineItem: 'Item, line {{row}}',
     lineWarehouse: 'Warehouse, line {{row}}',
@@ -2986,9 +3597,11 @@ const enUS = {
   bizDict: {
     title: 'Business dictionary',
     description: 'Maintain the values documents pick from.',
-    searchLabel: 'Search code or name',
+    searchLabel: 'Search code, name or description (separate words with spaces)',
     empty: 'No dictionary entries',
+    scrollHint: 'The table is wide — scroll sideways to see more.',
     fields: {
+      group: 'Group',
       name: 'Name',
       rate: 'Rate (%)',
       startDate: 'Start date',
@@ -3012,7 +3625,15 @@ const enUS = {
       newTitle: 'New entry',
       editTitle: 'Edit entry',
       editDescription: 'The code {{code}} and the type cannot be changed.',
+      locked: 'Social media types are a system default list; entries cannot be renamed or deactivated.',
       codeHint: 'Codes cannot be changed after creation.',
+      group: 'Dictionary type',
+      groupPlaceholder: 'Select a dictionary type',
+    },
+    // The RS-SET-017 placeholder tab was removed with the redesign; keys kept, no longer referenced.
+    salesFlow: {
+      tab: 'Sales flow',
+      note: 'Sales flow settings are not available yet; stages cannot be configured for now. They will be maintained here once the settings page ships.',
     },
     createdToast: 'Created “{{name}}”',
     savedToast: 'Saved “{{name}}”',
@@ -3027,6 +3648,7 @@ const enUS = {
       invalidDescription: 'The description must be at most {{max}} characters.',
       invalidSort: 'Enter a whole number of zero or more.',
       invalidType: 'This dictionary type is not recognised.',
+      typeRequired: 'Select a dictionary type.',
     },
   },
   authorization: {
@@ -3054,6 +3676,7 @@ const enUS = {
       actions: {
         view: 'View',
         handle: 'Review and dispatch',
+        triage: 'First-pass triage',
         intake: 'Intake',
         ticket: 'Handle ticket',
         configure: 'Maintain routing rules',
@@ -3195,6 +3818,7 @@ const enUS = {
         receive: 'Receive from purchase orders',
         financeView: 'View payable orders',
         ledgerView: 'View the purchase order progress ledger',
+        proxyEntry: 'Change the handler (proxy entry)',
       },
     },
     salesOrders: {
@@ -3214,6 +3838,7 @@ const enUS = {
         ledgerView: 'View the sales order progress ledger',
         ship: 'Ship from sales orders',
         purchaseOptions: 'Select purchase lines from sales orders',
+        proxyEntry: 'Change the handler (proxy entry)',
       },
     },
     // R-064: the order review resource; ledgerView is an action of salesOrders above.
@@ -3334,6 +3959,8 @@ const enUS = {
     business: {
       qualityManager: 'Quality manager',
       qualityInspector: 'Quality inspector',
+      // R-117: the shipping-quality owner who receives first-pass triage.
+      oqcManager: 'Shipping quality owner',
       deptManager: 'Department manager',
       staff: 'Staff',
       warehouse: 'Warehouse keeper',
@@ -3390,6 +4017,8 @@ const enUS = {
       itemInactive: 'That item is inactive. Choose another one.',
       warehouseNotFound: 'That warehouse does not exist.',
       warehouseInactive: 'That warehouse is inactive. Choose another one.',
+      upstreamOrderInvalid: 'The upstream sales order does not exist or was cancelled.',
+      handlerNotSelf: 'A new order can only record the signed-in user as its handler.',
     },
   },
   // R-037 / R-082 / R-083 / R-087 / R-101: the development-only account switch, requirements board,
@@ -3403,6 +4032,7 @@ const enUS = {
           ...devTools,
           ...requirementsBoard,
           ...confirmations,
+          ...acceptance,
           ...feedback,
           ...designSamples,
         },
@@ -3563,6 +4193,47 @@ const enUS = {
       from: 'From',
       to: 'To',
     },
+    // Field names in change summaries; the component falls back to the raw key when a name is unmapped.
+    changeFields: {
+      totalQty: 'Total quantity',
+      stockDocId: 'Stock document',
+      supplyId: 'Supplier',
+      supplierId: 'Supplier',
+      customerId: 'Customer',
+      warehouseId: 'Warehouse',
+      itemId: 'Item',
+      settlementCode: 'Settlement code',
+      submittedAt: 'Submitted at',
+      payableTotal: 'Payable total',
+      taxIncludedTotal: 'Tax-included total',
+      taxExcludedTotal: 'Tax-excluded total',
+      taxTotal: 'Tax total',
+      discountAmount: 'Discount amount',
+      projectCode: 'Project code',
+      customerOrderNo: 'Customer order no.',
+      orderDate: 'Order date',
+      remark: 'Remark',
+      qty: 'Quantity',
+      batchNo: 'Batch no.',
+      printStatus: 'Print status',
+    },
+    // Enum values and the placeholder for internal ids; unknown values still fall back to the raw text.
+    changeValues: {
+      internalId: 'Internal ID (hidden)',
+      ordered: 'Ordered',
+      cancelled: 'Cancelled',
+      approved: 'Approved',
+      rejected: 'Rejected',
+      void: 'Void',
+      posted: 'Posted',
+      confirmed: 'Confirmed',
+      returned: 'Returned',
+      pending: 'Pending',
+      processing: 'Processing',
+      partial: 'Partial',
+      received: 'Received',
+      shipped: 'Shipped',
+    },
     // Action codes and document types mirror the server registries; an unmapped code falls back to its raw value.
     actions: {
       create: 'Created',
@@ -3647,6 +4318,8 @@ const enUS = {
       refresh: 'Refresh',
       register: 'Register',
       reopen: 'Reopen',
+      remove_address: 'Remove Address',
+      remove_contact: 'Remove Contact',
       reorder: 'Reorder',
       reparse: 'Reparse',
       replaceApiKeyRoles: 'Replace Api Key Roles',
@@ -3783,6 +4456,10 @@ const enUS = {
       warehouses: 'Warehouses',
       bizDict: 'Dictionary values',
       openingStock: 'Opening stock',
+      stockDocs: 'Stock documents (draft)',
+      quotations: 'Quotations (draft)',
+      boms: 'BOMs',
+      staff: 'Employees',
     },
     downloadSample: 'Download sample',
     fileLabel: 'CSV file',
@@ -3815,6 +4492,25 @@ const enUS = {
       internalUse: 'Issue note',
       'sales-issue': 'Sales issue note',
       'purchase-receipt': 'Purchase receipt note',
+    },
+    // RS-MFG-012: one-page work-order sheet, no amounts, no print trace.
+    workOrder: {
+      title: 'Work order',
+      product: 'Product',
+      planQty: 'Planned qty',
+      demandDate: 'Demand date',
+      priority: 'Priority',
+      owner: 'Owner',
+      salesOrder: 'Sales order',
+      lockedBom: 'Locked BOM',
+      status: 'Status',
+      remark: 'Remark',
+      operation: 'Operation',
+      workCenter: 'Work center',
+      goodQty: 'Good',
+      badQty: 'Bad',
+      operationStatus: 'Operation status',
+      signoff: 'Prepared by:  Reviewed by:  Received by:',
     },
     columns: {
       docNo: 'Document no.',
@@ -3903,10 +4599,19 @@ const enUS = {
       status: 'Status',
       currentRound: 'Round',
       updatedAt: 'Updated',
+      item: 'Subject',
+      applicant: 'Applicant',
       nodeKey: 'Node',
       approvalId: 'Request',
       seq: 'Order',
       dueAt: 'Due',
+    },
+    // Display names of workflow keys; unknown keys fall back to the raw key.
+    workflow: {
+      finance_request: 'Payment request approval',
+      purchase_request: 'Purchase request approval',
+      leave: 'Leave approval',
+      document_correction: 'Document correction approval',
     },
     node: {
       manager: 'Manager review',
@@ -3972,6 +4677,10 @@ const enUS = {
       notFound: 'This request is not available.',
       noAccess: 'You have no approval action on this request.',
       liveLinesHint: 'Lines come from the current request, not from what was submitted.',
+    },
+    preview: {
+      title: 'Document preview',
+      goToDocument: 'Go to document',
     },
     timeline: {
       delegated: 'Delegated to',
@@ -4093,8 +4802,11 @@ const enUS = {
       addRow: 'Add change',
       removeRow: 'Remove change {{row}}',
       field: 'Field',
+      fieldPlaceholder: 'Select the field to correct',
       before: 'Before',
       after: 'After',
+      afterPlaceholder: 'Select a new value',
+      detailNotSupported: 'Line-item corrections are not supported yet; only header fields can be requested here.',
       submitted: 'Correction request submitted.',
     },
   },
@@ -4320,6 +5032,15 @@ const enUS = {
     confirm: 'Void',
     cancel: 'Cancel',
   },
+  /** 撤回复用同一套原因弹窗，只换这一组文案。 */
+  withdrawReason: {
+    title: 'Withdraw {{summary}}?',
+    description: 'The document returns to draft. The reason is kept in the operation log.',
+    reasonLabel: 'Withdrawal reason (required)',
+    reasonPlaceholder: 'Enter why you are withdrawing this document',
+    confirm: 'Withdraw',
+    cancel: 'Cancel',
+  },
   returns: {
     errors: {
       returnNotFound: 'The return document does not exist.',
@@ -4471,6 +5192,13 @@ const enUS = {
       sale_invoice_detail: 'Sale invoice detail',
       income_record_detail: 'Income record detail',
       expense_record_detail: 'Expense record detail',
+      sales_target_completion: 'Target completion',
+      customer_churn_warning: 'Customer churn warning',
+      defect_analysis: 'Defect analysis',
+      maintenance_task_detail: 'Maintenance task detail',
+      production_cost_analysis: 'Production cost analysis',
+      stock_batch_query: 'Batch query',
+      stock_slow_moving_query: 'Slow-moving stock query',
     },
     columns: {
       date: 'date',
@@ -4488,6 +5216,7 @@ const enUS = {
       shipStatus: 'shipStatus',
       salesOrder: 'salesOrder',
       deliveryStatus: 'deliveryStatus',
+      deliveryDate: 'Delivery date',
       overdue: 'overdue',
       partner: 'partner',
       docType: 'docType',
@@ -4501,6 +5230,12 @@ const enUS = {
       payer: 'payer',
       payee: 'payee',
       incomeType: 'incomeType',
+      year: 'Year',
+      periodKey: 'Period',
+      period: 'Period type',
+      targetAmount: 'Target amount',
+      actualAmount: 'Actual amount',
+      completionRate: 'Completion rate (%)',
       qty: 'qty',
       taxExcludedPrice: 'taxExcludedPrice',
       taxIncludedPrice: 'taxIncludedPrice',
@@ -4563,10 +5298,34 @@ const enUS = {
       orderNo: 'document no',
       department: 'department',
       salesOrderNo: 'Sales order no.',
+      customerLevel: 'Customer level',
+      followUpStatus: 'Follow-up status',
+      churnDays: 'Idle at least (days)',
+      lastTransactionDays: 'Days since last transaction',
+      defectItem: 'Defective item',
+      defectQty: 'Defective qty',
+      defectRate: 'Share (%)',
+      cumulativeRate: 'Cumulative share (%)',
+      maintenanceTaskNo: 'Task no.',
+      maintenanceTaskName: 'Task name',
+      maintenanceStatus: 'Task status',
+      equipmentNo: 'Equipment no.',
+      maintenanceProjectStatus: 'Maintenance status',
+      maintenanceTime: 'Maintenance time',
+      maintenancePerson: 'Maintainer',
+      issueQty: 'Issued qty',
+      returnMaterialQty: 'Returned qty',
+      materialCost: 'Material cost',
+      costShare: 'Cost share',
+      batchNo: 'Batch no',
+      agingTier: 'Aging tier',
+      idleDays: 'Idle days',
+      lastOutboundAt: 'Last outbound date',
     },
     filterOptions: {
       received: 'Received', partial: 'Partial', none: 'None', paid: 'Paid',
       invoiced: 'Invoiced', shipped: 'Shipped', 'true': 'Yes', 'false': 'No',
+      month: 'Monthly', quarter: 'Quarterly',
     },
     errors: {
       reportNotFound: 'This report does not exist or is inactive.',
@@ -4590,6 +5349,7 @@ const enUS = {
       sales: 'Sales',
       stock: 'Stock',
       finance: 'Finance',
+      production: 'Production',
     },
     noReports: 'No reports are available for your account.',
     empty: 'Select a report on the left to begin.',
@@ -4618,6 +5378,22 @@ const enUS = {
     exportSuccess: 'Report exported.',
     exportFailed: 'Export failed. Please try again.',
     exportFailedDetail: 'The CSV was not downloaded; report data is unchanged.',
+    generateAndExport: 'Generate and export',
+    generateExportSuccess: 'Report generated and exported.',
+    filterConfig: 'Filter configuration',
+    filterConfigSave: 'Save filter configuration',
+    filterConfigApply: 'Apply filter configuration',
+    filterConfigName: 'Configuration name',
+    filterConfigSaved: 'Filter configuration saved.',
+    filterConfigMissing: 'No saved filter configuration for this report.',
+    viewTable: 'Table',
+    viewChart: 'Chart',
+    chartGranularity: 'Time granularity',
+    chartGranularityDay: 'Day',
+    chartGranularityMonth: 'Month',
+    chartGranularityYear: 'Year',
+    stockQueryEntry: 'Stock query',
+    stockQueryHint: 'Stock detail and transactions live on the stock query page; the report center does not redefine them.',
   },
 
   // R-091 工单进度板：磁贴口径见 productionBoard.totals.*（服务端全量合计）。
@@ -4811,12 +5587,18 @@ const enUS = {
     },
     snapshotLines: 'Snapshot lines',
     snapshotHint:
-      'The lines are a read-only snapshot of the posted documents selected below.',
+      'The lines are a snapshot of the posted documents selected below. Fill in the settlement amount for each document; it is fixed after confirmation.',
+    settledAmount: 'Settlement amount',
     sourceDoc: 'Source document',
     item: 'Item',
+    itemCode: 'Item code',
+    itemName: 'Item name',
+    spec: 'Specification',
+    unit: 'Unit',
     qty: 'Quantity',
+    taxRate: 'Tax rate',
     taxIncludedPrice: 'Tax-included price',
-    taxIncludedAmount: 'Tax-included amount',
+    taxIncludedAmount: 'Tax-included total',
     noSnapshotLines: 'No snapshot lines',
     noLines: 'No lines',
     removeSource: 'Remove',
@@ -4865,6 +5647,7 @@ const enUS = {
         'The same upstream document is already on this record.',
       partnerRequired: 'Pick a customer or supplier.',
       sourceRequired: 'Pick at least one posted document.',
+      settledAmountInvalid: 'Enter a non-negative settlement amount with at most two decimals.',
       notFound:
         'This record no longer exists. Go back to the list and check the number.',
       notDraft: 'This record is no longer a draft and cannot be edited.',
@@ -5031,6 +5814,25 @@ const enUS = {
       saved: 'Order saved',
       failed: 'Saving the order failed. Try again.',
     },
+    import: {
+      action: 'Import',
+      title: 'Import operations',
+      description:
+        'Choose a UTF-8 CSV: an existing code is updated, a new code is created. Name is required, the code must be unique in the file, and the default work center must already exist.',
+      downloadTemplate: 'Download import template',
+      fileLabel: 'CSV file',
+      readFailed: 'The file could not be read. Make sure it is a UTF-8 CSV.',
+      result:
+        'Created {{created}}, updated {{updated}}, row-level issues {{issues}}.',
+      row: 'Row',
+      field: 'Column',
+      message: 'Issue',
+      submit: 'Start import',
+      failed: 'Import failed. Check the file and try again.',
+    },
+    exportAction: 'Export',
+    exportSuccess: 'The operations CSV was exported',
+    exportFailed: 'Export failed. Try again.',
     errors: {
       inUse:
         'This operation is still used by a process route. Remove it from the route before deactivating it.',
@@ -5068,6 +5870,7 @@ const enUS = {
       employeeReadOnly: 'Reporter',
       workCenter: 'Work center',
       equipment: 'Equipment',
+      note: 'Note',
       inspectionStatus: 'Inspection status',
       goodQty: 'Good qty',
       badQty: 'Bad qty',
@@ -5153,6 +5956,57 @@ const enUS = {
     },
     toasts: { saved: 'Saved work time setting' },
   },
+  internalProduction: {
+    title: 'Internal production orders',
+    description:
+      'Issue an internal production order into work orders; once every work order is completed, mark production complete.',
+    detailTitle: 'Internal production order detail',
+    empty: 'No internal production orders yet.',
+    actionsFor: 'Actions for {{name}}',
+    actions: {
+      issue: 'Issue',
+      complete: 'Production complete',
+      issueMaterial: 'Issue materials',
+      returnMaterial: 'Return materials',
+      receipt: 'Finished-goods receipt',
+      openWorkOrder: 'Open work order',
+    },
+    status: { draft: 'Draft', issued: 'Issued', completed: 'Completed' },
+    filters: { status: 'Status' },
+    fields: {
+      docNo: 'Document no.',
+      demandDate: 'Demand date',
+      productionUser: 'Production user',
+      status: 'Status',
+      remark: 'Remark',
+      createdAt: 'Created at',
+      section: 'Section',
+      item: 'Item',
+      plannedQty: 'Planned qty',
+      note: 'Note',
+    },
+    sections: {
+      header: 'Header',
+      lines: 'Lines',
+      workOrders: 'Work orders',
+      product: 'Product',
+      material: 'Material',
+    },
+    linesEmpty: 'This internal production order has no lines yet.',
+    workOrdersEmpty: 'No work orders have been issued yet.',
+    issueHint:
+      'Issuing creates work orders from the product lines and locks the BOM version; materials and receipts open after that.',
+    confirm: {
+      issue: 'Issue internal production order {{docNo}}?',
+      complete: 'Mark internal production order {{docNo}} as production complete?',
+      description:
+        'The change is written immediately; production completion requires every work order to be completed and cannot be undone.',
+    },
+    toasts: {
+      issued: 'Issued {{count}} work order(s)',
+      completed: 'Internal production order completed',
+    },
+  },
   workOrders: {
     title: 'Work orders',
     description:
@@ -5178,7 +6032,12 @@ const enUS = {
       // RS-MFG-012: copy into a new work order without reports or good quantities.
       copy: 'Copy',
       copyConfirm: 'Confirm copy',
+      // RS-MFG-012: print through the read-only doc-print sheet; export downloads the filtered CSV.
+      print: 'Print',
+      export: 'Export',
     },
+    exportSuccess: 'The work-orders CSV was exported',
+    exportFailed: 'Export failed. Try again.',
     status: {
       issued: 'Issued',
       online: 'Online',
@@ -5755,6 +6614,131 @@ const enUS = {
     },
     noRecipients: 'None',
     empty: 'No process document changes yet.',
+  },
+  // RS-FIN-019: finance-side purchase delivery tracking (read only).
+  deliveryTracking: {
+    title: 'Purchase delivery tracking',
+    description: 'One row per purchase order line; quantities follow the purchase order, delivery status and overdue follow the sales delivery.',
+    empty: 'No delivery tracking rows yet',
+    orderNo: 'Purchase order',
+    orderDate: 'Order date',
+    supplier: 'Supplier',
+    item: 'Item',
+    qty: 'Ordered qty',
+    doneQty: 'Received qty',
+    returnQty: 'Returned qty',
+    actualQty: 'Actual received',
+    pendingQty: 'Pending qty',
+    deliveryDate: 'Delivery date',
+    deliveryStatus: 'Delivery status',
+    status: { shipped: 'Complete', partial: 'Partial', none: 'None' },
+    overdueDays: 'Days overdue',
+    overdueDaysValue: '{{days}} day(s) overdue',
+    taxIncludedAmount: 'Tax-included amount',
+  },
+  // RS-SAL-036: sales flow stage settings. The status values match the server schema.
+  salesFlowStages: {
+    title: 'Sales flow stages',
+    description:
+      'Maintain the stages of the sales flow. At most 15 stages; deactivate a stage instead of deleting it.',
+    actions: {
+      label: 'Actions',
+      new: 'New stage',
+      edit: 'Edit stage',
+      moveUp: 'Move up',
+      moveDown: 'Move down',
+      deactivate: 'Deactivate',
+      activate: 'Activate',
+    },
+    fields: {
+      code: 'Code',
+      name: 'Stage name',
+      sort: 'Sort',
+      status: 'Status',
+    },
+    status: { active: 'Active', inactive: 'Inactive' },
+    form: {
+      newTitle: 'New sales flow stage',
+      editTitle: 'Edit sales flow stage',
+      codeHint: 'The code cannot be changed after creation.',
+    },
+    activeOnly: 'Active only',
+    limitHint: 'Stage limit reached: at most 15 stages.',
+    empty: 'No stages yet',
+    noView: 'You cannot view sales flow stages.',
+    createdToast: 'Created stage {{name}}',
+    savedToast: 'Saved stage {{name}}',
+    inactiveToast: 'Deactivated stage {{name}}',
+    activeToast: 'Activated stage {{name}}',
+    errors: {
+      invalidCode: 'Use letters, digits, - or _, up to 32 characters.',
+      invalidName: 'Use up to 64 characters.',
+      invalidSort: 'Sort must be a whole number from 0 to 1000.',
+    },
+  },
+  // RS-SAL-037 / 038: employee target management page and the new-target dialog.
+  salesTargets: {
+    title: 'Employee targets',
+    description:
+      'See each employee by year, quarter and month. A new target can spread the annual amount evenly over 12 months.',
+    actions: {
+      label: 'Actions',
+      new: 'New target',
+      export: 'Export CSV',
+    },
+    filters: {
+      year: 'Time',
+      metric: 'Measure',
+      department: 'Department',
+      employee: 'Employee',
+      all: 'All',
+    },
+    metric: { amount: 'Amount', qty: 'Quantity' },
+    columns: {
+      department: 'Department',
+      employee: 'Employee',
+      annual: 'Annual',
+      quarter: 'Q{{quarter}}',
+      month: 'Month {{month}}',
+    },
+    empty: 'No targets yet.',
+    noView: 'You cannot view employee targets.',
+    loadedPartial: 'Only the first {{count}} targets are shown; narrow the filters.',
+    form: {
+      newTitle: 'New employee target',
+      editTitle: 'Edit employee target',
+      description:
+        'Choose the employees and measure, then enter the annual target. "Distribute evenly" spreads it over 12 months and puts the remainder in December.',
+      people: 'Assessees',
+      peoplePlaceholder: 'Choose employees',
+      peopleSearch: 'Search by name',
+      peopleEmpty: 'No matching employees.',
+      peopleLoading: 'Loading employees...',
+      peopleError: 'Could not load employees.',
+      peopleRetry: 'Retry',
+      peopleUnavailable: 'You cannot load the employee list, so a target cannot be created.',
+      metric: 'Measure',
+      year: 'Assessment year',
+      annual: 'Annual target',
+      distribute: 'Distribute evenly',
+      sum: '12-month total: {{total}}',
+      month: 'Month {{month}}',
+      quarter: 'Q{{quarter}}',
+    },
+    errors: {
+      users: 'Choose at least one assessee.',
+      year: 'The year must be a whole number from 2000 to 2100.',
+      annual: 'The annual target must be greater than 0.',
+      months: 'At least one monthly target must be greater than 0.',
+      month: 'A monthly target cannot be negative.',
+      duplicated: 'The selected employees already have monthly targets in that year; choose another employee or year.',
+      scopeForbidden: 'You can only create or update your own targets; another employee needs view-all scope.',
+      notFound: 'This employee-year target does not exist or is outside your scope.',
+    },
+    toasts: {
+      created: 'Created {{year}} targets for {{count}} employee(s).',
+      saved: 'Saved the {{year}} targets.',
+    },
   },
 };
 

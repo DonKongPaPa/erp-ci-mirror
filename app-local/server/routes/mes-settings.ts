@@ -62,6 +62,7 @@ const RULE_STATUS: Readonly<
   'step-no-gap': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'operation-not-active': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'step-operation-duplicate': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'import-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 设计只点名两个规则码；其余是端点自己的普通错误，不与之冲突。 */
@@ -78,6 +79,7 @@ const RULE_REASON: Readonly<Record<MesRuleCode, string>> = {
   'step-no-gap': 'MES_STEP_NO_GAP',
   'operation-not-active': 'MES_OPERATION_NOT_ACTIVE',
   'step-operation-duplicate': 'MES_STEP_OPERATION_DUPLICATE',
+  'import-invalid': 'MES_IMPORT_INVALID',
 };
 
 function mesApiError(
@@ -269,6 +271,11 @@ export const OperationsReorderBody = z.object({
     id: z.string(),
     sortOrder: z.number(),
   })),
+});
+
+/** RS-MFG-004：导入接收整份 CSV 文本；缺必填列由服务层判 422 MES_IMPORT_INVALID。 */
+export const OperationsImportBody = z.object({
+  csv: z.string().min(1).max(2_000_000),
 });
 
 const UPDATE_KEYS: Readonly<Record<MesSettingKind, readonly string[]>> = {
@@ -519,6 +526,73 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const rows = await withMappedErrors(context, () =>
           settings.reorderOperations(body.items, operationOf(context)));
         return context.json({ items: rows });
+      },
+    );
+
+    // RS-MFG-004：工序导出的列与列表一致，按同一组筛选导出全部匹配行（不是当前页）。
+    router.get(
+      '/operations/export',
+      describeRoute({
+        tags: ['MES operations'],
+        summary: 'Export operations as CSV with the same columns as the list',
+        description:
+          'Requires mesSettings.view. Accepts the same q / active / workCenterId / displayStatus filters as the list and exports every matching row; the CSV is UTF-8 with a BOM.',
+        operationId: 'exportMesOperations',
+        responses: {
+          '200': { description: 'CSV of operations', content: { 'text/csv': { schema: { type: 'string' } } } },
+          '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeMes(context, 'view');
+        await next();
+      },
+      apiValidator('query', MesListQuery),
+      async (context) => {
+        await authorizeMes(context, 'view');
+        const query = context.req.valid('query') as MesListQueryType;
+        const csv = await withMappedErrors(context, () => settings.exportOperations(query));
+        return new Response(csv, {
+          headers: {
+            'content-type': 'text/csv; charset=utf-8',
+            'content-disposition': 'attachment; filename="operations.csv"',
+          },
+        });
+      },
+    );
+
+    // RS-MFG-004：按编码 upsert 或新建；行级问题回 issues，合法行照常写入。
+    router.post(
+      '/operations/import',
+      describeRoute({
+        tags: ['MES operations'],
+        summary: 'Import operations from CSV, upserting by code',
+        description:
+          'Requires mesSettings.maintain. A row with an unknown code creates one, an existing code updates it. Name and code are required; duplicate codes in the file and unknown work-center codes are row-level issues that skip only that row. A file without code/name columns returns 422 MES_IMPORT_INVALID.',
+        operationId: 'importMesOperations',
+        responses: {
+          '200': objectResponse(z.object({
+            created: z.number(),
+            updated: z.number(),
+            issues: z.array(z.object({
+              row: z.number(), code: z.string(), field: z.string(), message: z.string(),
+            })),
+          }), 'Counts and row-level issues'),
+          '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403), '422': unprocessable, '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeMes(context, 'maintain');
+        await next();
+      },
+      apiValidator('json', OperationsImportBody),
+      async (context) => {
+        await authorizeMes(context, 'maintain');
+        const result = await withMappedErrors(context, () =>
+          settings.importOperations(context.req.valid('json').csv, operationOf(context)));
+        return context.json(result);
       },
     );
 

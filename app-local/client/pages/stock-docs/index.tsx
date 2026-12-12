@@ -1,3 +1,4 @@
+import { labelOrDash } from '../../lib/display-values.js';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
@@ -6,6 +7,8 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
+import { ListImportExport } from '#components/erp/list-import-export';
+import type { ExportColumn } from '#components/erp/list-import-export-csv';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import { TypeBadge } from '#components/erp/detail';
 import {
@@ -28,7 +31,7 @@ import { LegacySourceBadge } from '#components/erp/legacy-docs';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { StatusBadge } from '#components/status-badge';
-import { dateInputValue, endOfDay, formatDateTime, formatQty, startOfDay } from '../stock/format.js';
+import { dateInputValue, endOfDay, formatAmount, formatDateTime, startOfDay } from '../stock/format.js';
 import { DateField } from '#components/erp/date-field';
 import { Button } from '#components/ui/button';
 import { ITEMS_RESOURCE, itemLabel, useInventoryLookup } from '../stock/lookup.js';
@@ -69,6 +72,9 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
   const priceView = useCan({ resource: INVENTORY_RESOURCE, action: 'stockPriceView' });
   const itemsView = useCan({ resource: ITEMS_RESOURCE, action: 'view' });
   const warehouseView = useCan({ resource: INVENTORY_RESOURCE, action: 'warehouseView' });
+  const importAccess = useCan({
+    resource: { type: 'page', id: 'imports' }, action: 'access',
+  });
   const lookup = useInventoryLookup({ items: itemsView.can, warehouses: warehouseView.can });
   const canWrite = write.can;
   const canVoid = voiding.can;
@@ -120,7 +126,9 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
 
   const columns = useMemo<ColumnDef<StockDocSummary>[]>(() => {
     const actions: ColumnDef<StockDocSummary> = {
+      // ui-component-exception: 1280 宽下内容区只有 953px，入库/出库表需 1420px、溢出 467px，操作列在屏幕外；按 UX 阶段 3 设计固定在右侧，未溢出的列表不受影响（T1.5）。
       id: 'actions',
+      meta: { sticky: 'right' },
       header: () => <span className='sr-only'>{t('erp.fields.actions')}</span>,
       cell: ({ row }: CellContext<StockDocSummary, unknown>) => {
         const doc = row.original;
@@ -169,6 +177,7 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
     return [
       {
         id: 'docNo',
+        meta: { sticky: 'left' },
         header: t('stockDocs.columns.docNo'),
         // 首列是单号，点开单据；地址栏里的搜索与筛选带过去，回到列表时还在。
         cell: ({ row }) => (
@@ -205,7 +214,7 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
       {
         id: 'partner',
         header: t(def.kind === 'in' ? 'stockDocs.columns.receivedFrom' : 'stockDocs.columns.issuedTo'),
-        cell: ({ row }) => row.original.partner?.name ?? row.original.partnerId ?? '—',
+        cell: ({ row }) => labelOrDash(row.original.partner?.name, labelOrDash(row.original.partnerId)),
       },
       {
         id: 'itemSummary',
@@ -239,7 +248,7 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
               <span className='tabular-nums'>
                 {row.original.payableTotal === null || row.original.payableTotal === undefined
                   ? '—'
-                  : formatQty(row.original.payableTotal, locale)}
+                  : formatAmount(row.original.payableTotal, locale)}
               </span>
             ),
           } satisfies ColumnDef<StockDocSummary>]
@@ -270,18 +279,50 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
     [t],
   );
   const applied = Object.values(list.filters).filter(Boolean).length;
+  // RS-INV-010 / 017：导出当前页单据；物品与仓库摘要只读主档名字，不取价格与联系方式。
+  const exportColumns = useMemo<ExportColumn<StockDocSummary>[]>(() => [
+    { key: 'docNo', label: t('stockDocs.fields.docNo'), value: (row) => row.docNo },
+    {
+      key: 'docType',
+      label: t('stockDocs.columns.typeAndSource'),
+      value: (row) => row.docType,
+    },
+    { key: 'docDate', label: t('stockDocs.fields.docDate'), value: (row) => row.docDate },
+    { key: 'status', label: t('erp.fields.status'), value: (row) => row.status },
+    { key: 'reason', label: t('stockDocs.fields.reason'), value: (row) => row.reason },
+    {
+      key: 'warehouses',
+      label: t('orderDocs.fields.warehouse'),
+      value: (row) => row.warehouses?.map((warehouse) => warehouse.name).join(' / '),
+    },
+    {
+      key: 'itemSummary',
+      label: t('orderDocs.fields.itemSummary'),
+      value: (row) => row.itemSummary?.map((item) => `${item.code} ${item.name}`).join(' / '),
+    },
+    { key: 'remark', label: t('erp.fields.note'), value: (row) => row.remark },
+  ], [t]);
   const skeleton = list.skeleton;
   return (
     <ListPage
       title={t(`stockDocs.${def.words}.title`)}
       description={t(`stockDocs.${def.words}.description`)}
       actions={
-        canWrite ? (
-          <NewButton
-            to={`${def.base}/new`}
-            label={t(`stockDocs.${def.words}.new`)}
+        <div className='flex flex-wrap items-center gap-2'>
+          {canWrite ? (
+            <NewButton
+              to={`${def.base}/new`}
+              label={t(`stockDocs.${def.words}.new`)}
+            />
+          ) : null}
+          <ListImportExport
+            kind='stockDocs'
+            columns={exportColumns}
+            rows={list.rows}
+            canImport={importAccess.can}
+            disabled={list.loading}
           />
-        ) : undefined
+        </div>
       }
     >
       <DataTable<StockDocSummary>

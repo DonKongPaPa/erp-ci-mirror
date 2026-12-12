@@ -98,6 +98,8 @@ const ADDED = [
   'workTimeSetting',
   // R-022 复刻补齐第 7 条：报价参数与公式只有写登记，读取按 quotationConfigs.view 判。
   'quotationParams', 'quotationFormulas',
+  // R-071 条目 10 / R-015：供应商报价有读取登记（docType supplierQuotations，读走 supplierQuotations.view）。
+  'supplierQuotations',
 ];
 
 interface ColumnInfo {

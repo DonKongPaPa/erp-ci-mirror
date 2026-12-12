@@ -185,6 +185,14 @@ export class PurchaseRequestsClient {
     });
   }
 
+  withdraw(id: string, reason: string): Promise<PurchaseRequest> {
+    return this.api.request<PurchaseRequest>({
+      path: `purchase-requests/${encodeURIComponent(id)}/withdraw`,
+      method: 'POST',
+      json: { reason },
+    });
+  }
+
   createOrder(id: string): Promise<ConvertedOrder> {
     return this.api.request<ConvertedOrder>({
       path: `purchase-requests/${encodeURIComponent(id)}/create-order`,

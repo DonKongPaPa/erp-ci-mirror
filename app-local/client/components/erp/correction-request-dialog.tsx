@@ -22,43 +22,61 @@ import {
 } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 import { Label } from '#components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '#components/ui/select';
 import { Textarea } from '#components/ui/textarea';
 
+import { DateField } from './date-field.js';
+import { NumberField } from './number-field.js';
+import { SelectField } from './page-fields.js';
 import { errorText } from './messages.js';
 import {
   DOCUMENT_CORRECTION_RESOURCE,
   type CorrectionDetail,
+  type CorrectionFieldSpec,
 } from './correction-shared.js';
 
 interface DetailRow {
   readonly id: string;
-  readonly field: string;
-  readonly before: string;
+  /** 选中的字段键；空表示还没选。 */
+  readonly fieldKey: string;
   readonly after: string;
 }
 
 const emptyRow = (): DetailRow => ({
   id: createUuid(),
-  field: '',
-  before: '',
+  fieldKey: '',
   after: '',
 });
+
+/** 「改前」是系统已知的，不让人抄；空值给空串，不显示 `null`。 */
+const beforeText = (field: CorrectionFieldSpec): string =>
+  field.rawValue === null || field.rawValue === '' ? '' : String(field.rawValue);
 
 /**
  * 单据详情单号旁的「申请更正」。权限取自业务资源 `documentCorrections.request`；
  * 单据还处于草稿 / 可改状态时调用方不传 `editable=false`，这里也不显示按钮。
- * 它与共享的作废原因对话框同一风格：原因必填、明细至少一行，提交体严格四类键。
+ * 字段清单由调用方从详情的 `DetailField` 派生：用户选中文标签，系统带出当前值，
+ * 「改后」按字段类型给控件；明细行暂不支持（后端白名单会裁掉嵌套路径的改前改后）。
  */
 export function CorrectionRequestButton({
   docType,
   docId,
   editable = false,
+  fields,
   onSubmitted,
 }: {
   readonly docType: string;
   readonly docId: string;
   /** 单据还能直接改时不给按钮（设计：可改状态不许发起）。 */
   readonly editable?: boolean;
+  /** 可更正的表头字段；不传则没有可选项。 */
+  readonly fields?: readonly CorrectionFieldSpec[];
   readonly onSubmitted?: () => void;
 }): ReactElement | null {
   const { t } = useTranslation();
@@ -87,6 +105,7 @@ export function CorrectionRequestButton({
         <CorrectionRequestContent
           docType={docType}
           docId={docId}
+          fields={fields ?? []}
           onDone={done}
         />
       </Dialog>
@@ -97,10 +116,12 @@ export function CorrectionRequestButton({
 function CorrectionRequestContent({
   docType,
   docId,
+  fields,
   onDone,
 }: {
   readonly docType: string;
   readonly docId: string;
+  readonly fields: readonly CorrectionFieldSpec[];
   readonly onDone: () => void;
 }): ReactElement {
   const { t } = useTranslation();
@@ -116,9 +137,20 @@ function CorrectionRequestContent({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
-  const changeRow = (index: number, key: keyof DetailRow, value: string): void => {
-    setRows((old) => old.map((row, i) => (i === index ? { ...row, [key]: value } : row)));
+  const fieldOf = (row: DetailRow): CorrectionFieldSpec | undefined =>
+    fields.find((field) => field.fieldKey === row.fieldKey);
+
+  const changeField = (index: number, fieldKey: string): void => {
+    setRows((old) =>
+      old.map((row, i) =>
+        i === index ? { ...row, fieldKey, after: '' } : row,
+      ),
+    );
     if (errors.details) setErrors((old) => ({ ...old, details: undefined }));
+  };
+
+  const changeAfter = (index: number, after: string): void => {
+    setRows((old) => old.map((row, i) => (i === index ? { ...row, after } : row)));
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -127,16 +159,19 @@ function CorrectionRequestContent({
     const found: { reason?: string; details?: string } = {};
     if (!reason.trim()) found.reason = t('documentCorrections.request.reasonRequired');
     if (rows.length === 0) found.details = t('documentCorrections.request.detailRequired');
-    else if (rows.some((row) => !row.field.trim()))
+    else if (rows.some((row) => fieldOf(row) === undefined))
       found.details = t('documentCorrections.request.detailFieldRequired');
     setErrors(found);
     if (found.reason || found.details) return;
 
-    const details: readonly CorrectionDetail[] = rows.map((row) => ({
-      field: row.field.trim(),
-      before: row.before,
-      after: row.after,
-    }));
+    const details: readonly CorrectionDetail[] = rows.map((row) => {
+      const field = fieldOf(row) as CorrectionFieldSpec;
+      return {
+        field: field.fieldKey,
+        before: beforeText(field),
+        after: row.after,
+      };
+    });
     setBusy(true);
     setError(undefined);
     try {
@@ -201,62 +236,124 @@ function CorrectionRequestContent({
             <legend className='text-sm font-medium'>
               {t('documentCorrections.fields.details')}
             </legend>
-            {rows.map((row, index) => (
-              <div
-                key={row.id}
-                data-testid='correction-detail-row'
-                className='grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_1fr_1fr_auto]'
-              >
-                <div className='flex flex-col gap-1'>
-                  <Label htmlFor={`${formId}-field-${index}`}>
-                    {t('documentCorrections.request.field')}
-                  </Label>
-                  <Input
-                    id={`${formId}-field-${index}`}
-                    value={row.field}
-                    onChange={(event) => changeRow(index, 'field', event.target.value)}
-                  />
-                </div>
-                <div className='flex flex-col gap-1'>
-                  <Label htmlFor={`${formId}-before-${index}`}>
-                    {t('documentCorrections.request.before')}
-                  </Label>
-                  <Input
-                    id={`${formId}-before-${index}`}
-                    value={row.before}
-                    onChange={(event) => changeRow(index, 'before', event.target.value)}
-                  />
-                </div>
-                <div className='flex flex-col gap-1'>
-                  <Label htmlFor={`${formId}-after-${index}`}>
-                    {t('documentCorrections.request.after')}
-                  </Label>
-                  <Input
-                    id={`${formId}-after-${index}`}
-                    value={row.after}
-                    onChange={(event) => changeRow(index, 'after', event.target.value)}
-                  />
-                </div>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  className='self-end'
-                  aria-label={t('documentCorrections.request.removeRow', { row: index + 1 })}
-                  disabled={rows.length <= 1}
-                  onClick={() =>
-                    setRows((old) => old.filter((_, i) => i !== index))
-                  }
+            {rows.map((row, index) => {
+              const field = fieldOf(row);
+              const afterId = `${formId}-after-${index}`;
+              return (
+                <div
+                  key={row.id}
+                  data-testid='correction-detail-row'
+                  className='grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_1fr_1fr_auto]'
                 >
-                  {t('actions.cancel')}
-                </Button>
-              </div>
-            ))}
+                  <div className='flex min-w-0 flex-col gap-1'>
+                    <Label htmlFor={`${formId}-field-${index}`}>
+                      {t('documentCorrections.request.field')}
+                    </Label>
+                    <Select
+                      value={row.fieldKey || null}
+                      onValueChange={(next) => changeField(index, next ?? '')}
+                      items={fields.map((item) => ({
+                        value: item.fieldKey,
+                        label: item.label,
+                      }))}
+                    >
+                      <SelectTrigger
+                        id={`${formId}-field-${index}`}
+                        aria-label={t('documentCorrections.request.field')}
+                        className='w-full'
+                      >
+                        <SelectValue
+                          placeholder={t('documentCorrections.request.fieldPlaceholder')}
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {fields.map((item) => (
+                          <SelectItem key={item.fieldKey} value={item.fieldKey}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className='flex min-w-0 flex-col gap-1'>
+                    <Label htmlFor={`${formId}-before-${index}`}>
+                      {t('documentCorrections.request.before')}
+                    </Label>
+                    <Input
+                      id={`${formId}-before-${index}`}
+                      value={field === undefined ? '' : beforeText(field)}
+                      readOnly
+                      className='bg-muted'
+                    />
+                  </div>
+                  <div className='flex min-w-0 flex-col gap-1'>
+                    {field === undefined ? (
+                      <>
+                        <Label htmlFor={afterId}>
+                          {t('documentCorrections.request.after')}
+                        </Label>
+                        <Input id={afterId} value='' readOnly disabled />
+                      </>
+                    ) : field.fieldType === 'date' ? (
+                      <DateField
+                        id={afterId}
+                        label={t('documentCorrections.request.after')}
+                        value={row.after}
+                        onChange={(next) => changeAfter(index, next)}
+                      />
+                    ) : field.fieldType === 'number' ? (
+                      <NumberField
+                        id={afterId}
+                        label={t('documentCorrections.request.after')}
+                        value={row.after}
+                        onChange={(next) => changeAfter(index, next)}
+                      />
+                    ) : field.fieldType === 'select' ? (
+                      <SelectField
+                        id={afterId}
+                        label={t('documentCorrections.request.after')}
+                        value={row.after}
+                        onChange={(next) => changeAfter(index, next)}
+                        options={field.options ?? []}
+                        placeholder={t('documentCorrections.request.afterPlaceholder')}
+                      />
+                    ) : (
+                      <>
+                        <Label htmlFor={afterId}>
+                          {t('documentCorrections.request.after')}
+                        </Label>
+                        <Input
+                          id={afterId}
+                          value={row.after}
+                          onChange={(event) => changeAfter(index, event.target.value)}
+                        />
+                      </>
+                    )}
+                  </div>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='self-end'
+                    aria-label={t('documentCorrections.request.removeRow', { row: index + 1 })}
+                    disabled={rows.length <= 1}
+                    onClick={() =>
+                      setRows((old) => old.filter((_, i) => i !== index))
+                    }
+                  >
+                    {t('actions.cancel')}
+                  </Button>
+                </div>
+              );
+            })}
             {errors.details ? (
               <p role='alert' className='text-sm text-destructive'>
                 {errors.details}
               </p>
             ) : null}
+            <p role='note' className='text-sm text-muted-foreground'>
+              {t('documentCorrections.request.detailNotSupported')}
+            </p>
             <Button
               type='button'
               variant='outline'

@@ -119,5 +119,12 @@ export const inspectionOrders = defineCompositeResource('inspectionOrders', (res
         .title(title('authorization.inspectionOrders.actions.fqcReceiveView'))
         .grant('inspectionOrders', fqcReceiveOrders)
         .grant('inspectionLines', fqcReceiveLines),
+    )
+    // R-117：OQC 未通过时的特批放行。root 直通、不写进任何权限集；这里只提供窄动作，
+    // 留痕由服务端的 recordOperation 在同一事务里守，业务角色一律不授。
+    .action('oqcWaive', (action) =>
+      action
+        .title(title('authorization.inspectionOrders.actions.oqcWaive'))
+        .grant('inspectionOrders', readOrders),
     ),
 );

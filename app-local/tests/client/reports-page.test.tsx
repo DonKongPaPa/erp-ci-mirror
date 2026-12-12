@@ -39,7 +39,7 @@ const SCHEMA = {
     { key: 'shippedQty', labelKey: 'reporting.columns.shippedQty', type: 'number' },
     {
       key: 'receivedAmount', labelKey: 'reporting.columns.receivedAmount',
-      type: 'number',
+      type: 'number', money: true,
     },
     {
       key: 'taxIncludedAmount', labelKey: 'reporting.columns.taxIncludedAmount',
@@ -83,6 +83,7 @@ const denied: AuthorizationSnapshot = { unrestricted: false, permissions: [] };
 let permissions: AuthorizationSnapshot;
 let favorites: readonly typeof FAVORITE[];
 let calls: ApiCall[];
+let runResult: typeof RESULT = RESULT;
 
 function answer(call: ApiCall): unknown {
   calls.push(call);
@@ -94,7 +95,7 @@ function answer(call: ApiCall): unknown {
     return { items: favorites };
   }
   if (call.path === `reports/${BRIEF.key}/schema`) return SCHEMA;
-  if (call.path === `reports/${BRIEF.key}/run` && call.method === 'POST') return RESULT;
+  if (call.path === `reports/${BRIEF.key}/run` && call.method === 'POST') return runResult;
   if (call.path === `reports/${BRIEF.key}/export` && call.method === 'POST') {
     return new Response('date,customer\r\n2026-11-01,Sample customer\r\n', {
       status: 200, headers: { 'content-type': 'text/csv; charset=utf-8' },
@@ -153,6 +154,7 @@ async function openReport() {
 
 beforeEach(() => {
   favorites = [];
+  runResult = RESULT;
 });
 
 describe('report center page (R-078)', () => {
@@ -213,6 +215,23 @@ describe('report center page (R-078)', () => {
     expect(within(table).getAllByText('—')).toHaveLength(1);
     expect(within(table).queryByText('taxIncludedAmount')).not.toBeInTheDocument();
     expect(within(table).queryByText('receivedAmount')).not.toBeInTheDocument();
+  });
+
+  it('formats money columns with ¥ and leaves quantity columns without', async () => {
+    runResult = {
+      columns: [SCHEMA.columns[1]!, SCHEMA.columns[3]!, SCHEMA.columns[4]!],
+      items: [{ customer: 'Sample customer', shippedQty: 3, receivedAmount: 1234.5 }],
+      total: 1, page: 1, pageSize: 20,
+    };
+    await renderPage(reader);
+    const user = await openReport();
+    await user.click(
+      await screen.findByRole('button', { name: 'Generate report' }, WAIT),
+    );
+    const table = await screen.findByTestId('reports-result', {}, WAIT);
+    expect(within(table).getByText('¥1,234.50')).toBeVisible();
+    expect(within(table).getByText('3.00')).toBeVisible();
+    expect(within(table).queryByText('¥3.00')).not.toBeInTheDocument();
   });
 
   it('exports with the same inputs and downloads the CSV', async () => {
@@ -305,6 +324,34 @@ describe('home favorite reports widget (R-078)', () => {
     await renderHome(denied, <Dashboard roleKey='staff' />);
     await screen.findByRole('button', { name: enUS.dashboard.adjust }, WAIT);
     expect(screen.queryByText('Favorite reports')).not.toBeInTheDocument();
+    expect(calls.some((call) => call.path === 'reports/favorites')).toBe(false);
+  });
+
+  it('shows each favorited report by name and links to that report through its key', async () => {
+    favorites = [
+      FAVORITE,
+      { key: 'purchase_detail', titleKey: 'reporting.titles.purchase_detail', category: 'purchase' },
+    ];
+    await renderHome(reader, <FavoriteReportsWidget roleKey='sales' />);
+    // 先等到服务端回的列表真的挂上 DOM，再断言空态不在（testing 篇的等待规则）。
+    const list = await screen.findByTestId('favorite-reports-list', {}, WAIT);
+    expect(within(list).getAllByRole('link')).toHaveLength(2);
+    expect(within(list).getByRole('link', { name: enUS.reporting.titles.sales_tracking }))
+      .toHaveAttribute('href', '/reports?key=sales_tracking');
+    expect(within(list).getByRole('link', { name: enUS.reporting.titles.purchase_detail }))
+      .toHaveAttribute('href', '/reports?key=purchase_detail');
+    expect(screen.queryByTestId('favorite-reports-empty')).not.toBeInTheDocument();
+    expect(calls.some((call) => call.path === 'reports/favorites' && call.method === 'GET')).toBe(true);
+  });
+
+  it('keeps the empty guidance and never requests favorites without the entry action', async () => {
+    favorites = [FAVORITE];
+    await renderHome(denied, <FavoriteReportsWidget roleKey='sales' />);
+    expect(
+      await screen.findByText(enUS.dashboard.reports.empty, {}, WAIT),
+    ).toBeVisible();
+    // 空态已经稳定，这里查列表的不存在才有意义。
+    expect(screen.queryByTestId('favorite-reports-list')).not.toBeInTheDocument();
     expect(calls.some((call) => call.path === 'reports/favorites')).toBe(false);
   });
 });

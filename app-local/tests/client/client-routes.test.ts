@@ -222,6 +222,9 @@ describe('app client routes', () => {
       // 物料与库存（《基座ERP前端设计》1.3，R-020 页面片）：库存查询、入库单、出库单、仓库各一个页面授权 id；
       // 入库单、出库单的新建、详情、编辑是盖在列表上的子页，仓库的新建、编辑是对话框，都继承列表页的授权。
       { name: 'stock', authorizedAs: 'stock' },
+      // RS-INV-029 / 030：两张查询页各自有页面授权 id，沿用 inventory.stockView 读数据。
+      { name: 'batchQuery', authorizedAs: 'batchQuery' },
+      { name: 'slowMoving', authorizedAs: 'slowMoving' },
       { name: 'inboundOrders', authorizedAs: 'inboundOrders' },
       { name: 'inboundOrderNew', authorizedAs: 'inboundOrders' },
       { name: 'inboundOrderDetail', authorizedAs: 'inboundOrders' },
@@ -264,6 +267,10 @@ describe('app client routes', () => {
       { name: 'bomNew', authorizedAs: 'boms' },
       { name: 'bom', authorizedAs: 'boms' },
       { name: 'bomEdit', authorizedAs: 'boms' },
+      // R-071 条目 10 / R-015：供应商报价页，页面授权 `supplierQuotations`；
+      // 新建弹窗继承列表页的授权。
+      { name: 'supplierQuotations', authorizedAs: 'supplierQuotations' },
+      { name: 'supplierQuotationNew', authorizedAs: 'supplierQuotations' },
       // 采购订单（R-021）与销售订单（R-022）：页面授权 id 见《基座ERP前端设计》1.3，
       // 新建、详情、编辑的子页与生成出入库单的对话框继承列表页的授权。
       { name: 'purchaseOrders', authorizedAs: 'purchaseOrders' },
@@ -284,11 +291,17 @@ describe('app client routes', () => {
       { name: 'inspectionNew', authorizedAs: 'inspectionOrders' },
       { name: 'inspection', authorizedAs: 'inspectionOrders' },
       { name: 'inspectionEdit', authorizedAs: 'inspectionOrders' },
+      // R-071 检验侧条目 6：检验结果列表是独立页面授权，不继承检验单页。
+      { name: 'inspectionResults', authorizedAs: 'inspectionResults' },
       { name: 'salesOrders', authorizedAs: 'salesOrders' },
       { name: 'salesOrderNew', authorizedAs: 'salesOrders' },
       { name: 'salesOrder', authorizedAs: 'salesOrders' },
       { name: 'salesOrderEdit', authorizedAs: 'salesOrders' },
       { name: 'salesOrderIssue', authorizedAs: 'salesOrders' },
+      // RS-SAL-037 / 038：员工目标管理页；新建弹窗继承列表页授权。
+      { name: 'salesTargets', authorizedAs: 'salesTargets' },
+      { name: 'salesTargetNew', authorizedAs: 'salesTargets' },
+      { name: 'salesTargetEdit', authorizedAs: 'salesTargets' },
       // R-022 波 2：报价单一页，新建、详情、编辑的子页继承列表页的页面授权。
       { name: 'quotations', authorizedAs: 'quotations' },
       { name: 'quotationNew', authorizedAs: 'quotations' },
@@ -317,6 +330,8 @@ describe('app client routes', () => {
       { name: 'expenseNew', authorizedAs: 'expenses' },
       { name: 'expense', authorizedAs: 'expenses' },
       { name: 'expenseEdit', authorizedAs: 'expenses' },
+      // R-065 FIN-019：财务侧入库追踪表（只读）。
+      { name: 'deliveryTracking', authorizedAs: 'deliveryTracking' },
       { name: 'invoiceReceipts', authorizedAs: 'invoiceReceipts' },
       { name: 'invoiceReceiptNew', authorizedAs: 'invoiceReceipts' },
       { name: 'invoiceReceipt', authorizedAs: 'invoiceReceipts' },
@@ -351,6 +366,8 @@ describe('app client routes', () => {
       { name: 'documentCorrections', authorizedAs: 'composite:documentCorrections' },
       { name: 'documentCorrectionDetail', authorizedAs: 'composite:documentCorrections' },
       { name: 'approvalDetail', authorizedAs: null },
+      // 「打开单据」的预览抽屉是审批详情的子路由，同样 authz: 'skip'。
+      { name: 'approvalDocumentPreview', authorizedAs: null },
       // R-023 W3-1：六个设置页用业务资源 mesSettings 授权，子路由继承；工价页另要 priceView。
       { name: 'mesWorkCenters', authorizedAs: 'composite:mesSettings' },
       { name: 'mesWorkCenterNew', authorizedAs: 'composite:mesSettings' },
@@ -373,6 +390,9 @@ describe('app client routes', () => {
       { name: 'mesWorkTimes', authorizedAs: 'composite:mesSettings' },
       { name: 'mesWorkTimeNew', authorizedAs: 'composite:mesSettings' },
       { name: 'mesWorkTimeEdit', authorizedAs: 'composite:mesSettings' },
+      // RS-MFG-015：内部生产单是工单的上游，路由排在工单之前。
+      { name: 'internalProductionOrders', authorizedAs: 'composite:internalProductionOrders' },
+      { name: 'internalProductionOrder', authorizedAs: 'composite:internalProductionOrders' },
       // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
       // R-023 W3-4：报工列表与三个子页继承同一个业务资源授权。
       { name: 'workOrders', authorizedAs: 'composite:workOrders' },
@@ -421,6 +441,7 @@ describe('app client routes', () => {
       { name: 'settingsUserEdit', authorizedAs: 'user:*' },
       { name: 'settingsDepartments', authorizedAs: 'departments' },
       { name: 'settingsEmployees', authorizedAs: 'employees' },
+      { name: 'settingsEmployeeDictionaries', authorizedAs: 'employeeDictionaries' },
       {
         name: 'settingsRoles',
         authorizedAs: 'settings:authorization.permission-sets',
@@ -445,6 +466,14 @@ describe('app client routes', () => {
         name: 'applicationApiKeysManagement',
         authorizedAs: 'application.api-keys',
       },
+      { name: 'salesFlowStages', authorizedAs: 'salesFlowStages' },
+      { name: 'salesFlowStageNew', authorizedAs: 'salesFlowStages' },
+      { name: 'salesFlowStageEdit', authorizedAs: 'salesFlowStages' },
+      { name: 'reminderDays', authorizedAs: 'reminderDays' },
+      { name: 'notificationRules', authorizedAs: 'notificationRules' },
+      { name: 'precisionSettings', authorizedAs: 'precisionSettings' },
+      { name: 'docPrintTemplates', authorizedAs: 'docPrintTemplates' },
+      { name: 'downloadCenter', authorizedAs: 'composite:reports' },
       { name: 'notificationLogs', authorizedAs: 'notification.logs' },
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },
       // A template's own address keeps the list page's grant.
@@ -471,6 +500,7 @@ describe('app client routes', () => {
       '/settings/users/:userId/edit',
       '/settings/departments',
       '/settings/employees',
+      '/settings/employees/dictionaries',
       '/settings/roles',
       '/settings/roles/create',
       '/settings/roles/:key/edit',
@@ -478,6 +508,14 @@ describe('app client routes', () => {
       '/settings/default-access/create',
       '/settings/default-access/:key/edit',
       '/settings/api-keys',
+      '/settings/sales-flow-stages',
+      '/settings/sales-flow-stages/new',
+      '/settings/sales-flow-stages/:stageId/edit',
+      '/settings/reminder-days',
+      '/settings/notification-rules',
+      '/settings/precision',
+      '/settings/doc-print-templates',
+      '/settings/download-center',
       '/settings/notifications/logs',
       '/settings/notifications/templates',
       '/settings/notifications/templates/:templateId',
@@ -519,6 +557,9 @@ describe('app client routes', () => {
       // 物料与库存（《基座ERP前端设计》1.3，R-020 页面片）：库存查询、入库单、出库单、仓库各一个页面授权 id；
       // 入库单、出库单的新建、详情、编辑是盖在列表上的子页，仓库的新建、编辑是对话框，都继承列表页的授权。
       { name: 'stock', authorizedAs: 'stock' },
+      // RS-INV-029 / 030：两张查询页各自有页面授权 id，沿用 inventory.stockView 读数据。
+      { name: 'batchQuery', authorizedAs: 'batchQuery' },
+      { name: 'slowMoving', authorizedAs: 'slowMoving' },
       { name: 'inboundOrders', authorizedAs: 'inboundOrders' },
       { name: 'inboundOrderNew', authorizedAs: 'inboundOrders' },
       { name: 'inboundOrderDetail', authorizedAs: 'inboundOrders' },
@@ -561,6 +602,10 @@ describe('app client routes', () => {
       { name: 'bomNew', authorizedAs: 'boms' },
       { name: 'bom', authorizedAs: 'boms' },
       { name: 'bomEdit', authorizedAs: 'boms' },
+      // R-071 条目 10 / R-015：供应商报价页，页面授权 `supplierQuotations`；
+      // 新建弹窗继承列表页的授权。
+      { name: 'supplierQuotations', authorizedAs: 'supplierQuotations' },
+      { name: 'supplierQuotationNew', authorizedAs: 'supplierQuotations' },
       // 采购订单（R-021）与销售订单（R-022）：页面授权 id 见《基座ERP前端设计》1.3，
       // 新建、详情、编辑的子页与生成出入库单的对话框继承列表页的授权。
       { name: 'purchaseOrders', authorizedAs: 'purchaseOrders' },
@@ -581,11 +626,17 @@ describe('app client routes', () => {
       { name: 'inspectionNew', authorizedAs: 'inspectionOrders' },
       { name: 'inspection', authorizedAs: 'inspectionOrders' },
       { name: 'inspectionEdit', authorizedAs: 'inspectionOrders' },
+      // R-071 检验侧条目 6：检验结果列表是独立页面授权，不继承检验单页。
+      { name: 'inspectionResults', authorizedAs: 'inspectionResults' },
       { name: 'salesOrders', authorizedAs: 'salesOrders' },
       { name: 'salesOrderNew', authorizedAs: 'salesOrders' },
       { name: 'salesOrder', authorizedAs: 'salesOrders' },
       { name: 'salesOrderEdit', authorizedAs: 'salesOrders' },
       { name: 'salesOrderIssue', authorizedAs: 'salesOrders' },
+      // RS-SAL-037 / 038：员工目标管理页；新建弹窗继承列表页授权。
+      { name: 'salesTargets', authorizedAs: 'salesTargets' },
+      { name: 'salesTargetNew', authorizedAs: 'salesTargets' },
+      { name: 'salesTargetEdit', authorizedAs: 'salesTargets' },
       // R-022 波 2：报价单一页，新建、详情、编辑的子页继承列表页的页面授权。
       { name: 'quotations', authorizedAs: 'quotations' },
       { name: 'quotationNew', authorizedAs: 'quotations' },
@@ -614,6 +665,8 @@ describe('app client routes', () => {
       { name: 'expenseNew', authorizedAs: 'expenses' },
       { name: 'expense', authorizedAs: 'expenses' },
       { name: 'expenseEdit', authorizedAs: 'expenses' },
+      // R-065 FIN-019：财务侧入库追踪表（只读）。
+      { name: 'deliveryTracking', authorizedAs: 'deliveryTracking' },
       { name: 'invoiceReceipts', authorizedAs: 'invoiceReceipts' },
       { name: 'invoiceReceiptNew', authorizedAs: 'invoiceReceipts' },
       { name: 'invoiceReceipt', authorizedAs: 'invoiceReceipts' },
@@ -648,6 +701,8 @@ describe('app client routes', () => {
       { name: 'documentCorrections', authorizedAs: 'composite:documentCorrections' },
       { name: 'documentCorrectionDetail', authorizedAs: 'composite:documentCorrections' },
       { name: 'approvalDetail', authorizedAs: null },
+      // 「打开单据」的预览抽屉是审批详情的子路由，同样 authz: 'skip'。
+      { name: 'approvalDocumentPreview', authorizedAs: null },
       // R-023 W3-1：六个设置页用业务资源 mesSettings 授权，子路由继承；工价页另要 priceView。
       { name: 'mesWorkCenters', authorizedAs: 'composite:mesSettings' },
       { name: 'mesWorkCenterNew', authorizedAs: 'composite:mesSettings' },
@@ -670,6 +725,9 @@ describe('app client routes', () => {
       { name: 'mesWorkTimes', authorizedAs: 'composite:mesSettings' },
       { name: 'mesWorkTimeNew', authorizedAs: 'composite:mesSettings' },
       { name: 'mesWorkTimeEdit', authorizedAs: 'composite:mesSettings' },
+      // RS-MFG-015：内部生产单是工单的上游，路由排在工单之前。
+      { name: 'internalProductionOrders', authorizedAs: 'composite:internalProductionOrders' },
+      { name: 'internalProductionOrder', authorizedAs: 'composite:internalProductionOrders' },
       // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
       // R-023 W3-4：报工列表与三个子页继承同一个业务资源授权。
       { name: 'workOrders', authorizedAs: 'composite:workOrders' },
@@ -716,6 +774,7 @@ describe('app client routes', () => {
       { name: 'settingsUserEdit', authorizedAs: 'user:*' },
       { name: 'settingsDepartments', authorizedAs: 'departments' },
       { name: 'settingsEmployees', authorizedAs: 'employees' },
+      { name: 'settingsEmployeeDictionaries', authorizedAs: 'employeeDictionaries' },
       {
         name: 'settingsRoles',
         authorizedAs: 'settings:authorization.permission-sets',
@@ -740,6 +799,14 @@ describe('app client routes', () => {
         name: 'applicationApiKeysManagement',
         authorizedAs: 'application.api-keys',
       },
+      { name: 'salesFlowStages', authorizedAs: 'salesFlowStages' },
+      { name: 'salesFlowStageNew', authorizedAs: 'salesFlowStages' },
+      { name: 'salesFlowStageEdit', authorizedAs: 'salesFlowStages' },
+      { name: 'reminderDays', authorizedAs: 'reminderDays' },
+      { name: 'notificationRules', authorizedAs: 'notificationRules' },
+      { name: 'precisionSettings', authorizedAs: 'precisionSettings' },
+      { name: 'docPrintTemplates', authorizedAs: 'docPrintTemplates' },
+      { name: 'downloadCenter', authorizedAs: 'composite:reports' },
       { name: 'notificationLogs', authorizedAs: 'notification.logs' },
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },
       // A template's own address keeps the list page's grant.

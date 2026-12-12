@@ -24,6 +24,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import EmployeesPage from '../../client/pages/settings/employees/index.js';
+import EmployeeDictionariesPage from '../../client/pages/settings/employees/dictionaries.js';
 import { employeeColumns } from '../../client/pages/settings/employees/columns.js';
 import { EMPLOYEES_PAGE_ID } from '../../client/pages/settings/employees/page-id.js';
 import { createApplicationRoutes } from '../../client/routes.js';
@@ -103,6 +104,30 @@ async function renderAt(route = '/settings/employees') {
     <AuthenticationProvider>
       <Routes>
         <Route path='/settings/employees' element={<EmployeesPage />} />
+      </Routes>
+    </AuthenticationProvider>,
+    {
+      route,
+      namespace: packageMetadata.name,
+      namespaces: { [packageMetadata.name]: enUS },
+      fetch: answerApi(api),
+      services: (app) => {
+        app.container.instance(authenticationClientToken, { getSession });
+        app.container.singleton(
+          authorizationClientToken,
+          (resolver) => new AuthorizationClient(resolver.resolve(apiClientToken)),
+        );
+      },
+    },
+  );
+}
+
+/** 字典维护搬到了独立子页：这两条用同一套夹具渲染新页面，行为断言不变。 */
+async function renderDictionariesAt(route = '/settings/employees/dictionaries') {
+  return renderWithApp(
+    <AuthenticationProvider>
+      <Routes>
+        <Route path='/settings/employees/dictionaries' element={<EmployeeDictionariesPage />} />
       </Routes>
     </AuthenticationProvider>,
     {
@@ -212,6 +237,38 @@ describe('R-011 员工列表', () => {
     await screen.findByText(enUS.employees.noView);
     expect(screen.queryByRole('button', { name: enUS.employees.hire })).toBeNull();
     expect(api.mock.calls.map(([call]) => call.path)).not.toContain('employees');
+  });
+
+  it('RS-SET-002: 有导入页授权的人看到批量导入与模板下载；没有则不显示', async () => {
+    permissions = {
+      unrestricted: false,
+      permissions: [
+        { resource: { type: 'composite', id: 'employees' }, actions: ['view', 'manage'] },
+        { resource: { type: 'page', id: 'imports' }, actions: ['access'] },
+      ],
+    };
+    await renderAt();
+    const importLink = await screen.findByRole(
+      'button',
+      { name: enUS.employees.batchImport },
+      WAIT,
+    );
+    expect(importLink).toHaveAttribute('href', '/settings/imports?kind=staff');
+    const template = screen.getByRole('button', { name: enUS.employees.downloadTemplate });
+    expect(template).toHaveAttribute('download', 'staff.csv');
+    expect(template.getAttribute('href') ?? '').toContain('import-samples/staff.csv');
+  });
+
+  it('RS-SET-002: 没有导入页授权的人看不到批量导入入口', async () => {
+    permissions = employeeGrant('view', 'manage');
+    await renderAt();
+    await screen.findByText('E000001');
+    expect(
+      screen.queryByRole('button', { name: enUS.employees.batchImport }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: enUS.employees.downloadTemplate }),
+    ).not.toBeInTheDocument();
   });
 
   it('没有页面授权的人看不到导航入口，页面 access 也判为拒绝', async () => {
@@ -583,8 +640,7 @@ describe('R-011 字典', () => {
       if (call.path === 'job-grades') return { data: [] };
       return new Response(null, { status: 404 });
     };
-    await renderAt();
-    await screen.findByText('E000001');
+    await renderDictionariesAt();
     const dictionary = await screen.findByRole('region', { name: enUS.employees.positions });
     await within(dictionary).findByText('Technician');
     await userEvent.click(within(dictionary).getByRole('button', { name: enUS.employees.deactivate }));
@@ -605,18 +661,36 @@ describe('R-011 字典', () => {
       if (call.path === 'job-grades') return { data: [] };
       return new Response(null, { status: 404 });
     };
-    await renderAt();
-    await screen.findByText('E000001');
+    await renderDictionariesAt();
     const dictionary = await screen.findByRole('region', { name: enUS.employees.positions });
     await within(dictionary).findByText('Technician');
     await userEvent.click(within(dictionary).getByRole('button', { name: enUS.employees.deactivate }));
 
     expect(await screen.findByText(enUS.employees.errors.positionInUse)).toBeVisible();
   });
+
+  it('独立子页两个页签分别打开岗位与职级字典', async () => {
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'positions')
+        return { data: [{ id: 'p1', title: 'Technician', active: true, sortOrder: 1 }] };
+      if (call.path === 'job-grades')
+        return { data: [{ id: 'g1', title: 'P3', active: true, rank: 3 }] };
+      return new Response(null, { status: 404 });
+    };
+    await renderDictionariesAt();
+    expect(await screen.findByRole('region', { name: enUS.employees.positions })).toBeVisible();
+    expect(screen.queryByRole('region', { name: enUS.employees.grades })).toBeNull();
+
+    await userEvent.click(screen.getByRole('tab', { name: enUS.employees.grades }));
+    expect(await screen.findByRole('region', { name: enUS.employees.grades })).toBeVisible();
+    expect(within(screen.getByRole('region', { name: enUS.employees.grades })).getByText('P3')).toBeVisible();
+    expect(screen.queryByRole('region', { name: enUS.employees.positions })).toBeNull();
+  });
 });
 
 describe('R-011 稳定性', () => {
-  it('骨架行渲染真实行标签、只有数据位放骨架块，与数据行等高', async () => {
+  it('加载态给出加载指示与表头，数据到达后铺出行', async () => {
     const gate = Promise.withResolvers<unknown>();
     answer = (call) => {
       if (call.path === 'authorization/permissions') return { data: permissions };
@@ -627,25 +701,18 @@ describe('R-011 稳定性', () => {
     };
     await renderAt();
     const list = await screen.findByTestId('employee-list');
-    const skeletonRows = list.querySelectorAll('[data-testid="employee-skeleton-row"]');
-    expect(skeletonRows, '列表请求还没回来，骨架行应该铺着').toHaveLength(9);
-    const labels = [...skeletonRows].map((node) => node.textContent ?? '');
-    for (const label of labels)
-      expect(label.length, '每个骨架行都要有真实文本，不是空盒子').toBeGreaterThan(0);
-    expect(labels[0]).toContain(enUS.employees.loadingRow);
-    expect(skeletonRows[0]!.querySelector('[aria-hidden="true"]'), '骨架块不许撑高行盒').toHaveClass('h-3');
-    const rowClass = skeletonRows[0]!.className;
+    // 真的等到加载指示出现，再对表头下结论；对着空容器断言等于没测。
+    await waitFor(() => expect(list.querySelector('[data-slot="loading"]')).not.toBeNull());
+    expect(within(list).getAllByRole('columnheader')).toHaveLength(9);
 
     await act(async () => gate.resolve({ data: [employeeRow()], meta: { total: 1 } }));
 
-    // 骨架容器与数据容器是两个 DOM 节点，重新取一次，不要拿旧节点查。
-    const cell = await screen.findByText('Ada Lin');
-    const dataRow = cell.closest('[data-testid="employee-row"]') as HTMLElement;
-    expect(dataRow.className, '数据行的行类要和骨架行一字不差，高度差才是 0').toBe(rowClass);
-    expect(screen.queryAllByTestId('employee-skeleton-row')).toHaveLength(0);
+    const cell = await within(list).findByText('Ada Lin');
+    expect(cell).toBeVisible();
+    expect(list.querySelector('[data-slot="loading"]'), '数据到了就收掉加载指示').toBeNull();
   });
 
-  it('骨架态与数据态都有同一个表头行，行类一致', async () => {
+  it('加载态与数据态共用同一张表，列顺序不跳', async () => {
     const gate = Promise.withResolvers<unknown>();
     answer = (call) => {
       if (call.path === 'authorization/permissions') return { data: permissions };
@@ -655,27 +722,17 @@ describe('R-011 稳定性', () => {
       return new Response(null, { status: 404 });
     };
     await renderAt();
-    // 真的等到骨架铺满再断言表头，不能对着空容器下结论。
-    const skeletonList = await screen.findByTestId('employee-list');
-    await waitFor(() =>
-      expect(within(skeletonList).getAllByTestId('employee-skeleton-row')).toHaveLength(9),
-    );
-    const skeletonHeaders = within(skeletonList).getAllByRole('columnheader');
-    expect(skeletonHeaders).toHaveLength(9);
-    const skeletonHeaderRow = skeletonHeaders[0]!.closest('[role="row"]') as HTMLElement;
-    expect(skeletonList.firstElementChild, '表头要在骨架行之前').toBe(skeletonHeaderRow);
-    const headerTexts = skeletonHeaders.map((node) => node.textContent);
-    const headerClass = skeletonHeaderRow.className;
+    const list = await screen.findByTestId('employee-list');
+    await waitFor(() => expect(list.querySelector('[data-slot="loading"]')).not.toBeNull());
+    const table = list.querySelector('table');
+    expect(table, '加载时就把标准表格挂上，不换容器').not.toBeNull();
+    const before = within(list).getAllByRole('columnheader').map((node) => node.textContent);
 
     await act(async () => gate.resolve({ data: [employeeRow()], meta: { total: 1 } }));
 
-    const cell = await screen.findByText('Ada Lin');
-    const dataList = cell.closest('[data-testid="employee-list"]') as HTMLElement;
-    const dataHeaders = within(dataList).getAllByRole('columnheader');
-    expect(dataHeaders.map((node) => node.textContent)).toEqual(headerTexts);
-    const dataHeaderRow = dataHeaders[0]!.closest('[role="row"]') as HTMLElement;
-    expect(dataList.firstElementChild).toBe(dataHeaderRow);
-    expect(dataHeaderRow.className, '骨架与数据的表头行类一致，高度才不会跳').toBe(headerClass);
+    await within(list).findByText('Ada Lin');
+    expect(within(list).getAllByRole('columnheader').map((node) => node.textContent)).toEqual(before);
+    expect(list.querySelector('table')).toBe(table);
   });
 
   it('列定义是模块级的稳定引用，不随渲染新建', () => {
@@ -690,7 +747,7 @@ describe('R-011 稳定性', () => {
     expect(seen[0]!.map((column) => column.id)).not.toContain('email');
   });
 
-  it('每个数据单元格与表头按顺序一一对应，溢出有完整值提示', async () => {
+  it('每个数据单元格与表头按顺序一一对应，列值完整可读', async () => {
     await renderAt();
     await screen.findByText('E000001');
     const table = screen.getByTestId('employee-list');
@@ -706,7 +763,8 @@ describe('R-011 稳定性', () => {
       enUS.employees.columns.hiredOn,
       enUS.employees.actions,
     ]);
-    const cells = within(screen.getByTestId('employee-row')).getAllByRole('cell');
+    const row = within(table).getAllByRole('row')[1]!;
+    const cells = within(row).getAllByRole('cell');
     expect(cells).toHaveLength(headers.length);
     const expected = [
       'E000001', 'Ada Lin', 'adal', 'Assembly', 'Technician', 'P3',
@@ -714,23 +772,22 @@ describe('R-011 稳定性', () => {
     ];
     expect(cells.slice(0, -1).map((node) => node.textContent)).toEqual(expected);
     cells.slice(0, -1).forEach((cell, index) => {
-      expect(cell, `第 ${index + 1} 列溢出省略`).toHaveClass('min-w-0', 'truncate');
-      expect(cell, `第 ${index + 1} 列完整值挂在 title`).toHaveAttribute('title', expected[index]);
+      const value = cell.firstElementChild as HTMLElement;
+      expect(value, `第 ${index + 1} 列不截断成省略号`).not.toHaveClass('truncate');
+      expect(value, `第 ${index + 1} 列完整值挂在 title`).toHaveAttribute('title', expected[index]);
     });
   });
 
-  it('操作单元格固定宽度，不与相邻的日期单元格重叠', async () => {
+  it('末列是行操作，宽表靠自己的容器横向滚动而不是压缩列', async () => {
     await renderAt();
     await screen.findByText('E000001');
-    const row = screen.getByTestId('employee-row');
-    expect(row.className, '末列用宽度令牌固定（等于 7rem），八列在 1280 视口也放得下').toContain('--spacing(28)');
+    const table = screen.getByTestId('employee-list');
+    const scroller = table.querySelector('[data-slot="table-container"]');
+    expect(scroller, '宽表在自己的容器里滚动，不给页面加横向滚动条').toHaveClass('overflow-x-auto');
+    const row = within(table).getAllByRole('row')[1]!;
     const cells = within(row).getAllByRole('cell');
-    const hiredOn = cells[7]!;
-    const actions = cells[8]!;
-    expect(hiredOn, '日期列溢出省略，不会压进操作列').toHaveClass('min-w-0');
-    expect(actions, '操作列固定宽度，不随内容伸缩').toHaveClass('w-28');
-    expect(actions).toHaveClass('shrink-0');
-    expect(actions).toHaveClass('justify-end');
-    expect(actions).toHaveAttribute('data-testid', 'employee-actions');
+    const actions = cells.at(-1)!;
+    expect(within(actions).getByTestId('employee-actions')).toBeVisible();
+    expect(within(actions).getByRole('button', { name: 'Actions for Ada Lin' })).toBeVisible();
   });
 });

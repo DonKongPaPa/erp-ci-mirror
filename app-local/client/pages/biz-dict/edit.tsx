@@ -6,10 +6,10 @@ import { useLocation, useParams, useSearchParams } from 'react-router';
 
 import type { EntityPage } from '#components/erp/list-state';
 import { FormDialog } from '#components/erp/form-dialog';
-import { FormRoute, RecordRoute } from '#components/erp/form-route';
+import { FormRoute, OverlayNote, RecordRoute } from '#components/erp/form-route';
 import { useListData } from '#hooks/use-list-data';
 
-import { BizDictClient, DICT_TYPES, type Entry } from './client.js';
+import { BizDictClient, DICT_TYPES, isLockedDictType, type Entry } from './client.js';
 import { EntryFields } from './form.js';
 import {
   entryFieldErrors,
@@ -35,7 +35,7 @@ export default function BizDictEditPage(): ReactElement {
   const pending = view.isPending || manage.isPending;
   const location = useLocation();
   const [params] = useSearchParams();
-  const requested = params.get('type') ?? '';
+  const requested = params.get('dictType') ?? '';
   const dictType = (DICT_TYPES as readonly string[]).includes(requested)
     ? requested
     : '';
@@ -66,32 +66,34 @@ export default function BizDictEditPage(): ReactElement {
           error: needFetch ? (active.error ?? inactive.error) : undefined,
         }}
       >
-        {(entry) => (
-          <FormDialog
-            key={entry.updatedAt}
-            title={title}
-            description={t('bizDict.form.editDescription', {
-              code: entry.code,
-            })}
-            submitLabel={t('erp.actions.save')}
-            initialValues={entryFormOf(entry)}
-            validate={(values) => validateEntry(values, entry.dictType, t)}
-            fieldErrors={entryFieldErrors}
-            save={(values) =>
-              client.update(entry.id, entryUpdateInput(values, entry.dictType))
-            }
-            onSuccess={(saved) =>
-              toaster.show({
-                type: 'success',
-                title: t('bizDict.savedToast', { name: saved.name }),
-              })
-            }
-          >
-            {(form) => (
-              <EntryFields form={form} dictType={entry.dictType} entry={entry} />
-            )}
-          </FormDialog>
-        )}
+        {(entry) =>
+          isLockedDictType(entry.dictType) ? (
+            <OverlayNote title={title}>{t('bizDict.form.locked')}</OverlayNote>
+          ) : (
+            <FormDialog
+              key={entry.updatedAt}
+              title={title}
+              description={t('bizDict.form.editDescription', {
+                code: entry.code,
+              })}
+              submitLabel={t('erp.actions.save')}
+              initialValues={entryFormOf(entry)}
+              validate={(values) => validateEntry(values, entry.dictType, t)}
+              fieldErrors={entryFieldErrors}
+              save={(values) =>
+                client.update(entry.id, entryUpdateInput(values, entry.dictType))
+              }
+              onSuccess={(saved) =>
+                toaster.show({
+                  type: 'success',
+                  title: t('bizDict.savedToast', { name: saved.name }),
+                })
+              }
+            >
+              {(form) => <EntryFields form={form} entry={entry} />}
+            </FormDialog>
+          )
+        }
       </RecordRoute>
     </FormRoute>
   );

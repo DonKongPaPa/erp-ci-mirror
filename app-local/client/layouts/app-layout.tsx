@@ -8,6 +8,7 @@ import { Outlet, useLocation } from 'react-router';
 
 import { BrandWatermark } from '#components/brand-watermark';
 import { Breadcrumbs } from '#components/breadcrumbs';
+import { CommandPalette } from '#components/command-palette';
 
 import { RouteTreeProvider } from '../routing/route-context.js';
 import { RouteLeaveBoundary } from '../routing/route-leave-boundary.js';
@@ -24,8 +25,9 @@ import { NavigationMenu } from './components/navigation-menu.js';
 import { HeaderActions } from './components/header-actions.js';
 import { AppSidebarFooter } from './components/sidebar-footer.js';
 import {
+  matchRouteTree,
+  selectedNavigationIdFrom,
   useRouteNavigation,
-  selectedNavigationId,
 } from '../routing/route-navigation.js';
 import { extensionOverlayToken } from './extension-overlay.js';
 
@@ -47,8 +49,14 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
   const { items: menuItems, denied, loading } = useRouteNavigation(routes);
   const access = useMemo(() => ({ denied, loading }), [denied, loading]);
   const pathname = useLocation().pathname;
-  const selectedKey = selectedNavigationId(routes, pathname, denied);
+  // 选中态单独记忆化：路由不变时复用菜单树和匹配结果，滚动、resize 等无关渲染不再重建导航。
+  const matches = useMemo(
+    () => matchRouteTree(routes, pathname),
+    [routes, pathname],
+  );
+  const selectedKey = selectedNavigationIdFrom(menuItems, matches, pathname);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
   const previousPathRef = useRef(pathname);
   // 真正滚页面的是下面这层 div，不是 window，也不是 main（它 overflow-hidden）。
   // 换页时才归零；查询变化与子路由浮层的开关保留用户已经滚到的位置。
@@ -71,6 +79,16 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
     <RouteTreeProvider routes={routes} access={access}>
       <PageBreadcrumbProvider>
         <AppSidebarProvider>
+          {/* Standard skip link: hidden until focused, first stop in the tab order, jumps past the navigation. */}
+          <a
+            href='#app-main'
+            onClick={() => mainRef.current?.focus()}
+            className='sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:ring-2 focus:ring-ring'
+          >
+            {t('navigation.skipToMain', {
+              defaultValue: 'Skip to main content',
+            })}
+          </a>
           <AppSidebar label={navigationLabel} footer={<AppSidebarFooter />}>
             <NavigationMenu
               items={menuItems}
@@ -88,7 +106,12 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
               </div>
               <HeaderActions />
             </LayoutHeader>
-            <main className='app-brand-surface relative isolate min-w-0 flex-1 overflow-hidden'>
+            <main
+              ref={mainRef}
+              id='app-main'
+              tabIndex={-1}
+              className='app-brand-surface relative isolate min-w-0 flex-1 overflow-hidden outline-none'
+            >
               <BrandWatermark className='-z-10' />
               {/* main only positions; the page scrolls in here, so a child page layer laid over main is neither
             moved by the page's scrolling nor stretched by its height. */}
@@ -100,6 +123,7 @@ export function AppLayout({ routes }: AppLayoutProps): ReactElement {
             </main>
           </div>
         </AppSidebarProvider>
+        <CommandPalette routes={routes} />
         {overlay ? (
           <div className='fixed bottom-4 right-4 z-50 print:hidden'>{overlay}</div>
         ) : null}

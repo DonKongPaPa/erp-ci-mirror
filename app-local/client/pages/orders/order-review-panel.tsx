@@ -122,7 +122,9 @@ export function OrderReviewPanel({
     setActionError(undefined);
     try {
       const row = await client.create({
-        salesOrderId,
+        // RS-PUR-023：评审面板只用于销售，请求体形状与改动前一致。
+        kind: 'sales',
+        orderId: salesOrderId,
         reviewerUserId: reviewer,
         lines: REVIEW_FACTORS.map((factor) => ({
           factor,

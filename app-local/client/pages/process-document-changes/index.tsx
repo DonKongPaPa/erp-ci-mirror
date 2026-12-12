@@ -25,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '#components/ui/select';
+import { dateTimeText } from '#lib/format';
 import {
   PROCESS_DOC_CATEGORIES,
   PROCESS_DOC_CATEGORY_LABELS,
@@ -81,11 +82,6 @@ export default function ProcessDocumentChangesPage(): ReactElement {
     enabled: view.can,
     pending: view.isPending,
   });
-  const dateFormat = useMemo(
-    () => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
-    [locale],
-  );
-
   const columns = useMemo<ColumnDef<ProcessDocumentChangeView>[]>(
     () => [
       {
@@ -145,7 +141,7 @@ export default function ProcessDocumentChangesPage(): ReactElement {
         header: t('processDocChanges.columns.createdAt'),
         cell: ({ row }) => (
           <span className='whitespace-nowrap tabular-nums'>
-            {dateFormat.format(new Date(row.original.createdAt))}
+            {dateTimeText(row.original.createdAt, locale)}
           </span>
         ),
       },
@@ -171,7 +167,7 @@ export default function ProcessDocumentChangesPage(): ReactElement {
         cell: ({ row }) => <PersonText person={row.original.uploader} />,
       },
     ],
-    [t, dateFormat],
+    [t, locale],
   );
 
   // 地址栏里存 from/to，档位由两者之差反推；刷新后仍能显示用户选过的档；
@@ -395,7 +391,7 @@ export default function ProcessDocumentChangesPage(): ReactElement {
               <span className='min-w-0 break-words'>{row.original.reason}</span>
               <span className='text-xs text-muted-foreground'>
                 {row.original.docKey} · {row.original.name} · v{row.original.version} ·{' '}
-                {dateFormat.format(new Date(row.original.createdAt))}
+                {dateTimeText(row.original.createdAt, locale)}
               </span>
               <span className='min-w-0 break-words text-xs text-muted-foreground'>
                 {row.original.recipients.length === 0

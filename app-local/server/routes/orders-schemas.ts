@@ -32,6 +32,10 @@ const lineInput = z.object({
   taxRate: z.number().nullable().optional(),
   deliveryDate: day.nullable().optional(),
   note: z.string().max(500).nullable().optional(),
+  // RS-SAL-005：单位关系 / 基本单位数量 / 辅助单位，照出入库明细只记录。
+  unitRelation: z.string().max(32).nullable().optional(),
+  baseQty: z.number().nullable().optional(),
+  auxUnit: z.string().max(32).nullable().optional(),
 });
 const issueLineInput = z.object({ lineId: id, qty: z.number() });
 
@@ -74,6 +78,11 @@ export const SalesOrderListQuery = z.object({
   invoiceStatus: z.enum(['none', 'partial', 'done']).optional(),
   settlementCode: id.optional(),
   currencyCode: id.optional(),
+  // R-022 复刻补齐（第三批）RS-SAL-004：按销售方字典码筛选。
+  salesPartyCode: id.optional(),
+  // RS-SAL-019②：可排的列名与前端列 id 同名；只放表头真实存在的列，非法值由 zod 挡成 400。
+  sort: z.enum(['orderNo', 'orderDate', 'payableTotal']).optional(),
+  order: z.enum(['asc', 'desc']).optional(),
 });
 /** R-071 条目 5：仓管选单的窄读多四个按物料筛的键；普通列表端点不声明它们。 */
 const narrowExtras = {
@@ -83,13 +92,17 @@ const narrowExtras = {
   spec: z.string().min(1).max(128).optional(),
 } as const;
 export const PurchaseOrderNarrowQuery = PurchaseOrderListQuery.extend(narrowExtras);
-export const SalesOrderNarrowQuery = SalesOrderListQuery.extend(narrowExtras);
+// 窄读端点不排序：去掉继承来的排序键，契约与改动前一致（仓管选单不受影响）。
+export const SalesOrderNarrowQuery =
+  SalesOrderListQuery.omit({ sort: true, order: true }).extend(narrowExtras);
 
 export const CreatePurchaseOrderBody = z.object({
   supplierId: id,
   orderDate: day,
   remark: remark.optional(),
   ...headerExtras,
+  // RS-PUR-023：上游销售订单可空；空值表示不绑定，只有采购 schema 收这个键。
+  upstreamSalesOrderId: id.nullable().optional(),
   lines: z.array(lineInput).default([]),
 });
 export const UpdatePurchaseOrderBody = z.object({
@@ -97,6 +110,7 @@ export const UpdatePurchaseOrderBody = z.object({
   orderDate: day.optional(),
   remark: remark.optional(),
   ...headerExtras,
+  upstreamSalesOrderId: id.nullable().optional(),
   lines: z.array(lineInput).optional(),
 });
 export const CreateSalesOrderBody = z.object({
@@ -104,14 +118,21 @@ export const CreateSalesOrderBody = z.object({
   orderDate: day,
   remark: remark.optional(),
   customerOrderNo: z.string().max(64).nullable().optional(),
+  // RS-SAL-004：销售方存字典码；空值表示未填。
+  salesPartyCode: z.string().max(32).nullable().optional(),
   ...headerExtras,
   lines: z.array(lineInput).default([]),
+});
+/** R-022 第三批 RS-SAL-016：复制只收一个新日期；空 body 合法。 */
+export const CopySalesOrderBody = z.object({
+  orderDate: day.optional(),
 });
 export const UpdateSalesOrderBody = z.object({
   customerId: id.optional(),
   orderDate: day.optional(),
   remark: remark.optional(),
   customerOrderNo: z.string().max(64).nullable().optional(),
+  salesPartyCode: z.string().max(32).nullable().optional(),
   ...headerExtras,
   lines: z.array(lineInput).optional(),
 });
@@ -142,6 +163,10 @@ const orderLine = z.object({
   taxIncludedAmount: z.number().nullable().optional(),
   deliveryDate: z.string().nullable().optional(),
   note: z.string().nullable().optional(),
+  // RS-SAL-005：老单据没有这三列时是 null。
+  unitRelation: z.string().nullable().optional(),
+  baseQty: z.number().nullable().optional(),
+  auxUnit: z.string().nullable().optional(),
   receivedQty: z.number().optional(),
   shippedQty: z.number().optional(),
   remainingQty: z.number(),
@@ -185,6 +210,10 @@ const purchaseOrder = z.object({
   status: purchaseStatus,
   supplierId: z.string(),
   supplier: partnerSummary.nullable(),
+  // RS-PUR-023：上游回链与打印记录状态；老单据读回也有 printStatus=unprinted。
+  upstreamSalesOrderId: z.string().nullable().optional(),
+  upstreamSalesOrderNo: z.string().nullable().optional(),
+  printStatus: z.enum(['unprinted', 'printed']).optional(),
   lines: z.array(orderLine),
 });
 const salesOrder = z.object({
@@ -194,6 +223,9 @@ const salesOrder = z.object({
   customerOrderNo: z.string().nullable().optional(),
   // R-022 复刻补齐第 4 条：币种只留一枚列；老单据没有值就是 null。
   currencyCode: z.string().nullable().optional(),
+  // R-022 复刻补齐（第三批）RS-SAL-004：销售方码与名称（字典缺名时名称回码）。
+  salesPartyCode: z.string().nullable().optional(),
+  salesParty: z.object({ code: z.string(), name: z.string() }).nullable(),
   customer: partnerSummary.nullable(),
   // R-022 复刻波 1：报价转出的订单才有值；空值是 null，老客户端形状不变。
   quotationId: z.string().nullable(),

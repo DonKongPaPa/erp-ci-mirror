@@ -24,6 +24,7 @@ import { useEntityList } from '#components/erp/list-state';
 import { dictChoices, personChoices, useDictEntries, usePersonOptions } from '#components/erp/options';
 import { Input } from '#components/ui/input';
 import { PartnerFilter } from '#components/erp/partner-filter';
+import { RecordCard, RecordCardSkeleton } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import type { EntityPage } from '#components/erp/list-state';
@@ -117,6 +118,18 @@ export function FinanceListPage({
         header: t('finance.supplier'),
         cell: ({ row }) => row.original.supplier?.name ?? row.original.payeeName ?? <Dash />,
       },
+      ...(kind.id === 'invoice' ? [
+        {
+          id: 'issuerName',
+          header: t('finance.issuerName'),
+          cell: ({ row }: { row: { original: FinanceRecord } }) => row.original.issuerName ?? <Dash />,
+        },
+        {
+          id: 'invoiceNo',
+          header: t('finance.invoiceNo'),
+          cell: ({ row }: { row: { original: FinanceRecord } }) => row.original.invoiceNo ?? <Dash />,
+        },
+      ] as ColumnDef<FinanceRecord>[] : []),
       {
         id: 'type',
         header: t(kind.id === 'expense' ? 'finance.expenseType' : 'finance.invoiceType'),
@@ -146,6 +159,20 @@ export function FinanceListPage({
       {
         id: 'totalAmount',
         header: () => <span className='block text-right'>{t('finance.totalAmount')}</span>,
+        cell: ({ row }) => (
+          <span className='tabular-nums text-right'>
+            {typeof row.original.totalAmount === 'number'
+              ? formatAmount(row.original.totalAmount, locale)
+              : ''}
+          </span>
+        ),
+      },
+      {
+        // RS-FIN-001：本币总金额。R-065:543 定「不做多币种，只在单据留币种列」，
+        // currencyCode 为 null 即本币、不换算（迁移 202611300011 注释）；既然没有汇率表，
+        // 本币总金额与总金额同值，这里只读同一列、不做换算。
+        id: 'localTotalAmount',
+        header: () => <span className='block text-right'>{t('finance.localTotalAmount')}</span>,
         cell: ({ row }) => (
           <span className='tabular-nums text-right'>
             {typeof row.original.totalAmount === 'number'
@@ -220,6 +247,40 @@ export function FinanceListPage({
         pagination={!list.skeleton}
         showSelectedCount={false}
         emptyMessage={t(`${kind.l}.empty`)}
+        renderCard={(row, card) =>
+          list.skeleton ? (
+            <RecordCardSkeleton />
+          ) : (
+            <RecordCard
+              to={{
+                pathname: `${kind.base}/${encodeURIComponent(row.original.id)}`,
+                search: location.search,
+              }}
+              title={row.original.docNo}
+              status={<FinanceStatusBadge record={row.original} />}
+              fields={[
+                {
+                  label: t('finance.payeeName'),
+                  value:
+                    row.original.supplier?.name ??
+                    row.original.payeeName ?? <Dash />,
+                },
+                {
+                  label: t('finance.totalAmount'),
+                  value:
+                    typeof row.original.totalAmount === 'number' ? (
+                      <span className='tabular-nums'>
+                        {formatAmount(row.original.totalAmount, locale)}
+                      </span>
+                    ) : (
+                      <Dash />
+                    ),
+                },
+              ]}
+              actions={card.actions}
+            />
+          )
+        }
         search={
           <ListSearch value={list.q} onSearch={list.setSearch} label={t(`${kind.l}.searchLabel`)} />
         }

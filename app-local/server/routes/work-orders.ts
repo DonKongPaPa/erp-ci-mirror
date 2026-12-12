@@ -157,6 +157,8 @@ export const WorkOrderListQuery = z.object({
   status: z.string().max(16).optional(),
   salesOrderId: optionalId,
   productId: optionalId,
+  // RS-MFG-015：内部生产单详情按来源单收窄其下工单。
+  internalProductionOrderId: optionalId,
   from: date.optional(),
   to: date.optional(),
   page,

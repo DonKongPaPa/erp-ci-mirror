@@ -207,12 +207,13 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       },
     }),
     async (context, next) => {
-      await require(context, 'reports', 'view');
+      // RS-SET-030：下载中心只给能导出报表的人；留痕是导出的副产品，读留痕也按 export 判。
+      await require(context, 'reports', 'export');
       await next();
     },
     apiValidator('query', TraceListQuery),
     async (context) => {
-      await require(context, 'reports', 'view');
+      await require(context, 'reports', 'export');
       const query = context.req.valid('query');
       const page = query.page ?? 1;
       const pageSize = query.pageSize ?? 20;
@@ -245,7 +246,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const page = query.page ?? 1;
       const pageSize = query.pageSize ?? 20;
       const allows = allowsFor(context);
-      const { items } = await engine.definitions({ ...query, page, pageSize });
+      const { items, total } = await engine.definitions({ ...query, page, pageSize });
       const visible: ReportBrief[] = [];
       for (const definition of items) {
         const decisions = await Promise.all(definition.baseActions.map((action: string) => allows(action)));
@@ -256,7 +257,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           });
         }
       }
-      return context.json({ items: visible, total: visible.length, page, pageSize });
+      // total 用引擎按筛选算出的全量数，不是当前页过了授权判定的行数。
+      return context.json({ items: visible, total, page, pageSize });
     },
   );
 
@@ -326,7 +328,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const definition = await load(context, engine, context.req.param('key'), 'export');
       const input = inputOf(context.req.valid('json'));
       const csv = await withErrors(async () => await database.transaction(async (transaction) => {
-        const { columns, rows } = await engine.table(definition, input, allowsFor(context));
+        const { columns, rows } = await engine.table(definition, input, allowsFor(context), actor);
         const text = csvOf(columns, rows, (key, options) =>
           getRequestTranslator(context)(key, options));
         await engine.insertTrace(transaction, {

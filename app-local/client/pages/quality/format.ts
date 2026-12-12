@@ -1,11 +1,6 @@
-/** 页面统一的时间显示：月日时分。解析不了就原样显示，不让坏数据把页面打崩。 */
+import { dateText } from '../../lib/format.js';
+
+/** 页面统一的时间显示：带年份的月日时分，固定应用时区。解析不了就原样显示。 */
 export function formatTime(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return dateText(value, locale);
 }

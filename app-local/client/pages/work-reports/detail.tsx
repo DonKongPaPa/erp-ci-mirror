@@ -126,6 +126,16 @@ export default function WorkReportDetailPage(): ReactElement {
                 label: t('workReports.fields.defectItem'),
                 value: defectText,
               },
+              // RS-MFG-013：设备与备注保存后回读。
+              {
+                label: t('workReports.fields.equipment'),
+                value: row.equipment || '',
+              },
+              {
+                label: t('workReports.fields.note'),
+                value: row.note || '',
+                wide: true,
+              },
               {
                 label: t('workReports.fields.simultaneousComplete'),
                 value: row.simultaneousComplete

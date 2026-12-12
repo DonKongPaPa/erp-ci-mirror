@@ -61,6 +61,8 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['DELETE', '/api/authorization/permissionSets/:key/assignments/:assignmentId'],
   ['DELETE', '/api/authorization/restrictionRules/:key'],
   ['DELETE', '/api/authorization/sharingRules/:key'],
+  ['DELETE', '/api/customers/:id/addresses/:addressId'],
+  ['DELETE', '/api/customers/:id/contacts/:contactId'],
   ['DELETE', '/api/departments/:id/members/:userId'],
   ['DELETE', '/api/mail/accounts/:accountId'],
   ['DELETE', '/api/mail/accounts/:accountId/messages/:messageId'],
@@ -69,6 +71,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['DELETE', '/api/mail/templates/:templateId'],
   ['DELETE', '/api/notificationInApp/messages/:messageId'],
   ['DELETE', '/api/reports/:key/favorite'],
+  ['DELETE', '/api/suppliers/:id/contacts/:contactId'],
   ['DELETE', '/api/users/:userId'],
   ['DELETE', '/api/users/invitations/:invitationId'],
   ['DELETE', '/api/users/me/preferences/:key'],
@@ -92,6 +95,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['PATCH', '/api/customers/:id/addresses/:addressId'],
   ['PATCH', '/api/customers/:id/contacts/:contactId'],
   ['PATCH', '/api/defect-items/:id'],
+  ['PATCH', '/api/doc-print/templates/default'],
   ['PATCH', '/api/work-time-settings/:id'],
   ['PATCH', '/api/departments/:id'],
   ['PATCH', '/api/employees/:userId'],
@@ -129,14 +133,20 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['PATCH', '/api/quotations/:id'],
   ['PATCH', '/api/receivable-recons/:id'],
   ['PATCH', '/api/report-rules/:code'],
+  ['PATCH', '/api/settings/notification-rules/:id'],
+  ['PATCH', '/api/settings/precision'],
+  ['PATCH', '/api/settings/reminder-days'],
   ['PATCH', '/api/sale-invoice-records/:id'],
+  ['PATCH', '/api/sales-flow-stages/:id'],
   ['PATCH', '/api/sales-orders/:id'],
+  ['PATCH', '/api/sales-targets/:id'],
   ['PATCH', '/api/sales-returns/:id'],
   ['PATCH', '/api/shifts/:id'],
   ['PATCH', '/api/stock-docs/:id'],
   ['PATCH', '/api/stocktakings/:id'],
   ['PATCH', '/api/suppliers/:id'],
   ['PATCH', '/api/suppliers/:id/contacts/:contactId'],
+  ['PATCH', '/api/supplier-quotations/:id'],
   ['PATCH', '/api/transfers/:id'],
   ['PATCH', '/api/units/:code'],
   ['PATCH', '/api/users/:userId'],
@@ -228,6 +238,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/biz-dict/entries'],
   ['POST', '/api/biz-dict/entries/reorder'],
   ['POST', '/api/boms'],
+  ['POST', '/api/boms/:id/copy'],
   ['POST', '/api/boms/:id/void'],
   ['POST', '/api/customers'],
   ['POST', '/api/customers/:id/addresses'],
@@ -327,6 +338,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/operation-prices'],
   ['POST', '/api/operations'],
   ['POST', '/api/operations/bulk-update'],
+  ['POST', '/api/operations/import'],
   ['POST', '/api/operations/reorder'],
   ['POST', '/api/order-reviews'],
   ['POST', '/api/order-reviews/:id/confirm'],
@@ -350,12 +362,14 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/purchase-orders'],
   ['POST', '/api/purchase-orders/:id/cancel'],
   ['POST', '/api/purchase-orders/:id/create-receipt'],
+  ['POST', '/api/purchase-orders/:id/mark-printed'],
   ['POST', '/api/purchase-orders/:id/submit'],
   ['POST', '/api/purchase-requests'],
   ['POST', '/api/purchase-requests/:id/create-order'],
   ['POST', '/api/purchase-requests/:id/lines'],
   ['POST', '/api/purchase-requests/:id/submit'],
   ['POST', '/api/purchase-requests/:id/void'],
+  ['POST', '/api/purchase-requests/:id/withdraw'],
   ['POST', '/api/purchase-returns'],
   ['POST', '/api/purchase-returns/:id/post'],
   ['POST', '/api/purchase-returns/:id/void'],
@@ -366,6 +380,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/quality/intake'],
   ['POST', '/api/quality/screenings/:screeningId/dispatch'],
   ['POST', '/api/quality/screenings/:screeningId/review'],
+  ['POST', '/api/quality/screenings/:screeningId/triage'],
   ['POST', '/api/quality/tickets/:ticketId/assignee'],
   ['POST', '/api/quality/tickets/:ticketId/transitions'],
   ['POST', '/api/quotation-formulas'],
@@ -380,16 +395,20 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/reports/:key/export'],
   ['POST', '/api/reports/:key/favorite'],
   ['POST', '/api/reports/:key/run'],
+  ['POST', '/api/settings/notification-rules'],
   ['POST', '/api/sale-invoice-records'],
   ['POST', '/api/sale-invoice-records/:id/confirm'],
   ['POST', '/api/sale-invoice-records/:id/void'],
+  ['POST', '/api/sales-flow-stages'],
   ['POST', '/api/sales-orders'],
   ['POST', '/api/sales-orders/:id/cancel'],
+  ['POST', '/api/sales-orders/:id/copy'],
   ['POST', '/api/sales-orders/:id/create-issue'],
   ['POST', '/api/sales-orders/:id/submit'],
   ['POST', '/api/sales-returns'],
   ['POST', '/api/sales-returns/:id/post'],
   ['POST', '/api/sales-returns/:id/void'],
+  ['POST', '/api/sales-targets'],
   ['POST', '/api/scheduler/schedules/:scheduleId/disable'],
   ['POST', '/api/scheduler/schedules/:scheduleId/enable'],
   ['POST', '/api/shifts'],
@@ -397,6 +416,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/shifts/:id/activate'],
   ['POST', '/api/shifts/:id/deactivate'],
   ['POST', '/api/stock-docs'],
+  ['POST', '/api/stock-docs/:id/oqc-waive'],
   ['POST', '/api/stock-docs/:id/post'],
   ['POST', '/api/stock-docs/:id/void'],
   ['POST', '/api/stocktakings'],
@@ -404,6 +424,8 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/stocktakings/:id/void'],
   ['POST', '/api/suppliers'],
   ['POST', '/api/suppliers/:id/contacts'],
+  ['POST', '/api/supplier-quotations'],
+  ['POST', '/api/supplier-quotations/:id/void'],
   ['POST', '/api/transfers'],
   ['POST', '/api/transfers/:id/post'],
   ['POST', '/api/transfers/:id/void'],
@@ -550,6 +572,8 @@ const ORDERS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   // 草稿放弃走 abandonDraft（不要求原因）；这里登记的是已提交订单取消的终态动作。
   ['POST /api/purchase-orders/:id/cancel', wiredRow('purchaseOrders', 'cancel', STATUS_WHITELIST, [])],
   ['POST /api/purchase-orders/:id/create-receipt', wiredRow('purchaseOrders', 'create', ['stockDocId'], [])],
+  // RS-PUR-023（#805）：只改 printStatus 一列，不接任何打印功能。
+  ['POST /api/purchase-orders/:id/mark-printed', wiredRow('purchaseOrders', 'update', ['printStatus'], [])],
   ['POST /api/purchase-orders/:id/submit', wiredRow('purchaseOrders', 'submit', SUBMIT_WHITELIST, [])],
   ['PATCH /api/sales-orders/:id', wiredRow('salesOrders', 'update', [...ORDER_HEADER_WHITELIST, 'customerId'], ORDER_SENSITIVE_FIELDS)],
   ['POST /api/sales-orders', wiredRow('salesOrders', 'create', [...ORDER_CREATE_WHITELIST, 'customerId'], ORDER_SENSITIVE_FIELDS)],
@@ -864,8 +888,13 @@ const FALLBACK_WIRED: ReadonlyMap<string, WiredRow> = new Map([
 ]);
 
 /** 所有接入批次的表，按并入的先后排；一张表一行，新批次添在最后。 */
-const REQUEST_FIELDS = ['requestDate', 'projectCode', 'customText1', 'customText2', 'description'] as const;
-const REQUEST_SENSITIVE = ['departmentId', 'requesterUserId'] as const;
+// R-109：requesterUserId 是审批必需信息，改记真实前后值；deptName 是部门名旁证。
+// departmentId 仍由 record-operation 的全局 /department/ 兜底裁成「已修改」。
+const REQUEST_FIELDS = [
+  'requestDate', 'requesterUserId', 'projectCode', 'customText1', 'customText2',
+  'description', 'deptName',
+] as const;
+const REQUEST_SENSITIVE = [] as const;
 const FINANCE_REQUEST_FIELDS = ['requestDate', 'expenseTypeCode', 'amount', 'reason', 'projectCode', 'handlerUserId'] as const;
 const FINANCE_REQUEST_SENSITIVE = ['handlerUserId', 'payeeAccountNo', 'payeeBankName', 'payeeBankCode', 'contactPhone'] as const;
 const APPROVAL_SENSITIVE = ['data', 'approvers', 'candidates', 'financeApprovers'] as const;
@@ -910,7 +939,7 @@ const MES_OPERATION_UPDATE_WHITE = [
   'displayStatus', 'active',
 ] as const;
 
-/** 接入批次⑥a（质量与 MES 设置）：25 行。动作码按业务语义，作废类理由由端点透传或固定串。 */
+/** 接入批次⑥a（质量与 MES 设置）：28 行。动作码按业务语义，作废类理由由端点透传或固定串。 */
 const QUALITY_MES_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['PATCH /api/inspections/:id', wiredRow('inspectionOrders', 'update', ['inspectionDate', 'verdict', 'remark', 'lineCount'], [])],
   ['PATCH /api/operations/:id', wiredRow('operations', 'update', MES_OPERATION_UPDATE_WHITE, ['unitHourlyCapacity'])],
@@ -925,6 +954,8 @@ const QUALITY_MES_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['POST /api/operations', wiredRow('operations', 'create', MES_OPERATION_WHITE, ['unitHourlyCapacity'])],
   // R-023 复刻补齐第三批：统一配置与保存排序的批量写；口径与单行 update 相同。
   ['POST /api/operations/bulk-update', wiredRow('operations', 'bulkUpdate', MES_OPERATION_UPDATE_WHITE, ['unitHourlyCapacity'])],
+  // RS-MFG-004：导入逐行记 import；白名单与单行 update 相同。
+  ['POST /api/operations/import', wiredRow('operations', 'import', MES_OPERATION_UPDATE_WHITE, ['unitHourlyCapacity'])],
   ['POST /api/operations/reorder', wiredRow('operations', 'reorder', ['sortOrder'], [])],
   ['POST /api/process-documents', wiredRow('processDocuments', 'create', ['itemId', 'docKey', 'category', 'name', 'version', 'description'], [])],
   ['POST /api/process-documents/:id/changes', wiredRow('processDocuments', 'append', ['reason', 'fromVersion', 'toVersion'], [])],
@@ -1018,14 +1049,18 @@ const CUSTOMER_CONTACT_WHITELIST = ['title', 'isPrimary'] as const;
 const CUSTOMER_CONTACT_SENSITIVE = ['name', 'phone', 'email'] as const;
 const CUSTOMER_ADDRESS_WHITELIST = ['isDefault', 'status'] as const;
 const CUSTOMER_ADDRESS_SENSITIVE = ['address'] as const;
-const CUSTOMER_WHITELIST = ['name', 'group', 'note'] as const;
-const CUSTOMER_SENSITIVE = [
-  'phone', 'email', 'address', 'taxId', 'salespersonUserId',
+const CUSTOMER_WHITELIST = [
+  'name', 'group', 'note', 'hiddenFromMall', 'isRecommended',
 ] as const;
-const SUPPLIER_WHITELIST = ['name', 'group', 'note', 'status'] as const;
+const CUSTOMER_SENSITIVE = [
+  'phone', 'email', 'address', 'taxId', 'salespersonUserId', 'legacyAccount',
+] as const;
+const SUPPLIER_WHITELIST = [
+  'name', 'group', 'note', 'status', 'hiddenFromMall', 'isRecommended',
+] as const;
 const SUPPLIER_SENSITIVE = [
   'phone', 'email', 'address', 'taxId', 'buyerUserId',
-  'payeeAccountNo', 'payeeBankName', 'payeeBankCode',
+  'payeeAccountNo', 'payeeBankName', 'payeeBankCode', 'legacyAccount',
 ] as const;
 
 const CUSTOMERS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
@@ -1035,6 +1070,9 @@ const CUSTOMERS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['PATCH /api/customers/:id/contacts/:contactId', wiredRow('customers', 'update_contact', CUSTOMER_CONTACT_WHITELIST, CUSTOMER_CONTACT_SENSITIVE)],
   ['POST /api/customers/:id/addresses', wiredRow('customers', 'add_address', CUSTOMER_ADDRESS_WHITELIST, CUSTOMER_ADDRESS_SENSITIVE)],
   ['PATCH /api/customers/:id/addresses/:addressId', wiredRow('customers', 'update_address', CUSTOMER_ADDRESS_WHITELIST, CUSTOMER_ADDRESS_SENSITIVE)],
+  // P0：删联系人 / 地址，沿用各自的字段白名单与敏感字段。
+  ['DELETE /api/customers/:id/contacts/:contactId', wiredRow('customers', 'remove_contact', CUSTOMER_CONTACT_WHITELIST, CUSTOMER_CONTACT_SENSITIVE)],
+  ['DELETE /api/customers/:id/addresses/:addressId', wiredRow('customers', 'remove_address', CUSTOMER_ADDRESS_WHITELIST, CUSTOMER_ADDRESS_SENSITIVE)],
 ]);
 
 /** 供应商没有交货地址；停用是 PATCH 的一个字段，动作码仍是 update，不另开一行。 */
@@ -1043,6 +1081,8 @@ const SUPPLIERS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['PATCH /api/suppliers/:id', wiredRow('suppliers', 'update', SUPPLIER_WHITELIST, SUPPLIER_SENSITIVE)],
   ['POST /api/suppliers/:id/contacts', wiredRow('suppliers', 'add_contact', CUSTOMER_CONTACT_WHITELIST, CUSTOMER_CONTACT_SENSITIVE)],
   ['PATCH /api/suppliers/:id/contacts/:contactId', wiredRow('suppliers', 'update_contact', CUSTOMER_CONTACT_WHITELIST, CUSTOMER_CONTACT_SENSITIVE)],
+  // P0：删供应商联系人，与客户侧同形。
+  ['DELETE /api/suppliers/:id/contacts/:contactId', wiredRow('suppliers', 'remove_contact', CUSTOMER_CONTACT_WHITELIST, CUSTOMER_CONTACT_SENSITIVE)],
 ]);
 
 /** 复刻补齐第 4 条：工作时间设置的两条写端点。 */
@@ -1085,6 +1125,95 @@ const ITEMS_COPY_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   )],
 ]);
 
+/** R-071 条目 10 / R-015：供应商报价三条写端点，一张表；sourceKey 是导入稳定键，无敏感信息。 */
+const SUPPLIER_QUOTATION_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/supplier-quotations', wiredRow(
+    'supplierQuotations', 'create',
+    ['sourceKey', 'itemId', 'quoteMethod', 'quoteDate', 'validFrom', 'validUntil', 'taxIncludedPrice', 'remark'],
+    [],
+  )],
+  ['PATCH /api/supplier-quotations/:id', wiredRow(
+    'supplierQuotations', 'update',
+    ['sourceKey', 'supplierId', 'itemId', 'quoteMethod', 'quoteDate', 'validFrom', 'validUntil', 'taxIncludedPrice', 'remark'],
+    [],
+  )],
+  ['POST /api/supplier-quotations/:id/void', wiredRow('supplierQuotations', 'void', [], [])],
+]);
+
+/** RS-SET-025 / 026：三条设置写端点；只记设置键与规则字段，没有人员与客户信息。 */
+const SETTINGS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/settings/reminder-days', wiredRow(
+    'appSettings', 'updateReminderDays',
+    ['salesDelivery', 'purchaseDelivery', 'productionDelivery', 'workOrder', 'operation'], [],
+  )],
+  ['POST /api/settings/notification-rules', wiredRow(
+    'appSettings', 'createNotificationRule', ['docType', 'trigger', 'recipient'], [],
+  )],
+  ['PATCH /api/settings/notification-rules/:id', wiredRow(
+    'appSettings', 'updateNotificationRule', ['active', 'recipient'], [],
+  )],
+]);
+
+/**
+ * R-022 复刻补齐（第三批）RS-SAL-016：销售订单复制。
+ * 服务端复用 create 写这条新单自己的操作记录，所以单据类型 / 动作 / 白名单
+ * 与 POST /api/sales-orders 一致；源单里的操作记录不跟着复制。
+ */
+const SALES_ORDER_COPY_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/sales-orders/:id/copy', wiredRow(
+    'salesOrders', 'create', [...ORDER_CREATE_WHITELIST, 'customerId'], ORDER_SENSITIVE_FIELDS,
+  )],
+]);
+
+/**
+ * RS-ITM-023：BOM 详情复制。服务端复用 create 写新单自己的操作记录，
+ * 因此单据类型 / 动作 / 白名单与 POST /api/boms 一致；源单的操作记录不跟着复制。
+ */
+const BOM_COPY_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/boms/:id/copy', wiredRow('boms', 'create', [...BOM_WHITELIST, 'lineCount'], [])],
+]);
+
+/** R-086 第 8 条：销售流程与员工目标四条写端点；员工只回标识与姓名，金额不是敏感字段。 */
+const SALES_GOALS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/sales-flow-stages', wiredRow(
+    'salesFlowStages', 'create', ['code', 'name', 'sort'], [],
+  )],
+  ['PATCH /api/sales-flow-stages/:id', wiredRow(
+    'salesFlowStages', 'update', ['name', 'sort', 'status'], [], 'fallback', 'id',
+  )],
+  ['POST /api/sales-targets', wiredRow(
+    'salesTargets', 'create', ['userId', 'period', 'periodKey', 'targetAmount', 'targetQty'], [],
+  )],
+  ['PATCH /api/sales-targets/:id', wiredRow(
+    'salesTargets', 'update', ['targetAmount', 'targetQty'], [], 'fallback', 'id',
+  )],
+]);
+
+/** R-109 一片一张表：请购单撤回，动作码 withdraw，状态记前后值，理由必填。 */
+const PURCHASE_WITHDRAW_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/purchase-requests/:id/withdraw', wiredRow('purchaseRequests', 'withdraw', ['status'], [])],
+]);
+
+/**
+ * 合并 2026-12-04 主线（精度设置 / 打印模板默认值）后补登的两条写端点。
+ * 主线自身没有把它们登记进本表；本片合并后守门测试遍历到它们，按设置类既有口径补行。
+ * 不属 R-117 业务改动，合并时一并保留，避免闸门因主线缺行而红。
+ */
+const MAIN_20261204_SETTINGS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/doc-print/templates/default', wiredRow('appSettings', 'setDefaultTemplate', ['docType', 'templateCode'], [])],
+  // 入参是 { qty, price }（PrecisionSchema），不是 { precision }：白名单按真实字段名写。
+  ['PATCH /api/settings/precision', wiredRow('appSettings', 'updatePrecision', ['qty', 'price'], [])],
+]);
+
+/**
+ * R-117 一片一张表：OQC 特批放行与质量反馈第一道分流各自的显式操作记录。
+ * 两条端点各自只写业务必要列，理由由 recordOperation 的 REASON_REQUIRED_ACTIONS 守。
+ */
+const R117_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/quality/screenings/:screeningId/triage', wiredRow('fqc', 'triage', ['kind', 'category', 'severity', 'departmentId'], [])],
+  ['POST /api/stock-docs/:id/oqc-waive', wiredRow('stockDocs', 'oqc-waive', ['oqcInspectionId'], [])],
+]);
+
 const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   FINANCE_WIRED,
   STOCK_WIRED,
@@ -1104,6 +1233,14 @@ const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   CUSTOMER_CONTACT_RECORD_WIRED,
   QUOTATION_CONFIG_WIRED,
   ITEMS_COPY_WIRED,
+  SUPPLIER_QUOTATION_WIRED,
+  SETTINGS_WIRED,
+  SALES_ORDER_COPY_WIRED,
+  BOM_COPY_WIRED,
+  SALES_GOALS_WIRED,
+  PURCHASE_WITHDRAW_WIRED,
+  R117_WIRED,
+  MAIN_20261204_SETTINGS_WIRED,
 ];
 
 /** 各批次表的行数，顺序同 WIRED_BATCHES；守门测试用它查同一个端点被两批接入。 */

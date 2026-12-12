@@ -13,10 +13,10 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import SalesOrdersPage from '../../client/pages/sales-orders/index.js';
@@ -127,6 +127,18 @@ const calls = (method: string) =>
   api.mock.calls.map(([call]) => call).filter((call) => call.method === method);
 const notFound = () => new Response(null, { status: 404 });
 
+/** jsdom 没有布局：按查询串回答断点，手机认 max-width。 */
+function viewport(width: number): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: width >= 768 ? !query.includes('max-width') : query.includes('max-width'),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
 beforeEach(() => {
   api.mockClear();
   getSession.mockClear();
@@ -138,7 +150,7 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
     answer = (call) => {
       if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
       if (call.method === 'GET' && call.path === 'sales-orders/summary')
-        return { pageTotal: 22.6, allTotal: 22.6, count: 1 };
+        return { pageTotal: 20, allTotal: 30, count: 1 };
       if (call.method === 'GET')
         return page();
       return notFound();
@@ -160,9 +172,11 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
       expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument();
     }
     expect(screen.getByText('CNY')).toBeInTheDocument();
+    // 两个合计用不同的假数：pageTotal 20 与 allTotal 30 接错位置也要红。
     await waitFor(() => {
-      expect(screen.getByTestId('sales-order-totals')).toHaveTextContent('This page: 22.60');
-      expect(screen.getByTestId('sales-order-totals')).toHaveTextContent('All matching orders: 22.60');
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥20.00')).toBeVisible();
+      expect(within(totals).getByText('All matching orders: ¥30.00')).toBeVisible();
     }, WAIT);
     const summary = calls('GET').find((call) => call.path === 'sales-orders/summary');
     expect(summary).toBeDefined();
@@ -261,5 +275,92 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
         .at(-1);
       expect(last?.query).toMatchObject({ receiptStatus: 'done', page: '1' });
     }, WAIT);
+  });
+
+  it('手机卡片：单号 + 状态 + 客户与优惠后金额，其余列不上卡', async () => {
+    viewport(375);
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders')
+        return page(order());
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders', manager);
+
+    // 先等到真实记录（不是骨架卡），再做卡片断言。
+    const title = await screen.findByRole(
+      'link',
+      { name: 'XS-20261201-0001' },
+      WAIT,
+    );
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const card = title.closest('li')!;
+    expect(title).toHaveAttribute('href', '/sales-orders/so1');
+    expect(within(card).getByText('Draft')).toBeVisible();
+    expect(within(card).getByText('Customer')).toBeVisible();
+    expect(within(card).getByText('Sample customer')).toBeVisible();
+    expect(within(card).getByText('Post-discount total')).toBeVisible();
+    expect(within(card).getByText('¥22.60')).toBeVisible();
+    expect(within(card).getAllByRole('term')).toHaveLength(2);
+    expect(within(card).getByRole('button', {
+      name: 'Actions for XS-20261201-0001',
+    })).toBeVisible();
+    // 规则 43：不重复所有列 —— 单据日期、物料、备注、币种与优惠前金额留在表格与详情。
+    for (const hidden of [
+      'Order date',
+      '2026-12-01',
+      'Items',
+      'Sample item',
+      'Sample remark',
+      'Currency',
+      'CNY',
+      'Pre-discount total',
+    ]) {
+      expect(within(card).queryByText(hidden)).toBeNull();
+    }
+  });
+});
+
+/** RS-SAL-004：销售方筛选从字典取值，与其它筛选一起进列表与合计的查询串。 */
+describe('RS-SAL-004 sales party filter', () => {
+  const SALES_PARTY = { code: 'SP-01', name: 'Sample Seller', status: 'active' };
+
+  it('restores the sales party filter from the URL and narrows the list by it', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: 22.6, allTotal: 22.6, count: 1 };
+      if (call.method === 'GET' && call.path === 'biz-dict/entries')
+        return { items: [SALES_PARTY], total: 1, page: 1, pageSize: 100 };
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders?salesPartyCode=SP-01', manager);
+    await screen.findByText('XS-20261201-0001', {}, WAIT);
+
+    const listCall = calls('GET').find((call) => call.path === 'sales-orders');
+    expect(listCall?.query).toMatchObject({ salesPartyCode: 'SP-01' });
+    expect(
+      calls('GET').find((call) => call.path === 'sales-orders/summary')?.query,
+    ).toMatchObject({ salesPartyCode: 'SP-01' });
+
+    // 有筛选生效时面板自动展开：销售方下拉的当前值与字典选项都在。
+    const trigger = await screen.findByRole(
+      'combobox',
+      { name: copy.salesOrders.filters.salesParty },
+      WAIT,
+    );
+    expect(trigger).toHaveTextContent(SALES_PARTY.name);
+    await userEvent.click(trigger);
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'All' }, WAIT),
+    );
+    await waitFor(
+      () =>
+        expect(
+          calls('GET').filter((call) => call.path === 'sales-orders').at(-1)?.query,
+        ).not.toHaveProperty('salesPartyCode'),
+      WAIT,
+    );
   });
 });

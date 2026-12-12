@@ -5,7 +5,7 @@ import {
   useToaster,
 } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import {
   useId,
   useMemo,
@@ -39,9 +39,11 @@ import { RouteChildPage } from '#components/route-child-page';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { FieldGroup } from '#components/ui/field';
+import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
+import { formatAmount } from '../orders/model.js';
 import { FinanceRequestsClient, type FinanceRequest } from './client.js';
 import {
   PageField,
@@ -50,12 +52,14 @@ import {
 } from './fields.js';
 import {
   createInputOf,
+  emptyLine,
   emptyRequestForm,
   requestFieldErrors,
   requestFormOf,
   updateInputOf,
   validateRequestForm,
   type RequestFormValues,
+  type RequestLineDraft,
 } from './model.js';
 import {
   FINANCE_REQUESTS_LIST_KEYS,
@@ -232,6 +236,7 @@ function RequestForm({
   onNotEditable,
 }: RequestFormProps): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const toaster = useToaster();
   const navigate = useNavigate();
   const location = useLocation();
@@ -256,6 +261,12 @@ function RequestForm({
   ): void => {
     setValues((old) => ({ ...old, [key]: value }));
     setErrors((old) => (old[key] === undefined ? old : { ...old, [key]: undefined }));
+  };
+  const setLine = (key: string, patch: Partial<RequestLineDraft>): void => {
+    setValues((old) => ({
+      ...old,
+      lines: old.lines.map((line) => (line.key === key ? { ...line, ...patch } : line)),
+    }));
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -388,14 +399,24 @@ function RequestForm({
                 disabled={busy}
               />
               <PageField id={`${formId}-amount`} label={t('financeRequestDocs.fields.amount')} required error={errors.amount}>
-                <AmountField
-                  id={`${formId}-amount`}
-                  label={t('financeRequestDocs.fields.amount')}
-                  value={values.amount}
-                  onChange={(value) => set('amount', value)}
-                  min={0}
-                  disabled={busy}
-                />
+                {values.lines.length > 0
+                  ? <span id={`${formId}-amount`} className='tabular-nums'>
+                      {formatAmount(
+                        values.lines.reduce(
+                          (sum, line) => sum + (Number(line.amount) || 0),
+                          0,
+                        ),
+                        locale,
+                      )}
+                    </span>
+                  : <AmountField
+                      id={`${formId}-amount`}
+                      label={t('financeRequestDocs.fields.amount')}
+                      value={values.amount}
+                      onChange={(value) => set('amount', value)}
+                      min={0}
+                      disabled={busy}
+                    />}
               </PageField>
               <SelectField
                 id={`${formId}-handlerUserId`}
@@ -428,6 +449,66 @@ function RequestForm({
                 />
               </PageField>
             </FieldGroup>
+          </DetailSection>
+          {/* RS-FIN-017：可填多行；有明细行时表头的金额是行合计的只读展示。 */}
+          <DetailSection
+            title={t('financeRequestDocs.fields.lines')}
+            actions={
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                disabled={busy}
+                onClick={() => setValues((old) => ({ ...old, lines: [...old.lines, emptyLine()] }))}
+              >
+                {t('financeRequestDocs.actions.addLine')}
+              </Button>
+            }
+          >
+            {values.lines.map((line, index) => (
+              <FieldGroup key={line.key} className='grid gap-3 border-t pt-3 sm:grid-cols-4'>
+                <PageField id={`${formId}-line.${index}.expenseTypeCode`} label={t('financeRequestDocs.fields.expenseType')} error={errors[`line.${index}.expenseTypeCode`]}>
+                  <SelectField
+                    id={`${formId}-line.${index}.expenseTypeCode`}
+                    label={t('financeRequestDocs.fields.expenseType')}
+                    value={line.expenseTypeCode}
+                    onChange={(value) => setLine(line.key, { expenseTypeCode: value })}
+                    options={expenseTypeOpts}
+                    placeholder={t('financeRequestDocs.form.choose')}
+                    disabled={busy}
+                  />
+                </PageField>
+                <PageField id={`${formId}-line.${index}.amount`} label={t('financeRequestDocs.fields.lineAmount')} required error={errors[`line.${index}.amount`]}>
+                  <AmountField
+                    id={`${formId}-line.${index}.amount`}
+                    label={t('financeRequestDocs.fields.lineAmount')}
+                    value={line.amount}
+                    onChange={(value) => setLine(line.key, { amount: value })}
+                    min={0}
+                    disabled={busy}
+                  />
+                </PageField>
+                <PageField id={`${formId}-line.${index}.note`} label={t('financeRequestDocs.fields.lineNote')}>
+                  <Input
+                    id={`${formId}-line.${index}.note`}
+                    value={line.note}
+                    disabled={busy}
+                    onChange={(event) => setLine(line.key, { note: event.target.value })}
+                  />
+                </PageField>
+                <div className='flex items-end'>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    disabled={busy}
+                    onClick={() => setValues((old) => ({ ...old, lines: old.lines.filter((one) => one.key !== line.key) }))}
+                  >
+                    {t('financeRequestDocs.actions.removeLine')}
+                  </Button>
+                </div>
+              </FieldGroup>
+            ))}
           </DetailSection>
           <DetailSection title={t('erp.docFiles.title')}>
             <DocFilesPanel

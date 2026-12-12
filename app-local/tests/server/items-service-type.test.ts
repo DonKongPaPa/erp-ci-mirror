@@ -57,10 +57,24 @@ test('RS-ITM-025：服务类物品可建、可按类型筛、可进销售订单�
   );
   const service = await createItem(admin, unitCode, 'service');
   expect(service.itemType).toBe('service');
+  // 对照组：没有它，itemType 过滤整个删掉也照样绿。
+  const material = await createItem(admin, unitCode, 'material');
+  expect(material.itemType).toBe('material');
 
-  const filtered = await jsonOf(await admin.fetch('/items?itemType=service', get()));
-  expect(filtered.items?.map((row) => String(row.id))).toContain(String(service.id));
-  expect(filtered.items?.every((row) => row.itemType === 'service')).toBe(true);
+  const ids = (body: Row): string[] => (body.items ?? []).map((row) => String(row.id));
+  const filteredService = await jsonOf(await admin.fetch('/items?itemType=service', get()));
+  expect(ids(filteredService)).toContain(String(service.id));
+  expect(ids(filteredService)).not.toContain(String(material.id));
+  expect(filteredService.items?.every((row) => row.itemType === 'service')).toBe(true);
+
+  const filteredMaterial = await jsonOf(await admin.fetch('/items?itemType=material', get()));
+  expect(ids(filteredMaterial)).toContain(String(material.id));
+  expect(ids(filteredMaterial)).not.toContain(String(service.id));
+  expect(filteredMaterial.items?.every((row) => row.itemType === 'material')).toBe(true);
+
+  const unfiltered = await jsonOf(await admin.fetch('/items?pageSize=100', get()));
+  expect(ids(unfiltered)).toContain(String(service.id));
+  expect(ids(unfiltered)).toContain(String(material.id));
 
   // 服务类物品能进销售订单行。
   const order = await createOrder(admin, 'sales', {

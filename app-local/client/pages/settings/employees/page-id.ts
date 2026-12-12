@@ -5,6 +5,9 @@
  */
 export const EMPLOYEES_PAGE_ID = 'employees' as const;
 
+/** 岗位与职级字典子页：独立的页面授权，和员工列表一样默认只有 root 能进。 */
+export const EMPLOYEE_DICTIONARIES_PAGE_ID = 'employeeDictionaries' as const;
+
 /** 业务资源：读要 view，写要 manage（R-011 的接口契约）。 */
 export const EMPLOYEES_RESOURCE = {
   type: 'composite',

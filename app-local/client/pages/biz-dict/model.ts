@@ -3,10 +3,11 @@ import { ApiClientError } from '@nocobase/app-client';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { serverMessage, type Translate } from '#components/erp/messages';
 
-import type {
-  CreateEntryBody,
-  Entry,
-  UpdateEntryBody,
+import {
+  DICT_TYPES,
+  type CreateEntryBody,
+  type Entry,
+  type UpdateEntryBody,
 } from './client.js';
 
 /** 税率才填 rate；项目才填起止日期与描述。其余类型带上这些键服务端会回 422。 */
@@ -27,6 +28,8 @@ export const CODE_MAX = 64;
 export const DESCRIPTION_MAX = 4000;
 
 export interface EntryFormValues {
+  /** 新建时必选的分组；编辑时由记录带出，不可改。 */
+  readonly dictType: string;
   readonly code: string;
   readonly name: string;
   /** 字符串，空表示没有值；提交时才转成数字或 null。 */
@@ -39,6 +42,7 @@ export interface EntryFormValues {
 }
 
 export const EMPTY_ENTRY_FORM: EntryFormValues = {
+  dictType: '',
   code: '',
   name: '',
   rate: '',
@@ -50,6 +54,7 @@ export const EMPTY_ENTRY_FORM: EntryFormValues = {
 };
 
 export const entryFormOf = (entry: Entry): EntryFormValues => ({
+  dictType: entry.dictType,
   code: entry.code,
   name: entry.name,
   rate: entry.rate === null ? '' : String(entry.rate),
@@ -77,11 +82,9 @@ export function parseSort(text: string): number | undefined {
   return Number(value);
 }
 
-/** 新建的请求体：只带适用的键，不拿空值占位（服务端本来就不回没有的动作列）。 */
-export function entryCreateInput(
-  values: EntryFormValues,
-  dictType: string,
-): CreateEntryBody {
+/** 新建的请求体：分组取自弹窗里的选择，只带适用的键，不拿空值占位。 */
+export function entryCreateInput(values: EntryFormValues): CreateEntryBody {
+  const dictType = values.dictType;
   const rate = usesRate(dictType) ? parseRate(values.rate) : undefined;
   return {
     dictType,
@@ -138,6 +141,9 @@ export function validateEntry(
   t: Translate,
 ): FieldErrors {
   const errors: Record<string, string | undefined> = {};
+  if (!(DICT_TYPES as readonly string[]).includes(dictType)) {
+    errors.dictType = t('bizDict.errors.typeRequired');
+  }
   const code = values.code.trim();
   if (!code) errors.code = t('erp.form.required');
   else if (lengthOf(code) > CODE_MAX || !/^[A-Za-z0-9_-]+$/u.test(code))
@@ -174,6 +180,8 @@ export function entryFieldErrors(error: unknown): FieldErrors {
   switch (error.reason) {
     case 'DICT_CODE_TAKEN':
       return { code: serverMessage(error) };
+    case 'DICT_TYPE_INVALID':
+      return { dictType: serverMessage(error) };
     case 'DICT_VALUE_INVALID':
       return { rate: serverMessage(error) };
     default:

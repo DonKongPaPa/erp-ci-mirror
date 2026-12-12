@@ -202,7 +202,26 @@ export class DatabaseEmployeeMutations {
 
   /** 入职：号、账号、档案、入部门、hired 记录在同一个事务里。 */
   public async hire(input: HireInput, actor: HrActorInput): Promise<EmployeeRecord> {
-    return await this.withNumberRetry(async (tx) => {
+    return await this.withNumberRetry((tx) => this.hireIn(tx, input, actor));
+  }
+
+  /**
+   * RS-SET-002：批量导入已经开好事务，入职直接落在这条事务里，不再自己开一条。
+   * 唯一冲突不在这里重试：整批导入要么全成要么全退，重试会改变另一个事务里的已写行。
+   */
+  public async hireInTransaction(
+    tx: DatabaseConnection,
+    input: HireInput,
+    actor: HrActorInput,
+  ): Promise<EmployeeRecord> {
+    return await this.hireIn(tx, input, actor);
+  }
+
+  private async hireIn(
+    tx: DatabaseConnection,
+    input: HireInput,
+    actor: HrActorInput,
+  ): Promise<EmployeeRecord> {
       await this.lockStructure(tx);
       await this.assertAssignment(input, tx);
       // 合成地址的域不能被显式邮箱占住，否则下一次不带邮箱的入职会永远撞同一个地址。
@@ -265,7 +284,6 @@ export class DatabaseEmployeeMutations {
         ] },
       });
       return profile;
-    });
   }
 
   /** 补档：账号必须已经存在；不新建账号，也不给服务账号建档。 */

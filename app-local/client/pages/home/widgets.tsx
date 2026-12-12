@@ -19,12 +19,16 @@ import { errorText } from '#components/erp/messages';
 import { Button } from '#components/ui/button';
 import { Card, CardContent } from '#components/ui/card';
 
+import type { ReportBrief } from '../reports/model.js';
 import {
   INVENTORY_SHORTCUTS,
   INVENTORY_SHORTCUTS_CONDITION,
   QUICK_ACTIONS,
+  STATS_PERIODS,
+  statsPeriodRange,
   type InventoryShortcut,
   type QuickAction,
+  type StatsPeriod,
   type WidgetCondition,
 } from './dashboard-config.js';
 
@@ -35,6 +39,8 @@ export interface WidgetProps {
   /** R-086 第三批复刻：被忽略的提醒与回写；没有账户偏好时不传。 */
   readonly ignoredReminders?: readonly string[];
   readonly onIgnoredRemindersChange?: (next: readonly string[]) => void;
+  /** RS-HOM-007：全局提醒天数偏好，只定提醒页签的默认天数。 */
+  readonly reminderDays?: number;
 }
 
 /** 显示条件这道门不过就不挂载部件，里面数据端点也就不会发请求。 */
@@ -243,31 +249,188 @@ export function MyTasksWidget(): ReactElement {
   );
 }
 
+interface FinanceStatsBody {
+  readonly salesRevenue: number;
+  readonly purchaseExpense: number;
+  readonly currency: string;
+}
+
+/**
+ * R-086 复刻补齐（RS-HOM-001）：销售收入与采购支出两张统计卡，可切时间档。
+ * 每张卡的显示条件是各自的财务单据读动作（incomeRecords.view / expenses.view）；
+ * 金额是已确认财务单据的合计（2026-12-02 裁决①：不叠订单价格动作）。
+ * 两张卡都没有时整块不渲染，数据请求也就不发。
+ */
+export function FinanceStatsWidget(): ReactElement | null {
+  const { t, i18n } = useTranslation();
+  const api = useApiClient();
+  const income = useCan({
+    resource: { type: 'composite', id: 'incomeRecords' },
+    action: 'view',
+  });
+  const expense = useCan({
+    resource: { type: 'composite', id: 'expenses' },
+    action: 'view',
+  });
+  const [period, setPeriod] = useState<StatsPeriod>('month');
+  const [stats, setStats] = useState<FinanceStatsBody>();
+  const [error, setError] = useState<unknown>();
+  const pending = income.isPending || expense.isPending;
+
+  useEffect(() => {
+    if (pending || (!income.can && !expense.can)) return;
+    const controller = new AbortController();
+    const range = statsPeriodRange(period, new Date());
+    void api
+      .request<FinanceStatsBody>({
+        path: `home/finance-stats?from=${range.from}&to=${range.to}`,
+        signal: controller.signal,
+      })
+      .then((body) => {
+        if (!controller.signal.aborted) {
+          setStats(body);
+          setError(undefined);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setError(cause);
+      });
+    return () => controller.abort();
+  }, [api, period, pending, income.can, expense.can]);
+
+  if (pending || (!income.can && !expense.can)) return null;
+  const cards = [
+    {
+      key: 'salesRevenue' as const,
+      visible: income.can,
+      label: t('dashboard.stats.salesRevenue'),
+      amount: stats?.salesRevenue,
+    },
+    {
+      key: 'purchaseExpense' as const,
+      visible: expense.can,
+      label: t('dashboard.stats.purchaseExpense'),
+      amount: stats?.purchaseExpense,
+    },
+  ].filter((card) => card.visible);
+  if (cards.length === 0) return null;
+  const format = (amount: number | undefined): string =>
+    amount === undefined
+      ? '—'
+      : new Intl.NumberFormat(i18n.language, {
+          style: 'currency',
+          currency: stats?.currency ?? 'CNY',
+        }).format(amount);
+
+  return (
+    <WidgetCard>
+      {error !== undefined ? (
+        <p role='alert' className='text-sm text-destructive'>
+          {errorText(error, t)}
+        </p>
+      ) : null}
+      <div
+        className='grid grid-cols-1 gap-3 sm:grid-cols-2'
+        data-testid='home-finance-stats'
+      >
+        {cards.map((card) => (
+          <div
+            key={card.key}
+            data-testid={`finance-stats-${card.key}`}
+            className='flex flex-col gap-2 rounded-lg border border-border p-4'
+          >
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+              <span className='text-sm text-muted-foreground'>{card.label}</span>
+              <div
+                className='flex flex-wrap gap-1'
+                role='group'
+                aria-label={t('dashboard.stats.periodGroup', { label: card.label })}
+              >
+                {STATS_PERIODS.map((option) => (
+                  <Button
+                    key={option}
+                    size='sm'
+                    variant={period === option ? 'secondary' : 'ghost'}
+                    aria-pressed={period === option}
+                    onClick={() => setPeriod(option)}
+                  >
+                    {t(`dashboard.stats.period.${option}`)}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <p className='text-2xl font-semibold tabular-nums'>
+              {format(card.amount)}
+            </p>
+          </div>
+        ))}
+      </div>
+    </WidgetCard>
+  );
+}
+
+/**
+ * 「设为常用」与报表名称都归 R-078：部件只读 GET /reports/favorites，
+ * 返回的 brief 自带 titleKey，点开走报表中心的 `?key=` 选中同一张报表。
+ * 没有入口动作就不发请求；没设过常用（或读失败）仍保留原来的引导空态。
+ */
 export function FavoriteReportsWidget(): ReactElement {
   const { t } = useTranslation();
-  // 「设为常用」归 R-078 的常用报表动作，这里不做；空态给一句说明加一个进报表中心的入口。
+  const api = useApiClient();
   const view = useCan({
     resource: { type: 'composite', id: 'reports' },
     action: 'view',
   });
+  // null = 还没读到；空数组才是有意为空，二者都落回原来的空态。
+  const [favorites, setFavorites] = useState<readonly ReportBrief[] | null>(null);
+  useEffect(() => {
+    if (view.isPending || !view.can) return;
+    const controller = new AbortController();
+    void api.request<{ items: readonly ReportBrief[] }>({
+      path: 'reports/favorites', signal: controller.signal,
+    })
+      .then((body) => {
+        if (!controller.signal.aborted) setFavorites(body.items);
+      })
+      .catch(() => {
+        // 读不到常用时退回引导空态，不把后端原文抛给用户。
+        if (!controller.signal.aborted) setFavorites([]);
+      });
+    return () => controller.abort();
+  }, [api, view.isPending, view.can]);
+
   return (
     <WidgetCard>
-      {/* 空态有内容（R-093 第 1 节第 6 条）：图标、一句「为什么空、下一步做什么」，
-          加一个带图标的入口进报表中心（/reports，R-078）。
-          入口的判定与报表中心页面自己的一致（composite reports.view），不持就只看说明。 */}
-      <div
-        data-testid='favorite-reports-empty'
-        className='flex flex-col items-center gap-2 p-2 text-center'
-      >
-        <ChartColumn className='size-4 text-muted-foreground' aria-hidden />
-        <p className='text-sm text-muted-foreground'>{t('dashboard.reports.empty')}</p>
-        {!view.isPending && view.can ? (
-          <Button variant='outline' nativeButton={false} render={<Link to='/reports' />}>
-            <ChartColumn data-icon='inline-start' />
-            {t('dashboard.reports.open')}
-          </Button>
-        ) : null}
-      </div>
+      {favorites !== null && favorites.length > 0 ? (
+        <div className='flex flex-col gap-1' data-testid='favorite-reports-list'>
+          {favorites.map((item) => (
+            <Link
+              key={item.key}
+              to={`/reports?key=${encodeURIComponent(item.key)}`}
+              className='flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted hover:text-foreground'
+            >
+              <ChartColumn className='size-4 shrink-0 text-muted-foreground' aria-hidden />
+              <span className='min-w-0 truncate'>{t(item.titleKey)}</span>
+            </Link>
+          ))}
+        </div>
+      ) : (
+        /* 空态有内容（R-093 第 1 节第 6 条）：图标、一句「为什么空、下一步做什么」，
+           加一个带图标的入口进报表中心（/reports，R-078）。 */
+        <div
+          data-testid='favorite-reports-empty'
+          className='flex flex-col items-center gap-2 p-2 text-center'
+        >
+          <ChartColumn className='size-4 text-muted-foreground' aria-hidden />
+          <p className='text-sm text-muted-foreground'>{t('dashboard.reports.empty')}</p>
+          {!view.isPending && view.can ? (
+            <Button variant='outline' nativeButton={false} render={<Link to='/reports' />}>
+              <ChartColumn data-icon='inline-start' />
+              {t('dashboard.reports.open')}
+            </Button>
+          ) : null}
+        </div>
+      )}
     </WidgetCard>
   );
 }

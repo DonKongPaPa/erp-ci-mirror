@@ -1,3 +1,4 @@
+import { labelOrDash } from '../../lib/display-values.js';
 import {
   useApiClient,
   usePageBreadcrumb,
@@ -134,7 +135,7 @@ export function ReturnDetailPage({ def }: { readonly def: ReturnKindDef }): Reac
           </span>
         ),
       },
-      { id: 'warehouse', header: t('returns.fields.warehouse'), cell: ({ row }) => row.original.warehouseId },
+      { id: 'warehouse', header: t('returns.fields.warehouse'), cell: ({ row }) => labelOrDash(row.original.warehouse?.name, labelOrDash(row.original.warehouseId)) },
       { id: 'batchNo', header: t('returns.fields.batchNo'), cell: ({ row }) => row.original.batchNo || <Dash /> },
       { id: 'qty', header: t('returns.fields.qty'), cell: ({ row }) => qty(row.original.qty, locale) },
       { id: 'remainQty', header: t('returns.fields.remainQty'), cell: ({ row }) => qty(row.original.remainQty, locale) },

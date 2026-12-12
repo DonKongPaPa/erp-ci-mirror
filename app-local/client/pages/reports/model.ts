@@ -1,6 +1,6 @@
 /** R-078 通用报表页的形状与格式：键白名单由 schema 端点给，页面不自己造键。 */
 
-export const REPORT_CATEGORIES = ['purchase', 'sales', 'stock', 'finance'] as const;
+export const REPORT_CATEGORIES = ['purchase', 'sales', 'stock', 'finance', 'production'] as const;
 export type ReportCategory = (typeof REPORT_CATEGORIES)[number];
 
 export interface ReportBrief {
@@ -21,7 +21,7 @@ export function matchesReportName(query: string, name: string): boolean {
 }
 
 export type ReportFilterType =
-  | 'text' | 'date' | 'enum' | 'dict'
+  | 'text' | 'date' | 'enum' | 'dict' | 'minimum'
   | 'partner' | 'item' | 'itemCategory' | 'warehouse' | 'user' | 'project';
 
 export interface ReportFilterOption {
@@ -49,6 +49,8 @@ export interface ReportColumn {
   readonly type: 'text' | 'number' | 'date';
   readonly filter?: ReportFilterSpec;
   readonly ref?: ReportColumnRef;
+  /** 金额列：数字前加货币符号；数量、百分比、天数、次数不带。 */
+  readonly money?: boolean;
 }
 
 export interface ReportSchema {
@@ -77,17 +79,18 @@ export interface ReportResult {
   readonly pageSize: number;
 }
 
-/** 空值画破折号；数字两位小数带千分位，别把缺数画成 0。 */
+/** 空值画破折号；数字两位小数带千分位，金额再带货币符号，别把缺数画成 0。 */
 export function formatCell(
   value: string | number | null | undefined,
   type: ReportColumn['type'],
   locale: string,
+  money = false,
 ): string {
   if (value === null || value === undefined || value === '') return '—';
   if (type === 'number' && typeof value === 'number')
-    return new Intl.NumberFormat(locale, {
+    return `${money ? '¥' : ''}${new Intl.NumberFormat(locale, {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
-    }).format(value);
+    }).format(value)}`;
   return String(value);
 }

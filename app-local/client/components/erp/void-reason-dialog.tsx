@@ -26,6 +26,8 @@ export interface VoidReasonDialogProps {
   readonly open: boolean;
   /** 单据摘要（一般传单号），写进「作废 {{summary}}？」这句标题。 */
   readonly summary: string;
+  /** 同一套必填原因弹窗也给撤回用：只换文案键，不改交互。缺省仍是作废。 */
+  readonly reasonKind?: 'void' | 'withdraw';
   readonly busy?: boolean;
   readonly error?: ReactNode;
   readonly onCancel: () => void;
@@ -42,6 +44,7 @@ const QUICK_REASONS = [
 export function VoidReasonDialog({
   open,
   summary,
+  reasonKind = 'void',
   busy = false,
   error,
   onCancel,
@@ -50,6 +53,7 @@ export function VoidReasonDialog({
   const { t } = useTranslation();
   const [reason, setReason] = useState('');
   const trimmed = reason.trim();
+  const keys = reasonKind === 'withdraw' ? 'withdrawReason' : 'voidReason';
   return (
     <Dialog
       open={open}
@@ -61,8 +65,8 @@ export function VoidReasonDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t('voidReason.title', { summary })}</DialogTitle>
-          <DialogDescription>{t('voidReason.description')}</DialogDescription>
+          <DialogTitle>{t(`${keys}.title`, { summary })}</DialogTitle>
+          <DialogDescription>{t(`${keys}.description`)}</DialogDescription>
         </DialogHeader>
         <div className='flex flex-col gap-3'>
           <div className='flex flex-wrap gap-2'>
@@ -81,8 +85,8 @@ export function VoidReasonDialog({
             ))}
           </div>
           <Textarea
-            aria-label={t('voidReason.reasonLabel')}
-            placeholder={t('voidReason.reasonPlaceholder')}
+            aria-label={t(`${keys}.reasonLabel`)}
+            placeholder={t(`${keys}.reasonPlaceholder`)}
             value={reason}
             maxLength={200}
             disabled={busy}
@@ -98,7 +102,7 @@ export function VoidReasonDialog({
             disabled={busy}
             onClick={onCancel}
           >
-            {t('voidReason.cancel')}
+            {t(`${keys}.cancel`)}
           </Button>
           <Button
             type='button'
@@ -109,7 +113,7 @@ export function VoidReasonDialog({
               if (trimmed !== '') void onConfirm(trimmed);
             }}
           >
-            {t('voidReason.confirm')}
+            {t(`${keys}.confirm`)}
           </Button>
         </DialogFooter>
       </DialogContent>

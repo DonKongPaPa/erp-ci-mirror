@@ -755,9 +755,11 @@ test('R-013: the role editor catalogue lists the five FQC actions and no departm
   );
   const fqc = quality?.resources.find((resource) => resource.id === 'fqc');
   expect(fqc, '角色编辑器的目录里没有「质量管理」下的 fqc').toBeDefined();
+  // R-117：新增 triage（出货质量负责人的第一道分流），只追加，既有六个动作顺序不变。
   expect(fqc?.actions.map((action) => action.name)).toEqual([
     'view',
     'handle',
+    'triage',
     'intake',
     'ticket',
     'configure',
@@ -1417,6 +1419,10 @@ test('R-013: booting the authorization resources provider twice registers once',
     'reportDefinitions',
     // R-071 第 3 条：客户联系记录表，动作只有 read / create。
     'customerContactRecords',
+    // R-071 条目 10 / R-015：供应商报价表，动作 read / create / update。
+    'supplierQuotations',
+    // R-086 第 8 条：销售目标与流程三张表（注册顺序同 provider）。
+    'salesFlowStages', 'salesTargets', 'salesTargetProgress',
   ]);
   // R-023 W3-3/4：三份资源只声明动作，没有删除、撤销与改数；也不进角色编辑器。
   const productionActions = (name: string): readonly string[] =>
@@ -1519,12 +1525,12 @@ test('R-065: 采购与销售各有自己的窄 financeView，不是借同一份�
       ?.actions.map((action) => action.name)
       .sort() ?? [];
   expect(actionsOf('purchaseOrders')).toEqual([
-    'cancel', 'create', 'createReceipt', 'financeView', 'ledgerView', 'receive',
-    'submit', 'update', 'view', 'viewPrice',
+    'cancel', 'create', 'createReceipt', 'financeView', 'ledgerView', 'proxyEntry',
+    'receive', 'submit', 'update', 'view', 'viewPrice',
   ]);
   expect(actionsOf('salesOrders')).toEqual([
-    'cancel', 'create', 'createIssue', 'financeView', 'ledgerView', 'purchaseOptions',
-    'ship', 'submit', 'update', 'view', 'viewPrice',
+    'cancel', 'create', 'createIssue', 'financeView', 'ledgerView', 'proxyEntry',
+    'purchaseOptions', 'ship', 'submit', 'update', 'view', 'viewPrice',
   ]);
   expect(actionsOf('orderReviews')).toEqual([
     'confirm', 'create', 'submit', 'update', 'view', 'void',
@@ -1567,8 +1573,8 @@ test('R-022 replica 7: registers quotationConfigs with view / create / update an
   expect(authz.ui.placementOf({ type: 'composite', id: 'quotationConfigs' })).toBeUndefined();
 });
 
-/** R-070 IQC 与加片二：七个动作逐一登记，两张表不登记删除，不进角色编辑器目录。 */
-test('R-070: registers inspectionOrders with seven actions and no delete', async ({ app }) => {
+/** R-070 七个动作 + R-117 新增 oqcWaive 窄动作；两张表不登记删除，不进角色编辑器目录。 */
+test('R-117: registers inspectionOrders with eight actions and no delete', async ({ app }) => {
   const authz = app.container.resolve(authorizationToken);
   const actionsOf = (id: string): readonly string[] =>
     authz.compositeResources.list()
@@ -1576,7 +1582,7 @@ test('R-070: registers inspectionOrders with seven actions and no delete', async
       ?.actions.map((action) => action.name)
       .sort() ?? [];
   expect(actionsOf('inspectionOrders')).toEqual([
-    'complete', 'create', 'fqcReceiveView', 'receiveView', 'update', 'view', 'void',
+    'complete', 'create', 'fqcReceiveView', 'oqcWaive', 'receiveView', 'update', 'view', 'void',
   ]);
   for (const table of ['inspectionOrders', 'inspectionLines']) {
     const definition = authz.database.collections.list().find((entry) => entry.name === table);

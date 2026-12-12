@@ -294,6 +294,7 @@ test('从订单直接退货：仓库必填、按订单行带入并冲减已收�
   expect(created.status, `从订单退货失败：${await created.clone().text()}`).toBe(201);
   const body = await jsonOf(created);
   expect(body.lines?.[0]).toMatchObject({ itemId, warehouseId, batchNo: '', qty: 10, returnQty: 2 });
+  expect(body.lines?.[0]?.warehouse).toMatchObject({ id: warehouseId, name: '订单退货仓' });
   expect((await keeper.fetch(`/purchase-returns/${String(body.id)}/post`, write())).status).toBe(200);
   const orderLine = await connection.repository<Row>('purchaseOrderLines').findOne({
     filter: { id: source.orderLineId },

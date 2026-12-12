@@ -16,9 +16,16 @@ export const ReviewLineInput = z.object({
 });
 
 export const ReviewListQuery = z.object({
+  // RS-PUR-023：待办共用 order-reviews；kind 缺省仍是销售，采购传 purchase。
+  // salesOrderId 是两类单据共用的来源 id 列，不另开 purchaseOrderId 列。
+  kind: z.enum(['sales', 'purchase']).optional(),
   salesOrderId: id.optional(),
-  status: ReviewStatus.optional(),
+  // RS-SAL-023：设计里的 pending 就是「已提交未确认」；沿用 R-064 的 submitted 状态，不扩状态机。
+  status: z.enum(['draft', 'submitted', 'confirmed', 'void', 'pending'])
+    .transform((value) => value === 'pending' ? 'submitted' : value).optional(),
   reviewerUserId: id.optional(),
+  // mine=true 由端点注入当前用户标识；待办事项只读待我处理的评审。
+  mine: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
   from: z.string().min(1).max(40).optional(),
   to: z.string().min(1).max(40).optional(),
   page,
@@ -26,6 +33,8 @@ export const ReviewListQuery = z.object({
 });
 
 export const CreateReviewBody = z.object({
+  // RS-PUR-023：kind=purchase 时 salesOrderId 装的是采购订单 id；老客户端不带 kind，默认 sales。
+  kind: z.enum(['sales', 'purchase']).default('sales'),
   salesOrderId: id,
   reviewerUserId: id,
   lines: z.array(ReviewLineInput).max(5),
@@ -57,6 +66,8 @@ export const LedgerListQuery = z.object({
 });
 
 export const ReminderListQuery = z.object({
+  // RS-HOM-008：sales 是默认，保持旧形状；purchase 行改用 purchaseOrderId / supplier。
+  kind: z.enum(['sales', 'purchase']).default('sales'),
   scope: z.enum(['overdue', 'upcoming']).default('overdue'),
   days: z.coerce.number().int().min(0).max(365).default(7),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -69,6 +80,8 @@ const ReviewLine = z.object({
 });
 const OrderReview = z.object({
   id: z.string(), salesOrderId: z.string(), status: ReviewStatus,
+  // RS-PUR-023：列表/详情都回来源类型；老客户端按可选键处理，形状仍向后兼容。
+  kind: z.enum(['sales', 'purchase']).optional(),
   reviewer: PersonRef,
   reviewedAt: z.string(),
   confirmedDeliveryDate: z.string().nullable(),
@@ -96,7 +109,9 @@ const LedgerRow = z.object({
   overdue: z.boolean(), overdueDays: z.number().nullable(), upcoming: z.boolean(),
 });
 const ReminderRow = z.object({
-  salesOrderId: z.string(), orderNo: z.string(), customer: CustomerRef.nullable(),
+  salesOrderId: z.string().optional(), purchaseOrderId: z.string().optional(),
+  orderNo: z.string(), customer: CustomerRef.nullable().optional(),
+  supplier: z.string().nullable().optional(),
   baselineDate: z.string(), overdueDays: z.number(), scope: z.enum(['overdue', 'upcoming']),
 });
 

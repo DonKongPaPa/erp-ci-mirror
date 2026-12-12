@@ -26,12 +26,16 @@ export interface DocLineDraft {
   readonly receivableReconId: string;
   /** 只读展示用：上游单据的单号；请求体只送标识，不送这一列。 */
   readonly upstreamNo: string;
+  /** RS-FIN-010/011：只读快照，来自选择器/详情，不随请求体发送。 */
+  readonly orderPayableAmount: number | null;
+  readonly beforeAmount: number | null;
   readonly amount: string;
   readonly note: string;
 }
 export const emptyLine = (): DocLineDraft => ({
   key: `new-${(sequence += 1)}`,
-  salesOrderId: '', receivableReconId: '', upstreamNo: '', amount: '', note: '',
+  salesOrderId: '', receivableReconId: '', upstreamNo: '',
+  orderPayableAmount: null, beforeAmount: null, amount: '', note: '',
 });
 
 export interface DocFormValues {
@@ -66,13 +70,18 @@ export function emptyDocForm(): DocFormValues {
  */
 export function presetDocForm(preset: {
   readonly customerId?: string; readonly salesOrderId?: string; readonly upstreamNo?: string;
+  readonly orderPayableAmount?: number | null; readonly beforeAmount?: number | null;
 }): DocFormValues {
   const base = emptyDocForm();
   if (preset.salesOrderId)
     return {
       ...base,
       ...(preset.customerId ? { customerId: preset.customerId } : {}),
-      lines: [{ ...emptyLine(), salesOrderId: preset.salesOrderId, upstreamNo: preset.upstreamNo ?? '' }],
+      lines: [{
+        ...emptyLine(), salesOrderId: preset.salesOrderId, upstreamNo: preset.upstreamNo ?? '',
+        orderPayableAmount: preset.orderPayableAmount ?? null,
+        beforeAmount: preset.beforeAmount ?? null,
+      }],
     };
   if (preset.customerId) return { ...base, customerId: preset.customerId, bindMode: 'none' };
   return base;
@@ -95,6 +104,8 @@ export function docFormOf(record: DocRecord): DocFormValues {
       receivableReconId: line.receivableReconId ?? '',
       // 详情端点只在行里给标识、不给上游单号，编辑时由页面按标识补齐。
       upstreamNo: '',
+      orderPayableAmount: line.orderPayableAmount,
+      beforeAmount: line.receivedBefore ?? line.invoicedBefore ?? null,
       amount: String(line.amount),
       note: line.note ?? '',
     })),
@@ -220,6 +231,8 @@ export interface ReconFormValues {
   readonly phone: string;
   readonly invoiceTypeCode: string;
   readonly sourceIds: readonly string[];
+  /** 来源单据 id → 逐单明示核销金额（数字字符串；空串表示不填）。 */
+  readonly settledAmounts: Readonly<Record<string, string>>;
   readonly handlerUserId: string;
   readonly projectCode: string;
   readonly remark: string;
@@ -229,9 +242,19 @@ export interface ReconFormValues {
 export function emptyReconForm(): ReconFormValues {
   return {
     reconDate: today(), expectedPayDate: '', periodAmount: '', partnerId: '',
-    contactName: '', phone: '', invoiceTypeCode: '', sourceIds: [],
+    contactName: '', phone: '', invoiceTypeCode: '', sourceIds: [], settledAmounts: {},
     handlerUserId: '', projectCode: '', remark: '', fileIds: [],
   };
+}
+
+/** 一张来源单据可能摊出多条快照行；核销金额按来源单据只记一次，回读取第一条非空值。 */
+function settledOf(record: ReconRecord): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const line of record.snapshotLines) {
+    if (line.settledAmount === null || line.settledAmount === undefined) continue;
+    if (result[line.sourceDocId] === undefined) result[line.sourceDocId] = String(line.settledAmount);
+  }
+  return result;
 }
 
 export function reconFormOf(record: ReconRecord, kind: ReconKind): ReconFormValues {
@@ -244,6 +267,7 @@ export function reconFormOf(record: ReconRecord, kind: ReconKind): ReconFormValu
     phone: record.phone ?? '',
     invoiceTypeCode: record.invoiceTypeCode ?? '',
     sourceIds: record.snapshotLines.map((line) => line.sourceDocId),
+    settledAmounts: settledOf(record),
     handlerUserId: record.handler?.userId ?? '',
     projectCode: record.projectCode ?? '',
     remark: record.remark,
@@ -259,6 +283,11 @@ export function validateRecon(values: ReconFormValues, t: Translate): FieldError
   if (money(values.periodAmount) === undefined)
     errors.periodAmount = t('reconciliation.errors.amountInvalid');
   if (values.sourceIds.length === 0) errors.sourceIds = t('reconciliation.errors.sourceRequired');
+  for (const [sourceDocId, raw] of Object.entries(values.settledAmounts)) {
+    if (raw.trim() === '') continue;
+    if (money(raw) === undefined || money(raw)! < 0)
+      errors[`settled-${sourceDocId}`] = t('reconciliation.errors.settledAmountInvalid');
+  }
   return errors;
 }
 
@@ -268,6 +297,11 @@ export function reconInputOf(values: ReconFormValues, kind: ReconKind): Record<s
     periodAmount: money(values.periodAmount) ?? 0,
     [kind.partnerKey]: values.partnerId,
     [kind.sourceIdsKey]: [...values.sourceIds],
+    settledAmounts: Object.fromEntries(
+      Object.entries(values.settledAmounts)
+        .filter(([, raw]) => raw.trim() !== '')
+        .map(([sourceDocId, raw]) => [sourceDocId, money(raw) ?? 0]),
+    ),
     ...(values.expectedPayDate ? { expectedPayDate: values.expectedPayDate } : {}),
     ...(text(values.contactName) ? { contactName: text(values.contactName) } : {}),
     ...(text(values.phone) ? { phone: text(values.phone) } : {}),

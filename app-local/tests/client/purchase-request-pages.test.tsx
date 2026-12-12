@@ -17,7 +17,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import PurchaseRequestDetailPage from '../../client/pages/purchase-requests/detail.js';
@@ -229,6 +229,16 @@ const calls = (method: string, path: string): ApiCall[] =>
     .map(([call]) => call)
     .filter((call) => call.method === method && call.path === path);
 
+/** jsdom 没有布局：按查询串回答断点，手机认 max-width。 */
+function viewport(width: number): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: width >= 768 ? !query.includes('max-width') : query.includes('max-width'),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
 async function choose(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
@@ -252,6 +262,8 @@ beforeEach(() => {
 });
 
 describe('R-021 请购单页面', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('列表按端点支持的筛选项取数：状态、请购部门与日期，不发明关键字参数', async () => {
     const user = userEvent.setup();
     await renderAt('/purchase-requests', writer);
@@ -299,6 +311,35 @@ describe('R-021 请购单页面', () => {
     expect(
       screen.queryByRole('textbox', { name: /keyword/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it('手机卡片：单号链接 + 状态 + 部门/日期上卡，行操作跟着卡走', async () => {
+    viewport(375);
+    await renderAt('/purchase-requests', writer);
+
+    const title = await screen.findByRole(
+      'link',
+      { name: 'QG-20261127-0001' },
+      WAIT,
+    );
+    // 手机宽不吃表格，吃卡片；先等到真实记录（不是骨架卡）再断言。
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const card = title.closest('[data-slot="record-card"]');
+    expect(card).not.toBeNull();
+    expect(within(card!).getByText(L.fields.department)).toBeVisible();
+    expect(within(card!).getByText(DEPARTMENT.name)).toBeVisible();
+    expect(within(card!).getByText(L.fields.requestDate)).toBeVisible();
+    expect(within(card!).getByText('2026-11-27')).toBeVisible();
+    expect(within(card!).getByText(L.status.draft)).toBeVisible();
+    // 行操作没有静默丢：卡上有同一套 ⋮ 菜单。
+    expect(
+      within(card!).getByRole('button', {
+        name: enUS.erp.fields.actionsFor.replace(
+          '{{name}}',
+          'QG-20261127-0001',
+        ),
+      }),
+    ).toBeVisible();
   });
 
   it('selecting a value does not warn about an uncontrolled value becoming controlled', async () => {

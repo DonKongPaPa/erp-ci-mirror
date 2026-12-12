@@ -1,3 +1,4 @@
+import { labelOrDash } from '../../lib/display-values.js';
 import {
   useApiClient,
   usePageBreadcrumb,
@@ -26,6 +27,7 @@ import { Button } from '#components/ui/button';
 import { StatusBadge } from '#components/status-badge';
 
 import { formatNumber } from '../orders/model.js';
+import { DOC_PRINT_ROUTE_PATH } from '../doc-print/model.js';
 import { useListData } from '#hooks/use-list-data';
 import { WorkOrdersClient } from './client.js';
 import {
@@ -171,7 +173,7 @@ export default function WorkOrderDetailPage(): ReactElement {
       if (!centerId) return '';
       return (
         (workCenters.items ?? []).find((one) => one.id === centerId)?.name ??
-        centerId
+        ''
       );
     },
     [operationOptions.items, workCenters.items],
@@ -185,7 +187,7 @@ export default function WorkOrderDetailPage(): ReactElement {
         cell: ({ row }) => (
           <span className='flex min-w-0 flex-col'>
             <span className='font-medium tabular-nums'>
-              {row.original.operation?.code ?? row.original.operationId}
+              {labelOrDash(row.original.operation?.code, labelOrDash(row.original.operationId))}
             </span>
             <span className='wrap-anywhere'>
               {row.original.operation?.name ?? ''}
@@ -344,7 +346,9 @@ export default function WorkOrderDetailPage(): ReactElement {
         }
         status={status}
         actions={
-          (operate.can && actions.length > 0) || showCopy ? (
+          workOrder ||
+          (operate.can && actions.length > 0) ||
+          showCopy ? (
             <>
               {operate.can
                 ? actions.map((one) => one.node)
@@ -357,6 +361,22 @@ export default function WorkOrderDetailPage(): ReactElement {
                 >
                   {t('workOrders.actions.copy')}
                 </PendingButton>
+              ) : null}
+              {/* RS-MFG-012：打印走 doc-print 的只读版式，沿用 workOrders.view。 */}
+              {workOrder ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={DOC_PRINT_ROUTE_PATH
+                        .replace(':docType', 'work-order')
+                        .replace(':docNo', encodeURIComponent(workOrder.docNo))}
+                    />
+                  }
+                >
+                  {t('workOrders.actions.print')}
+                </Button>
               ) : null}
             </>
           ) : undefined
@@ -391,7 +411,7 @@ export default function WorkOrderDetailPage(): ReactElement {
                       >
                         <ActionGlyph action='review' />
                         {t('workOrders.actions.reopen')} ·{' '}
-                        {op.operation?.code ?? op.operationId}
+                        {labelOrDash(op.operation?.code, labelOrDash(op.operationId))}
                       </Button>
                     ))}
                 </div>

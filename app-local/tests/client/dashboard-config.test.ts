@@ -9,9 +9,13 @@ import {
   ROLE_DEFAULTS,
   ROLE_WIDGETS,
   WIDGETS,
+  MAX_REMINDER_DAYS,
+  REMINDER_TABS,
+  WIDGET_PREFERENCES_VERSION,
   type DashboardPreference,
   type WidgetId,
   parseDashboardPreference,
+  parseReminderDays,
   resolveWidgets,
 } from '../../client/pages/home/dashboard-config.js';
 import {
@@ -23,12 +27,20 @@ const ids = WIDGETS.map((widget) => widget.id);
 
 describe('dashboard registry and role defaults (R-086)', () => {
   it('registers every first-batch widget with a display condition', () => {
+    // 2026-12-02：`financeStats`（R-086 销售收入与采购支出统计卡，提交 3fca5bac）加进注册表时
+    // 没同步这条钉值，主线红了半日才被 #740 的全仓回归抓到。widget 是有意加的：组件在
+    // `widgets.tsx` 的 FinanceStatsWidget、注册在 `widget-registry.tsx`、六个角色的默认
+    // 列表里都有它 —— 所以这里补的是钉值，不是删掉那个 widget。
     expect(ids).toEqual([
       'quickActions',
+      'financeStats',
       'myTasks',
       'deliveryReminders',
       'favoriteReports',
       'inventoryShortcuts',
+      'reminderTabs',
+      // RS-HOM-006 日程月历：有意新增的部件，组件、注册表与九个角色的默认清单都在。
+      'calendar',
     ]);
     expect(new Set(ids).size).toBe(WIDGETS.length);
     for (const widget of WIDGETS) {
@@ -52,10 +64,32 @@ describe('dashboard registry and role defaults (R-086)', () => {
   });
 });
 
+describe('eight reminder tabs and global days (RS-HOM-007)', () => {
+  it('pins the eight tab ids in the old system order', () => {
+    expect(REMINDER_TABS).toEqual([
+      'delivery', 'tasks', 'production', 'workOrders',
+      'operations', 'expiring', 'expired', 'returns',
+    ]);
+  });
+
+  it('accepts only integer days from 0 to 99', () => {
+    expect(parseReminderDays(0)).toBe(0);
+    expect(parseReminderDays(30)).toBe(30);
+    expect(parseReminderDays(MAX_REMINDER_DAYS)).toBe(MAX_REMINDER_DAYS);
+    for (const bad of [-1, MAX_REMINDER_DAYS + 1, 1.5, '7', null, undefined, 7n]) {
+      expect(parseReminderDays(bad)).toBeUndefined();
+    }
+  });
+});
+
 describe('per-account overrides', () => {
   const preference = (
     widgets: readonly { id: WidgetId; collapsed: boolean }[],
   ): DashboardPreference => ({ widgets });
+  const versioned = (
+    version: number,
+    widgets: readonly { id: WidgetId; collapsed: boolean }[],
+  ): DashboardPreference => ({ version, widgets });
 
   it('uses the role default when no override is stored', () => {
     expect(resolveWidgets('warehouse', undefined, ROLE_WIDGETS.warehouse)).toEqual(
@@ -63,14 +97,68 @@ describe('per-account overrides', () => {
     );
   });
 
-  it('keeps the stored order and collapse flags', () => {
+  it('fills in widgets added after the stored preference version', () => {
+    // 点验抓到的老账号：偏好里存着第一批五个部件，没有统计卡与八个提醒页签。
+    const stored = preference([
+      { id: 'quickActions', collapsed: false },
+      { id: 'myTasks', collapsed: false },
+      { id: 'deliveryReminders', collapsed: false },
+      { id: 'favoriteReports', collapsed: false },
+      { id: 'inventoryShortcuts', collapsed: false },
+    ]);
+    expect(
+      resolveWidgets('root', stored, ROLE_WIDGETS.root).map((entry) => entry.id),
+    ).toEqual([
+      // 用户排的五个在前，新增的统计卡、提醒页签与日程月历按角色默认的相对顺序追加。
+      'quickActions', 'myTasks', 'deliveryReminders', 'favoriteReports',
+      'inventoryShortcuts', 'financeStats', 'reminderTabs', 'calendar',
+    ]);
+  });
+
+  it('keeps user order and collapse flags, inserting new widgets by role-default order', () => {
+    const stored = preference([
+      { id: 'myTasks', collapsed: true },
+      { id: 'quickActions', collapsed: false },
+    ]);
+    expect(resolveWidgets('root', stored, ROLE_WIDGETS.root)).toEqual([
+      { id: 'myTasks', collapsed: true },
+      { id: 'quickActions', collapsed: false },
+      { id: 'financeStats', collapsed: false },
+      { id: 'reminderTabs', collapsed: false },
+      { id: 'calendar', collapsed: false },
+    ]);
+  });
+
+  it('keeps the stored order and collapse flags after merging', () => {
     const stored = preference([
       { id: 'deliveryReminders', collapsed: true },
       { id: 'quickActions', collapsed: false },
     ]);
-    expect(resolveWidgets('warehouse', stored, ROLE_WIDGETS.warehouse)).toEqual(
-      stored.widgets,
-    );
+    expect(resolveWidgets('warehouse', stored, ROLE_WIDGETS.warehouse)).toEqual([
+      { id: 'deliveryReminders', collapsed: true },
+      { id: 'quickActions', collapsed: false },
+      { id: 'reminderTabs', collapsed: false },
+      { id: 'calendar', collapsed: false },
+    ]);
+  });
+
+  it('does not re-add a widget hidden after the version was stamped', () => {
+    // 「调整」面板的取消勾选就是 R-086 验收第 2 条的隐藏：取消后写回带当前版本，
+    // 下一刷不能把用户主动藏掉的提醒页签又补回来。
+    const stored = versioned(WIDGET_PREFERENCES_VERSION, [
+      { id: 'quickActions', collapsed: false },
+      { id: 'myTasks', collapsed: false },
+    ]);
+    expect(
+      resolveWidgets('staff', stored, ROLE_WIDGETS.staff).map((entry) => entry.id),
+    ).toEqual(['quickActions', 'myTasks']);
+  });
+
+  it('does not add a new widget the role is not allowed to see', () => {
+    const stored = preference([{ id: 'quickActions', collapsed: false }]);
+    expect(
+      resolveWidgets('root', stored, ['quickActions']).map((entry) => entry.id),
+    ).toEqual(['quickActions']);
   });
 
   it('drops identifiers the role is not allowed to see (intersection)', () => {
@@ -79,12 +167,13 @@ describe('per-account overrides', () => {
       { id: 'quickActions', collapsed: false },
       { id: 'deliveryReminders', collapsed: false },
     ]);
-    // purchasing never gets the warehouse-only widget, even when it is in the preference.
+    // purchasing never gets the warehouse-only widget, even when it is in the preference;
+    // 允许范围内的新增部件照常补进来。
     expect(
       resolveWidgets('purchase', stored, ROLE_WIDGETS.purchase).map(
         (entry) => entry.id,
       ),
-    ).toEqual(['quickActions', 'deliveryReminders']);
+    ).toEqual(['quickActions', 'deliveryReminders', 'reminderTabs', 'calendar']);
   });
 
   it('drops unknown identifiers and duplicates', () => {
@@ -95,16 +184,34 @@ describe('per-account overrides', () => {
         { id: 'quickActions', collapsed: true },
       ],
     };
+    // 未知编号与重复编号仍被丢掉；版本之后才有的提醒页签照常补进来。
     expect(
       resolveWidgets('staff', stored as unknown as DashboardPreference, ROLE_WIDGETS.staff),
-    ).toEqual([{ id: 'quickActions', collapsed: false }]);
+    ).toEqual([
+      { id: 'quickActions', collapsed: false },
+      { id: 'reminderTabs', collapsed: false },
+      { id: 'calendar', collapsed: false },
+    ]);
   });
 
   it('accepts a valid stored value and rejects malformed or oversized ones', () => {
     const valid = {
       widgets: [{ id: 'quickActions', collapsed: false }],
     };
-    expect(parseDashboardPreference(valid)).toEqual(valid);
+    // 老偏好没有版本字段，按 v1 读；带当前版本的原样收下。
+    expect(parseDashboardPreference(valid)).toEqual({
+      version: 1,
+      widgets: valid.widgets,
+    });
+    expect(
+      parseDashboardPreference({
+        version: WIDGET_PREFERENCES_VERSION,
+        widgets: valid.widgets,
+      }),
+    ).toEqual({ version: WIDGET_PREFERENCES_VERSION, widgets: valid.widgets });
+    for (const bad of [0, WIDGET_PREFERENCES_VERSION + 1, 1.5, '2', null]) {
+      expect(parseDashboardPreference({ ...valid, version: bad })).toBeUndefined();
+    }
     expect(parseDashboardPreference({ widgets: 'quickActions' })).toBeUndefined();
     expect(
       parseDashboardPreference({

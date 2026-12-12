@@ -1,7 +1,8 @@
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useApiClient } from '@nocobase/app-client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router';
 
 import { DataTable } from '#components/data-table';
@@ -10,17 +11,35 @@ import {
   DetailSection,
   RecordDrawer,
 } from '#components/erp/detail';
+import { CheckRow } from '#components/erp/form-dialog';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { OperationLogPanel } from '#components/erp/operation-log-panel';
 import { RecordRoute } from '#components/erp/form-route';
 import { useRecord } from '#components/erp/record';
+import { errorText } from '#components/erp/messages';
+import { PendingButton } from '#components/pending-button';
 import { RowActions } from '#components/row-actions';
+import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
-import { HandCoinsIcon } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '#components/ui/dialog';
+import { Field, FieldError, FieldLabel } from '#components/ui/field';
+import { Input } from '#components/ui/input';
+import { HandCoinsIcon, PlusIcon } from 'lucide-react';
 
+import { formatDateTime } from '../stock/format.js';
 import { CONTACT_RECORDS_RESOURCE } from '../contact-records/page-id.js';
 import { CustomerDetailTabs } from './customer-ledger.js';
-import type { Contact, CustomerDetail } from './client.js';
+import {
+  CustomersClient,
+  type Contact,
+  type CustomerDetail,
+} from './client.js';
 import { useCustomerGroupName } from './dictionaries.js';
 import { LEDGER_PERMISSIONS } from './ledger-model.js';
 import { CUSTOMERS_RESOURCE } from './page-id.js';
@@ -69,6 +88,7 @@ export default function CustomerDetailPage(): ReactElement {
             canCreateIncome={!incomeCreate.isPending && incomeCreate.can}
             canViewContactRecords={contactView.can}
             canCreateContactRecords={contactCreate.can}
+            onChanged={record.reload}
           />
         )}
       </RecordRoute>
@@ -84,6 +104,7 @@ function CustomerDrawer({
   canCreateIncome,
   canViewContactRecords,
   canCreateContactRecords,
+  onChanged,
 }: {
   readonly detail: CustomerDetail;
   readonly canUpdate: boolean;
@@ -92,8 +113,12 @@ function CustomerDrawer({
   readonly canCreateIncome: boolean;
   readonly canViewContactRecords: boolean;
   readonly canCreateContactRecords: boolean;
+  /** RS-CUS-030：添加联系人成功后回读详情。 */
+  readonly onChanged: () => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
+  const [addingContact, setAddingContact] = useState(false);
   const location = useLocation();
   const base = `/customers/${encodeURIComponent(detail.id)}`;
   const receiveTo = `/income-records/new?customerId=${encodeURIComponent(detail.id)}`;
@@ -218,7 +243,58 @@ function CustomerDrawer({
           ]}
         />
       </DetailSection>
-      <DetailSection title={t('customers.contacts')}>
+      {/* RS-CUS-022：详细信息按旧系统顺序补显示；RS-CUS-013 补绑定账号的历史记录。 */}
+      <DetailSection title={t('customers.info.title')}>
+        <DetailFields
+          fields={[
+            {
+              label: t('customers.fields.website'),
+              value: detail.website,
+              wide: true,
+            },
+            {
+              label: t('customers.fields.companyAddress'),
+              value: detail.entity.registeredAddress,
+              wide: true,
+            },
+            { label: t('customers.fields.legalPerson'), value: detail.legalPerson },
+            { label: t('customers.fields.legacyAccount'), value: detail.legacyAccount },
+            {
+              label: t('customers.fields.creditCode'),
+              value: detail.entity.unifiedCreditCode,
+            },
+            {
+              label: t('customers.address.title'),
+              value:
+                detail.addresses.find((address) => address.isDefault)?.address ??
+                detail.addresses[0]?.address ??
+                null,
+              wide: true,
+            },
+            { label: t('erp.fields.note'), value: detail.note, wide: true },
+            { label: t('customers.fields.createdBy'), value: detail.createdBy?.name ?? null },
+            {
+              label: t('customers.fields.updatedAt'),
+              value: formatDateTime(detail.updatedAt, locale),
+            },
+          ]}
+        />
+      </DetailSection>
+      <DetailSection
+        title={t('customers.contacts')}
+        actions={
+          canUpdate ? (
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => setAddingContact(true)}
+            >
+              <PlusIcon aria-hidden='true' />
+              {t('customers.contact.add')}
+            </Button>
+          ) : undefined
+        }
+      >
         <DataTable<Contact>
           columns={contactColumns}
           data={detail.contacts}
@@ -280,6 +356,145 @@ function CustomerDrawer({
         </DetailSection>
       ) : null}
       </CustomerDetailTabs>
+      {addingContact ? (
+        <AddContactDialog
+          customerId={detail.id}
+          onClose={() => setAddingContact(false)}
+          onSaved={onChanged}
+        />
+      ) : null}
     </RecordDrawer>
+  );
+}
+
+/**
+ * RS-CUS-030：详情联系人小表上方的「添加联系人」。
+ *
+ * 复用既有 `POST /customers/:id/contacts`，不放宽授权：按钮只在 customers.update 时出现，
+ * 端点仍由服务端把关。保存成功后回读详情，联系人小表立即多一行。
+ */
+function AddContactDialog({
+  customerId,
+  onClose,
+  onSaved,
+}: {
+  readonly customerId: string;
+  readonly onClose: () => void;
+  readonly onSaved: () => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const api = useApiClient();
+  const client = useMemo(() => new CustomersClient(api), [api]);
+  const [name, setName] = useState('');
+  const [title, setTitle] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [isPrimary, setIsPrimary] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [nameError, setNameError] = useState<string>();
+
+  const save = async (): Promise<void> => {
+    if (busy) return;
+    if (!name.trim()) {
+      setNameError(t('erp.form.required'));
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      await client.addContact(customerId, {
+        name: name.trim(),
+        title: title.trim() || null,
+        phone: phone.trim() || null,
+        email: email.trim() || null,
+        isPrimary,
+      });
+      onSaved();
+      onClose();
+    } catch (next) {
+      setError(errorText(next, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => {
+      if (!open) onClose();
+    }}>
+      <DialogContent className='sm:max-w-md'>
+        <DialogHeader>
+          <DialogTitle>{t('customers.contact.add')}</DialogTitle>
+          <DialogDescription>{t('customers.contact.addDescription')}</DialogDescription>
+        </DialogHeader>
+        <div className='flex flex-col gap-3'>
+          {error ? (
+            <Alert variant='destructive'>
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
+          <Field data-invalid={nameError ? true : undefined}>
+            <FieldLabel htmlFor='customer-contact-name'>
+              {t('erp.fields.name')}
+              <span aria-hidden='true' className='text-destructive'>*</span>
+            </FieldLabel>
+            <Input
+              id='customer-contact-name'
+              value={name}
+              aria-invalid={nameError ? true : undefined}
+              disabled={busy}
+              onChange={(event) => {
+                setName(event.target.value);
+                setNameError(undefined);
+              }}
+            />
+            {nameError ? <FieldError>{nameError}</FieldError> : null}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor='customer-contact-title'>
+              {t('customers.contact.title')}
+            </FieldLabel>
+            <Input
+              id='customer-contact-title'
+              value={title}
+              disabled={busy}
+              onChange={(event) => setTitle(event.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor='customer-contact-phone'>{t('erp.fields.phone')}</FieldLabel>
+            <Input
+              id='customer-contact-phone'
+              value={phone}
+              disabled={busy}
+              onChange={(event) => setPhone(event.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor='customer-contact-email'>{t('erp.fields.email')}</FieldLabel>
+            <Input
+              id='customer-contact-email'
+              value={email}
+              disabled={busy}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </Field>
+          <CheckRow
+            label={t('customers.contact.setPrimary')}
+            checked={isPrimary}
+            onCheckedChange={setIsPrimary}
+          />
+        </div>
+        <div className='flex justify-end gap-2'>
+          <Button variant='outline' disabled={busy} onClick={onClose}>
+            {t('actions.cancel')}
+          </Button>
+          <PendingButton type='button' busy={busy} action='create' onClick={() => void save()}>
+            {t('erp.actions.add')}
+          </PendingButton>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1,3 +1,4 @@
+import { labelOrDash } from '../../lib/display-values.js';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -31,11 +32,17 @@ import { useEntityList } from '#components/erp/list-state';
 import { useOptionPage } from '#components/erp/options';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
+import { downloadCsv } from '#components/erp/list-import-export-csv';
 import { Button } from '#components/ui/button';
 import { Checkbox } from '#components/ui/checkbox';
 
-import { MesSettingsClient, type SettingsRow } from './client.js';
+import {
+  MesSettingsClient,
+  type OperationImportResult,
+  type SettingsRow,
+} from './client.js';
 import { OperationsBulkConfigDialog } from './operations/bulk-config.js';
+import { OperationsImportDialog } from './operations/import-dialog.js';
 import {
   OperationsReorderDialog,
   type OperationsReorderRow,
@@ -97,6 +104,12 @@ export function MesSettingsList({
   const [reorderRows, setReorderRows] = useState<readonly OperationsReorderRow[]>();
   const [reorderBusy, setReorderBusy] = useState(false);
   const [reorderError, setReorderError] = useState<string>();
+  // RS-MFG-004：导出按同一组筛选下载全部匹配行；导入只给持 maintain 的会话。
+  const [exportBusy, setExportBusy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string>();
+  const [importResult, setImportResult] = useState<OperationImportResult>();
 
   const bulkSave = async (patch: Record<string, unknown>): Promise<void> => {
     const ids = bulkIds ?? [];
@@ -149,6 +162,40 @@ export function MesSettingsList({
       setReorderError(t('mesSettings.reorder.failed'));
     } finally {
       setReorderBusy(false);
+    }
+  };
+
+  const exportCsv = async (): Promise<void> => {
+    setExportBusy(true);
+    try {
+      const csv = await client.exportOperations({
+        ...(list.q === '' ? {} : { q: list.q }),
+        ...(list.filters.workCenterId === undefined
+          ? {}
+          : { workCenterId: list.filters.workCenterId }),
+        ...(list.filters.displayStatus === undefined
+          ? {}
+          : { displayStatus: list.filters.displayStatus }),
+      });
+      downloadCsv('operations.csv', csv);
+      toaster.show({ type: 'success', title: t('mesSettings.exportSuccess') });
+    } catch {
+      toaster.show({ type: 'error', title: t('mesSettings.exportFailed') });
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  const importCsv = async (csv: string): Promise<void> => {
+    setImportBusy(true);
+    setImportError(undefined);
+    try {
+      setImportResult(await client.importOperations(csv));
+      list.reload();
+    } catch {
+      setImportError(t('mesSettings.import.failed'));
+    } finally {
+      setImportBusy(false);
     }
   };
 
@@ -265,7 +312,7 @@ export function MesSettingsList({
         {
           id: 'managerUserId',
           header: t('mesSettings.fields.manager'),
-          cell: ({ row }) => row.original.managerUserId ?? DASH,
+          cell: ({ row }) => labelOrDash(row.original.managerUserId),
         },
         {
           id: 'workerCount',
@@ -311,7 +358,7 @@ export function MesSettingsList({
         {
           id: 'productId',
           header: t('mesSettings.fields.productId'),
-          cell: ({ row }) => row.original.productId ?? DASH,
+          cell: ({ row }) => labelOrDash(row.original.productId),
         },
         {
           id: 'stepCount',
@@ -429,6 +476,29 @@ export function MesSettingsList({
                   onClick={() => setFiltersOpen((open) => !open)}
                 />
               ) : null}
+              {kind === 'operations' ? (
+                <>
+                  <Button
+                    variant='outline'
+                    disabled={exportBusy}
+                    onClick={() => void exportCsv()}
+                  >
+                    {t('mesSettings.exportAction')}
+                  </Button>
+                  {maintain.can ? (
+                    <Button
+                      variant='outline'
+                      onClick={() => {
+                        setImportResult(undefined);
+                        setImportError(undefined);
+                        setImportOpen(true);
+                      }}
+                    >
+                      {t('mesSettings.import.action')}
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
               {bulkKind ? (
                 <>
                   <Button
@@ -506,6 +576,15 @@ export function MesSettingsList({
           error={reorderError}
           onClose={() => setReorderRows(undefined)}
           onConfirm={(items) => void reorderSave(items)}
+        />
+      ) : null}
+      {importOpen ? (
+        <OperationsImportDialog
+          busy={importBusy}
+          error={importError}
+          result={importResult}
+          onClose={() => setImportOpen(false)}
+          onConfirm={(csv) => void importCsv(csv)}
         />
       ) : null}
       {reorderError && reorderRows === undefined ? (

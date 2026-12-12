@@ -12,8 +12,17 @@ import type {
   CreateInspectionInput,
   InspectionLineInput,
   InspectionOrder,
+  InspectionScene,
   InspectionTypeCode,
 } from './client.js';
+
+/** R-117：五种场景共用同一张表与同一批端点；下拉与 URL 预选都按这个顺序。 */
+export const INSPECTION_SCENES: readonly InspectionScene[] = [
+  'iqc', 'ipqc', 'fqc', 'oqc', 'free',
+];
+
+/** 只有这三种场景要求上游单据；free 全跳过，IQC 另走 purchaseOrderId。 */
+export const SOURCE_SCENES: readonly InspectionScene[] = ['ipqc', 'fqc', 'oqc'];
 
 /**
  * 检验单表单的纯逻辑。不合格、可入库、退货三个算列与采购数量只回显、不发请求；
@@ -39,18 +48,25 @@ export interface LineDraft {
 }
 
 export interface InspectionFormValues {
+  readonly scene: InspectionScene;
   readonly inspectionDate: string;
   readonly purchaseOrderId: string;
   readonly purchaseOrderLabel: string;
+  /** IPQC 工单 / FQC 完工入库 / OQC 销售出库的上游标识；free 与 IQC 为空。 */
+  readonly sourceId: string;
+  readonly sourceLabel: string;
   readonly inspectorUserId: string;
   readonly remark: string;
   readonly fileIds: readonly string[];
   readonly lines: readonly LineDraft[];
 }
 
-export function emptyInspectionForm(): InspectionFormValues {
+export function emptyInspectionForm(scene: InspectionScene = 'iqc'): InspectionFormValues {
   return {
+    scene,
     inspectionDate: today(),
+    sourceId: '',
+    sourceLabel: '',
     purchaseOrderId: '',
     purchaseOrderLabel: '',
     inspectorUserId: '',
@@ -119,7 +135,10 @@ export function inspectionFormOf(
   inspection: InspectionOrder,
 ): InspectionFormValues {
   return {
+    scene: inspection.scene,
     inspectionDate: inspection.inspectionDate,
+    sourceId: inspection.sourceId ?? '',
+    sourceLabel: inspection.workOrder?.docNo ?? inspection.stockDoc?.docNo ?? '',
     purchaseOrderId: inspection.purchaseOrder?.id ?? '',
     purchaseOrderLabel: inspection.purchaseOrder?.orderNo ?? '',
     inspectorUserId: inspection.inspector?.userId ?? '',
@@ -163,8 +182,11 @@ export function validateInspectionForm(
   t: Translate,
 ): FieldErrors {
   const errors: Record<string, string | undefined> = {};
-  if (!values.purchaseOrderId)
+  // R-117：只有 IQC 要采购单；IPQC/FQC/OQC 要上游单据；free 两者都不要。
+  if (values.scene === 'iqc' && !values.purchaseOrderId)
     errors.purchaseOrderId = t('inspections.errors.orderRequired');
+  if (SOURCE_SCENES.includes(values.scene) && !values.sourceId.trim())
+    errors.sourceId = t('inspections.errors.sourceRequired');
   if (!values.inspectionDate.trim())
     errors.inspectionDate = t('inspections.errors.dateRequired');
   else if (!parseDate(values.inspectionDate))
@@ -242,8 +264,11 @@ export function createInputOf(
   values: InspectionFormValues,
 ): CreateInspectionInput {
   return {
+    scene: values.scene,
     inspectionDate: values.inspectionDate.trim(),
-    purchaseOrderId: values.purchaseOrderId.trim(),
+    // 非 IQC 不送采购单；free 不送任何上游键，服务端把三个外键写 null。
+    ...(values.scene === 'iqc' ? { purchaseOrderId: values.purchaseOrderId.trim() } : {}),
+    ...(SOURCE_SCENES.includes(values.scene) ? { sourceId: values.sourceId.trim() } : {}),
     ...(values.inspectorUserId.trim()
       ? { inspectorUserId: values.inspectorUserId.trim() }
       : {}),
@@ -260,6 +285,8 @@ export function inspectionFieldErrors(error: unknown): FieldErrors {
   switch (error.reason) {
     case 'IQC_ORDER_INVALID':
       return { purchaseOrderId: message };
+    case 'INSPECTION_SOURCE_INVALID':
+      return { sourceId: message };
     case 'IQC_PERSON_INVALID':
       return { inspectorUserId: message };
     case 'IQC_DUPLICATE_ITEM':

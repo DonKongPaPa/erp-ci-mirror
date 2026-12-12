@@ -35,9 +35,12 @@ import { z } from 'zod';
 import {
   BIZ_DICT_TYPES,
   bizDictReaderToken,
+  CUSTOMER_DICT_TYPES,
   DICT_TYPE_LABEL_KEYS,
   BizDictRuleError,
   isCustomerDictType,
+  isPartyContactDictType,
+  PARTY_CONTACT_DICT_TYPES,
   type BizDictRuleCode,
   type BizDictUpdateInput,
 } from '../providers/biz-dict.js';
@@ -46,8 +49,6 @@ import {
   employeeServiceToken,
   type PersonOption,
 } from '../providers/employee-service.js';
-import { authorizeParty } from './party-api.js';
-
 type BizDictAction = 'view' | 'manage';
 type BizContext = Context<AuthEnv & AuthorizationEnv>;
 type BizDecision = AuthorizationDecision<CompositeResourceConditions>;
@@ -64,6 +65,7 @@ const RULE_STATUS: Readonly<
   'value-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'code-inactive': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'not-found': { status: 'NOT_FOUND' },
+  'type-locked': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 规则码逐项写死，任务书点名的是 `DICT_*` 这套名字。 */
@@ -76,6 +78,7 @@ const RULE_REASON: Readonly<Record<BizDictRuleCode, string>> = {
   'value-invalid': 'DICT_VALUE_INVALID',
   'code-inactive': 'DICT_VALUE_INVALID',
   'not-found': 'DICT_NOT_FOUND',
+  'type-locked': 'DICT_TYPE_LOCKED',
 };
 
 const camelOf = (code: BizDictRuleCode): string =>
@@ -146,6 +149,30 @@ async function authorizeBizDict(
   return decision;
 }
 
+/**
+ * 客户档案字典的读授权。默认只认 `customers.view`；联系人通用枚举
+ * （社媒类型 / 决策角色，2026-12-07 裁决）允许 `suppliers.view` 兜底。
+ * 两个判定都在读内容之前完成。
+ */
+async function authorizeCustomerDictRead(
+  context: BizContext,
+  dictType: string,
+): Promise<void> {
+  const customers = await context.get('authz').authorize({
+    resource: { type: 'composite', id: 'customers' },
+    action: 'view',
+  });
+  if (customers.effect !== 'deny') return;
+  if (isPartyContactDictType(dictType)) {
+    const suppliers = await context.get('authz').authorize({
+      resource: { type: 'composite', id: 'suppliers' },
+      action: 'view',
+    });
+    if (suppliers.effect !== 'deny') return;
+  }
+  throw new AuthorizationDeniedError(customers);
+}
+
 async function authorizeBizOptions(context: BizContext): Promise<BizDecision> {
   const decision = await context.get('authz').authorize({
     resource: { type: 'composite', id: 'bizOptions' },
@@ -181,7 +208,8 @@ const dictStatus = z.enum(['active', 'inactive']);
 const listStatus = z.enum(['active', 'inactive', 'all']);
 
 export const EntryListQuery = z.object({
-  dictType: z.string().min(1).max(32),
+  /** 分组筛选；不传就是所有分组混列。 */
+  dictType: z.string().min(1).max(32).optional(),
   status: listStatus.optional(),
   q: z.string().min(1).max(128).optional(),
   page,
@@ -347,7 +375,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       '/biz-dict/entries',
       describeRoute({
         tags: ['Business dictionary'],
-        summary: 'List dictionary entries of one type',
+        summary: 'List dictionary entries, optionally narrowed to one type',
+        description:
+          'Without dictType this lists every authorized type mixed together; q matches code, name and description (fuzzy).',
         operationId: 'listBizDictEntries',
         responses: {
           '200': objectResponse(EntryListSchema, 'One page of entries'),
@@ -366,12 +396,33 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeBizDict(context, 'view');
         const query = context.req.valid('query');
-        // 客户相关九类：字典读之外还要客户档案的读授权，仍先授权后读内容。
-        if (isCustomerDictType(query.dictType)) {
-          await authorizeParty(context, 'customers', 'view');
+        // 客户相关类型：字典读之外还要客户档案的读授权，仍先授权后读内容。
+        // 联系人通用枚举（社媒类型 / 决策角色）允许 suppliers.view 兜底，其余七类不变。
+        // 混列时不能靠「库里恰好没有值」漏掉授权：没有 customers.view 就把读不了的类型剔除。
+        let excludedTypes: readonly string[] = [];
+        if (query.dictType !== undefined) {
+          if (isCustomerDictType(query.dictType)) {
+            await authorizeCustomerDictRead(context, query.dictType);
+          }
+        } else {
+          const customers = await context.get('authz').authorize({
+            resource: { type: 'composite', id: 'customers' },
+            action: 'view',
+          });
+          if (customers.effect === 'deny') {
+            const suppliers = await context.get('authz').authorize({
+              resource: { type: 'composite', id: 'suppliers' },
+              action: 'view',
+            });
+            const contactDictionaries =
+              suppliers.effect === 'deny' ? [] : PARTY_CONTACT_DICT_TYPES;
+            excludedTypes = CUSTOMER_DICT_TYPES.filter(
+              (dictType) => !(contactDictionaries as readonly string[]).includes(dictType),
+            );
+          }
         }
         const result = await withMappedErrors(context, () =>
-          reader.list(query),
+          reader.list({ ...query, excludedTypes }),
         );
         return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },

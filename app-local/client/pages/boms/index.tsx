@@ -8,6 +8,8 @@ import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
+import { ListImportExport } from '#components/erp/list-import-export';
+import type { ExportColumn } from '#components/erp/list-import-export-csv';
 import {
   FilterRow,
   FilterToggle,
@@ -65,6 +67,10 @@ export function BomsPage(): ReactElement {
   const create = useCan({ resource: BOMS_RESOURCE, action: 'create' });
   const update = useCan({ resource: BOMS_RESOURCE, action: 'update' });
   const voiding = useCan({ resource: BOMS_RESOURCE, action: 'void' });
+  // 导入页只在系统设置露出，页面授权同样不给业务角色；导入端点本来也只有 root 能调。
+  const importAccess = useCan({
+    resource: { type: 'page', id: 'imports' }, action: 'access',
+  });
   const products = useReferencePage<Item>('items?itemType=product', view.can);
 
   const list = useEntityList<BomSummary>({
@@ -195,12 +201,57 @@ export function BomsPage(): ReactElement {
   );
   const applied = Object.values(list.filters).filter(Boolean).length;
   const skeleton = list.skeleton;
+  // RS-ITM-023：导出列与列表列逐列对齐；CSV 只导出当前页已加载的行。
+  const exportColumns = useMemo<readonly ExportColumn<BomSummary>[]>(
+    () => [
+      { key: 'docNo', label: t('boms.columns.docNo'), value: (row) => row.docNo },
+      { key: 'version', label: t('boms.fields.version'), value: (row) => row.version },
+      {
+        key: 'product',
+        label: t('boms.fields.product'),
+        value: (row) => `${row.product.code} ${row.product.name}`,
+      },
+      {
+        key: 'effectiveFrom',
+        label: t('boms.fields.effectiveFrom'),
+        value: (row) => row.effectiveFrom,
+      },
+      {
+        key: 'effectiveTo',
+        label: t('boms.fields.effectiveTo'),
+        value: (row) => row.effectiveTo ?? '',
+      },
+      {
+        key: 'dailyOutput',
+        label: t('boms.fields.dailyOutput'),
+        value: (row) => row.dailyOutput ?? '',
+      },
+      {
+        key: 'groupCode',
+        label: t('boms.fields.group'),
+        value: (row) => row.groupCode ?? '',
+      },
+      { key: 'status', label: t('erp.fields.status'), value: (row) => row.status },
+    ],
+    [t],
+  );
   return (
     <ListPage
       title={t('boms.title')}
       description={t('boms.description')}
       actions={
-        create.can ? <NewBomLink label={t('boms.actions.new')} /> : undefined
+        <div className='flex flex-wrap items-center gap-2'>
+          {create.can ? <NewBomLink label={t('boms.actions.new')} /> : null}
+          {view.can ? (
+            <ListImportExport
+              kind='boms'
+              columns={exportColumns}
+              rows={list.rows}
+              canImport={importAccess.can}
+              disabled={list.loading}
+            />
+          ) : null}
+        </div>
       }
     >
       <DataTable<BomSummary>

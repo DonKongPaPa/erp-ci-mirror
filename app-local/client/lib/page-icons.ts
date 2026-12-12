@@ -5,6 +5,7 @@ import {
   Archive,
   BadgePercent,
   Banknote,
+  Barcode,
   BookOpen,
   Boxes,
   Building2,
@@ -31,13 +32,16 @@ import {
   HardHat,
   History,
   Home,
+  Hourglass,
   Inbox,
   ListChecks,
+  ListOrdered,
   MessageSquareText,
   MessageSquareWarning,
   MonitorSmartphone,
   Network,
   Package,
+  PackageCheck,
   PackageMinus,
   PackageSearch,
   Receipt,
@@ -56,6 +60,7 @@ import {
   SlidersHorizontal,
   Store,
   Table2,
+  Tags,
   TableProperties,
   Truck,
   Undo2,
@@ -64,6 +69,7 @@ import {
   WalletCards,
   Warehouse,
   Wrench,
+  Target,
   TriangleAlert,
   type LucideIcon,
 } from 'lucide-react';
@@ -93,9 +99,13 @@ export const PAGE_ICONS: Readonly<Record<string, LucideIcon>> = {
   items: Package,
   boms: Network,
   purchaseOrders: ShoppingCart,
+  // R-071 条目 10 / R-015：供应商报价。不用 BadgePercent（销售报价单在用）。
+  supplierQuotations: Tags,
   purchaseRequests: FilePlus2,
   inspections: ShieldCheck,
   salesOrders: ReceiptText,
+  // RS-SAL-037：员工目标管理，图标与 routes.ts 的 navigation.icon 一致。
+  salesTargets: Target,
   quotations: BadgePercent,
   // R-022 复刻补齐第 7 条：报价参数与报价公式各用一个不重复的图标。
   quotationParams: Ruler,
@@ -108,6 +118,8 @@ export const PAGE_ICONS: Readonly<Record<string, LucideIcon>> = {
   bizDict: BookOpen,
   financeRequests: WalletCards,
   expenses: Wallet,
+  // RS-FIN-019：到货追踪是只读财务页，图标不与订单台账（TableProperties）重复。
+  deliveryTracking: PackageCheck,
   invoiceReceipts: Receipt,
   incomeRecords: Banknote,
   saleInvoiceRecords: FileCheck2,
@@ -125,6 +137,8 @@ export const PAGE_ICONS: Readonly<Record<string, LucideIcon>> = {
   mesOperationPrices: CircleDollarSign,
   mesWorkTimes: CalendarClock,
   workReports: HardHat,
+  // RS-MFG-015：内部生产单排在工单之前，图标不与组内其他页重复。
+  internalProductionOrders: ListOrdered,
   workOrders: Hammer,
   models: Cpu,
   agents: Users,
@@ -138,6 +152,10 @@ export const PAGE_ICONS: Readonly<Record<string, LucideIcon>> = {
   productionIssueDocs: ClipboardPenLine,
   materialReturnDocs: PackageMinus,
   materialShortages: PackageSearch,
+  // RS-INV-029 / 030（#786）：两页在 routes.ts 声明了 navigation.icon，这里必须同步登记；
+  // navigation-icons.test.ts 的「covers every sidebar page」会逐个比对，漏了就红。
+  batchQuery: Barcode,
+  slowMoving: Hourglass,
   productUnits: ScanLine,
   approvalMine: Inbox,
   approvalTasks: ListChecks,

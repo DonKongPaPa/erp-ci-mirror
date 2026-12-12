@@ -146,6 +146,8 @@ export interface ReturnListQuery extends PageQuery {
   readonly q?: string;
   /** R-021 条目 11：按发起订单反查（sourceType=order 且 source_id=订单 id）。 */
   readonly purchaseOrderId?: string;
+  /** RS-SAL-022：销售退货页签按发起的销售订单反查。 */
+  readonly salesOrderId?: string;
 }
 export interface SourceOptionQuery extends PageQuery {
   readonly partnerId?: string;
@@ -505,6 +507,10 @@ export class DatabaseReturnsReader implements ReturnsReader {
       if (query.purchaseOrderId !== undefined) {
         void builder.where({ source_type: 'order', source_id: query.purchaseOrderId });
       }
+      // RS-SAL-022：销售退货只回这张销售订单发起的退货；不带时行为逐字不变。
+      if (query.salesOrderId !== undefined) {
+        void builder.where({ source_type: 'order', source_id: query.salesOrderId });
+      }
     });
     const total = await countOf(base);
     const rows = (await base.clone().orderBy('created_at', 'desc')
@@ -658,6 +664,10 @@ refs: Refs,
     id: row.id, code: row.code, name: row.name ?? '',
     spec: row.spec, unitCode: row.unit_code,
   }]));
+  const warehouseRows = await knex<{ id: string; name: string | null }>('warehouses')
+    .select('id', 'name')
+    .whereIn('id', [...new Set(lines.map((line) => line.warehouse_id))]);
+  const warehouseMap = new Map(warehouseRows.map((row) => [row.id, { id: row.id, name: row.name ?? '' }]));
   const warehouseId = lines[0]?.warehouse_id;
   return {
     id: row.id,
@@ -677,6 +687,7 @@ refs: Refs,
       sourceLineId: line.source_line_id,
       itemId: line.item_id,
       warehouseId: line.warehouse_id,
+      warehouse: warehouseMap.get(line.warehouse_id) ?? null,
       batchNo: line.batch_no,
       qty: num(line.qty),
       returnQty: num(line.return_qty),

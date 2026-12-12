@@ -1,16 +1,16 @@
+import {
+  Dash,
+} from '#components/erp/page-fields';
+
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement } from 'react';
 
 import { DateField } from '#components/erp/date-field';
+import { DetailFields } from '#components/erp/detail';
 import { StatusBadge } from '#components/status-badge';
 
 import type { Quotation, QuotationStatus } from './client.js';
 import { formatAmount, formatNumber } from './model.js';
-
-/** 共用的短横线：服务端还没算出来就是「—」，不当成 0。 */
-export function Dash(): ReactElement {
-  return <span className='text-muted-foreground'>—</span>;
-}
 
 const TONES = {
   draft: 'neutral',
@@ -60,9 +60,7 @@ export function QuotationTotals({
     value === null || value === undefined ? (
       <Dash />
     ) : (
-      <span className='tabular-nums'>
-        {t('quotations.money', { amount: formatAmount(value, locale) })}
-      </span>
+      <span className='tabular-nums'>{formatAmount(value, locale)}</span>
     );
   const rows = [
     ['totalQty', t('quotations.fields.totalQty'), number(quotation?.totalQty)],
@@ -73,16 +71,17 @@ export function QuotationTotals({
     ['payableTotal', t('quotations.fields.payableTotal'), money(quotation?.payableTotal)],
   ] as const;
   return (
-    <dl className='grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3'>
-      {rows.map(([key, label, value]) => (
-        <div key={key} className='flex min-w-0 flex-col gap-1'>
-          <dt className='text-muted-foreground'>{label}</dt>
-          <dd data-testid={`quotation-${key.replace(/([A-Z])/gu, '-$1').toLowerCase()}`}>
+    <DetailFields
+      layout='stack'
+      fields={rows.map(([key, label, value]) => ({
+        label,
+        value: (
+          <span data-testid={`quotation-${key.replace(/([A-Z])/gu, '-$1').toLowerCase()}`}>
             {value}
-          </dd>
-        </div>
-      ))}
-    </dl>
+          </span>
+        ),
+      }))}
+    />
   );
 }
 
@@ -111,3 +110,5 @@ export function DayFilter({
     />
   );
 }
+
+export { Dash };

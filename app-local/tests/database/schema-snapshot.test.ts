@@ -31,11 +31,11 @@ const migrations = [
 
 /** 业务表的归属清单：数据，不从库里反推。 */
 const BUSINESS_TABLES = [
-  'approvalRecords', 'approvalRounds', 'approvals', 'bizDictEntries',
+  'appSettings', 'approvalRecords', 'approvalRounds', 'approvals', 'bizDictEntries',
   'bomLines', 'boms', 'codeSequences', 'departmentMemberHistory',
   'departmentMembers', 'departments', 'defectItems', 'deviceCode', 'docFiles',
   'employeeChanges', 'employees', 'expenseRecordLines', 'expenseRecords',
-  'financeRequestDocs', 'fqcFeedbackFiles', 'fqcFeedbackReminders',
+  'financeRequestDocs', 'financeRequestLines', 'fqcFeedbackFiles', 'fqcFeedbackReminders',
   'fqcMessages', 'fqcRoutingRules', 'fqcScreeningReviews', 'fqcScreenings',
   'fqcTickets', 'incomeRecordLines', 'incomeRecords', 'inspectionLines',
   'inspectionOrders', 'invoiceReceiptRecordLines', 'invoiceReceiptRecords',
@@ -77,6 +77,10 @@ const BUSINESS_TABLES = [
   'legacyImportBatches', 'legacyImportIssues',
   // R-071 第 3 条：迁移 202611300026_customer_contact_records 新建的联系记录表。
   'customerContactRecords',
+  // R-015（#720）：迁移 202612010052_supplier_quotations 新建的供应商报价表。
+  'supplierQuotations',
+  // R-086 第 8 条：迁移 202612010053_sales_goals 新建的销售目标与流程三张表。
+  'salesFlowStages', 'salesTargets', 'salesTargetProgress',
 ].sort();
 
 const physicalName = (collection: string): string =>

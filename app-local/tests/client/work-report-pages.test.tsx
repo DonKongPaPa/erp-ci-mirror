@@ -624,3 +624,33 @@ describe('R-023 W3-4 报工子路由在外壳里打开', () => {
     }, WAIT);
   });
 });
+
+describe('RS-MFG-013：报工设备与备注', () => {
+  it('表单填设备与备注后一起提交，草稿编辑也带这两个键', async () => {
+    const user = userEvent.setup();
+    await renderAt('/work-reports/new');
+    await screen.findByRole('combobox', { name: L.fields.workOrder }, WAIT);
+    await fillForm(user);
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.equipment }, WAIT),
+      'DEV-IMP-001',
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.note }, WAIT),
+      '首件确认后报工',
+    );
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT),
+    );
+    await waitFor(
+      () =>
+        expect(writes('POST').find((call) => call.json !== undefined)?.json).toMatchObject(
+          {
+            equipment: 'DEV-IMP-001',
+            note: '首件确认后报工',
+          },
+        ),
+      WAIT,
+    );
+  });
+});

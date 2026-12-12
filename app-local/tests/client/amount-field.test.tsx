@@ -40,6 +40,24 @@ function SpyHost({
 const field = () => screen.getByRole('textbox', { name: 'Amount' });
 
 describe('AmountField', () => {
+  it('shows the currency symbol outside the input value', () => {
+    render(<AmountField label='Amount' value='12.5' onChange={() => undefined} />);
+    expect(screen.getByText('¥')).toBeVisible();
+    expect(field()).toHaveValue('12.50');
+  });
+
+  it('lets the caller change the currency symbol', () => {
+    render(
+      <AmountField
+        label='Amount'
+        value='12.5'
+        onChange={() => undefined}
+        currency='US$'
+      />,
+    );
+    expect(screen.getByText('US$')).toBeVisible();
+  });
+
   it('formats thousands and two decimals when not focused', () => {
     render(<Host initial='1234567.5' />);
     expect(field()).toHaveValue('1,234,567.50');

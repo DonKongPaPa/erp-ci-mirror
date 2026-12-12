@@ -169,7 +169,12 @@ describe('R-015 比价打样页：比价表与新供应商分段', () => {
     stubViewport(false, 1440);
     await renderPage();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('tab', { name: '包装箱' }, WAIT));
+    await user.click(
+      await screen.findByRole('combobox', { name: '物料选择' }, WAIT),
+    );
+    await user.click(
+      await screen.findByText('R015-PK-010 包装箱 个', {}, WAIT),
+    );
     await waitFor(
       () => expect(searchOf().get('item')).toBe('line-package'),
       WAIT,

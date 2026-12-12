@@ -1,5 +1,6 @@
+import { labelOrDash } from '../../../lib/display-values.js';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
@@ -16,6 +17,7 @@ import { RowActions } from '#components/row-actions';
 import { Skeleton } from '#components/ui/skeleton';
 
 import type { PriceRow } from '../client.js';
+import { formatAmount } from '../../orders/model.js';
 import { MES_ENDPOINTS, MES_PATHS, MES_RESOURCE } from '../page-id.js';
 
 const DASH = <span className='text-muted-foreground'>—</span>;
@@ -26,6 +28,7 @@ const DASH = <span className='text-muted-foreground'>—</span>;
  */
 export default function MesOperationPricesPage(): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const location = useLocation();
   const view = useCan({ resource: MES_RESOURCE, action: 'view' });
   const priceView = useCan({ resource: MES_RESOURCE, action: 'priceView' });
@@ -59,7 +62,7 @@ export default function MesOperationPricesPage(): ReactElement {
         return (
           <RowActions
             label={t('erp.fields.actionsFor', {
-              name: `${one.item?.code ?? one.itemId} / ${one.operation?.code ?? one.operationId}`,
+              name: `${labelOrDash(one.item?.code, labelOrDash(one.itemId))} / ${labelOrDash(one.operation?.code, labelOrDash(one.operationId))}`,
             })}
             actions={[
               maintain.can
@@ -89,7 +92,7 @@ export default function MesOperationPricesPage(): ReactElement {
           <span className='font-medium tabular-nums'>
             {row.original.item
               ? `${row.original.item.code} ${row.original.item.name}`
-              : row.original.itemId}
+              : labelOrDash(row.original.itemId)}
           </span>
         ),
       },
@@ -100,7 +103,7 @@ export default function MesOperationPricesPage(): ReactElement {
           <span className='tabular-nums'>
             {row.original.operation
               ? `${row.original.operation.code} ${row.original.operation.name}`
-              : row.original.operationId}
+              : labelOrDash(row.original.operationId)}
           </span>
         ),
       },
@@ -113,7 +116,7 @@ export default function MesOperationPricesPage(): ReactElement {
                 row.original.unitPrice === null ||
                 row.original.unitPrice === undefined
                   ? DASH
-                  : row.original.unitPrice,
+                  : formatAmount(row.original.unitPrice, locale),
             } as ColumnDef<PriceRow>,
           ]
         : []),
@@ -125,7 +128,7 @@ export default function MesOperationPricesPage(): ReactElement {
     ];
     if (maintain.can) base.push(actions);
     return base;
-  }, [t, showPrice, maintain.can]);
+  }, [t, locale, showPrice, maintain.can]);
 
   const skeleton = list.skeleton;
   const newTo = `${MES_PATHS.operationPrices}/new${location.search}`;
@@ -189,14 +192,17 @@ export default function MesOperationPricesPage(): ReactElement {
                 <article className='flex items-start justify-between gap-2 rounded-lg border border-border bg-card p-4 text-sm'>
                   <div className='flex flex-col gap-1'>
                     <span className='font-medium tabular-nums'>
-                      {row.original.itemId}
+                      {row.original.item ? `${row.original.item.code} ${row.original.item.name}` : labelOrDash(row.original.itemId)}
                     </span>
                     <span className='text-muted-foreground tabular-nums'>
-                      {row.original.operationId}
+                      {row.original.operation ? `${row.original.operation.code} ${row.original.operation.name}` : labelOrDash(row.original.operationId)}
                     </span>
                     {showPrice ? (
                       <span className='tabular-nums'>
-                        {row.original.unitPrice ?? DASH}
+                        {row.original.unitPrice === null ||
+                        row.original.unitPrice === undefined
+                          ? DASH
+                          : formatAmount(row.original.unitPrice, locale)}
                       </span>
                     ) : null}
                   </div>

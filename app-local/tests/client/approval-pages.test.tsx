@@ -22,6 +22,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import enUS from '../../client/locales/en-US.js';
 import zhCN from '../../client/locales/zh-CN.js';
 import ApprovalDetailPage from '../../client/pages/approvals/detail.js';
+import ApprovalDocumentPreviewPage from '../../client/pages/approvals/document-preview.js';
 import ApprovalMinePage from '../../client/pages/approvals/mine.js';
 import ApprovalTasksPage from '../../client/pages/approvals/tasks.js';
 
@@ -80,7 +81,10 @@ async function renderAt(route: string, grants: AuthorizationSnapshot, resource =
       <Routes>
         <Route path='/approvals/mine' element={<ApprovalMinePage />} />
         <Route path='/approvals/tasks' element={<ApprovalTasksPage />} />
-        <Route path='/approvals/:id' element={<ApprovalDetailPage />} />
+        <Route path='/approvals/:id' element={<ApprovalDetailPage />}>
+          {/* 与真实路由树同形：预览抽屉是详情的子路由，详情页保持挂载。 */}
+          <Route path='preview' element={<ApprovalDocumentPreviewPage />} />
+        </Route>
       </Routes>
     </AuthenticationProvider>,
     {
@@ -107,6 +111,10 @@ const mineRow = {
   workflowKey: 'leave',
   collectionName: 'leaveRequests',
   dataKey: 'L-1',
+  // 我的申请也走窄字段：单号给「申请单」列，金额与申请人给「事项 / 申请人」列。
+  docNo: 'QJ-20261120-0001',
+  amount: null,
+  applicantName: '样例申请人',
   lifecycleVersion: 3,
   createdAt: CREATED,
   updatedAt: UPDATED,
@@ -120,6 +128,9 @@ const taskRow = {
   dueAt: null,
   collectionName: 'purchaseRequests',
   docNo: 'QG-20261130-0001',
+  // 「事项」列的窄字段：finance_request 快照才带金额；没有时服务端回 null。
+  amount: null,
+  applicantName: null,
 };
 
 function record(overrides: Record<string, unknown> = {}) {
@@ -189,7 +200,10 @@ describe('R-017 审批页面', () => {
     );
 
     const link = await screen.findByTestId('approval-link', {}, WAIT);
-    expect(link).toHaveTextContent('leave');
+    // 「流程」列换成「事项」：显示工作流译文与类型 + 单号，不显示裸英文键。
+    expect(link).toHaveTextContent(enUS.approvals.workflow.leave);
+    expect(link).toHaveTextContent(mineRow.docNo);
+    expect(link.textContent).not.toContain('leaveRequests');
     expect(callsTo('approvals/mine')).toContainEqual(
       expect.objectContaining({
         method: 'GET',
@@ -218,6 +232,54 @@ describe('R-017 审批页面', () => {
       expect(screen.getByTestId('search')).toHaveTextContent('scope=all'),
     );
     expect(screen.getByTestId('search')).not.toHaveTextContent('page=2');
+  });
+
+  // 用户两次点名：中文用户首批界面必须是中文，列表要一眼看到「谁申请了什么审批」。
+  it('我的申请在中文下：事项列是中文流程名与类型 · 金额，表头按事项/申请人/状态/轮次/更新时间', async () => {
+    answer = (call) =>
+      call.path === 'approvals/mine'
+        ? {
+            data: [{
+              ...mineRow,
+              workflowKey: 'finance_request',
+              collectionName: 'financeRequestDocs',
+              docNo: 'QK-20261202-0001',
+              amount: 420,
+              applicantName: '样例申请人',
+            }],
+            meta: { page: 1, pageSize: 20, total: 1 },
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/mine?scope=active', submitOnly, zhCN);
+
+    // 先等到行真的出现，再断言它里面的文字，避免空断言。
+    const link = await screen.findByTestId('approval-link', {}, WAIT);
+    expect(within(link).getByText('请款审批')).toBeVisible();
+    expect(link).toHaveTextContent('QK-20261202-0001');
+    // 类型名复用导航词条，金额沿用请款单的金额词条，不另写一套文案。
+    expect(
+      await screen.findByText(`${zhCN.navigation.financeRequests} · 420.00`, {}, WAIT),
+    ).toBeVisible();
+    expect(await screen.findByText('样例申请人', {}, WAIT)).toBeVisible();
+
+    const headers = screen.getAllByRole('columnheader').map((cell) => cell.textContent);
+    expect(headers).toEqual(['事项', '申请人', '状态', '轮次', '更新时间']);
+    // 不把原始英文键或英文 collection 名端给用户。
+    for (const raw of ['finance_request', 'financeRequestDocs', 'workflowKey', 'collectionName']) {
+      expect(document.body.textContent).not.toContain(raw);
+    }
+  });
+
+  it('未知工作流 key 兜底成 key 本身，事项列不空白', async () => {
+    answer = (call) =>
+      call.path === 'approvals/mine'
+        ? {
+            data: [{ ...mineRow, workflowKey: 'custom_flow', collectionName: 'unknownDocs' }],
+            meta: { page: 1, pageSize: 20, total: 1 },
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/mine?scope=active', submitOnly);
+    expect(await screen.findByTestId('approval-link', {}, WAIT)).toHaveTextContent('custom_flow');
   });
 
   it('我的审批：按 scope=pending 取数，切到已完成时页签写进地址栏', async () => {
@@ -309,6 +371,73 @@ describe('R-017 审批页面', () => {
         `${enUS.navigation.purchaseRequests} ${taskRow.approvalId.slice(0, 8)}`,
       ),
     ).toBeInTheDocument();
+  });
+
+  // 用户第四次反馈：审批人第一眼要看「这是什么单、多少钱、谁提的」。
+  // 「事项」（类型 + 金额）与「申请人」两列排在节点之前；金额被服务端裁掉或快照
+  // 没有时显示空，不编 0。
+  it('我的审批的「事项」「申请人」列排在节点之前，金额没有时不编 0', async () => {
+    answer = (call) =>
+      call.path === 'approvals/tasks'
+        ? {
+            data: [
+              { ...taskRow, amount: 420, applicantName: '样例申请人' },
+              { ...taskRow, id: 't2', docNo: 'QG-20261130-0002', amount: null, applicantName: null },
+            ],
+            meta: { page: 1, pageSize: 20, total: 2 },
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/tasks?scope=pending', both);
+
+    // 先等到行真的出现（getByText 默认全串匹配，事项单元格是「类型 · 金额」整串）。
+    expect(
+      await screen.findByText('Purchase requests · 420.00', {}, WAIT),
+    ).toBeInTheDocument();
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((cell) => cell.textContent);
+    const itemIndex = headers.indexOf(enUS.approvals.fields.item);
+    const applicantIndex = headers.indexOf(enUS.approvals.fields.applicant);
+    const nodeIndex = headers.indexOf(enUS.approvals.fields.nodeKey);
+    expect(itemIndex, '事项表头存在').toBeGreaterThanOrEqual(0);
+    expect(applicantIndex, '申请人表头存在').toBeGreaterThanOrEqual(0);
+    expect(itemIndex).toBeLessThan(nodeIndex);
+    expect(applicantIndex).toBeLessThan(nodeIndex);
+    // 金额沿用请款单自己的金额词条（不带币符）；没有金额的行不编 0。
+    expect(screen.getByText('Purchase requests · 420.00')).toBeInTheDocument();
+    expect(screen.getByText('样例申请人')).toBeInTheDocument();
+    expect(screen.queryByText('0.00')).not.toBeInTheDocument();
+  });
+
+  // 规则 42/43：手机上渲染卡片，事项在申请单链接下方、节点与申请人随后。
+  it('我的审批的手机卡片把事项放在第一屏内容里', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      answer = (call) =>
+        call.path === 'approvals/tasks'
+          ? {
+              data: [{ ...taskRow, amount: 420, applicantName: '样例申请人' }],
+              meta: { page: 1, pageSize: 20, total: 1 },
+            }
+          : new Response(null, { status: 404 });
+      await renderAt('/approvals/tasks?scope=pending', both);
+
+      const card = await screen.findByTestId('task-card', {}, WAIT);
+      expect(within(card).getByText('QG-20261130-0001')).toBeInTheDocument();
+      expect(within(card).getByText('Purchase requests · 420.00')).toBeInTheDocument();
+      expect(
+        within(card).getByText(
+          `${enUS.approvals.node.manager} · 样例申请人`,
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('按钮显隐第一层：没有 review 就没有审批操作，有 submit 才能撤回', async () => {
@@ -439,6 +568,34 @@ describe('R-017 审批页面', () => {
     expect(within(panel).queryByText('manager')).not.toBeInTheDocument();
   });
 
+  // 用户第四次反馈：时间轴换 shadcn 系 Timeline 组件。断言组件的结构标记：
+  // 换回手写的 <ol class="border-l"> 时这里红，不是只看文字。
+  it('时间线用 ui/timeline 组件的圆点与连接线渲染', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              records: [
+                record({ id: 't0' }),
+                record({ id: 't1', status: 'approved', actedAt: UPDATED, comment: '同意' }),
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', both);
+
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    const timeline = within(panel).getByTestId('approval-timeline');
+    expect(
+      timeline.querySelectorAll('[data-slot="timeline-icon"]'),
+    ).toHaveLength(2);
+    expect(
+      timeline.querySelector('[data-slot="timeline-connector"]'),
+    ).not.toBeNull();
+    expect(timeline.querySelector('ol.border-l')).toBeNull();
+  });
+
   it('转交弹窗只显示姓名，并发出正确的请求体', async () => {
     answer = (call) => {
       if (call.path === 'approvals/a1')
@@ -550,11 +707,12 @@ describe('R-017 审批页面', () => {
     expect(api.mock.calls.map(([call]) => call.path)).not.toContain(
       'purchase-requests/pr-1/lines',
     );
+    // 「打开单据」在卡片右下角，打开的是预览抽屉（子路由），不再整页跳走。
     expect(
       within(panel).getByRole('button', {
         name: enUS.purchaseRequests.actions.openRequest,
       }),
-    ).toHaveAttribute('href', '/purchase-requests/pr-1');
+    ).toHaveAttribute('href', expect.stringContaining('/approvals/a1/preview'));
   });
 
   // SIMU-F17 复核：旧审批没有快照行时端点回落原单并标 live，页面必须提示不是提交时内容。
@@ -597,42 +755,78 @@ describe('R-017 审批页面', () => {
     expect(within(panel).getByText('7')).toBeInTheDocument();
   });
 
+  // 用户第四次反馈：审批打开单据是为了查验数据。「打开单据」打开预览抽屉（子路由
+  // 浮层）而不是整页跳走；抽屉里是当前单据的只读渲染，页脚右侧才是真正的「前往单据」。
+  const financeGrants: AuthorizationSnapshot = {
+    unrestricted: false,
+    permissions: [
+      {
+        resource: { type: 'composite', id: 'approval' },
+        actions: ['submit', 'review'],
+      },
+      {
+        resource: { type: 'composite', id: 'financeRequests' },
+        actions: ['view'],
+      },
+    ],
+  };
+  const financeRequest = {
+    id: 'fr-1',
+    docType: 'payment_request',
+    docNo: 'QK-20261128-0001',
+    requestDate: '2026-11-28',
+    status: 'approving',
+    expenseTypeCode: 'TRAVEL',
+    expenseTypeLabel: 'Sample Travel',
+    amount: 420,
+    reason: 'Sample reason',
+    handler: { userId: 'u1', name: 'Sample Handler' },
+    projectCode: 'PJ01',
+    projectLabel: 'Sample Project',
+    approvalId: 'a1',
+    expenseRecordId: null,
+    createdAt: CREATED,
+    updatedAt: UPDATED,
+    files: [],
+  };
   it('请款 / 报销单的审批详情显示业务页签，通用键值快照不再出现', async () => {
-    answer = (call) =>
-      call.path === 'approvals/a1'
-        ? {
-            data: detail({
-              collectionName: 'financeRequestDocs',
-              dataKey: 'fr-1',
-              rounds: [
-                {
-                  id: 'r1',
-                  approvalId: 'a1',
-                  round: 1,
-                  status: 'processing',
-                  snapshot: {
-                    id: 'fr-1',
-                    docType: 'payment_request',
-                    docNo: 'QK-20261128-0001',
-                    requestDate: '2026-11-28',
-                    expenseTypeCode: 'TRAVEL',
-                    expenseTypeLabel: 'Sample Travel',
-                    amount: 50,
-                    reason: 'Sample reason',
-                    handler: { userId: 'u1', name: 'Sample Handler' },
-                    projectCode: 'PJ01',
-                    projectLabel: 'Sample Project',
-                    files: [],
-                    approvers: ['u2'],
-                  },
-                  startedAt: CREATED,
-                  endedAt: null,
+    answer = (call) => {
+      if (call.path === 'approvals/a1')
+        return {
+          data: detail({
+            collectionName: 'financeRequestDocs',
+            dataKey: 'fr-1',
+            rounds: [
+              {
+                id: 'r1',
+                approvalId: 'a1',
+                round: 1,
+                status: 'processing',
+                snapshot: {
+                  id: 'fr-1',
+                  docType: 'payment_request',
+                  docNo: 'QK-20261128-0001',
+                  requestDate: '2026-11-28',
+                  expenseTypeCode: 'TRAVEL',
+                  expenseTypeLabel: 'Sample Travel',
+                  amount: 50,
+                  reason: 'Sample reason',
+                  handler: { userId: 'u1', name: 'Sample Handler' },
+                  projectCode: 'PJ01',
+                  projectLabel: 'Sample Project',
+                  files: [],
+                  approvers: ['u2'],
                 },
-              ],
-            }),
-          }
-        : new Response(null, { status: 404 });
-    await renderAt('/approvals/a1', both);
+                startedAt: CREATED,
+                endedAt: null,
+              },
+            ],
+          }),
+        };
+      if (call.path === 'finance-requests/fr-1') return financeRequest;
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/approvals/a1', financeGrants);
 
     const panel = await screen.findByTestId('approval-detail', {}, WAIT);
     await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
@@ -648,11 +842,82 @@ describe('R-017 审批页面', () => {
     );
     expect(await within(panel).findByText('QK-20261128-0001', {}, WAIT)).toBeVisible();
     expect(within(panel).getByText('Sample Travel')).toBeInTheDocument();
-    expect(
+
+    // 「打开单据」打开预览抽屉；抽屉里是当前单据的只读渲染与页脚右侧的「前往单据」，
+    // 审批详情页还在文档里 —— 预览不丢上下文。
+    await userEvent.click(
       within(panel).getByRole('button', {
         name: enUS.financeRequestDocs.actions.openRequest,
       }),
+    );
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(
+      await within(dialog).findByText('QK-20261128-0001', {}, WAIT),
+    ).toBeVisible();
+    expect(within(dialog).getByText('Sample Handler')).toBeInTheDocument();
+    // 没有附件时「单据附件」标题下要给一行只读说明，不能只剩空标题。
+    expect(
+      await within(dialog).findByText(enUS.erp.docFiles.empty, {}, WAIT),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByRole('button', { name: enUS.approvals.preview.goToDocument }),
     ).toHaveAttribute('href', '/finance-requests/fr-1');
+    expect(screen.getByTestId('approval-detail')).toBeInTheDocument();
+  });
+
+  it('请购单的审批预览抽屉没有附件时也不是空标题', async () => {
+    const purchaseView: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        { resource: { type: 'composite', id: 'approval' }, actions: ['submit', 'review'] },
+        { resource: { type: 'composite', id: 'purchaseRequests' }, actions: ['view'] },
+      ],
+    };
+    const purchaseRequest = {
+      id: 'pr-1',
+      docNo: 'QG-20261202-0001',
+      requestDate: '2026-12-02',
+      status: 'approving',
+      department: { id: 'd1', name: 'Sample Dept' },
+      requester: { userId: 'u1', name: 'Sample Requester' },
+      projectCode: 'PJ01',
+      projectLabel: 'Sample Project',
+      customText1: null,
+      customText2: null,
+      description: 'Sample description',
+      approvalId: 'a1',
+      convertedOrderId: null,
+      totalQty: 2,
+      estimatedTotal: 12,
+      createdAt: CREATED,
+      updatedAt: UPDATED,
+      lines: [],
+      files: [],
+    };
+    answer = (call) => {
+      if (call.path === 'approvals/a1')
+        return {
+          data: detail({
+            collectionName: 'purchaseRequests',
+            dataKey: 'pr-1',
+            rounds: [{
+              id: 'r1', approvalId: 'a1', round: 1, status: 'processing',
+              snapshot: { docNo: 'QG-20261202-0001' }, startedAt: CREATED, endedAt: null,
+            }],
+          }),
+        };
+      if (call.path === 'purchase-requests/pr-1') return purchaseRequest;
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/approvals/a1/preview', purchaseView);
+
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(
+      await within(dialog).findByText(enUS.erp.docFiles.title, {}, WAIT),
+    ).toBeVisible();
+    expect(
+      await within(dialog).findByText(enUS.erp.docFiles.empty, {}, WAIT),
+    ).toBeVisible();
   });
 
   it('通用快照的键先过词条映射，已知键显示中文而不是裸英文', async () => {

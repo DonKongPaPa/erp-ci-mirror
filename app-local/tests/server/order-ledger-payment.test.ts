@@ -111,6 +111,7 @@ async function receivableRecon(
   orderId: string,
   itemId: string,
   warehouseId: string,
+  settled: number | null = 100,
 ): Promise<Row> {
   const docId = `doc-${randomUUID()}`;
   const now = new Date().toISOString();
@@ -145,6 +146,7 @@ async function receivableRecon(
     customerId,
     periodAmount: 100,
     outStockDocIds: [docId],
+    settledAmounts: { [docId]: settled },
   })), 201);
 }
 
@@ -206,12 +208,14 @@ async function receivableReconDocs(
   customerId: string,
   docIds: readonly string[],
   periodAmount: number,
+  settled: readonly (number | null)[] = docIds.map(() => 100),
 ): Promise<Row> {
   return await expectStatus(await finance.fetch('/receivable-recons', write({
     reconDate: '2026-11-28',
     customerId,
     periodAmount,
     outStockDocIds: [...docIds],
+    settledAmounts: Object.fromEntries(docIds.map((id, index) => [id, settled[index] ?? null])),
   })), 201);
 }
 
@@ -355,7 +359,7 @@ test('经应收对账单核销的收入计入销售订单已收；作废收入�
     .where('orderId', '=', String(order.id)).executeTakeFirstOrThrow();
   const recon = await receivableRecon(
     finance, connection, String(customer.id), String(order.id),
-    orderLine.item_id, String(warehouse.id),
+    orderLine.item_id, String(warehouse.id), 60,
   );
   await expectStatus(await finance.fetch(`/receivable-recons/${String(recon.id)}/confirm`, write()), 200);
 
@@ -367,12 +371,12 @@ test('经应收对账单核销的收入计入销售订单已收；作废收入�
   // 经对账单登记的一笔作废：订单已收回落。
   const extra = await incomeViaRecon(finance, String(recon.id), 20);
   detail = await jsonOf(await root.fetch(`/sales-orders/${String(order.id)}`, get()));
-  expect(detail.receivedAmount).toBe(120);
+  expect(detail.receivedAmount, '明示金额不随再次登记变化').toBe(100);
   await expectStatus(await finance.fetch(`/income-records/${String(extra.id)}/void`, write({
     reason: 'R-064 作废一笔经对账单登记的收款',
   })), 200);
   detail = await jsonOf(await root.fetch(`/sales-orders/${String(order.id)}`, get()));
-  expect(detail.receivedAmount, '作废 20 之后回到 100').toBe(100);
+  expect(detail.receivedAmount, '明示金额不随作废变化').toBe(100);
 
   // 对账单本身作废：经它的 60 不再计入，只剩直接登记的 40。
   await expectStatus(await finance.fetch(`/receivable-recons/${String(recon.id)}/void`, write({
@@ -390,7 +394,7 @@ test('经应收对账单核销的收入计入销售订单已收；作废收入�
   expect(hidden.payment.total).toBeNull();
 }, 60_000);
 
-test('一张应收对账单摊开两张订单 60/40：收款按快照占比分摊，作废对账单后回落', async ({
+test('一张应收对账单两张订单逐单写明 60/40：作废对账单后回落', async ({
   testApp, connection,
 }) => {
   const root = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -412,15 +416,15 @@ test('一张应收对账单摊开两张订单 60/40：收款按快照占比分�
     itemId: await lineOf(String(second.id)), amount: 40, orderId: String(second.id),
   });
   const recon = await receivableReconDocs(
-    finance, String(customer.id), [firstDoc, secondDoc], 100,
+    finance, String(customer.id), [firstDoc, secondDoc], 100, [60, 40],
   );
   await expectStatus(await finance.fetch(`/receivable-recons/${String(recon.id)}/confirm`, write()), 200);
 
   await incomeViaRecon(finance, String(recon.id), 100);
   let firstDetail = await jsonOf(await root.fetch(`/sales-orders/${String(first.id)}`, get()));
   let secondDetail = await jsonOf(await root.fetch(`/sales-orders/${String(second.id)}`, get()));
-  expect(firstDetail.receivedAmount, '100 的 60%').toBe(60);
-  expect(secondDetail.receivedAmount, '100 的 40%').toBe(40);
+  expect(firstDetail.receivedAmount, '逐单明示 60').toBe(60);
+  expect(secondDetail.receivedAmount, '逐单明示 40').toBe(40);
 
   await expectStatus(await finance.fetch(`/receivable-recons/${String(recon.id)}/void`, write({
     reason: 'R-064 作废多订单对账单',
@@ -444,7 +448,7 @@ test('并发：确认绑定对账单的收入与作废对账单按同一锁顺�
     .where('orderId', '=', String(order.id)).executeTakeFirstOrThrow();
   const recon = await receivableRecon(
     finance, connection, String(customer.id), String(order.id),
-    orderLine.item_id, String(warehouse.id),
+    orderLine.item_id, String(warehouse.id), 60,
   );
   await expectStatus(await finance.fetch(`/receivable-recons/${String(recon.id)}/confirm`, write()), 200);
   const draft = await expectStatus(await finance.fetch('/income-records', write({

@@ -1,3 +1,4 @@
+import { unitName, categoryName, useItemDictionaries } from '../items/dictionaries.js';
 import {
   useApiClient,
   usePageBreadcrumb,
@@ -48,6 +49,7 @@ function qty(value: number, locale: string): ReactNode {
 /** 一张盘点单的详情：逐行盈亏与合计、生成的盘盈盘亏单链接，以及按动作显隐的操作。 */
 export default function StocktakingDetailPage(): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
@@ -173,7 +175,7 @@ export default function StocktakingDetailPage(): ReactElement {
       {
         id: 'unit',
         header: t('stocktaking.fields.unit'),
-        cell: ({ row }) => row.original.item.unitCode || <Dash />,
+        cell: ({ row }) => unitName(dictionaries.data, row.original.item.unitCode) || <Dash />,
       },
       {
         id: 'spec',
@@ -183,7 +185,7 @@ export default function StocktakingDetailPage(): ReactElement {
       {
         id: 'category',
         header: t('stocktaking.fields.category'),
-        cell: ({ row }) => row.original.item.categoryCode || <Dash />,
+        cell: ({ row }) => categoryName(dictionaries.data, row.original.item.categoryCode) || <Dash />,
       },
       {
         id: 'barcode',
@@ -231,7 +233,7 @@ export default function StocktakingDetailPage(): ReactElement {
         cell: ({ row }) => row.original.note ?? <Dash />,
       },
     ],
-    [t, locale],
+    [ t, locale, dictionaries.data ],
   );
 
   // 盈亏合计按服务端写好的逐行 deltaQty 加总；没结束的单据不画合计。

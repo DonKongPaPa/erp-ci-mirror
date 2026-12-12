@@ -265,7 +265,7 @@ describe('R-096 第二批 客户详情往来页签', () => {
     expect(
       within(drawer).getByRole('columnheader', { name: 'Payable total (yuan)' }),
     ).toBeInTheDocument();
-    expect(within(drawer).getByText('120.00')).toBeVisible();
+    expect(within(drawer).getByText('¥120.00')).toBeVisible();
   });
 
   it('outbound tab falls back to the narrow ledger for sales: no inventory read grant needed', async () => {
@@ -287,7 +287,7 @@ describe('R-096 第二批 客户详情往来页签', () => {
     await userEvent.click(within(drawer).getByRole('tab', { name: 'Outbound records' }));
     expect(await within(drawer).findByText('CK-20261104-0001', {}, WAIT)).toBeVisible();
     expect(within(drawer).getByText('Main warehouse、Second warehouse')).toBeVisible();
-    expect(within(drawer).getByText('88.00')).toBeVisible();
+    expect(within(drawer).getByText('¥88.00')).toBeVisible();
     // 窄读四键 + 仓库：单号不是链接，没有经办人列，也没有金额锁。
     expect(within(drawer).queryByRole('link', { name: 'CK-20261104-0001' })).toBeNull();
     expect(within(drawer).queryByRole('columnheader', { name: 'Handler' })).toBeNull();

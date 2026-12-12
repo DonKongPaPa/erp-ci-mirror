@@ -57,6 +57,11 @@ import {
   type DocFileView,
 } from '../providers/doc-files.js';
 
+/** 导出复用导入工具的列名与 CSV 约定：引号包住逗号、双引号转义，UTF-8 带 BOM 给 Excel。 */
+function csvCell(value: string): string {
+  return /[",\r\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+}
+
 export type ItemsAction = 'view' | 'manage';
 export type ItemsContext = Context<AuthEnv & AuthorizationEnv>;
 export type ItemsDecision = AuthorizationDecision<CompositeResourceConditions>;
@@ -366,7 +371,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Items'],
         summary: 'Narrow item picker for searchable selects',
         description:
-          'Requires items.view. Returns only active items as id, code, name, spec and unit. q matches code and name; prices and other columns never enter the response.',
+          'Requires items.view. Returns only active items as id, code, name, spec, unit and the five order-line attributes (brand, manufacturer model, English name, barcode, category code). q matches code and name; prices and other columns never enter the response.',
         operationId: 'listItemOptions',
         responses: {
           '200': objectResponse(ItemOptionsSchema, 'One page of narrow items'),
@@ -432,6 +437,73 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             unitCode: row.unitCode,
             barcode: row.barcode,
             status: row.status,
+          },
+        });
+      },
+    );
+
+    router.get(
+      '/items/export',
+      describeRoute({
+        tags: ['Items'],
+        summary: 'Export every item as a UTF-8 CSV for re-import',
+        description:
+          'Requires items.view. Returns all items in the import-tool column order, ignoring list filters. Price columns appear only for sessions holding the matching price-view action; stock, customer and supplier data are never exported.',
+        operationId: 'exportItems',
+        responses: {
+          '200': {
+            description: 'All items as CSV',
+            content: { 'text/csv': { schema: { type: 'string' } } },
+          },
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeItems(context, 'view');
+        await next();
+      },
+      async (context) => {
+        await authorizeItems(context, 'view');
+        const visible = await priceVisibility(context);
+        const headers = [
+          'code', 'legacyCode', 'name', 'spec', 'unitCode', 'categoryCode',
+          ...(visible.canPurchase ? ['purchasePrice'] : []),
+          ...(visible.canSales ? ['salesPrice'] : []),
+          'stockMin', 'stockMax', 'barcode', 'brand', 'manufacturerModel',
+          'leadTimeDays', 'note',
+        ];
+        const lines = [headers.join(',')];
+        const size = 100;
+        for (let page = 1; ; page += 1) {
+          const result = await reader.list({ page, pageSize: size });
+          for (const row of result.items) {
+            const cells: Readonly<Record<string, string>> = {
+              code: row.code,
+              legacyCode: row.legacyCode ?? '',
+              name: row.name,
+              spec: row.spec ?? '',
+              unitCode: row.unitCode,
+              categoryCode: row.categoryCode ?? '',
+              purchasePrice: row.basePurchasePrice === null ? '' : String(row.basePurchasePrice),
+              salesPrice: row.baseSalesPrice === null ? '' : String(row.baseSalesPrice),
+              stockMin: row.stockMin === null ? '' : String(row.stockMin),
+              stockMax: row.stockMax === null ? '' : String(row.stockMax),
+              barcode: row.barcode ?? '',
+              brand: row.brand ?? '',
+              manufacturerModel: row.manufacturerModel ?? '',
+              leadTimeDays: row.purchaseLeadDays === null ? '' : String(row.purchaseLeadDays),
+              note: row.note ?? '',
+            };
+            lines.push(headers.map((header) => csvCell(cells[header] ?? '')).join(','));
+          }
+          if (result.items.length === 0 || page * size >= result.total) break;
+        }
+        return new Response(`\uFEFF${lines.join('\r\n')}\r\n`, {
+          headers: {
+            'content-type': 'text/csv; charset=utf-8',
+            'content-disposition': 'attachment; filename="items.csv"',
           },
         });
       },

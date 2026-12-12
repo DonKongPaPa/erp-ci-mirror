@@ -158,9 +158,40 @@ async function authorizeReview(
   return decision;
 }
 
-async function authorizeLedger(context: ReviewContext): Promise<ReviewDecision> {
-  const decision = await context.get('authz').authorize({
+/**
+ * RS-HOM-008：查询串校验之前的前置授权。销售或采购任一有 ledgerView 才放行到校验；
+ * 处理函数里再按已校验的 kind 判具体那一份，互不借权限。
+ */
+async function authorizeEitherLedger(
+  context: ReviewContext,
+  next: () => Promise<void>,
+): Promise<void> {
+  const sales = await context.get('authz').authorize({
     resource: { type: 'composite', id: 'salesOrders' },
+    action: 'ledgerView',
+  });
+  const purchase = await context.get('authz').authorize({
+    resource: { type: 'composite', id: 'purchaseOrders' },
+    action: 'ledgerView',
+  });
+  if (sales.effect === 'deny' && purchase.effect === 'deny') {
+    throw new ApiError({
+      status: 'PERMISSION_DENIED',
+      reason: 'LEDGER_FORBIDDEN',
+      domain: 'orderLedger',
+      message: 'No ledgerView permission on sales or purchase orders.',
+    });
+  }
+  await next();
+}
+
+/** RS-HOM-008：提醒按来源各自判 ledgerView，销售与采购互不借权限。 */
+async function authorizeLedger(
+  context: ReviewContext,
+  resource: 'salesOrders' | 'purchaseOrders' = 'salesOrders',
+): Promise<ReviewDecision> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: resource },
     action: 'ledgerView',
   });
   if (decision.effect === 'deny') {
@@ -168,7 +199,7 @@ async function authorizeLedger(context: ReviewContext): Promise<ReviewDecision> 
       status: 'PERMISSION_DENIED',
       reason: 'LEDGER_FORBIDDEN',
       domain: 'orderLedger',
-      message: 'No ledgerView permission on sales orders.',
+      message: `No ledgerView permission on ${resource}.`,
     });
   }
   return decision;
@@ -243,7 +274,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeReview(context, 'view');
         const query = context.req.valid('query');
-        const result = await withMappedErrors(context, () => reviews.list(query));
+        const result = await withMappedErrors(context, () => reviews.list({
+          ...query,
+          reviewerUserId: query.mine === true ? actorOf(context) : query.reviewerUserId,
+        }));
         return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },
     );
@@ -461,7 +495,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       describeRoute({
         tags: ['Order ledger'],
         summary: 'Read overdue or upcoming delivery reminders',
-        description: 'Requires salesOrders.ledgerView. Sorted by baselineDate ascending, at most 100 rows.',
+        description:
+          'Requires salesOrders.ledgerView for kind=sales (default) or purchaseOrders.ledgerView for kind=purchase. Sorted by baselineDate ascending, at most 100 rows.',
         operationId: 'listDeliveryReminders',
         responses: {
           '200': objectResponse(ReminderListSchema, 'Reminders and their total'),
@@ -472,13 +507,19 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       async (context, next) => {
-        await authorizeLedger(context);
-        await next();
+        await authorizeEitherLedger(context, next);
       },
       apiValidator('query', ReminderListQuery),
       async (context) => {
-        await authorizeLedger(context);
-        const query = context.req.valid('query') as ReminderQuery;
+        const query = context.req.valid('query') as ReminderQuery & {
+          kind?: 'sales' | 'purchase';
+        };
+        // 先授权、后读内容：采购提醒要 purchaseOrders.ledgerView，不借销售的授权。
+        if (query.kind === 'purchase') {
+          await authorizeLedger(context, 'purchaseOrders');
+          return context.json(await ledger.purchaseReminders(query));
+        }
+        await authorizeLedger(context, 'salesOrders');
         return context.json(await ledger.reminders(query));
       },
     );

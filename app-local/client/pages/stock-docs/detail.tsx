@@ -31,6 +31,7 @@ import { useRecord } from '#components/erp/record';
 import { Button } from '#components/ui/button';
 import { formatDateTime, formatQty } from '../stock/format.js';
 import { ITEMS_RESOURCE, useInventoryLookup } from '../stock/lookup.js';
+import { LookupTruncationNotice } from '../stock/lookup-notice.js';
 import { INVENTORY_RESOURCE } from '../warehouses/page-id.js';
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { DOC_PRINT_PATHS, DOC_PRINT_REASON_PATHS } from '../doc-print/model.js';
@@ -230,7 +231,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
           return (
             <span className='flex flex-wrap items-center gap-2'>
               <span className='font-medium tabular-nums'>
-                {item?.code ?? row.original.itemId}
+                {item?.code ?? t('stock.unknownItem')}
               </span>
               {item ? <span>{item.name}</span> : null}
             </span>
@@ -242,7 +243,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
         header: t('stockDocs.columns.warehouse'),
         cell: ({ row }) =>
           lookup.warehouse(row.original.warehouseId)?.name ??
-          row.original.warehouseId,
+          t('stock.unknownWarehouse'),
       },
       {
         id: 'batchNo',
@@ -288,12 +289,12 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
         {
           id: 'taxIncludedPrice',
           header: t('stockDocs.columns.taxIncludedPrice'),
-          cell: ({ row }) => row.original.taxIncludedPrice ?? DASH,
+          cell: ({ row }) => money(row.original.taxIncludedPrice, locale, t),
         },
         {
           id: 'taxExcludedPrice',
           header: t('stockDocs.columns.taxExcludedPrice'),
-          cell: ({ row }) => row.original.taxExcludedPrice ?? DASH,
+          cell: ({ row }) => money(row.original.taxExcludedPrice, locale, t),
         },
         {
           id: 'taxExcludedAmount',
@@ -420,12 +421,27 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
       label: t(`stockDocs.${def.words}.partner`),
       value: doc.partner?.name ?? doc.partnerId,
     },
-    { label: t('stockDocs.fields.contactName'), value: doc.contactName },
-    { label: t('stockDocs.fields.contactPhone'), value: doc.contactPhone },
+    {
+      label: t('stockDocs.fields.contactName'),
+      value: doc.contactName,
+      fieldKey: 'contactName',
+      fieldType: 'text' as const,
+      rawValue: doc.contactName,
+    },
+    {
+      label: t('stockDocs.fields.contactPhone'),
+      value: doc.contactPhone,
+      fieldKey: 'contactPhone',
+      fieldType: 'text' as const,
+      rawValue: doc.contactPhone,
+    },
     {
       label: t('stockDocs.fields.deliveryAddress'),
       value: doc.deliveryAddress,
       wide: true,
+      fieldKey: 'deliveryAddress',
+      fieldType: 'text' as const,
+      rawValue: doc.deliveryAddress,
     },
     ...(def.kind === 'out'
       ? [
@@ -490,7 +506,13 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
       label: t('docPrint.lastPrintedBy'),
       value: trace?.lastPrintedByName || DASH,
     },
-    { label: t('erp.fields.note'), value: doc.remark },
+    {
+      label: t('erp.fields.note'),
+      value: doc.remark,
+      fieldKey: 'remark',
+      fieldType: 'text' as const,
+      rawValue: doc.remark,
+    },
   ];
   const printPath = DOC_PRINT_REASON_PATHS[doc.reason as keyof typeof DOC_PRINT_REASON_PATHS];
   const canPrint =
@@ -560,6 +582,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
         docType: 'stockDocs',
         docId: doc.id,
         editable: doc.status === 'draft',
+        fields,
       }}
       actions={actions}
       status={
@@ -613,6 +636,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
         <DocumentHeaderFields fields={fields} />
       </DocumentSection>
       <DocumentSection title={t('stockDocs.lines')}>
+        <LookupTruncationNotice truncated={lookup.truncated} />
         <LinesTable<StockDocLine>
           columns={lineColumns}
           rows={doc.lines}

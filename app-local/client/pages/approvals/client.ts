@@ -16,6 +16,12 @@ export interface MineRow {
   readonly workflowKey: string;
   readonly collectionName: string;
   readonly dataKey: string;
+  /** 「申请单」列按业务单号显示，解析不了时由页面回落「类型名 + 短 id」。 */
+  readonly docNo: string | null;
+  /** 「事项」列的窄字段：最新一轮快照的金额，被财务读权限裁掉时为 null，不编 0。 */
+  readonly amount: number | null;
+  /** 快照里的申请人/经办人姓名，没有则 null。 */
+  readonly applicantName: string | null;
   readonly lifecycleVersion: number;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -31,6 +37,13 @@ export interface TaskRow {
   /** SIMU-F11：申请单列按单号找待办 —— 服务端窄字段，只补单号与类型，不带业务明细。 */
   readonly collectionName: string;
   readonly docNo: string | null;
+  /**
+   * 「事项」列的窄字段：提交快照的金额，只有 finance_request 工作流带这个键。
+   * 服务端按 financeRequests.view 裁权限，被裁掉或快照没有时为 null —— 显示空，不编 0。
+   */
+  readonly amount: number | null;
+  /** 提交快照里的申请人/经办人姓名；服务端只回姓名，没有则为 null。 */
+  readonly applicantName: string | null;
 }
 
 export interface RoundRow {

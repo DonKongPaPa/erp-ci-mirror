@@ -37,6 +37,7 @@ import {
   BalanceListSchema,
   CreateStockDocBody,
   CreateWarehouseBody,
+  OqcWaiveBody,
   DocListQuery,
   StockDocListSchema,
   StockDocSchemaOut,
@@ -227,6 +228,8 @@ function inventoryApiError(
       'fqc-releasable-exceed': 'FQC_RELEASABLE_EXCEED',
       'inspection-releasable-exceed': 'INSPECTION_RELEASABLE_EXCEED',
       'fqc-not-releasable': 'FQC_NOT_RELEASABLE',
+      'oqc-not-releasable': 'OQC_NOT_RELEASABLE',
+      'oqc-releasable-exceed': 'OQC_RELEASABLE_EXCEED',
       'inspection-source-invalid': 'INSPECTION_SOURCE_INVALID',
       'inspection-not-pending': 'INSPECTION_NOT_PENDING',
     };
@@ -289,6 +292,15 @@ async function authorizeInventory(
     throw new AuthorizationDeniedError(decision);
   }
   return decision;
+}
+
+/** R-117：OQC 特批放行的窄动作，只给 root（不授予任何业务权限集）。 */
+async function authorizeOqcWaive(context: InventoryContext): Promise<void> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: 'inspectionOrders' },
+    action: 'oqcWaive',
+  });
+  if (decision.effect === 'deny') throw new AuthorizationDeniedError(decision);
 }
 
 /** 操作人。`auth.required()` 已经挡过未登录，这里是给类型收窄的兜底。 */
@@ -602,6 +614,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           itemId: query.itemId,
           sourceType: query.sourceType,
           sourceId: query.sourceId,
+          salesOrderId: query.salesOrderId,
           page: query.page,
           pageSize: query.pageSize,
         }, withPrice);
@@ -724,6 +737,45 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await assertLegacyDocumentWritable(database, 'stock_docs', context.req.param('id'));
         const row = await withMappedErrors(context, async () =>
           mutations.post(context.req.param('id'), actorOf(context), undefined, operationOf(context)),
+        );
+        return context.json(row);
+      },
+    );
+
+    /**
+     * R-117 特批：OQC 未通过时由 root 显式放行。窄动作 `inspectionOrders.oqcWaive`
+     * 不授任何业务角色；理由缺失由 recordOperation 回 400，放行与留痕同一事务。
+     */
+    router.post(
+      '/stock-docs/:id/oqc-waive',
+      describeRoute({
+        tags: ['Inventory'],
+        summary: 'Waive a failed OQC gate with a recorded reason (root only)',
+        operationId: 'waiveOqcInspection',
+        responses: {
+          '200': objectResponse(StockDocSchemaOut, 'The posted document'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '422': unprocessable,
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeOqcWaive(context);
+        await next();
+      },
+      apiValidator('json', OqcWaiveBody),
+      async (context) => {
+        await authorizeOqcWaive(context);
+        await assertLegacyDocumentWritable(database, 'stock_docs', context.req.param('id'));
+        const body = context.req.valid('json');
+        const row = await withMappedErrors(context, async () =>
+          mutations.post(
+            context.req.param('id'), actorOf(context), undefined, operationOf(context),
+            { reason: body.reason ?? '' },
+          ),
         );
         return context.json(row);
       },

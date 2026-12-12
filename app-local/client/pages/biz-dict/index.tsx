@@ -3,7 +3,7 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { type ReactElement } from 'react';
 import { Outlet, useSearchParams } from 'react-router';
 
-import { ListPage, ListTabs, NewButton, type ListTab } from '#components/erp/list-page';
+import { ListPage, NewButton } from '#components/erp/list-page';
 import { useListData } from '#hooks/use-list-data';
 
 import type { DictTypeItem } from './client.js';
@@ -11,12 +11,13 @@ import { DictList } from './dict-list.js';
 import { BIZ_DICT_RESOURCE } from './page-id.js';
 
 /**
- * 业务字典页（`/biz-dict`，R-072）：九个类型一页，当前类型记在地址栏的 `type` 上。
+ * 业务字典页（`/biz-dict`）：整版重做后所有分组的取值混在一张表里，分组是筛选，不是页签。
+ * 当前筛选记在地址栏的 `dictType` 上；从筛选进新建时带出这个分组。
  * 页授权只给 root；打开之后读要 bizDict.view，建改停用要 bizDict.manage，显隐按动作判断。
  */
 export default function BizDictPage(): ReactElement {
   const { t } = useTranslation();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const view = useCan({ resource: BIZ_DICT_RESOURCE, action: 'view' });
   const manage = useCan({ resource: BIZ_DICT_RESOURCE, action: 'manage' });
   const pending = view.isPending || manage.isPending;
@@ -25,58 +26,29 @@ export default function BizDictPage(): ReactElement {
     { active: !pending },
   );
   const items = types.data?.items ?? [];
-  const requested = params.get('type') ?? '';
-  const current = items.some((item) => item.dictType === requested)
-    ? requested
-    : (items[0]?.dictType ?? '');
-
-  const tabs: readonly ListTab[] = items.map((item) => ({
-    key: item.dictType,
-    label: item.label,
-  }));
+  const filterType = params.get('dictType') ?? '';
+  const newTo =
+    items.some((item) => item.dictType === filterType)
+      ? `/biz-dict/new?dictType=${encodeURIComponent(filterType)}`
+      : '/biz-dict/new';
   return (
     <ListPage
       title={t('bizDict.title')}
       description={t('bizDict.description')}
       actions={
-        manage.can && current ? (
-          <NewButton
-            to={`/biz-dict/new?type=${encodeURIComponent(current)}`}
-            label={t('bizDict.actions.new')}
-          />
-        ) : undefined
-      }
-      tabs={
-        <ListTabs
-          items={tabs}
-          value={current}
-          onChange={(key) =>
-            setParams(
-              (old) => {
-                const next = new URLSearchParams(old);
-                for (const reset of ['q', 'page', 'pageSize', 'includeInactive'])
-                  next.delete(reset);
-                next.set('type', key);
-                return next;
-              },
-              { replace: true },
-            )
-          }
-        />
+        manage.can ? <NewButton to={newTo} label={t('bizDict.actions.new')} /> : undefined
       }
     >
-      {current ? (
-        <DictList
-          dictType={current}
-          canView={view.can}
-          canManage={manage.can}
-          pending={pending}
-        />
-      ) : (
+      <DictList
+        types={items}
+        canManage={manage.can}
+        pending={pending}
+      />
+      {types.error ? (
         <p role='status' className='text-sm text-muted-foreground'>
-          {types.error ? t('erp.errors.generic', { reason: '' }) : t('status.loading')}
+          {t('erp.errors.generic', { reason: '' })}
         </p>
-      )}
+      ) : null}
       <Outlet />
     </ListPage>
   );

@@ -308,11 +308,15 @@ describe('行内 ⋮ 菜单项图标', () => {
   const declarations = sourceFiles(clientRoot).flatMap((file) => {
     const source = readFileSync(file, 'utf8');
     if (!source.includes('RowActions')) return [];
-    return [
-      ...source.matchAll(
+    // 只扫 `RowActions` 的 `actions={[…]}` 块。不能全文件扫 `{ key: '…', label: t(…) }` ——
+    // 导出列 `ExportColumn` 也是这个形状（#793 给 order-list 加 exportColumns 后，正则从
+    // 那里跨段抓到列定义的 `title: t(…)`，误报成「行末动作缺图标」）。见 RS-SAL-015 那一片。
+    const itemBlocks = [...source.matchAll(/actions\s*=\s*\{?\s*\[([\s\S]*?)\]\s*\}?/gu)];
+    return itemBlocks.flatMap((block) => [
+      ...block[1].matchAll(
         /\{\s*key:\s*'([^']+)'[\s\S]{0,260}?label:\s*t\(\s*[`'"]([^`'"]+)/gu,
       ),
-    ].map((match) => ({
+    ]).map((match) => ({
       file: path.relative(clientRoot, file),
       key: match[1],
       label: match[2],
@@ -378,6 +382,8 @@ describe('生产分组的导航图标', () => {
       productionBoard: 'ChartGantt',
       productionStats: 'ChartPie',
       workReports: 'HardHat',
+      // RS-MFG-015：内部生产单排在工单之前，图标不与组内其他页重复。
+      internalProductionOrders: 'ListOrdered',
       workOrders: 'Hammer',
       outsourcingOrders: 'Truck',
       productionIssueDocs: 'ClipboardPenLine',
@@ -416,6 +422,7 @@ describe('生产分组的导航图标', () => {
       'processDocChanges',
       'mesOperationPrices',
       'mesWorkTimes',
+      'internalProductionOrders',
       'workOrders',
       'workReports',
       // R-091：两个只读看板排在工单与报工之后（页面集成分支定的页序）。

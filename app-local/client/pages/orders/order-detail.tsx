@@ -1,9 +1,9 @@
+import { unitName, categoryPathName, useItemDictionaries } from '../items/dictionaries.js';
 import {
   useApiClient,
   usePageBreadcrumb,
   useToaster,
 } from '@nocobase/app-client';
-import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
@@ -29,11 +29,12 @@ import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { LegacyDocLinks, LegacySourceBadge } from '#components/erp/legacy-docs';
 import { OperationLogPanel } from '#components/erp/operation-log-panel';
-import { errorText, type Translate } from '#components/erp/messages';
+import { errorText } from '#components/erp/messages';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import { TableCell } from '#components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
+import { useCanAll } from '#hooks/use-can-all';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { PURCHASE_REQUESTS_RESOURCE } from '../purchase-requests/page-id.js';
@@ -43,12 +44,19 @@ import {
   type PurchaseLedgerTab,
 } from '../purchase-orders/ledger-model.js';
 import { PurchaseOrderLedgerPanel } from '../purchase-orders/ledger.js';
-import { OrdersClient, type Order, type OrderLine } from './client.js';
+import {
+  SALES_LEDGER_TABS,
+  type SalesLedgerTab,
+} from '../sales-orders/ledger-model.js';
+import { SalesOrderLedgerPanel } from '../sales-orders/ledger.js';
+import { OrdersClient, type Order, type OrderLine, type PurchaseOption } from './client.js';
+import { PurchaseFromSalesDialog } from './purchase-from-sales-picker.js';
 import { OrderReviewPanel } from './order-review-panel.js';
+import { SalesTodoPanel } from './sales-todo-panel.js';
 import { useReviewAccess } from './review-access.js';
 import { useOrder } from './record.js';
 import { Dash, ItemCell, OrderStatusBadge } from './fields.js';
-import { ORDER_LIST_KEYS, type OrderKindDef } from './kinds.js';
+import { ORDER_LIST_KEYS, SALES, type OrderKindDef } from './kinds.js';
 import { formatAmount, formatDateTime, formatNumber } from './model.js';
 import {
   useReferencePage,
@@ -56,7 +64,7 @@ import {
   type WarehouseOption,
 } from './reference.js';
 
-/** 数量、单价：只管千分位，最多四位小数。 */
+/** 数量、税率：只管千分位，最多四位小数，不带货币符号。 */
 function number(value: number | null | undefined, locale: string): ReactNode {
   return value === undefined || value === null ? (
     <Dash />
@@ -65,17 +73,20 @@ function number(value: number | null | undefined, locale: string): ReactNode {
   );
 }
 
-function money(
-  value: number | null | undefined,
-  locale: string,
-  t: Translate,
-): ReactNode {
+/** 单价也是钱：同金额一样带货币符号。 */
+function unitPrice(value: number | null | undefined, locale: string): ReactNode {
   return value === undefined || value === null ? (
     <Dash />
   ) : (
-    <span className='tabular-nums'>
-      {t('orderDocs.money', { amount: formatAmount(value, locale) })}
-    </span>
+    <span className='tabular-nums'>{formatAmount(value, locale)}</span>
+  );
+}
+
+function money(value: number | null | undefined, locale: string): ReactNode {
+  return value === undefined || value === null ? (
+    <Dash />
+  ) : (
+    <span className='tabular-nums'>{formatAmount(value, locale)}</span>
   );
 }
 
@@ -112,77 +123,163 @@ export function OrderDetailPage({
   const toaster = useToaster();
   const location = useLocation();
   const orderId = useParams()[def.param] ?? '';
+  const dictionaries = useItemDictionaries(true);
   const client = useMemo(() => new OrdersClient(api, def), [api, def]);
-  const view = useCan({ resource: def.resource, action: 'view' });
-  const priceView = useCan({ resource: def.resource, action: 'viewPrice' });
-  const update = useCan({ resource: def.resource, action: 'update' });
-  const submit = useCan({ resource: def.resource, action: 'submit' });
-  const cancel = useCan({ resource: def.resource, action: 'cancel' });
-  const make = useCan({ resource: def.resource, action: def.makeAction });
-  const itemsView = useCan({
-    resource: { type: 'composite', id: 'items' },
-    action: 'view',
-  });
-  const warehouseView = useCan({
-    resource: { type: 'composite', id: 'inventory' },
-    action: 'warehouseView',
-  });
-  // SIMU-F06（D-077）：来源请购单回链只给持请购单窄读的会话；没有动作的只画
-  // 一句不带编号的「请购单」。链接只做导航，目标页面的授权由服务端把守。
-  const requestView = useCan({
-    resource: PURCHASE_REQUESTS_RESOURCE,
-    action: 'view',
-  });
+  // 一页 29 个动作检查共用一次授权快照读取：key 与原局部变量同名，下面的用法不变。
+  const {
+    view,
+    priceView,
+    update,
+    submit,
+    cancel,
+    make,
+    itemsView,
+    warehouseView,
+    // SIMU-F06（D-077）：来源请购单回链只给持请购单窄读的会话；没有动作的只画
+    // 一句不带编号的「请购单」。链接只做导航，目标页面的授权由服务端把守。
+    requestView,
+    // RS-PUR-023：绑定上游要同时有采购写权限和销售订单窄读权限，按最窄范围。
+    salesPurchaseOptions,
+    // R-021 条目 11：五个台账页签各自复用调用者已有的读动作，没有动作就没有页签；
+    // 本条不扩授权。打印按钮走既有 doc-print，认 docPrintPurchaseReceipt.print。
+    stockDocsView,
+    invoiceReceiptsView,
+    expensesView,
+    inspectionOrdersView,
+    purchaseReturnsView,
+    printPurchase,
+    // 下游动作按钮按对应的建单动作显隐。
+    returnCreate,
+    inspectionCreate,
+    fundsCreate,
+    invoiceCreate,
+    expenseCreate,
+    orderCreate,
+    // RS-SAL-021：销售侧五个下游动作按各自的建单动作显隐；设计明确第六项「采购」不做。
+    // 支出 / 请款复用下面的 expenseCreate / fundsCreate —— 两侧同一资源、同一动作。
+    saleInvoiceCreate,
+    incomeCreate,
+    salesReturnCreate,
+    // RS-SAL-022：六个台账页签复用各单据已有的读动作，本条不扩授权。
+    saleInvoiceRecordsView,
+    incomeRecordsView,
+    financeRequestsView,
+    salesReturnsView,
+  } = useCanAll([
+    { key: 'view', resource: def.resource, action: 'view' },
+    { key: 'priceView', resource: def.resource, action: 'viewPrice' },
+    { key: 'update', resource: def.resource, action: 'update' },
+    { key: 'submit', resource: def.resource, action: 'submit' },
+    { key: 'cancel', resource: def.resource, action: 'cancel' },
+    { key: 'make', resource: def.resource, action: def.makeAction },
+    {
+      key: 'itemsView',
+      resource: { type: 'composite', id: 'items' },
+      action: 'view',
+    },
+    {
+      key: 'warehouseView',
+      resource: { type: 'composite', id: 'inventory' },
+      action: 'warehouseView',
+    },
+    { key: 'requestView', resource: PURCHASE_REQUESTS_RESOURCE, action: 'view' },
+    { key: 'salesPurchaseOptions', resource: SALES.resource, action: 'purchaseOptions' },
+    {
+      key: 'stockDocsView',
+      resource: { type: 'composite', id: 'inventory' },
+      action: 'stockView',
+    },
+    {
+      key: 'invoiceReceiptsView',
+      resource: { type: 'composite', id: 'invoiceReceipts' },
+      action: 'view',
+    },
+    {
+      key: 'expensesView',
+      resource: { type: 'composite', id: 'expenses' },
+      action: 'view',
+    },
+    {
+      key: 'inspectionOrdersView',
+      resource: { type: 'composite', id: 'inspectionOrders' },
+      action: 'view',
+    },
+    {
+      key: 'purchaseReturnsView',
+      resource: { type: 'composite', id: 'purchaseReturns' },
+      action: 'view',
+    },
+    {
+      key: 'printPurchase',
+      resource: { type: 'composite', id: 'docPrintPurchaseReceipt' },
+      action: 'print',
+    },
+    {
+      key: 'returnCreate',
+      resource: { type: 'composite', id: 'purchaseReturns' },
+      action: 'create',
+    },
+    {
+      key: 'inspectionCreate',
+      resource: { type: 'composite', id: 'inspectionOrders' },
+      action: 'create',
+    },
+    {
+      key: 'fundsCreate',
+      resource: { type: 'composite', id: 'financeRequests' },
+      action: 'create',
+    },
+    {
+      key: 'invoiceCreate',
+      resource: { type: 'composite', id: 'invoiceReceipts' },
+      action: 'create',
+    },
+    {
+      key: 'expenseCreate',
+      resource: { type: 'composite', id: 'expenses' },
+      action: 'create',
+    },
+    { key: 'orderCreate', resource: def.resource, action: 'create' },
+    {
+      key: 'saleInvoiceCreate',
+      resource: { type: 'composite', id: 'saleInvoiceRecords' },
+      action: 'create',
+    },
+    {
+      key: 'incomeCreate',
+      resource: { type: 'composite', id: 'incomeRecords' },
+      action: 'create',
+    },
+    {
+      key: 'salesReturnCreate',
+      resource: { type: 'composite', id: 'salesReturns' },
+      action: 'create',
+    },
+    {
+      key: 'saleInvoiceRecordsView',
+      resource: { type: 'composite', id: 'saleInvoiceRecords' },
+      action: 'view',
+    },
+    {
+      key: 'incomeRecordsView',
+      resource: { type: 'composite', id: 'incomeRecords' },
+      action: 'view',
+    },
+    {
+      key: 'financeRequestsView',
+      resource: { type: 'composite', id: 'financeRequests' },
+      action: 'view',
+    },
+    {
+      key: 'salesReturnsView',
+      resource: { type: 'composite', id: 'salesReturns' },
+      action: 'view',
+    },
+  ]);
   // R-064：评审页签按会话实际持有的动作显隐；采购订单本就没有这张页签。
   const review = useReviewAccess();
-  // R-021 条目 11：五个台账页签各自复用调用者已有的读动作，没有动作就没有页签；
-  // 本条不扩授权。打印按钮走既有 doc-print，认 docPrintPurchaseReceipt.print。
-  const stockDocsView = useCan({
-    resource: { type: 'composite', id: 'inventory' },
-    action: 'stockView',
-  });
-  const invoiceReceiptsView = useCan({
-    resource: { type: 'composite', id: 'invoiceReceipts' },
-    action: 'view',
-  });
-  const expensesView = useCan({
-    resource: { type: 'composite', id: 'expenses' },
-    action: 'view',
-  });
-  const inspectionOrdersView = useCan({
-    resource: { type: 'composite', id: 'inspectionOrders' },
-    action: 'view',
-  });
-  const purchaseReturnsView = useCan({
-    resource: { type: 'composite', id: 'purchaseReturns' },
-    action: 'view',
-  });
-  const printPurchase = useCan({
-    resource: { type: 'composite', id: 'docPrintPurchaseReceipt' },
-    action: 'print',
-  });
-  // 下游动作按钮按对应的建单动作显隐。
-  const returnCreate = useCan({
-    resource: { type: 'composite', id: 'purchaseReturns' },
-    action: 'create',
-  });
-  const inspectionCreate = useCan({
-    resource: { type: 'composite', id: 'inspectionOrders' },
-    action: 'create',
-  });
-  const fundsCreate = useCan({
-    resource: { type: 'composite', id: 'financeRequests' },
-    action: 'create',
-  });
-  const invoiceCreate = useCan({
-    resource: { type: 'composite', id: 'invoiceReceipts' },
-    action: 'create',
-  });
-  const expenseCreate = useCan({
-    resource: { type: 'composite', id: 'expenses' },
-    action: 'create',
-  });
-  const orderCreate = useCan({ resource: def.resource, action: 'create' });
+  const canBindUpstream =
+    def.id === 'purchase' && update.can && salesPurchaseOptions.can;
   const [detailTab, setDetailTab] = useState('info');
   const record = useOrder(def, orderId, view.can);
   // 明细行只有物料 id，名字、规格、单位要拿物料列表来对。
@@ -212,6 +309,28 @@ export function OrderDetailPage({
       ? PURCHASE_LEDGER_TABS.filter((tab) => ledgerAccess[tab.id])
       : [];
   const ledgerTab = visibleLedgerTabs.find((tab) => tab.id === detailTab);
+
+  // R-022 第 5 条：销售侧六个台账页签；显隐与采购侧同口径 —— 按读动作，不按角色名。
+  const salesLedgerAccess: Record<SalesLedgerTab, boolean> = {
+    outbound: stockDocsView.can,
+    invoice: saleInvoiceRecordsView.can,
+    income: incomeRecordsView.can,
+    requestFunds: financeRequestsView.can,
+    expense: expensesView.can,
+    return: salesReturnsView.can,
+  };
+  const salesLedgerPending =
+    stockDocsView.isPending ||
+    saleInvoiceRecordsView.isPending ||
+    incomeRecordsView.isPending ||
+    financeRequestsView.isPending ||
+    expensesView.isPending ||
+    salesReturnsView.isPending;
+  const visibleSalesLedgerTabs =
+    def.id === 'sales' && !salesLedgerPending
+      ? SALES_LEDGER_TABS.filter((tab) => salesLedgerAccess[tab.id])
+      : [];
+  const salesLedgerTab = visibleSalesLedgerTabs.find((tab) => tab.id === detailTab);
   // 「打印」走既有 doc-print：取本单最新一张未作废的入库单（与入库页签同一端点与筛选）。
   const receiptDocs = usePurchaseReceiptDocs(
     orderId,
@@ -238,6 +357,12 @@ export function OrderDetailPage({
   const [actionError, setActionError] = useState<string>();
   const [filesBusy, setFilesBusy] = useState(false);
   const [fileError, setFileError] = useState<string>();
+  // RS-PUR-023：上游销售订单的绑定与打印状态都只改记录本身，不改订单明细。
+  const [pickingUpstream, setPickingUpstream] = useState(false);
+  const [upstreamBusy, setUpstreamBusy] = useState(false);
+  const [upstreamError, setUpstreamError] = useState<string>();
+  const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState<string>();
 
   /** 详情里的附件改动随整组 fileIds 存草稿；已提交的单据只读。 */
   const changeFiles = async (ids: readonly string[]): Promise<void> => {
@@ -251,6 +376,41 @@ export function OrderDetailPage({
       setFileError(errorText(next, t));
     } finally {
       setFilesBusy(false);
+    }
+  };
+
+  /** RS-PUR-023：绑定上游销售订单。只有草稿且有写权限才出现入口，失败留在页面上。 */
+  const bindUpstream = async (option: PurchaseOption): Promise<void> => {
+    if (!order) return;
+    setUpstreamBusy(true);
+    setUpstreamError(undefined);
+    try {
+      await client.update(order.id, { upstreamSalesOrderId: option.id });
+      setPickingUpstream(false);
+      toaster.show({ type: 'success', title: t('purchaseOrders.upstream.link', {
+        orderNo: option.orderNo,
+      }) });
+      record.reload();
+    } catch (next) {
+      setUpstreamError(errorText(next, t));
+    } finally {
+      setUpstreamBusy(false);
+    }
+  };
+
+  /** RS-PUR-023：记录已打印，不触发打印。 */
+  const markPrinted = async (): Promise<void> => {
+    if (!order) return;
+    setPrinting(true);
+    setPrintError(undefined);
+    try {
+      await client.markPrinted(order.id);
+      toaster.show({ type: 'success', title: t('purchaseOrders.printStatus.updated') });
+      record.reload();
+    } catch (next) {
+      setPrintError(errorText(next, t));
+    } finally {
+      setPrinting(false);
     }
   };
 
@@ -307,12 +467,62 @@ export function OrderDetailPage({
         id: 'unit',
         header: t('orderDocs.fields.unit'),
         cell: ({ row }) =>
-          itemsById.get(row.original.itemId)?.unitCode ?? <Dash />,
+          unitName(dictionaries.data, itemsById.get(row.original.itemId)?.unitCode ?? '') || <Dash />,
+      },
+      // RS-SAL-005：销售与采购明细都画五列物品属性，读物品档案，不落行快照。
+      {
+        id: 'brand',
+        header: t('orderDocs.fields.brand'),
+        cell: ({ row }) =>
+          itemsById.get(row.original.itemId)?.brand || <Dash />,
+      },
+      {
+        id: 'manufacturerModel',
+        header: t('orderDocs.fields.manufacturerModel'),
+        cell: ({ row }) =>
+          itemsById.get(row.original.itemId)?.manufacturerModel || <Dash />,
+      },
+      {
+        id: 'englishName',
+        header: t('orderDocs.fields.englishName'),
+        cell: ({ row }) =>
+          itemsById.get(row.original.itemId)?.englishName || <Dash />,
+      },
+      {
+        id: 'category',
+        header: t('orderDocs.fields.category'),
+        cell: ({ row }) =>
+          categoryPathName(
+            dictionaries.data,
+            itemsById.get(row.original.itemId)?.categoryCode ?? null,
+          ) || <Dash />,
+      },
+      {
+        id: 'barcode',
+        header: t('orderDocs.fields.barcode'),
+        cell: ({ row }) =>
+          itemsById.get(row.original.itemId)?.barcode || <Dash />,
       },
       {
         id: 'qty',
         header: t('orderDocs.fields.qty'),
         cell: ({ row }) => number(row.original.qty, locale),
+      },
+      // RS-SAL-005：三列只记录，不参与数量与金额；老单据没有值时画横线。
+      {
+        id: 'unitRelation',
+        header: t('orderDocs.fields.unitRelation'),
+        cell: ({ row }) => row.original.unitRelation || <Dash />,
+      },
+      {
+        id: 'baseQty',
+        header: t('orderDocs.fields.baseQty'),
+        cell: ({ row }) => number(row.original.baseQty, locale),
+      },
+      {
+        id: 'auxUnit',
+        header: t('orderDocs.fields.auxUnit'),
+        cell: ({ row }) => row.original.auxUnit || <Dash />,
       },
       {
         id: 'taxRate',
@@ -341,31 +551,31 @@ export function OrderDetailPage({
         {
           id: 'price',
           header: t('orderDocs.fields.price'),
-          cell: ({ row }) => number(row.original.price, locale),
+          cell: ({ row }) => unitPrice(row.original.price, locale),
         },
         {
           id: 'taxExcludedPrice',
           header: t('orderDocs.fields.taxExcludedPrice'),
-          cell: ({ row }) => number(row.original.taxExcludedPrice, locale),
+          cell: ({ row }) => unitPrice(row.original.taxExcludedPrice, locale),
         },
         {
           id: 'taxExcludedAmount',
           header: t('orderDocs.fields.taxExcludedAmount'),
-          cell: ({ row }) => money(row.original.taxExcludedAmount, locale, t),
+          cell: ({ row }) => money(row.original.taxExcludedAmount, locale),
         },
         {
           id: 'taxAmount',
           header: t('orderDocs.fields.taxAmount'),
-          cell: ({ row }) => money(row.original.taxAmount, locale, t),
+          cell: ({ row }) => money(row.original.taxAmount, locale),
         },
         {
           id: 'taxIncludedAmount',
           header: t('orderDocs.fields.taxIncludedAmount'),
-          cell: ({ row }) => money(row.original.taxIncludedAmount, locale, t),
+          cell: ({ row }) => money(row.original.taxIncludedAmount, locale),
         },
       );
     return cols;
-  }, [t, def.l, itemsById, locale, priceView.can]);
+  }, [ t, def.l, itemsById, locale, priceView.can, dictionaries.data ]);
 
   const statusBar = (
     tone: 'neutral' | 'info' | 'destructive',
@@ -415,6 +625,8 @@ export function OrderDetailPage({
   // 条目 11 下游动作的预填参数：订单 id、供应商；金额只有持 viewPrice 的会话带得上。
   const docId = encodeURIComponent(order?.id ?? orderId);
   const supplierParam = order?.partnerId ? `&supplierId=${encodeURIComponent(order.partnerId)}` : '';
+  // 销售侧下游单据按客户预填；partnerId 在两侧共用，客户与供应商各取自己的参数名。
+  const customerParam = order?.partnerId ? `&customerId=${encodeURIComponent(order.partnerId)}` : '';
   const payable = order?.payableTotal;
   const amountParam =
     payable === undefined || payable === null
@@ -437,13 +649,19 @@ export function OrderDetailPage({
   const warehouseName = warehouses.items?.find(
     (one) => one.id === order?.warehouseId,
   )?.name;
-  const fields: (DetailField | false)[] = order
+  const fields: readonly DetailField[] = order
     ? [
         {
           label: t(`${def.l}.partnerLabel`),
           value: order.partner?.name,
         },
-        { label: t('orderDocs.fields.orderDate'), value: order.orderDate },
+        {
+          label: t('orderDocs.fields.orderDate'),
+          value: order.orderDate,
+          fieldKey: 'orderDate',
+          fieldType: 'date' as const,
+          rawValue: order.orderDate,
+        },
         {
           label: t('orderDocs.fields.latestDeliveryDate'),
           value: order.latestDeliveryDate,
@@ -451,33 +669,64 @@ export function OrderDetailPage({
         {
           label: t('orderDocs.fields.warehouse'),
           value: warehouseName ?? order.warehouseId,
+          fieldKey: 'warehouseId',
+          fieldType: 'select' as const,
+          rawValue: order.warehouseId,
+          fieldOptions:
+            warehouses.items?.map((one) => ({
+              value: one.id,
+              label: one.name,
+            })) ?? [],
         },
         {
           label: t('orderDocs.fields.contactName'),
           value: order.contactName,
+          fieldKey: 'contactName',
+          fieldType: 'text' as const,
+          rawValue: order.contactName,
         },
         {
           label: t('orderDocs.fields.contactPhone'),
           value: order.contactPhone,
+          fieldKey: 'contactPhone',
+          fieldType: 'text' as const,
+          rawValue: order.contactPhone,
         },
         {
           label: t(`${def.l}.deliveryAddress`),
           value: order.deliveryAddress,
           wide: true,
+          fieldKey: 'deliveryAddress',
+          fieldType: 'text' as const,
+          rawValue: order.deliveryAddress,
         },
         {
           label: t('orderDocs.fields.settlement'),
           value: order.settlementLabel ?? order.settlementCode,
+          fieldKey: 'settlementCode',
+          fieldType: 'text' as const,
+          rawValue: order.settlementCode,
         },
         {
           label: t('orderDocs.fields.project'),
           value: order.projectLabel ?? order.projectCode,
+          fieldKey: 'projectCode',
+          fieldType: 'text' as const,
+          rawValue: order.projectCode,
         },
         ...(def.id === 'sales'
           ? [
               {
                 label: t('orderDocs.fields.customerOrderNo'),
                 value: order.customerOrderNo,
+                fieldKey: 'customerOrderNo',
+                fieldType: 'text' as const,
+                rawValue: order.customerOrderNo,
+              },
+              {
+                // RS-SAL-004：字典名缺失时回码本身；空着表示未填。
+                label: t('salesOrders.fields.salesParty'),
+                value: order.salesParty?.name ?? order.salesPartyCode,
               },
             ]
           : []),
@@ -500,6 +749,43 @@ export function OrderDetailPage({
               },
             ]
           : []),
+        ...(def.id === 'purchase'
+          ? [
+              {
+                label: t('orderDocs.fields.upstreamSalesOrder'),
+                value: (
+                  <span className='flex flex-wrap items-center gap-2'>
+                    {order.upstreamSalesOrderId === null || order.upstreamSalesOrderId === undefined
+                      ? t('purchaseOrders.upstream.empty')
+                      : (
+                        <Link
+                          to={`/sales-orders/${encodeURIComponent(order.upstreamSalesOrderId)}`}
+                        >
+                          {order.upstreamSalesOrderNo ?? order.upstreamSalesOrderId}
+                        </Link>
+                      )}
+                    {canBindUpstream && order.status === 'draft' ? (
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        aria-label={t('purchaseOrders.upstream.pick')}
+                        disabled={upstreamBusy}
+                        onClick={() => setPickingUpstream(true)}
+                      >
+                        {t('purchaseOrders.upstream.pick')}
+                      </Button>
+                    ) : null}
+                    {upstreamError ? (
+                      <span role='alert' className='text-sm text-destructive'>
+                        {upstreamError}
+                      </span>
+                    ) : null}
+                  </span>
+                ),
+              },
+            ]
+          : []),
         {
           label: t(`${def.l}.handlerLabel`),
           value: order.handler?.name,
@@ -510,7 +796,14 @@ export function OrderDetailPage({
             ? formatDateTime(order.submittedAt, locale)
             : undefined,
         },
-        { label: t('erp.fields.note'), value: order.remark, wide: true },
+        {
+          label: t('erp.fields.note'),
+          value: order.remark,
+          wide: true,
+          fieldKey: 'remark',
+          fieldType: 'text' as const,
+          rawValue: order.remark,
+        },
         ...(priceView.can
           ? [
               {
@@ -519,33 +812,36 @@ export function OrderDetailPage({
               },
               {
                 label: t('orderDocs.fields.taxIncludedTotal'),
-                value: money(order.taxIncludedTotal, locale, t),
+                value: money(order.taxIncludedTotal, locale),
               },
               {
                 label: t('orderDocs.fields.taxExcludedTotal'),
-                value: money(order.taxExcludedTotal, locale, t),
+                value: money(order.taxExcludedTotal, locale),
               },
               {
                 label: t('orderDocs.fields.taxTotal'),
-                value: money(order.taxTotal, locale, t),
+                value: money(order.taxTotal, locale),
               },
               {
                 label: t('orderDocs.fields.discountAmount'),
-                value: money(order.discountAmount, locale, t),
+                value: money(order.discountAmount, locale),
+                fieldKey: 'discountAmount',
+                fieldType: 'number' as const,
+                rawValue: order.discountAmount,
               },
               {
                 label: t(`${def.l}.payableLabel`),
-                value: money(order.payableTotal, locale, t),
+                value: money(order.payableTotal, locale),
               },
               {
                 // R-065 第二片：销售侧回写的是 receivedAmount，采购侧仍是原来的 paidAmount。
                 // 这里的回链（purchaseRequestId）只属于采购详情，一点不改。
                 label: t(`${def.l}.paidLabel`),
-                value: money(def.id === 'sales' ? order.receivedAmount ?? 0 : order.paidAmount, locale, t),
+                value: money(def.id === 'sales' ? order.receivedAmount ?? 0 : order.paidAmount, locale),
               },
               {
                 label: t(`${def.l}.invoicedLabel`),
-                value: money(order.invoicedAmount, locale, t),
+                value: money(order.invoicedAmount, locale),
               },
             ]
           : []),
@@ -563,6 +859,7 @@ export function OrderDetailPage({
                 docType: def.id === 'sales' ? 'salesOrders' : 'purchaseOrders',
                 docId: order.id,
                 editable: order.status === 'draft',
+                fields,
               }
             : undefined
         }
@@ -596,6 +893,73 @@ export function OrderDetailPage({
                   }
                 >
                   {t(`${def.l}.actions.make`)}
+                </Button>
+              ) : null}
+              {/* RS-SAL-021 销售侧五个下游动作：开票 / 收款 / 支出 / 请款 / 退货。
+                  照采购侧写法用既有 Button + Link，跳各单据的既有新建页并带订单参数；
+                  第六项「采购」按 R-022:622 不实现。 */}
+              {def.id === 'sales' && saleInvoiceCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/sale-invoice-records/new?salesOrderId=${docId}${customerParam}`}
+                    />
+                  }
+                >
+                  {t('salesOrders.actions.invoice')}
+                </Button>
+              ) : null}
+              {def.id === 'sales' && incomeCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/income-records/new?salesOrderId=${docId}${customerParam}`}
+                    />
+                  }
+                >
+                  {t('salesOrders.actions.receive')}
+                </Button>
+              ) : null}
+              {/* 支出：支出行已有 sales_order_id 列，链接带订单与客户进新建页预填。
+                  请款：financeRequestDocs 没有来源订单列；挂 salesOrderId 不会落库，
+                  所以链接仍不带空参数。要预填需新列，走设计门。 */}
+              {def.id === 'sales' && expenseCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/expenses/new?salesOrderId=${docId}${customerParam}`}
+                    />
+                  }
+                >
+                  {t('salesOrders.actions.expense')}
+                </Button>
+              ) : null}
+              {def.id === 'sales' && fundsCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={<Link to='/finance-requests/new' />}
+                >
+                  {t('salesOrders.actions.requestFunds')}
+                </Button>
+              ) : null}
+              {def.id === 'sales' && salesReturnCreate.can ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/sales-returns/new?sourceType=order&sourceId=${docId}`}
+                    />
+                  }
+                >
+                  {t('salesOrders.actions.returnDoc')}
                 </Button>
               ) : null}
               {def.id === 'purchase' && returnCreate.can ? (
@@ -696,39 +1060,70 @@ export function OrderDetailPage({
       >
         {order ? (
           <>
-            {def.id === 'sales' && review.view && !review.pending ? (
-              <Tabs value={detailTab} onValueChange={setDetailTab}>
-                <TabsList variant='line'>
-                  <TabsTrigger value='info' className='px-3'>
-                    {t('orderReviews.infoTab')}
-                  </TabsTrigger>
-                  <TabsTrigger value='reviews' className='px-3' data-testid='order-review-tab-trigger'>
-                    {t('orderReviews.tab')}
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
-            ) : null}
-            {def.id === 'purchase' && visibleLedgerTabs.length > 0 ? (
-              <Tabs value={ledgerTab === undefined ? 'info' : detailTab} onValueChange={setDetailTab}>
-                <TabsList variant='line'>
-                  <TabsTrigger value='info' className='px-3'>
-                    {t('orderReviews.infoTab')}
-                  </TabsTrigger>
-                  {visibleLedgerTabs.map((tab) => (
-                    <TabsTrigger
-                      key={tab.id}
-                      value={tab.id}
-                      className='px-3'
-                      data-testid={`purchase-ledger-tab-${tab.id}`}
-                    >
-                      {t(`purchaseOrders.ledger.${tab.id}`)}
+            {def.id === 'sales' && !review.pending ? (
+              // 九个页签在窄屏横向滚动，不撑破详情容器。
+              <div className='flex overflow-x-auto'>
+                <Tabs value={detailTab} onValueChange={setDetailTab}>
+                  <TabsList variant='line' className='shrink-0'>
+                    <TabsTrigger value='info' className='px-3'>
+                      {t('orderReviews.infoTab')}
                     </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
+                    {visibleSalesLedgerTabs.map((tab) => (
+                      <TabsTrigger
+                        key={tab.id}
+                        value={tab.id}
+                        className='px-3'
+                        data-testid={`sales-ledger-tab-${tab.id}`}
+                      >
+                        {t(`salesOrders.ledger.${tab.id}`)}
+                      </TabsTrigger>
+                    ))}
+                    {review.view ? (
+                      <TabsTrigger value='reviews' className='px-3' data-testid='order-review-tab-trigger'>
+                        {t('orderReviews.tab')}
+                      </TabsTrigger>
+                    ) : null}
+                    <TabsTrigger value='todo' className='px-3' data-testid='sales-todo-tab-trigger'>
+                      {t('salesOrders.todo.tab')}
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              </div>
             ) : null}
-            {def.id === 'sales' && detailTab === 'reviews' && review.view ? (
+            {def.id === 'purchase' && (visibleLedgerTabs.length > 0 || review.view) ? (
+              <div className='flex overflow-x-auto'>
+                <Tabs value={ledgerTab === undefined && detailTab !== 'todo' ? 'info' : detailTab} onValueChange={setDetailTab}>
+                  <TabsList variant='line' className='shrink-0'>
+                    <TabsTrigger value='info' className='px-3'>
+                      {t('orderReviews.infoTab')}
+                    </TabsTrigger>
+                    {visibleLedgerTabs.map((tab) => (
+                      <TabsTrigger
+                        key={tab.id}
+                        value={tab.id}
+                        className='px-3'
+                        data-testid={`purchase-ledger-tab-${tab.id}`}
+                      >
+                        {t(`purchaseOrders.ledger.${tab.id}`)}
+                      </TabsTrigger>
+                    ))}
+                    {review.view ? (
+                      <TabsTrigger value='todo' className='px-3' data-testid='purchase-todo-tab-trigger'>
+                        {t('salesOrders.todo.tab')}
+                      </TabsTrigger>
+                    ) : null}
+                  </TabsList>
+                </Tabs>
+              </div>
+            ) : null}
+            {def.id === 'sales' && detailTab === 'todo' ? (
+              <SalesTodoPanel orderId={order.id} kind='sales' access={review} />
+            ) : def.id === 'purchase' && detailTab === 'todo' && review.view ? (
+              <SalesTodoPanel orderId={order.id} kind='purchase' access={review} />
+            ) : def.id === 'sales' && detailTab === 'reviews' && review.view ? (
               <OrderReviewPanel salesOrderId={order.id} access={review} />
+            ) : def.id === 'sales' && salesLedgerTab !== undefined ? (
+              <SalesOrderLedgerPanel tab={salesLedgerTab.id} orderId={order.id} />
             ) : def.id === 'purchase' && ledgerTab !== undefined ? (
               <PurchaseOrderLedgerPanel tab={ledgerTab.id} orderId={order.id} />
             ) : (
@@ -751,7 +1146,7 @@ export function OrderDetailPage({
                         {t(`${def.l}.payableLabel`)}
                       </TableCell>
                       <TableCell className='text-right font-medium'>
-                        {money(order.payableTotal, locale, t)}
+                        {money(order.payableTotal, locale)}
                       </TableCell>
                     </>
                   ) : undefined
@@ -777,6 +1172,29 @@ export function OrderDetailPage({
                 </p>
               ) : null}
             </DocumentSection>
+            {def.id === 'purchase' ? (
+              <DocumentSection title={t('purchaseOrders.printStatus.label')}>
+                <div data-testid='purchase-print-status' className='flex flex-wrap items-center gap-2'>
+                  <span className='text-sm'>
+                    {t(`purchaseOrders.printStatus.${order.printStatus ?? 'unprinted'}`)}
+                  </span>
+                  {(order.printStatus ?? 'unprinted') === 'unprinted' && update.can ? (
+                    <PendingButton
+                      busy={printing}
+                      action='print'
+                      onClick={() => void markPrinted()}
+                    >
+                      {t('purchaseOrders.printStatus.markPrinted')}
+                    </PendingButton>
+                  ) : null}
+                  {printError ? (
+                    <span role='alert' className='text-sm text-destructive'>
+                      {printError}
+                    </span>
+                  ) : null}
+                </div>
+              </DocumentSection>
+            ) : null}
             {operationLog ? (
               <DocumentSection title={t('operationLog.tab')}>
                 <OperationLogPanel
@@ -790,6 +1208,15 @@ export function OrderDetailPage({
           </>
         ) : null}
       </DocumentPage>
+      {canBindUpstream && pickingUpstream ? (
+        <div data-testid='purchase-upstream-picker'>
+          <PurchaseFromSalesDialog
+            open={pickingUpstream}
+            onOpenChange={setPickingUpstream}
+            onPick={(option) => void bindUpstream(option)}
+          />
+        </div>
+      ) : null}
       <ConfirmDialog
         open={confirming && order?.status === 'draft'}
         title={t(`${def.l}.cancelTitle`, { name: order?.orderNo ?? '' })}

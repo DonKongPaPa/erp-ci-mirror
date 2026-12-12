@@ -123,6 +123,8 @@ const ACTION_CODES = [
   'refresh',
   'register',
   'reject',
+  'remove_address',
+  'remove_contact',
   'reopen',
   'reorder',
   'reparse',

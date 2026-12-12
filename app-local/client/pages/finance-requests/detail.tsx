@@ -4,26 +4,30 @@ import {
   useToaster,
 } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useLocale, useTranslation } from '@nocobase/i18n/client';
+import { useTranslation } from '@nocobase/i18n/client';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import { Link, Outlet, useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
+import {
+  Link,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useParams,
+  useResolvedPath,
+} from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
-  DocumentHeaderFields,
   DocumentPage,
   DocumentSection,
   DocumentStatusBar,
 } from '#components/erp/document';
-import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
-import { errorText, type Translate } from '#components/erp/messages';
+import { errorText } from '#components/erp/messages';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
-import { formatAmount } from '../orders/model.js';
 import { FinanceRequestsClient } from './client.js';
 import { RequestStatusBadge } from './fields.js';
 import {
@@ -31,19 +35,11 @@ import {
   FINANCE_REQUESTS_RESOURCE,
 } from './page-id.js';
 import { useFinanceRequest } from './record.js';
-
-function money(value: number, locale: string, t: Translate): ReactNode {
-  return (
-    <span className='tabular-nums'>
-      {t('financeRequestDocs.money', { amount: formatAmount(value, locale) })}
-    </span>
-  );
-}
+import { FinanceRequestHeaderFields } from './request-view.js';
 
 /** 一张请款 / 报销单的详情：表头、审批状态、附件与这一刻能做的操作。 */
 export default function FinanceRequestDetailPage(): ReactElement {
   const { t } = useTranslation();
-  const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
   const navigate = useNavigate();
@@ -51,10 +47,22 @@ export default function FinanceRequestDetailPage(): ReactElement {
   const id = useParams().financeRequestId ?? '';
   const client = useMemo(() => new FinanceRequestsClient(api), [api]);
   const view = useCan({ resource: FINANCE_REQUESTS_RESOURCE, action: 'view' });
-  const update = useCan({ resource: FINANCE_REQUESTS_RESOURCE, action: 'update' });
-  const submit = useCan({ resource: FINANCE_REQUESTS_RESOURCE, action: 'submit' });
-  const voiding = useCan({ resource: FINANCE_REQUESTS_RESOURCE, action: 'void' });
-  const convert = useCan({ resource: FINANCE_REQUESTS_RESOURCE, action: 'convert' });
+  const update = useCan({
+    resource: FINANCE_REQUESTS_RESOURCE,
+    action: 'update',
+  });
+  const submit = useCan({
+    resource: FINANCE_REQUESTS_RESOURCE,
+    action: 'submit',
+  });
+  const voiding = useCan({
+    resource: FINANCE_REQUESTS_RESOURCE,
+    action: 'void',
+  });
+  const convert = useCan({
+    resource: FINANCE_REQUESTS_RESOURCE,
+    action: 'convert',
+  });
   const record = useFinanceRequest(id, view.can);
   const request = record.data;
   const editable =
@@ -79,7 +87,10 @@ export default function FinanceRequestDetailPage(): ReactElement {
   const [filesBusy, setFilesBusy] = useState(false);
   const [fileError, setFileError] = useState<string>();
 
-  const act = async (kind: 'submit' | 'void' | 'convert', reason?: string): Promise<void> => {
+  const act = async (
+    kind: 'submit' | 'void' | 'convert',
+    reason?: string,
+  ): Promise<void> => {
     if (!request) return;
     setBusy(true);
     setActionError(undefined);
@@ -88,7 +99,9 @@ export default function FinanceRequestDetailPage(): ReactElement {
         const result = await client.createExpense(request.id);
         toaster.show({
           type: 'success',
-          title: t('financeRequestDocs.toasts.converted', { name: request.docNo }),
+          title: t('financeRequestDocs.toasts.converted', {
+            name: request.docNo,
+          }),
         });
         await navigate(`/expenses/${result.expenseRecordId}`);
         return;
@@ -149,58 +162,22 @@ export default function FinanceRequestDetailPage(): ReactElement {
     );
   else
     status = (
-      <DocumentStatusBar tone={request.status === 'rejected' ? 'destructive' : 'neutral'}>
+      <DocumentStatusBar
+        tone={request.status === 'rejected' ? 'destructive' : 'neutral'}
+      >
         {t(`financeRequestDocs.statusBar.${request.status}`)}
       </DocumentStatusBar>
     );
 
   const base = `/finance-requests/${encodeURIComponent(request?.id ?? id)}`;
-  const fields: (DetailField | false)[] = request
-    ? [
-        {
-          label: t('financeRequestDocs.fields.docType'),
-          value: t(`financeRequestDocs.docTypes.${request.docType}`),
-        },
-        { label: t('financeRequestDocs.fields.requestDate'), value: request.requestDate },
-        {
-          label: t('financeRequestDocs.fields.expenseType'),
-          value: request.expenseTypeLabel ?? request.expenseTypeCode,
-        },
-        { label: t('financeRequestDocs.fields.amount'), value: money(request.amount, locale, t) },
-        { label: t('financeRequestDocs.fields.handler'), value: request.handler.name },
-        {
-          label: t('financeRequestDocs.fields.project'),
-          value: request.projectLabel ?? request.projectCode,
-        },
-        { label: t('financeRequestDocs.fields.reason'), value: request.reason, wide: true },
-        request.approvalId
-          ? {
-              label: t('financeRequestDocs.fields.approval'),
-              value: (
-                <Link to={`/approvals/${request.approvalId}`}>
-                  {t('financeRequestDocs.actions.openApproval')}
-                </Link>
-              ),
-            }
-          : false,
-        request.expenseRecordId
-          ? {
-              label: t('financeRequestDocs.fields.convertedRecord'),
-              value: (
-                <Link to={`/expenses/${request.expenseRecordId}`}>
-                  {t('financeRequestDocs.actions.openRecord')}
-                </Link>
-              ),
-            }
-          : false,
-      ]
-    : [];
 
   return (
     <>
       <DocumentPage
         title={request?.docNo ?? t('financeRequestDocs.detailTitle')}
-        badge={request ? <RequestStatusBadge status={request.status} /> : undefined}
+        badge={
+          request ? <RequestStatusBadge status={request.status} /> : undefined
+        }
         correction={
           request
             ? { docType: 'financeRequests', docId: request.id, editable }
@@ -214,7 +191,11 @@ export default function FinanceRequestDetailPage(): ReactElement {
                 <Button
                   variant='outline'
                   nativeButton={false}
-                  render={<Link to={{ pathname: `${base}/edit`, search: location.search }} />}
+                  render={
+                    <Link
+                      to={{ pathname: `${base}/edit`, search: location.search }}
+                    />
+                  }
                 >
                   {t('financeRequestDocs.actions.edit')}
                 </Button>
@@ -230,7 +211,11 @@ export default function FinanceRequestDetailPage(): ReactElement {
                 </Button>
               ) : null}
               {editable && submit.can ? (
-                <PendingButton busy={busy} action='submit' onClick={() => void act('submit')}>
+                <PendingButton
+                  busy={busy}
+                  action='submit'
+                  onClick={() => void act('submit')}
+                >
                   {t('financeRequestDocs.actions.submit')}
                 </PendingButton>
               ) : null}
@@ -246,7 +231,7 @@ export default function FinanceRequestDetailPage(): ReactElement {
         {request ? (
           <>
             <DocumentSection title={t('financeRequestDocs.form.header')}>
-              <DocumentHeaderFields fields={fields} />
+              <FinanceRequestHeaderFields request={request} />
             </DocumentSection>
             <DocumentSection title={t('erp.docFiles.title')}>
               <DocFilesPanel
@@ -267,7 +252,9 @@ export default function FinanceRequestDetailPage(): ReactElement {
       <VoidReasonDialog
         open={confirming}
         summary={request?.docNo ?? ''}
-        error={actionError ? <span role='alert'>{actionError}</span> : undefined}
+        error={
+          actionError ? <span role='alert'>{actionError}</span> : undefined
+        }
         busy={busy}
         onCancel={() => setConfirming(false)}
         onConfirm={(reason) => void act('void', reason)}

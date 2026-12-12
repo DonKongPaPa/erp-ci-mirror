@@ -28,6 +28,8 @@ import {
 } from '#components/ui/select';
 import { Skeleton } from '#components/ui/skeleton';
 
+import { dateTimeText } from '#lib/format';
+
 import { useFeedbackColumns } from './columns.js';
 import { FeedbackClient, type FeedbackListQuery, type FeedbackRow } from './client.js';
 import { DiscardControl } from './discard.js';
@@ -51,9 +53,7 @@ interface Filters {
 }
 
 function formatTime(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(date);
+  return dateTimeText(value, locale);
 }
 
 /**
@@ -421,9 +421,7 @@ function FeedbackRowItem({
                     <span className='text-muted-foreground'>
                       {file.filename} ·{' '}
                       {t('feedbacks.attachmentPurged', {
-                        date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
-                          new Date(file.purgedAt),
-                        ),
+                        date: dateTimeText(file.purgedAt, locale),
                       })}
                     </span>
                   ) : (

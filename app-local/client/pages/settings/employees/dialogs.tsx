@@ -3,6 +3,7 @@ import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { useEffect, useId, useState, type ReactElement } from 'react';
 
 import { DateField } from '#components/erp/date-field';
+import { DetailFields } from '#components/erp/detail';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import {
@@ -521,19 +522,54 @@ export function DetailDialog({
           </div>
         ) : (
           <div className='grid gap-4'>
-            <dl className='grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2'>
-              <Detail label={t('employees.columns.employeeNo')} value={detail.employeeNo} />
-              <Detail label={t('employees.columns.name')} value={detail.name ?? '—'} />
-              <Detail label={t('employees.columns.username')} value={detail.username ?? '—'} />
-              <Detail label={t('employees.columns.primaryDepartment')} value={detail.primaryDepartmentName ?? '—'} />
-              <Detail label={t('employees.secondaryDepartments')} value={listNames(detail.secondaryDepartmentNames, locale)} />
-              <Detail label={t('employees.reportsTo')} value={detail.reportsToName ?? '—'} />
-              <Detail label={t('employees.columns.position')} value={detail.positionName ?? '—'} />
-              <Detail label={t('employees.columns.grade')} value={detail.gradeName ?? '—'} />
-              <Detail label={t('employees.columns.status')} value={t(detail.status === 'active' ? 'employees.active' : 'employees.left')} />
-              <Detail label={t('employees.columns.hiredOn')} value={detail.hiredOn} />
-              <Detail label={t('employees.leftOn')} value={detail.leftOn ?? '—'} />
-            </dl>
+            <DetailFields
+              layout='pair'
+              fields={[
+                {
+                  label: t('employees.columns.employeeNo'),
+                  value: detail.employeeNo,
+                },
+                { label: t('employees.columns.name'), value: detail.name ?? '—' },
+                {
+                  label: t('employees.columns.username'),
+                  value: detail.username ?? '—',
+                },
+                {
+                  label: t('employees.columns.primaryDepartment'),
+                  value: detail.primaryDepartmentName ?? '—',
+                },
+                {
+                  label: t('employees.secondaryDepartments'),
+                  value: listNames(detail.secondaryDepartmentNames, locale),
+                },
+                {
+                  label: t('employees.reportsTo'),
+                  value: detail.reportsToName ?? '—',
+                },
+                {
+                  label: t('employees.columns.position'),
+                  value: detail.positionName ?? '—',
+                },
+                {
+                  label: t('employees.columns.grade'),
+                  value: detail.gradeName ?? '—',
+                },
+                {
+                  label: t('employees.columns.status'),
+                  value: t(
+                    detail.status === 'active' ? 'employees.active' : 'employees.left',
+                  ),
+                },
+                {
+                  label: t('employees.columns.hiredOn'),
+                  value: detail.hiredOn,
+                },
+                {
+                  label: t('employees.leftOn'),
+                  value: detail.leftOn ?? '—',
+                },
+              ]}
+            />
             <section aria-label={t('employees.changes')} className='grid gap-2'>
               <Label>{t('employees.changes')}</Label>
               <ul className='grid gap-1 text-sm'>
@@ -556,15 +592,6 @@ export function DetailDialog({
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Detail({ label, value }: { readonly label: string; readonly value: string }): ReactElement {
-  return (
-    <div className='flex flex-col gap-0.5'>
-      <dt className='text-xs text-muted-foreground'>{label}</dt>
-      <dd className='break-words'>{value}</dd>
-    </div>
   );
 }
 

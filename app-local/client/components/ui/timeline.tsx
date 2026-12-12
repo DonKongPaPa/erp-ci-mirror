@@ -14,6 +14,7 @@ import { cn } from 'cn';
  * - 不再用 `Children.map` + `cloneElement` 往每一条里塞 `iconsize` 与「是不是最后一条」（本项目的
  *   可访问性 lint 把这几个 API 当成警告）：`iconsize` 走 context，最后一条自己判断。
  * - 没给 `title` 时不渲染空的标题行（时间线的每一条只有时间与正文）。
+ * - `description` 容许结构化正文（如一个列表），容器用 `div` 而不是 `p`，避免块级内容嵌在段落里。
  */
 
 const timelineVariants = cva('flex flex-col relative', {
@@ -73,8 +74,8 @@ interface TimelineItemProps extends React.HTMLAttributes<HTMLLIElement> {
   date?: string;
   /** Title of the timeline item */
   title?: string;
-  /** Description text */
-  description?: string;
+  /** Description text, or a structured body when a caller needs more than one line */
+  description?: React.ReactNode;
   /** Custom icon element */
   icon?: React.ReactNode;
   /** Color theme for the icon */
@@ -321,9 +322,9 @@ function TimelineIcon({
 function TimelineDescription({
   className,
   ...props
-}: React.HTMLAttributes<HTMLParagraphElement>): React.ReactElement {
+}: React.HTMLAttributes<HTMLDivElement>): React.ReactElement {
   return (
-    <p
+    <div
       className={cn(
         'max-w-2xl text-sm break-words text-muted-foreground',
         className,

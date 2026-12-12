@@ -388,7 +388,7 @@ describe('R-026 新建与编辑的门槛', () => {
         name: enUS.feedbacks.form.titleNew,
       });
       await userEvent.upload(
-        within(dialog).getByLabelText(enUS.feedbacks.form.attachments),
+        within(dialog).getByTestId('attachment-file-input'),
         new File(['abc'], 'photo.png', { type: 'image/png' }),
       );
       // S2b：失败项带「Attachment not uploaded: <原因句>」前缀，单独列在失败清单里。
@@ -614,7 +614,7 @@ describe('R-026 附件上传（S4 契约）', () => {
       });
 
       await userEvent.upload(
-        within(dialog).getByLabelText(enUS.feedbacks.form.attachments),
+        within(dialog).getByTestId('attachment-file-input'),
         png(),
       );
       await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
@@ -673,7 +673,7 @@ describe('R-026 附件上传（S4 契约）', () => {
       });
 
       await userEvent.upload(
-        within(dialog).getByLabelText(enUS.feedbacks.form.attachments),
+        within(dialog).getByTestId('attachment-file-input'),
         png(),
       );
       const message = enUS.feedbacks.errors[
@@ -731,7 +731,7 @@ describe('R-026 附件数量上限', () => {
           new File(['abc'], `photo-${index}.png`, { type: 'image/png' }),
       );
       await userEvent.upload(
-        within(dialog).getByLabelText(enUS.feedbacks.form.attachments),
+        within(dialog).getByTestId('attachment-file-input'),
         files,
       );
       await waitFor(() => expect(spy).toHaveBeenCalledTimes(10));
@@ -972,19 +972,27 @@ describe('R-026 稳定性', () => {
       expect(attachmentList, '附件多了内部滚动，不把按钮顶走').toHaveClass('overflow-y-auto');
       expect(messages, '提示区定高，空态也占位').toHaveClass('h-16');
       expect(messages, '提示过多时内部滚动，不顶走按钮').toHaveClass('overflow-y-auto');
-      expect(attachmentList.children).toHaveLength(0);
+      expect(within(attachmentList).queryAllByRole('listitem')).toHaveLength(0);
 
-      const fileInput = within(dialog).getByLabelText(enUS.feedbacks.form.attachments);
-      await userEvent.upload(fileInput, new File(['a'], 'one.png', { type: 'image/png' }));
-      await waitFor(() => expect(attachmentList.children).toHaveLength(1));
+      await userEvent.upload(
+        within(dialog).getByTestId('attachment-file-input'),
+        new File(['a'], 'one.png', { type: 'image/png' }),
+      );
+      await waitFor(() =>
+        expect(within(attachmentList).getAllByRole('listitem')).toHaveLength(1),
+      );
       expect(within(dialog).getByTestId('feedback-form-fields')).toBe(fields);
       expect(within(fields).getByRole('textbox', { name: enUS.feedbacks.form.productName })).toBe(product);
 
-      await userEvent.upload(fileInput, [
+      // 面板从空态切到有文件时换了一套布局，输入框会换节点，不能沿用旧引用。
+      await userEvent.upload(
+        within(dialog).getByTestId('attachment-file-input'), [
         new File(['b'], 'two.png', { type: 'image/png' }),
         new File(['c'], 'three.png', { type: 'image/png' }),
       ]);
-      await waitFor(() => expect(attachmentList.children).toHaveLength(3));
+      await waitFor(() =>
+        expect(within(attachmentList).getAllByRole('listitem')).toHaveLength(3),
+      );
       expect(within(dialog).getByTestId('feedback-form-fields')).toBe(fields);
       expect(attachmentList).toHaveClass('h-20');
 
@@ -1028,7 +1036,10 @@ describe('R-026 稳定性', () => {
     });
     // 等详情数据装配完，再量列表里的三个附件，不是空态。
     const attachmentList = await within(dialog).findByTestId('feedback-attachment-list');
-    expect(attachmentList.children).toHaveLength(3);
+    // 等三个附件真的装配完，不是空态就断言。
+    await waitFor(() =>
+      expect(within(attachmentList).getAllByRole('listitem')).toHaveLength(3),
+    );
     const body = dialog.querySelector('[data-slot="route-overlay-body"]');
     expect(body, '内容在可滚动体里').toHaveClass('overflow-y-auto');
     const actions = within(dialog).getByTestId('feedback-form-actions');

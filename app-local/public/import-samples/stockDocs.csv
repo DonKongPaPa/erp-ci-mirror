@@ -1,0 +1,3 @@
+docNo,docType,docDate,warehouseCode,itemCode,qty,remark
+RK-DEMO-001,in,2026-12-02,WH01,M2612110001,2,示例采购入库草稿
+CK-DEMO-002,out,2026-12-02,WH01,M2612110001,1,示例其他出库草稿

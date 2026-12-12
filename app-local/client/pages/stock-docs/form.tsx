@@ -1,7 +1,13 @@
-import { useApiClient, usePageBreadcrumb, useToaster } from '@nocobase/app-client';
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
+import {
+  resolveAssetUrl,
+  useApiClient,
+  usePageBreadcrumb,
+  useToaster,
+} from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
-import { ClipboardCheckIcon, PlusIcon, XIcon } from 'lucide-react';
+import { ClipboardCheckIcon, PlusIcon, UploadIcon, XIcon } from 'lucide-react';
 import {
   useEffect,
   useId,
@@ -17,11 +23,13 @@ import {
   useNavigate,
   useOutletContext,
   useParams,
+  useSearchParams,
 } from 'react-router';
 
 import { AmountField } from '#components/erp/amount-field';
 import { DateField } from '#components/erp/date-field';
 import { NumberField } from '#components/erp/number-field';
+import { TaxRateField } from '#components/erp/tax-rate-field';
 import {
   DocumentPage,
   DocumentSection,
@@ -34,20 +42,23 @@ import { partnerSideOfReason } from '../../../shared/partner-sides.js';
 import { PartnerSearchSelect } from '#components/erp/partner-search-select';
 import { archiveSelectLabels } from '#components/erp/select-labels';
 import {
-  defaultDictCode,
+  defaultDictRate,
   departmentChoices,
   dictChoices,
   personChoiceFrom,
   personChoices,
+  taxRateChoices,
   useDepartmentOptions,
   withKnownChoices,
   useDictEntries,
   usePersonOptions,
   type DictEntry,
   type DepartmentOption,
+  type OptionChoice,
   type PersonOption,
 } from '#components/erp/options';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { ImportFileButton } from '#components/erp/import-file-button';
 import { useRecord } from '#components/erp/record';
 import { FeedbackForm } from '#components/feedback-form';
 import { PendingButton } from '#components/pending-button';
@@ -80,11 +91,13 @@ import { Textarea } from '#components/ui/textarea';
 import { cn } from 'cn';
 
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
+import { usePrefillItem } from '#hooks/use-prefill-item';
 import { formatQty } from '../stock/format.js';
 import {
   ITEMS_RESOURCE,
   itemLabel,
   useInventoryLookup,
+  type ItemSummary,
 } from '../stock/lookup.js';
 import { INVENTORY_RESOURCE } from '../warehouses/page-id.js';
 
@@ -100,7 +113,7 @@ import type {
 import { INSPECTIONS_RESOURCE } from '../inspections/page-id.js';
 import { ScanField } from '#components/erp/scan-field';
 import { PRODUCT_UNITS_RESOURCE } from '../product-units/page-id.js';
-import { StockDocsClient, type StockDoc } from './client.js';
+import { StockDocsClient, type DocReason, type StockDoc } from './client.js';
 import { FqcPickerDialog } from './fqc-picker.js';
 import { InspectionPickerDialog } from './inspection-picker.js';
 import { OrderPickerDialog } from './order-picker.js';
@@ -122,6 +135,41 @@ const NONE = '__none__';
 const NUMBER = 'flex justify-end tabular-nums';
 const DASH = <span className='text-muted-foreground'>—</span>;
 
+/** RS-INV-006：解析行响应；items/warehouses 用来给不在已加载列表里的编码对出名称。 */
+interface StockLinePreviewResponse {
+  readonly preview?: {
+    readonly rows: readonly {
+      readonly row: number;
+      readonly values: Readonly<Record<string, string>>;
+      readonly ids: Readonly<Record<string, string>>;
+      readonly issues: readonly { readonly row: number; readonly message: string }[];
+    }[];
+    readonly items: readonly ItemSummary[];
+    readonly warehouses: readonly ImportedWarehouse[];
+  };
+}
+interface ImportedWarehouse {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly status: 'active' | 'inactive';
+}
+
+/** 一行什么都没填（默认税率不算内容）：导入前让位给文件里的行。 */
+const isBlankStockLine = (line: LineFormValues): boolean =>
+  line.itemId === '' &&
+  line.warehouseId === '' &&
+  line.qty.trim() === '' &&
+  line.batchNo.trim() === '' &&
+  line.note.trim() === '' &&
+  line.taxIncludedPrice.trim() === '' &&
+  line.taxExcludedPrice.trim() === '' &&
+  line.productionDate.trim() === '' &&
+  line.expiryDate.trim() === '' &&
+  line.baseQty.trim() === '' &&
+  line.unitRelation.trim() === '' &&
+  line.auxUnit.trim() === '';
+
 /**
  * 新建、编辑一张入库单或出库单（`…/new`、`…/:docId/edit`）：盖在列表（或单据）上的子页。
  * 表头是类型与备注，明细整张表可填，能加行、删行（删的是没保存的行）。保存后是草稿，不动库存。
@@ -135,10 +183,19 @@ export function StockDocFormPage({
   readonly mode: 'new' | 'edit';
 }): ReactElement {
   const { docId = '' } = useParams();
+  // RS-ITM-015：物品详情的开单按钮把物品 id 放在 query 上；编辑页不接受这个参数。
+  const [searchParams] = useSearchParams();
+  const prefillItemId = mode === 'new' ? (searchParams.get('itemId') ?? '') : '';
+  // RS-MFG-015：内部生产单详情把工单与完工入库类型放在 query 上。
+  const prefillWorkOrderId = mode === 'new' ? (searchParams.get('workOrderId') ?? '') : '';
+  const requestedReason = mode === 'new' ? (searchParams.get('reason') ?? '') : '';
+  const prefillReason = def.reasons.find((reason) => reason === requestedReason);
   const { t } = useTranslation();
   const view = useCan({ resource: INVENTORY_RESOURCE, action: 'stockView' });
   const write = useCan({ resource: INVENTORY_RESOURCE, action: 'stockWrite' });
   const itemView = useCan({ resource: ITEMS_RESOURCE, action: 'view' });
+  // 没有 items.view 就不发这条查询；查不到物品时 hook 返回 undefined，下面照常开空表。
+  const prefillItem = usePrefillItem(prefillItemId, itemView.can && mode === 'new');
   const warehouseView = useCan({
     resource: INVENTORY_RESOURCE,
     action: 'warehouseView',
@@ -178,7 +235,8 @@ export function StockDocFormPage({
   const taxRates = useDictEntries('tax_rate', dictView.can);
   const people = usePersonOptions(optionsView.can);
   const departments = useDepartmentOptions(optionsView.can);
-  const defaultTaxRate = defaultDictCode(taxRates.items);
+  const defaultTaxRate = defaultDictRate(taxRates.items);
+  const rateChoices = taxRateChoices(taxRates.items);
   const canWrite = write.can;
   const editing = mode === 'edit';
   const record = useRecord<StockDoc>(
@@ -245,6 +303,9 @@ export function StockDocFormPage({
       doc={doc}
       title={title}
       lookup={lookup}
+      prefillItem={prefillItem}
+      prefillWorkOrderId={prefillWorkOrderId}
+      prefillReason={prefillReason}
       canPick={canPick}
       priceView={priceView.can}
       canPickOrder={pickView.can}
@@ -256,6 +317,7 @@ export function StockDocFormPage({
       people={people.items}
       departments={departments.items}
       defaultTaxRate={defaultTaxRate}
+      taxRateChoices={rateChoices}
     />
   );
 }
@@ -266,6 +328,11 @@ interface StockDocFormProps {
   readonly doc: StockDoc | undefined;
   readonly title: string;
   readonly lookup: ReturnType<typeof useInventoryLookup>;
+  /** RS-ITM-015：`?itemId=` 查到的在用物品；undefined 表示不预填。 */
+  readonly prefillItem: ReturnType<typeof usePrefillItem>;
+  /** RS-MFG-015：`?workOrderId=` 与 `?reason=` 只在新建立单时生效。 */
+  readonly prefillWorkOrderId: string;
+  readonly prefillReason: DocReason | undefined;
   readonly canPick: boolean;
   readonly priceView: boolean;
   readonly canPickOrder: boolean;
@@ -278,6 +345,8 @@ interface StockDocFormProps {
   readonly people: readonly PersonOption[] | undefined;
   readonly departments: readonly DepartmentOption[] | undefined;
   readonly defaultTaxRate: string;
+  /** 明细税率的档位：value 是字典 rate、label 是名称。 */
+  readonly taxRateChoices: readonly OptionChoice[];
 }
 
 function StockDocForm({
@@ -285,6 +354,9 @@ function StockDocForm({
   doc,
   title,
   lookup,
+  prefillItem,
+  prefillWorkOrderId,
+  prefillReason,
   canPick,
   priceView,
   canPickOrder,
@@ -296,22 +368,76 @@ function StockDocForm({
   people,
   departments,
   defaultTaxRate,
+  taxRateChoices,
 }: StockDocFormProps): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
   const navigate = useNavigate();
   const location = useLocation();
+  const importLinesPath = '/settings/imports?kind=stockDocs';
+  // RS-INV-006：行导入按 inventory.stockWrite（建单权限）放行，与表单本身的写权限一致；
+  // 整单导入仍走系统设置，只有 root 能进，所以那一个入口继续按导入页权限收窄。
+  const wholeDocAccess = useCan({
+    resource: { type: 'page', id: 'imports' },
+    action: 'access',
+  });
   const client = useMemo(() => new StockDocsClient(api), [api]);
   const formId = useId();
-  const initial = useMemo(
-    () => (doc ? formOf(doc) : emptyForm(def.manualReason)),
-    [doc, def.manualReason],
-  );
+  const initial = useMemo(() => {
+    if (doc !== undefined) return formOf(doc);
+    const base = emptyForm(def.manualReason);
+    return {
+      ...base,
+      ...(prefillReason === undefined ? {} : { reason: prefillReason }),
+      ...(prefillWorkOrderId === '' ? {} : { workOrderId: prefillWorkOrderId }),
+    };
+  }, [doc, def.manualReason, prefillReason, prefillWorkOrderId]);
   const [values, setValues] = useState<DocFormValues>(initial);
+  // RS-ITM-015：按 id 查到物品后只设一次初值。用户已经在第一行选了物品就不覆盖，
+  // 之后的渲染也不再动它（以用户的选择为准）。
+  const prefillAppliedRef = useRef(false);
+  useEffect(() => {
+    if (doc !== undefined || !prefillItem || prefillAppliedRef.current) return;
+    prefillAppliedRef.current = true;
+    setValues((old) =>
+      old.lines[0] && !old.lines[0].itemId
+        ? {
+            ...old,
+            lines: old.lines.map((line, at) =>
+              at === 0 ? { ...line, itemId: prefillItem.id } : line,
+            ),
+          }
+        : old,
+    );
+  }, [doc, prefillItem]);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
+  // RS-INV-006：解析文件时锁住导入与保存。
+  const [importing, setImporting] = useState(false);
+  const [importedRefs, setImportedRefs] = useState<{
+    readonly items: readonly ItemSummary[];
+    readonly warehouses: readonly ImportedWarehouse[];
+  }>({ items: [], warehouses: [] });
+  // 列表最多翻十页，未必含这一件；并进去之后下拉名字与行内单位才显示得出来。
+  // RS-INV-006：文件导入的物料与仓库同样并进来，不在已加载列表里也对得出名称。
+  const itemsWithPrefill = useMemo(() => {
+    const base = prefillItem && !lookup.items.some((one) => one.id === prefillItem.id)
+      ? [...lookup.items, prefillItem]
+      : lookup.items;
+    const seen = new Set(base.map((one) => one.id));
+    return [...base, ...importedRefs.items.filter((one) => !seen.has(one.id))];
+  }, [lookup.items, prefillItem, importedRefs.items]);
+  const warehousesWithImported = useMemo(() => {
+    const seen = new Set(lookup.warehouses.map((one) => one.id));
+    return [...lookup.warehouses, ...importedRefs.warehouses.filter((one) => !seen.has(one.id))];
+  }, [lookup.warehouses, importedRefs.warehouses]);
+  const itemOf = (id: string) =>
+    itemsWithPrefill.find((one) => one.id === id) ?? lookup.item(id);
+  const warehouseOf = (id: string) =>
+    warehousesWithImported.find((one) => one.id === id);
   const [error, setError] = useState<string>();
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -395,6 +521,77 @@ function StockDocForm({
       ...old,
       lines: [...old.lines, { ...emptyLine(), taxRate: defaultTaxRate }],
     }));
+  };
+  /**
+   * RS-INV-006：文件发到解析行端点，回来的行填进当前表单；任一行有错整批不填，
+   * 只提示行号与原因。物料与仓库的编码在服务端解析成 id，页面用回传的摘要显示名称。
+   */
+  const importLines = async (file: File): Promise<void> => {
+    setImporting(true);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const result = await api.request<StockLinePreviewResponse>({
+        path: 'imports/stockDocLines/parse?preview=true',
+        method: 'POST',
+        body,
+      });
+      const preview = result.preview;
+      if (preview === undefined) {
+        toaster.show({ type: 'error', title: t('stockDocs.importLinesFailed') });
+        return;
+      }
+      const problems = preview.rows.flatMap((row) =>
+        row.issues.map((problem) =>
+          t('stockDocs.importLinesRowError', {
+            row: row.row,
+            message: problem.message,
+          }),
+        ),
+      );
+      if (problems.length > 0) {
+        toaster.show({
+          type: 'error',
+          title: t('stockDocs.importLinesFailed'),
+          description: problems.join('; '),
+        });
+        return;
+      }
+      const importedLines: LineFormValues[] = preview.rows.map((row) => ({
+        ...emptyLine(),
+        itemId: row.ids.itemId ?? '',
+        warehouseId: row.ids.warehouseId ?? '',
+        qty: row.values.qty ?? '',
+        batchNo: row.values.batchNo ?? '',
+        taxRate: row.values.taxRate ?? '',
+        note: row.values.note ?? '',
+      }));
+      setTouched(true);
+      setValues((old) => ({
+        ...old,
+        // 空行让位给导入行；已经填过的行保留在导入行前面，不静默丢用户输入。
+        lines: [...old.lines.filter((line) => !isBlankStockLine(line)), ...importedLines],
+      }));
+      setImportedRefs((old) => {
+        const itemIds = new Set(old.items.map((one) => one.id));
+        const warehouseIds = new Set(old.warehouses.map((one) => one.id));
+        return {
+          items: [...old.items, ...preview.items.filter((one) => !itemIds.has(one.id))],
+          warehouses: [
+            ...old.warehouses,
+            ...preview.warehouses.filter((one) => !warehouseIds.has(one.id)),
+          ],
+        };
+      });
+      toaster.show({
+        type: 'success',
+        title: t('stockDocs.importLinesDone', { count: importedLines.length }),
+      });
+    } catch (next) {
+      toaster.show({ type: 'error', title: errorText(next, t) });
+    } finally {
+      setImporting(false);
+    }
   };
   const [picking, setPicking] = useState(false);
   const [pickingInspection, setPickingInspection] = useState(false);
@@ -624,17 +821,17 @@ function StockDocForm({
   };
 
   // 已保存的行可能引用着停用的物料或仓库：留在清单里，这一行才显示得出名字。
-  const activeItems = lookup.items.filter((item) => item.status === 'active');
+  const activeItems = itemsWithPrefill.filter((item) => item.status === 'active');
   const usedItems = values.lines.flatMap((line) => {
-    const item = lookup.item(line.itemId);
+    const item = itemOf(line.itemId);
     return item && item.status !== 'active' ? [item] : [];
   });
   const itemOptions = [...new Map([...usedItems, ...activeItems].map((item) => [item.id, item])).values()].map(
     (item) => ({ value: item.id, label: itemLabel(item) }),
   );
-  const activeWarehouses = lookup.warehouses.filter((one) => one.status === 'active');
+  const activeWarehouses = warehousesWithImported.filter((one) => one.status === 'active');
   const usedWarehouses = values.lines.flatMap((line) => {
-    const one = lookup.warehouse(line.warehouseId);
+    const one = warehouseOf(line.warehouseId);
     return one && one.status !== 'active' ? [one] : [];
   });
   const warehouseOptions = [
@@ -1081,6 +1278,29 @@ function StockDocForm({
               {t('stockDocs.lineCount', { lines: values.lines.length })}
             </p>
             <div className='flex flex-wrap gap-2'>
+              {/* RS-INV-006：从文件导入明细把解析后的行填进当前表单（服务端回 id），
+                  有建单权限就能用；整单导入仍保留，只有 root 能进，只在新建页露出。 */}
+              {doc === undefined ? (
+                <ImportFileButton
+                  importLabel={t('stockDocs.importLines')}
+                  templateLabel={t('stockDocs.importLinesTemplate')}
+                  templateHref={resolveAssetUrl('/import-samples/stockDocLines.csv')}
+                  templateFilename='stockDocLines.csv'
+                  disabled={busy || importing}
+                  onFile={(file) => void importLines(file)}
+                />
+              ) : null}
+              {doc === undefined && wholeDocAccess.can ? (
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() => void navigate(importLinesPath)}
+                >
+                  <UploadIcon data-icon='inline-start' aria-hidden='true' />
+                  {t('stockDocs.importWholeDoc')}
+                </Button>
+              ) : null}
               {canPickOrder ? (
                 <Button
                   type='button'
@@ -1190,7 +1410,7 @@ function StockDocForm({
                 {values.lines.map((line, index) => {
                   const row = index + 1;
                   const prefix = `line.${index}.`;
-                  const item = lookup.item(line.itemId);
+                  const item = itemOf(line.itemId);
                   const stock =
                     showHand && line.itemId && line.warehouseId
                       ? hand.stock?.[stockKey({ ...line, batchNo: line.batchNo.trim() })]
@@ -1270,7 +1490,7 @@ function StockDocForm({
                         </>
                       ) : null}
                       <TableCell data-label={t('stockDocs.columns.unit')} className='text-muted-foreground'>
-                        {item?.unitCode || DASH}
+                        {item?.unitCode ? unitName(dictionaries.data, item.unitCode) : DASH}
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.qty')}>
                         <NumberField
@@ -1279,7 +1499,7 @@ function StockDocForm({
                           className={cn('w-28 text-right', NUMBER)}
                           min={0}
                           step={1}
-                          unit={item?.unitCode || undefined}
+                          unit={item?.unitCode ? unitName(dictionaries.data, item.unitCode) : undefined}
                           value={line.qty}
                           onChange={(value) => setLine(index, 'qty', value)}
                         />
@@ -1325,18 +1545,16 @@ function StockDocForm({
                         <LineError message={errors[`${prefix}auxUnit`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.taxRate')}>
-                        <NumberField
+                        <TaxRateField
                           id={idOf(`${prefix}taxRate`)}
                           label={t('stockDocs.lineTaxRate', { row })}
                           className={cn(NUMBER)}
-                          min={0}
-                          max={100}
-                          precision={2}
-                          step={0.01}
                           value={line.taxRate}
                           onChange={(value) => setLine(index, 'taxRate', value)}
+                          choices={taxRateChoices}
+                          error={errors[`${prefix}taxRate`]}
+                          rangeError={t('orderDocs.errors.taxRateInvalid')}
                         />
-                        <LineError message={errors[`${prefix}taxRate`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.productionDate')}>
                         <DateField

@@ -25,6 +25,10 @@ import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
 
 import { PROCESS_DOC_RESOURCE } from '#lib/process-documents';
 
+import { PURCHASE_ORDERS_RESOURCE } from '../purchase-orders/page-id.js';
+import { SALES_ORDERS_RESOURCE } from '../sales-orders/page-id.js';
+import { INVENTORY_RESOURCE } from '../warehouses/page-id.js';
+
 import {
   ItemsClient,
   type Item,
@@ -66,12 +70,28 @@ export default function ItemDetailPage(): ReactElement {
     resource: PROCESS_DOC_RESOURCE,
     action: 'maintain',
   });
+  // RS-ITM-015：开单入口按下游单据自己的建单动作显隐，不借 items.manage 放大授权。
+  const purchaseCreate = useCan({
+    resource: PURCHASE_ORDERS_RESOURCE,
+    action: 'create',
+  });
+  const salesCreate = useCan({
+    resource: SALES_ORDERS_RESOURCE,
+    action: 'create',
+  });
+  const stockWrite = useCan({
+    resource: INVENTORY_RESOURCE,
+    action: 'stockWrite',
+  });
   const pending =
     view.isPending ||
     manage.isPending ||
     purchasePrice.isPending ||
     salesPrice.isPending ||
-    processDocMaintain.isPending;
+    processDocMaintain.isPending ||
+    purchaseCreate.isPending ||
+    salesCreate.isPending ||
+    stockWrite.isPending;
   const record = useRecord<Item>(
     `items/${encodeURIComponent(itemId)}`,
     view.can,
@@ -91,6 +111,9 @@ export default function ItemDetailPage(): ReactElement {
             canViewPurchasePrice={purchasePrice.can}
             canViewSalesPrice={salesPrice.can}
             canMaintainProcessDocs={processDocMaintain.can}
+            canPurchaseCreate={purchaseCreate.can}
+            canSalesCreate={salesCreate.can}
+            canStockWrite={stockWrite.can}
             // 字典只是把编码换成名字：还没读到或读不到时照常显示这一条，编码照写。
             unit={
               dictionaries.data
@@ -117,6 +140,9 @@ function ItemDrawer({
   canViewPurchasePrice,
   canViewSalesPrice,
   canMaintainProcessDocs,
+  canPurchaseCreate,
+  canSalesCreate,
+  canStockWrite,
   unit,
   category,
 }: {
@@ -127,13 +153,17 @@ function ItemDrawer({
   readonly canViewPurchasePrice: boolean;
   readonly canViewSalesPrice: boolean;
   readonly canMaintainProcessDocs: boolean;
+  readonly canPurchaseCreate: boolean;
+  readonly canSalesCreate: boolean;
+  readonly canStockWrite: boolean;
   readonly unit: string;
   readonly category: string | null;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
-  const TAB_KEYS = ['info', 'relations', 'stock', 'boms', 'print', 'processDocs'] as const;
+  const TAB_KEYS = ['info', 'relations', 'stock', 'boms', 'print', 'processDocs', 'supplierQuotations'] as const;
   type ItemTab = (typeof TAB_KEYS)[number];
   const rawTab = params.get('tab') ?? '';
   const tab: ItemTab = (TAB_KEYS as readonly string[]).includes(rawTab)
@@ -268,9 +298,13 @@ function ItemDrawer({
           <TabsTrigger value='processDocs' className='px-3'>
             {t('processDocs.tab')}
           </TabsTrigger>
+          <TabsTrigger value='supplierQuotations' className='px-3'>
+            {t('items.tabs.supplierQuotations')}
+          </TabsTrigger>
         </TabsList>
       </Tabs>
       {tab === 'info' ? (
+        <>
         <DetailSection title={t('erp.detail.basic')}>
           <DetailFields
           fields={[
@@ -291,11 +325,25 @@ function ItemDrawer({
             { label: t('items.columns.englishName'), value: item.englishName },
             { label: t('items.columns.stockMin'), value: item.stockMin },
             { label: t('items.columns.stockMax'), value: item.stockMax },
+            // RS-ITM-013：总库存就是库存余额汇总（服务端 currentStock）；没有库存读动作时
+            // 服务端不回这个键，这一行也不画，不拿 0 冒充余额。
+            ...(canStock.can
+              ? [
+                  {
+                    label: t('items.columns.currentStock'),
+                    value: item.currentStock,
+                  },
+                ]
+              : []),
             ...(canViewPurchasePrice
               ? [
                   {
                     label: t('items.columns.basePurchasePrice'),
-                    value: item.basePurchasePrice,
+                    value:
+                      item.basePurchasePrice === null ||
+                      item.basePurchasePrice === undefined
+                        ? null
+                        : moneyText(locale, item.basePurchasePrice),
                   },
                 ]
               : []),
@@ -303,7 +351,11 @@ function ItemDrawer({
               ? [
                   {
                     label: t('items.columns.baseSalesPrice'),
-                    value: item.baseSalesPrice,
+                    value:
+                      item.baseSalesPrice === null ||
+                      item.baseSalesPrice === undefined
+                        ? null
+                        : moneyText(locale, item.baseSalesPrice),
                   },
                 ]
               : []),
@@ -323,6 +375,64 @@ function ItemDrawer({
           ]}
         />
         </DetailSection>
+        <DetailSection title={t('items.orderActions.title')}>
+          <p className='text-sm text-muted-foreground'>
+            {t('items.orderActions.description')}
+          </p>
+          <div className='flex flex-wrap gap-2'>
+            {canPurchaseCreate ? (
+              <Button
+                nativeButton={false}
+                render={
+                  <Link
+                    to={`/purchase-orders/new?itemId=${encodeURIComponent(item.id)}`}
+                  />
+                }
+              >
+                {t('items.orderActions.purchase')}
+              </Button>
+            ) : null}
+            {canSalesCreate ? (
+              <Button
+                nativeButton={false}
+                render={
+                  <Link
+                    to={`/sales-orders/new?itemId=${encodeURIComponent(item.id)}`}
+                  />
+                }
+              >
+                {t('items.orderActions.sales')}
+              </Button>
+            ) : null}
+            {canStockWrite ? (
+              <>
+                <Button
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/inbound-orders/new?itemId=${encodeURIComponent(item.id)}`}
+                    />
+                  }
+                >
+                  {t('items.orderActions.inbound')}
+                </Button>
+                <Button
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/outbound-orders/new?itemId=${encodeURIComponent(item.id)}`}
+                    />
+                  }
+                >
+                  {t('items.orderActions.outbound')}
+                </Button>
+              </>
+            ) : null}
+          </div>
+        </DetailSection>
+        </>
+      ) : tab === 'supplierQuotations' ? (
+        <SupplierQuotationsTab />
       ) : tab === 'processDocs' ? (
         <ProcessDocumentsPanel
           itemId={item.id}
@@ -550,6 +660,24 @@ function RelationsTab({
           ? <BomList rows={relations.boms} locale={locale} />
           : <Loading />
         : <NoPermission />}
+    </DetailSection>
+  );
+}
+
+/** 供应商报价由采购流水线做：物品详情这里只留空态说明与入口，不拉数据。 */
+function SupplierQuotationsTab(): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <DetailSection title={t('items.tabs.supplierQuotations')}>
+      <p role='status' className='text-sm text-muted-foreground'>
+        {t('items.supplierQuotations.placeholder')}
+      </p>
+      <Button
+        nativeButton={false}
+        render={<Link to='/supplier-quotations' />}
+      >
+        {t('items.supplierQuotations.viewList')}
+      </Button>
     </DetailSection>
   );
 }

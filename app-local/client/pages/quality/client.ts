@@ -393,6 +393,35 @@ export class QualityClient {
       .then(({ data }) => data);
   }
 
+  /**
+   * R-117 第一道分流：出货质量负责人确认类别/严重度并指定责任部门。
+   * 只在 review 之后、dispatch 之前调用；同 review / dispatch 的入参形状。
+   */
+  triage(
+    screeningId: string,
+    input: {
+      category?: string;
+      severity?: string;
+      departmentId?: string;
+    } = {},
+  ): Promise<{
+    id: string; screeningId: string; kind: 'triage';
+    category: string; severity: string; departmentId: string | null;
+    actorId: string; createdAt: string;
+  }> {
+    return this.api
+      .request<{ data: {
+        id: string; screeningId: string; kind: 'triage';
+        category: string; severity: string; departmentId: string | null;
+        actorId: string; createdAt: string;
+      } }>({
+        path: `quality/screenings/${encodeURIComponent(screeningId)}/triage`,
+        method: 'POST',
+        json: input,
+      })
+      .then(({ data }) => data);
+  }
+
   /** 确认一条初筛（还没有工单时）；有了工单就是改判，从工单详情发起。 */
   review(
     screeningId: string,

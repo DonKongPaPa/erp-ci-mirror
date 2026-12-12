@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import { DataTable } from '#components/data-table';
+import { DetailFields } from '#components/erp/detail';
 import { RowActions } from '#components/row-actions';
 import { redactRecipientAddresses } from '#lib/redact-recipients';
 import { SettingsModulePage } from './settings-module-page.js';
@@ -386,28 +387,27 @@ function LogDetail({ entry }: { readonly entry: LogEntry }): ReactElement {
   const { t, i18n } = useTranslation();
   return (
     <div className='flex flex-col gap-4'>
-      <dl className='grid grid-cols-2 gap-x-4 gap-y-2 text-sm'>
-        <dt className='text-muted-foreground'>
-          {t('notificationLogs.source')}
-        </dt>
-        <dd>
-          {entry.log.sourceReferenceId
-            ? `${entry.log.sourceType} · ${entry.log.sourceReferenceId}`
-            : entry.log.sourceType}
-        </dd>
-        <dt className='text-muted-foreground'>
-          {t('notificationLogs.status')}
-        </dt>
-        <dd>
-          {t(`notificationLogs.statusLabel.${entry.log.status}`, {
-            defaultValue: entry.log.status,
-          })}
-        </dd>
-        <dt className='text-muted-foreground'>
-          {t('notificationLogs.updatedAt')}
-        </dt>
-        <dd>{formatTime(entry.log.updatedAt, i18n.language)}</dd>
-      </dl>
+      <DetailFields
+        layout='pair'
+        fields={[
+          {
+            label: t('notificationLogs.source'),
+            value: entry.log.sourceReferenceId
+              ? `${entry.log.sourceType} · ${entry.log.sourceReferenceId}`
+              : entry.log.sourceType,
+          },
+          {
+            label: t('notificationLogs.status'),
+            value: t(`notificationLogs.statusLabel.${entry.log.status}`, {
+              defaultValue: entry.log.status,
+            }),
+          },
+          {
+            label: t('notificationLogs.updatedAt'),
+            value: formatTime(entry.log.updatedAt, i18n.language),
+          },
+        ]}
+      />
       {entry.deliveries.length === 0 ? (
         <p className='text-sm text-muted-foreground'>
           {t('notificationLogs.noDeliveries')}

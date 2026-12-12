@@ -12,6 +12,7 @@ import {
 } from 'react';
 
 import { DataTable } from '#components/data-table';
+import { DetailFields } from '#components/erp/detail';
 import { NumberField } from '#components/erp/number-field';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -293,6 +294,8 @@ function DepartmentDetails({
   const codeId = useId();
   const sortId = useId();
   const managerInputId = useId();
+  const typeFilterId = useId();
+  const parentFilterId = useId();
   // 负责人是成员，目录（最多 100 行）给出姓名；换人时用搜人端点找非成员，
   // 服务端会以 422 拒绝并提示先把他加成成员。
   const directory = useSettingsData<{ data: readonly MemberRow[] }>(
@@ -427,7 +430,7 @@ function DepartmentDetails({
                 />
               </div>
               <div className='flex flex-col gap-1.5'>
-                <Label>{t('departments.type')}</Label>
+                <Label htmlFor={typeFilterId}>{t('departments.type')}</Label>
                 <Select
                   items={KIND_KEYS.map((value) => ({
                     value,
@@ -436,7 +439,7 @@ function DepartmentDetails({
                   value={kind}
                   onValueChange={(value) => setKind(String(value))}
                 >
-                  <SelectTrigger aria-label={t('departments.type')}>
+                  <SelectTrigger id={typeFilterId} aria-label={t('departments.type')}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -449,13 +452,13 @@ function DepartmentDetails({
                 </Select>
               </div>
               <div className='flex flex-col gap-1.5'>
-                <Label>{t('departments.parent')}</Label>
+                <Label htmlFor={parentFilterId}>{t('departments.parent')}</Label>
                 <Select
                   items={parentOptions}
                   value={parentId}
                   onValueChange={(value) => setParentId(String(value))}
                 >
-                  <SelectTrigger aria-label={t('departments.parent')}>
+                  <SelectTrigger id={parentFilterId} aria-label={t('departments.parent')}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -546,38 +549,39 @@ function DepartmentDetails({
             </div>
           </>
         ) : (
-          <dl className='grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2'>
-            <Detail label={t('departments.name')} value={department.title} />
-            <Detail label={t('departments.code')} value={department.code} />
-            <Detail
-              label={t('departments.type')}
-              value={t(`departments.kind.${department.kind}`, {
-                defaultValue: department.kind,
-              })}
-            />
-            <Detail
-              label={t('departments.parent')}
-              value={
-                flattenTree(nodes).find(
-                  ({ node }) => node.id === department.parentId,
-                )?.node.title ?? t('departments.noParent')
-              }
-            />
-            <Detail
-              label={t('departments.sortOrder')}
-              value={String(department.sortOrder)}
-            />
-            <Detail
-              label={t('departments.manager')}
-              value={
-                (directory.data?.data ?? []).find(
-                  (row) => row.userId === department.managerId,
-                )?.name ??
-                department.managerId ??
-                t('departments.noManager')
-              }
-            />
-          </dl>
+          <DetailFields
+            layout='pair'
+            fields={[
+              { label: t('departments.name'), value: department.title },
+              { label: t('departments.code'), value: department.code },
+              {
+                label: t('departments.type'),
+                value: t(`departments.kind.${department.kind}`, {
+                  defaultValue: department.kind,
+                }),
+              },
+              {
+                label: t('departments.parent'),
+                value:
+                  flattenTree(nodes).find(
+                    ({ node }) => node.id === department.parentId,
+                  )?.node.title ?? t('departments.noParent'),
+              },
+              {
+                label: t('departments.sortOrder'),
+                value: String(department.sortOrder),
+              },
+              {
+                label: t('departments.manager'),
+                value:
+                  (directory.data?.data ?? []).find(
+                    (row) => row.userId === department.managerId,
+                  )?.name ??
+                  department.managerId ??
+                  t('departments.noManager'),
+              },
+            ]}
+          />
         )}
       </CardContent>
     </Card>
@@ -600,21 +604,6 @@ function ManagerSummary({
     );
   }
   return <span className='text-sm font-medium'>{name ?? id}</span>;
-}
-
-function Detail({
-  label,
-  value,
-}: {
-  readonly label: string;
-  readonly value: string;
-}): ReactElement {
-  return (
-    <div className='flex flex-col gap-0.5'>
-      <dt className='text-xs text-muted-foreground'>{label}</dt>
-      <dd className='break-words'>{value}</dd>
-    </div>
-  );
 }
 
 /** 成员区：分页列出、加成员、移出、设主部门、设负责人、批量调动。 */

@@ -4,7 +4,7 @@
  * 不按邮箱、手机号、工号匹配，也不回这些列。调用方按 `bizDict.view` / `bizOptions.view`
  * 判断有没有资格取数，这里只负责取数与拼成选项。
  */
-import { useApiClient } from '@nocobase/app-client';
+import { useApiClient, type ApiClient } from '@nocobase/app-client';
 import { useCallback, useEffect, useState } from 'react';
 
 import type { EntityPage } from '#components/erp/list-state';
@@ -30,6 +30,100 @@ const PAGE_SIZE = 100;
  */
 const PERSON_PAGE_SIZE = 20;
 const MAX_PAGES = 10;
+/**
+ * 同一 path 的选项只取一次，60 秒内复用：一页表单里同名下拉常常挂好几份，
+ * 卸载重挂也不该再发一遍。缓存按 ApiClient 实例分组，再按 path + pageSize 分键
+ * （人员的 pageSize 是 20）；换会话不会读到上一个身份取过的名单。
+ */
+const CACHE_TTL_MS = 60_000;
+interface CachedOptions {
+  readonly data: readonly unknown[];
+  readonly ts: number;
+}
+const optionCaches = new WeakMap<ApiClient, Map<string, CachedOptions>>();
+const optionInflights = new WeakMap<
+  ApiClient,
+  Map<string, Promise<readonly unknown[]>>
+>();
+
+function cacheKeyOf(path: string, pageSize: number, q: string): string {
+  return `${pageSize}\u0000${q}\u0000${path}`;
+}
+
+function cacheOf(api: ApiClient): Map<string, CachedOptions> {
+  let cache = optionCaches.get(api);
+  if (!cache) {
+    cache = new Map();
+    optionCaches.set(api, cache);
+  }
+  return cache;
+}
+
+function inflightOf(
+  api: ApiClient,
+): Map<string, Promise<readonly unknown[]>> {
+  let inflight = optionInflights.get(api);
+  if (!inflight) {
+    inflight = new Map();
+    optionInflights.set(api, inflight);
+  }
+  return inflight;
+}
+
+/** 先取第一页拿 total，剩下的页一次并发发出；整批结果进模块级缓存。 */
+async function fetchOptionPages<T>(
+  api: ApiClient,
+  path: string,
+  pageSize: number,
+  q: string,
+): Promise<readonly T[]> {
+  const key = cacheKeyOf(path, pageSize, q);
+  const cache = cacheOf(api);
+  const inflight = inflightOf(api);
+  const cached = cache.get(key);
+  if (cached) {
+    if (Date.now() - cached.ts < CACHE_TTL_MS) return cached.data as readonly T[];
+    cache.delete(key);
+  }
+  const pending = inflight.get(key);
+  if (pending) return pending as Promise<readonly T[]>;
+
+  const separator = path.includes('?') ? '&' : '?';
+  // q 走服务端：搜索词不进浏览器全量缓存的键之外，还得到达端点的 q 参数。
+  // 不传 q 时请求与旧版逐字节一致，现有调用点不受影响。
+  const querySuffix = q === '' ? '' : `&q=${encodeURIComponent(q)}`;
+  const pagePath = (page: number): string =>
+    `${path}${separator}page=${page}&pageSize=${pageSize}${querySuffix}`;
+  const request = (async () => {
+    // 第一页拿 total，剩下所有页一次并发发出：不再一页 await 完才发下一页。
+    const first = await api.request<EntityPage<T>>({ path: pagePath(1) });
+    const collected: T[] = [...first.items];
+    // 没有 total 的端点一页回完；有 total 时按 remaining/pageSize 算剩余页数，最多 MAX_PAGES 页。
+    const remaining =
+      first.total === undefined || first.items.length === 0
+        ? 0
+        : Math.min(
+            Math.ceil((first.total - collected.length) / pageSize),
+            MAX_PAGES - 1,
+          );
+    if (remaining > 0) {
+      const chunks = await Promise.all(
+        Array.from({ length: remaining }, (_, index) =>
+          api.request<EntityPage<T>>({ path: pagePath(index + 2) }),
+        ),
+      );
+      for (const chunk of chunks) collected.push(...chunk.items);
+    }
+    cache.set(key, { data: collected, ts: Date.now() });
+    return collected as readonly unknown[];
+  })();
+  inflight.set(key, request);
+  const clear = (): void => {
+    if (inflight.get(key) === request) inflight.delete(key);
+  };
+  void request.then(clear, clear);
+  return request as Promise<readonly T[]>;
+}
 
 /** 按 value 去重：`department-options` 这类端点没有 total，重键兜底在选项层做。 */
 function uniqueChoices(choices: readonly OptionChoice[]): OptionChoice[] {
@@ -41,11 +135,16 @@ function uniqueChoices(choices: readonly OptionChoice[]): OptionChoice[] {
   });
 }
 
-/** 把一个列表端点按页读完；`enabled` 为假时不发请求。 */
+/**
+ * 把一个列表端点按页读完；`enabled` 为假时不发请求。
+ * `q` 是可选的服务端搜索词：传了就随 page/pageSize 一起发到端点，由端点过滤；
+ * 不传时不改变任何现有调用点的请求形状。
+ */
 export function useOptionPage<T>(
   path: string,
   enabled: boolean,
   pageSize = PAGE_SIZE,
+  q = '',
 ): OptionPage<T> {
   const api = useApiClient();
   const [revision, setRevision] = useState(0);
@@ -58,32 +157,22 @@ export function useOptionPage<T>(
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    const collected: T[] = [];
     const load = async (): Promise<void> => {
-      const separator = path.includes('?') ? '&' : '?';
-      for (let page = 1; page <= MAX_PAGES; page += 1) {
-        const chunk = await api.request<EntityPage<T>>({
-          path: `${path}${separator}page=${page}&pageSize=${pageSize}`,
-          signal: controller.signal,
-        });
-        collected.push(...chunk.items);
-        // 没有 total 的端点一次回全部，按单页处理；否则 undefined 让判停条件永假，重复拼页会重键。
-        if (
-          chunk.items.length === 0 ||
-          chunk.total === undefined ||
-          collected.length >= chunk.total
-        )
-          break;
-      }
-      if (!controller.signal.aborted) setResult({ path, data: collected });
+      // reload 之后即使同一 path 已有缓存，也要重新取。
+      if (revision > 0) cacheOf(api).delete(cacheKeyOf(path, pageSize, q));
+      const data = await fetchOptionPages<T>(api, path, pageSize, q);
+      if (!controller.signal.aborted) setResult({ path, data: [...data] });
     };
     void load().catch((error: unknown) => {
       if (!controller.signal.aborted) setResult({ path, error });
     });
     return () => controller.abort();
-  }, [api, path, enabled, revision, pageSize]);
+  }, [api, path, enabled, revision, pageSize, q]);
 
-  const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const reload = useCallback(() => {
+    cacheOf(api).delete(cacheKeyOf(path, pageSize, q));
+    setRevision((value) => value + 1);
+  }, [api, path, pageSize, q]);
   const current = result.path === path;
   const data = current ? result.data : undefined;
   const error = current ? result.error : undefined;
@@ -127,12 +216,38 @@ export function dictChoices(
   );
 }
 
-/** 默认税率：有「设常用」的取它，否则取 sort 最小的一条（R-072 不变量 2）。 */
+/**
+ * 字典默认 code（按 code 取值的字典用，如 settlement / project）。
+ * 税率请改用 `defaultDictRate`：tax_rate 的 code 是 TR-xx，不是给明细填的数值。
+ */
 export function defaultDictCode(entries: readonly DictEntry[] | undefined): string {
   const sorted = [...(entries ?? [])].sort(
     (a, b) => Number(b.isDefault) - Number(a.isDefault) || a.sort - b.sort,
   );
   return sorted[0]?.code ?? '';
+}
+
+function sortedByDefault(entries: readonly DictEntry[] | undefined): DictEntry[] {
+  return [...(entries ?? [])].sort(
+    (a, b) => Number(b.isDefault) - Number(a.isDefault) || a.sort - b.sort,
+  );
+}
+
+/** 默认税率档位：沿用「设常用优先、sort 次之」的排序，但取 rate（R-072 不变量 2）。 */
+export function defaultDictRate(entries: readonly DictEntry[] | undefined): string {
+  const rate = sortedByDefault(entries)[0]?.rate;
+  return rate === null || rate === undefined ? '' : String(rate);
+}
+
+/** 税率档位下拉：value 是字典的 rate（数值字符串），label 是字典名称；无数值的项不成档位。 */
+export function taxRateChoices(
+  entries: readonly DictEntry[] | undefined,
+): OptionChoice[] {
+  return uniqueChoices(
+    sortedByDefault(entries)
+      .filter((entry) => entry.rate !== null && entry.rate !== undefined)
+      .map((entry) => ({ value: String(entry.rate), label: entry.name })),
+  );
 }
 
 export interface PersonOption {

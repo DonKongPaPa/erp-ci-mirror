@@ -1,14 +1,8 @@
-/** 单据与流水的时刻：年月日时分。解析不了就原样显示，不让坏数据把页面打崩。 */
+import { dateTimeText } from '#lib/format';
+
+/** 单据与流水的时刻：走全站固定时区的年月日时分。 */
 export function formatDateTime(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return dateTimeText(value, locale);
 }
 
 /** 数量：小数最多四位（契约里 qty 是 decimal(18,4)），没有小数就不补零。 */
@@ -18,12 +12,12 @@ export function formatQty(value: number, locale: string): string {
   );
 }
 
-/** 金额：至少两位小数、最多四位（基准价是 decimal(18,4)），带千分位。 */
+/** 金额：至少两位小数、最多四位（基准价是 decimal(18,4)），带千分位与货币符号。 */
 export function formatAmount(value: number, locale: string): string {
-  return new Intl.NumberFormat(locale, {
+  return `¥${new Intl.NumberFormat(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 4,
-  }).format(value);
+  }).format(value)}`;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/u;

@@ -212,6 +212,30 @@ export interface ConvertResult {
   readonly salesOrderId: string;
 }
 
+/**
+ * 导入通道的草稿输入：客户已经按编码解析成 id，其余字段原样带进来；明细固定一行。
+ * 键名只在本模块拼一次，导入工具不必知道报价单头的字段名。
+ */
+export function importedQuotationInput(
+  customerId: string,
+  input: {
+    readonly quoteDate?: string;
+    readonly validUntil?: string | null;
+    readonly warehouseId?: string | null;
+    readonly remark?: string | null;
+    readonly line: QuotationLineInput;
+  },
+): CreateQuotationInput {
+  return {
+    customerId,
+    quoteDate: input.quoteDate,
+    validUntil: input.validUntil,
+    warehouseId: input.warehouseId,
+    remark: input.remark,
+    lines: [input.line],
+  };
+}
+
 interface HeaderRow {
   id: string;
   doc_no: string;
@@ -537,7 +561,13 @@ export interface QuotationReader {
 }
 
 export interface QuotationMutations {
-  create(input: CreateQuotationInput, byUserId: string, requestId: string): Promise<QuotationRecord>;
+  /** 导入通道传事务，整批落在同一个事务里；普通端点不传，自己开事务。 */
+  create(
+    input: CreateQuotationInput,
+    byUserId: string,
+    requestId: string,
+    transaction?: DatabaseConnection,
+  ): Promise<QuotationRecord>;
   update(id: string, input: UpdateQuotationInput, byUserId: string, requestId: string): Promise<QuotationRecord>;
   confirm(id: string, byUserId: string, requestId: string): Promise<QuotationRecord>;
   convert(id: string, byUserId: string, requestId: string): Promise<ConvertResult>;
@@ -723,11 +753,16 @@ export class DatabaseQuotationMutations implements QuotationMutations {
     }));
   }
 
-  public async create(input: CreateQuotationInput, byUserId: string, requestId: string): Promise<QuotationRecord> {
+  public async create(
+    input: CreateQuotationInput,
+    byUserId: string,
+    requestId: string,
+    transaction?: DatabaseConnection,
+  ): Promise<QuotationRecord> {
     validateLines(input.lines);
     const quoteDate = input.quoteDate ?? today();
     validateValidity(quoteDate, input.validUntil);
-    return await this.inTransaction(undefined, async (tx) => {
+    return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
       if (input.customerId !== undefined && input.customerId !== null) {
         await requireCustomer(knex, input.customerId);

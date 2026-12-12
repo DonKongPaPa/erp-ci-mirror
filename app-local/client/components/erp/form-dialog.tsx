@@ -459,11 +459,14 @@ export function CheckRow({
   readonly onCheckedChange: (checked: boolean) => void;
   readonly className?: string;
 }): ReactElement {
+  const id = useId();
   return (
     <Label
+      htmlFor={id}
       className={cn('h-8 w-fit items-center gap-2 font-normal', className)}
     >
       <Checkbox
+        id={id}
         aria-label={label}
         checked={checked}
         onCheckedChange={(next) => onCheckedChange(next === true)}

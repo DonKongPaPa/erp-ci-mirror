@@ -1,5 +1,13 @@
 [
   {
+    "file": "client/components/erp/tax-rate-field.tsx",
+    "rule": "arbitrary-value",
+    "tokens": {
+      "min-w-[12rem]": 1
+    },
+    "reason": "明细税率输入框很窄，弹层跟触发器宽度会把档位名逐字竖排；12rem 是可读下限，界面规范 F7 允许的控件固定宽度。2026-12-04 用户反馈，测试守此宽度。"
+  },
+  {
     "file": "client/components/attachment-list.tsx",
     "rule": "arbitrary-value",
     "tokens": {
@@ -323,5 +331,13 @@
       "space-y-4": 1
     },
     "reason": "启动占位页面的纵向堆叠；随页面整改过一次界面检查再改。"
+  },
+  {
+    "file": "client/pages/approvals/Timeline.tsx",
+    "rule": "icon",
+    "tokens": {
+      "TimelineIcon from '#components/ui/timeline'": 1
+    },
+    "reason": "shadcn 系时间轴组件（ui/timeline）的结构零件名，渲染的是时间轴圆点，不是界面图标；页面的图标仍全部来自 lucide-react。"
   }
 ]

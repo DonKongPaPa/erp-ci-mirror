@@ -39,6 +39,10 @@ export const REVIEW_FACTORS = [
 ] as const;
 export type Factor = (typeof REVIEW_FACTORS)[number];
 export type ReviewStatus = 'draft' | 'submitted' | 'confirmed' | 'void';
+/** RS-PUR-023：待办共用评审表；kind 决定来源订单落在 sales_orders 还是 purchase_orders。 */
+export type ReviewKind = 'sales' | 'purchase';
+const orderTableOf = (kind: ReviewKind): 'sales_orders' | 'purchase_orders' =>
+  kind === 'purchase' ? 'purchase_orders' : 'sales_orders';
 
 export type ReviewRuleCode =
   | 'not-found'
@@ -89,6 +93,7 @@ export interface PersonRef {
 export interface OrderReview {
   readonly id: string;
   readonly salesOrderId: string;
+  readonly kind: ReviewKind;
   readonly status: ReviewStatus;
   readonly reviewer: PersonRef;
   readonly reviewedAt: string;
@@ -109,6 +114,7 @@ export interface OrderReview {
 export type OrderReviewSummary = Omit<OrderReview, 'lines' | 'salesOrder'>;
 
 export interface ReviewListQuery {
+  readonly kind?: ReviewKind;
   readonly salesOrderId?: string;
   readonly status?: ReviewStatus;
   readonly reviewerUserId?: string;
@@ -119,6 +125,7 @@ export interface ReviewListQuery {
 }
 
 export interface CreateReviewInput {
+  readonly kind: ReviewKind;
   readonly salesOrderId: string;
   readonly reviewerUserId: string;
   readonly lines: readonly ReviewLineInput[];
@@ -167,7 +174,9 @@ export interface OrderReviewMutations {
 
 interface ReviewRow {
   id: string;
+  /** RS-PUR-023：列名沿用 sales_order_id；kind=purchase 时这里存的是采购订单 id，不是销售订单 id。 */
   sales_order_id: string;
+  kind: ReviewKind;
   status: ReviewStatus;
   reviewer_user_id: string;
   reviewed_at: string | Date;
@@ -242,6 +251,7 @@ function summaryOf(row: ReviewRow): OrderReviewSummary {
   return {
     id: row.id,
     salesOrderId: row.sales_order_id,
+    kind: row.kind,
     status: row.status,
     reviewer: { userId: row.reviewer_user_id, name: '' },
     reviewedAt: shanghaiTimestamp(row.reviewed_at),
@@ -284,6 +294,8 @@ export class DatabaseOrderReviewReader implements OrderReviewReader {
   }> {
     const knex = await this.knex();
     const base = knex<ReviewRow>('order_reviews').modify((builder) => {
+      // 显式 kind 才按来源裁剪；老调用不带 kind 时形状不变，不会漏掉既有评审。
+      if (query.kind !== undefined) void builder.where('kind', query.kind);
       if (query.salesOrderId !== undefined) void builder.where('sales_order_id', query.salesOrderId);
       if (query.status !== undefined) void builder.where('status', query.status);
       if (query.reviewerUserId !== undefined) void builder.where('reviewer_user_id', query.reviewerUserId);
@@ -316,7 +328,7 @@ export class DatabaseOrderReviewReader implements OrderReviewReader {
     const [lines, order, displays] = await Promise.all([
       knex<ReviewLineRow>('order_review_lines')
         .where({ review_id: row.id }).orderBy('id', 'asc'),
-      knex<OrderRow>('sales_orders')
+      knex<OrderRow>(orderTableOf(row.kind))
         .select('id', 'order_no', 'order_date', 'status').where({ id: row.sales_order_id }).first(),
       this.people.displayByIds([row.reviewer_user_id]),
     ]);
@@ -365,16 +377,17 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
 
   private async requireOrder(
     knex: Knex,
-    salesOrderId: string,
+    orderId: string,
+    kind: ReviewKind = 'sales',
     lock = false,
   ): Promise<OrderRow> {
-    let query = knex<OrderRow>('sales_orders')
+    let query = knex<OrderRow>(orderTableOf(kind))
       .select('id', 'order_no', 'order_date', 'status')
-      .where({ id: salesOrderId });
+      .where({ id: orderId });
     if (lock) query = query.forUpdate();
     const order = await query.first();
     if (order === undefined || order.status === 'cancelled') {
-      fail('order-invalid', salesOrderId);
+      fail('order-invalid', orderId);
     }
     return order;
   }
@@ -418,7 +431,7 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
     const [lines, order, displays] = await Promise.all([
       knex<ReviewLineRow>('order_review_lines')
         .where({ review_id: row.id }).orderBy('id', 'asc'),
-      knex<OrderRow>('sales_orders')
+      knex<OrderRow>(orderTableOf(row.kind))
         .select('id', 'order_no', 'order_date', 'status')
         .where({ id: row.sales_order_id }).first(),
       this.people.displayByIds([row.reviewer_user_id]),
@@ -449,12 +462,13 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
     await this.requireActivePerson(input.reviewerUserId);
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
-      await this.requireOrder(knex, input.salesOrderId);
+      await this.requireOrder(knex, input.salesOrderId, input.kind);
       const now = new Date().toISOString();
       const id = randomUUID();
       await knex('order_reviews').insert({
         id,
         sales_order_id: input.salesOrderId,
+        kind: input.kind,
         status: 'draft',
         reviewer_user_id: input.reviewerUserId,
         reviewed_at: now,
@@ -563,18 +577,22 @@ export class DatabaseOrderReviewMutations implements OrderReviewMutations {
       const row = await this.requireReview(knex, id);
       // 锁之前的快照：旧的一轮评审在这里就算「待替代」；等锁期间新出现的才是并发冲突。
       const before = await knex<ReviewRow>('order_reviews')
-        .select('id').where({ sales_order_id: row.sales_order_id, status: 'confirmed' })
+        .select('id').where({
+          sales_order_id: row.sales_order_id, kind: row.kind, status: 'confirmed',
+        })
         .whereNot('id', id);
       const beforeIds = new Set(before.map((entry) => entry.id));
       // 锁住订单头：同一订单的两次确认在这里串行，第二次能看到第一次的 confirmed。
-      const order = await this.requireOrder(knex, row.sales_order_id, true);
+      const order = await this.requireOrder(knex, row.sales_order_id, row.kind, true);
       const fresh = await this.requireReview(knex, id, true);
       if (fresh.status !== 'submitted') fail('not-submitted', fresh.status);
       if (confirmedDeliveryDate < (day(order.order_date) ?? '')) {
         fail('delivery-invalid', confirmedDeliveryDate);
       }
       const others = await knex<ReviewRow>('order_reviews')
-        .select('id').where({ sales_order_id: row.sales_order_id, status: 'confirmed' })
+        .select('id').where({
+          sales_order_id: row.sales_order_id, kind: row.kind, status: 'confirmed',
+        })
         .whereNot('id', id);
       if (others.some((entry) => !beforeIds.has(entry.id))) {
         fail('confirmed-exists', row.sales_order_id);

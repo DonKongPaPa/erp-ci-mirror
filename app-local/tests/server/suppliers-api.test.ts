@@ -13,6 +13,7 @@ import { expect } from 'vitest';
 
 import { createItem } from '../helpers/inventory.js';
 import {
+  createDictEntry,
   createEmployee,
   get,
   jsonOf,
@@ -49,6 +50,13 @@ const writeWithKey = (body: unknown, method = 'POST'): RequestInit => ({
   body: JSON.stringify(body),
 });
 const patch = (body: unknown): RequestInit => writeWithKey(body, 'PATCH');
+const remove = (): RequestInit => ({
+  method: 'DELETE',
+  headers: {
+    origin: ORIGIN,
+    'Idempotency-Key': `${Date.now()}.${randomUUID()}`,
+  },
+});
 const create = async (session: TestSession, body: Row): Promise<Row> => {
   const response = await session.fetch('/suppliers', writeWithKey(body));
   if (response.status !== 201) {
@@ -660,4 +668,202 @@ test('R-015 第三批: 列表按 displayStatus 与自定义字段名称+值精�
   expect(nameOnly.status).toBe(400);
   const valueOnly = await admin.fetch('/suppliers?customFieldValue=13%25', get());
   expect(valueOnly.status).toBe(400);
+}, TIMEOUT);
+
+test('RS-PUR-012 / RS-PUR-007：绑定账号与两项状态可建可改，PATCH 只改发来的键', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const created = await create(admin, {
+    name: uniqueName('状态与绑定账号供应商'),
+    legacyAccount: 'BZ-SUP-4477',
+    hiddenFromMall: true,
+  });
+  const id = String(created.id);
+  expect(created).toMatchObject({
+    legacyAccount: 'BZ-SUP-4477',
+    hiddenFromMall: true,
+    isRecommended: null,
+  });
+  expect((await raw(connection, 'suppliers', { id }))[0]).toMatchObject({
+    legacyAccount: 'BZ-SUP-4477',
+    hiddenFromMall: true,
+    isRecommended: null,
+  });
+
+  const patched = await jsonOf(
+    await admin.fetch(`/suppliers/${id}`, patch({ isRecommended: true })),
+  );
+  // 只发推荐这一键，隐藏状态与绑定账号保持原值。
+  expect(patched).toMatchObject({
+    isRecommended: true,
+    hiddenFromMall: true,
+    legacyAccount: 'BZ-SUP-4477',
+  });
+  expect((await raw(connection, 'suppliers', { id }))[0]).toMatchObject({
+    isRecommended: true,
+    hiddenFromMall: true,
+    legacyAccount: 'BZ-SUP-4477',
+  });
+  const detail = await jsonOf(await admin.fetch(`/suppliers/${id}`, get()));
+  expect(detail).toMatchObject({
+    isRecommended: true,
+    hiddenFromMall: true,
+    legacyAccount: 'BZ-SUP-4477',
+  });
+  const list = await jsonOf(await admin.fetch('/suppliers?page=1&pageSize=100', get()));
+  expect(
+    (list.items as Row[]).find((row) => row.id === id),
+  ).toMatchObject({
+    isRecommended: true,
+    hiddenFromMall: true,
+    legacyAccount: 'BZ-SUP-4477',
+  });
+}, TIMEOUT);
+
+/** 库里 changeSummary 是 JSON 文本；与操作记录测试同口径先解析。 */
+const summaryOf = (row: Row): { changed: Row[] } => {
+  const raw = row.changeSummary;
+  if (typeof raw === 'string') return JSON.parse(raw) as { changed: Row[] };
+  return (raw ?? { changed: [] }) as { changed: Row[] };
+};
+const entryOf = (row: Row, field: string): Row | undefined =>
+  summaryOf(row).changed.find((entry) => entry.field === field);
+
+test('P0: 删供应商联系人后详情不再出现；删主联系人清档案指针；别的档案与别的侧 404；无 update 403；留操作记录', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const supplier = await create(admin, { name: uniqueName('删除联系人') });
+  const other = await create(admin, { name: uniqueName('别家删除') });
+  const id = String(supplier.id);
+
+  const primary = await jsonOf(await admin.fetch(`/suppliers/${id}/contacts`, writeWithKey({
+    name: '主联系人', title: '采购员', email: `p${unique('x')}@example.test`, isPrimary: true,
+  })));
+  const second = await jsonOf(await admin.fetch(`/suppliers/${id}/contacts`, writeWithKey({
+    name: '普通联系人', title: '助理', isPrimary: false,
+  })));
+  expect((await raw(connection, 'suppliers', { id }))[0]?.primaryContactId).toBe(primary.id);
+
+  // 拿别的供应商档案的 id 删：404，联系人原样保留（按 ownerId 限定）。
+  const foreign = await admin.fetch(
+    `/suppliers/${String(other.id)}/contacts/${String(primary.id)}`, remove(),
+  );
+  expect(foreign.status).toBe(404);
+  expect((await jsonOf(foreign)).error?.reason).toBe('SUPPLIER_CONTACT_NOT_FOUND');
+  expect(await raw(connection, 'contacts', { id: String(primary.id) })).toHaveLength(1);
+
+  // 客户侧的联系人 id 拿到供应商路由下：ownerType 不符，同样 404。
+  const customer = await createCustomer(admin, { name: uniqueName('跨侧联系人') });
+  const customerContact = await jsonOf(
+    await admin.fetch(`/customers/${String(customer.id)}/contacts`, writeWithKey({
+      name: '客户联系人',
+    })),
+  );
+  const crossSide = await admin.fetch(
+    `/suppliers/${id}/contacts/${String(customerContact.id)}`, remove(),
+  );
+  expect(crossSide.status).toBe(404);
+  expect((await jsonOf(crossSide)).error?.reason).toBe('SUPPLIER_CONTACT_NOT_FOUND');
+  expect(await raw(connection, 'contacts', { id: String(customerContact.id) })).toHaveLength(1);
+
+  // 只有 suppliers.view 的会话：403，联系人原样保留。
+  const reader = await createRoleSession(admin, testApp, 'p0delsup', [
+    { resource: { type: 'composite', id: 'suppliers' }, actions: [{ action: 'view' }] },
+  ]);
+  const denied = await reader.session.fetch(
+    `/suppliers/${id}/contacts/${String(primary.id)}`, remove(),
+  );
+  expect(denied.status).toBe(403);
+  expect(await raw(connection, 'contacts', { id: String(primary.id) })).toHaveLength(1);
+
+  // 删主联系人：204；档案的 primaryContactId 清空；另一条联系人保留且不带主标记。
+  const removed = await admin.fetch(`/suppliers/${id}/contacts/${String(primary.id)}`, remove());
+  expect(removed.status, `删联系人失败：${await removed.clone().text()}`).toBe(204);
+  expect(await raw(connection, 'contacts', { id: String(primary.id) })).toHaveLength(0);
+  expect((await raw(connection, 'suppliers', { id }))[0]?.primaryContactId).toBeNull();
+  const detail = await jsonOf(await admin.fetch(`/suppliers/${id}`, get()));
+  expect(detail.contacts).toEqual([expect.objectContaining({
+    id: second.id, name: '普通联系人', isPrimary: false,
+  })]);
+  expect((await raw(connection, 'contacts', { ownerId: id, ownerType: 'supplier', isPrimary: true })))
+    .toHaveLength(0);
+
+  // 恰有一条 remove_contact：标题记值，姓名 / 邮箱只记改过。
+  const logs = (await connection.query.selectFrom('operationLogs').selectAll().execute() as Row[])
+    .filter((row) => row.docId === id && row.action === 'remove_contact');
+  expect(logs).toHaveLength(1);
+  expect(logs[0]?.docType).toBe('suppliers');
+  expect(entryOf(logs[0]!, 'isPrimary')).toEqual({ field: 'isPrimary', before: true });
+  expect(entryOf(logs[0]!, 'title')).toEqual({ field: 'title', before: '采购员' });
+  for (const field of ['name', 'email']) {
+    expect(entryOf(logs[0]!, field), `${field} 只记改过`).toEqual({ field, changed: true });
+  }
+  expect(JSON.stringify(logs[0]!.changeSummary)).not.toContain('主联系人');
+  expect(JSON.stringify(logs[0]!.changeSummary)).not.toContain('@example.test');
+}, TIMEOUT);
+
+test('P0：供应商联系人的社媒类型 / 账号 / 部门 / 决策角色照客户侧口径落库并回读', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  for (const [dictType, code] of [
+    ['social_media_type', 'IM'],
+    ['decision_role', 'DECIDER'],
+  ] as const) {
+    await createDictEntry(connection, dictType, code);
+  }
+  const supplier = await create(admin, { name: uniqueName('联系人复刻') });
+  const id = String(supplier.id);
+
+  // 新建路径：四列都写进去，回包带同样的值。
+  const contact = await jsonOf(await admin.fetch(`/suppliers/${id}/contacts`, writeWithKey({
+    name: '复刻联系人',
+    socialMediaType: 'IM',
+    socialAccount: 'fake-supplier-account',
+    department: '虚构部门',
+    decisionRole: 'DECIDER',
+  })));
+  expect(contact).toMatchObject({
+    socialMediaType: 'IM',
+    socialAccount: 'fake-supplier-account',
+    department: '虚构部门',
+    decisionRole: 'DECIDER',
+  });
+  const detail = await jsonOf(await admin.fetch(`/suppliers/${id}`, get()));
+  expect(detail.contacts[0]).toMatchObject({
+    socialMediaType: 'IM',
+    socialAccount: 'fake-supplier-account',
+    department: '虚构部门',
+    decisionRole: 'DECIDER',
+  });
+
+  // 更新路径：同样四列，不是只在新建那条路上管住。
+  const updated = await jsonOf(
+    await admin.fetch(`/suppliers/${id}/contacts/${String(contact.id)}`, patch({
+      socialMediaType: 'IM',
+      socialAccount: 'changed-account',
+      department: '新部门',
+      decisionRole: null,
+    })),
+  );
+  expect(updated).toMatchObject({
+    socialAccount: 'changed-account',
+    department: '新部门',
+    decisionRole: null,
+  });
+
+  // 不在字典里的码被拒，库里保留上一次的值。
+  const rejected = await admin.fetch(
+    `/suppliers/${id}/contacts/${String(contact.id)}`,
+    patch({ socialMediaType: 'MISSING', department: '不应落库' }),
+  );
+  expect(rejected.status).toBe(422);
+  expect((await jsonOf(rejected)).error?.reason).toBe('SUPPLIER_DICT_CODE_INVALID');
+  expect((await raw(connection, 'contacts', { id: String(contact.id) }))[0]).toMatchObject({
+    socialMediaType: 'IM',
+    department: '新部门',
+  });
 }, TIMEOUT);

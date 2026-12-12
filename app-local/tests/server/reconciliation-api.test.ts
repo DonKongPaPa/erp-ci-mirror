@@ -169,6 +169,9 @@ test('开票：回写销售订单已开票金额，同订单两笔是之和，�
   const again = await finance.fetch(`/sale-invoice-records/${String(second.id)}/confirm`, write());
   expect(again.status, '重复 confirm 422').toBe(422);
   expect((await jsonOf(again)).error?.reason).toBe('FINANCE_NOT_DRAFT');
+  // 重复 confirm 被拒之后不能回写：422 之后重读金额，仍停在第一次 confirm + 作废后的 20。
+  const afterAgain = await jsonOf(await admin.fetch(`/sales-orders/${String(order.id)}`, get()));
+  expect(afterAgain.invoicedAmount, '重复 confirm 不得改动已开票金额').toBe(20);
 }, TIMEOUT);
 
 test('应收对账单：出库单快照只读；收入与开票两腿都到才 settled，作废回退', async ({
@@ -232,6 +235,11 @@ test('应收对账单：出库单快照只读；收入与开票两腿都到才 s
     await finance.fetch('/receivable-recons/options?q=', get()), 200,
   );
   expect(options.items?.some((item) => item.id === recon.id)).toBe(true);
+  // RS-FIN-010：下拉带回客户摘要，绑定后只读客户框直接用它。
+  expect((options.items as Row[]).find((item) => item.id === recon.id)).toMatchObject({
+    customerId: customer.id,
+    customer: { id: customer.id, name: customer.name },
+  });
 }, TIMEOUT);
 
 test('应付对账单：支出与到票分别回写付款/到票两列', async ({ testApp, connection }) => {
@@ -705,4 +713,54 @@ test('快照行带旧系统明细列：从来源入库单与物品主档复制',
   expect(sameLine.qty).toBe(5);
   expect(sameLine.batchNo).toBe('BATCH-1');
   expect(sameLine.item).toMatchObject({ name: '测试物料', spec: 'SPEC-SNAP' });
+}, TIMEOUT);
+
+test('对账单列表筛选：按客户 / 供应商各筛出对照两方中的一方', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const customerA = await createPartner(admin, { isCustomer: true });
+  const customerB = await createPartner(admin, { isCustomer: true });
+  const supplierA = await createPartner(admin, { isSupplier: true });
+  const supplierB = await createPartner(admin, { isSupplier: true });
+  const outA = await postedDoc(connection, admin, 'out', 1);
+  const outB = await postedDoc(connection, admin, 'out', 1);
+  const inA = await postedDoc(connection, admin, 'in', 1);
+  const inB = await postedDoc(connection, admin, 'in', 1);
+  const receivableA = await expectStatus(await finance.fetch('/receivable-recons', write({
+    reconDate: '2026-12-01', customerId: customerA.id, periodAmount: 100,
+    outStockDocIds: [outA.id],
+  })), 201);
+  const receivableB = await expectStatus(await finance.fetch('/receivable-recons', write({
+    reconDate: '2026-12-01', customerId: customerB.id, periodAmount: 100,
+    outStockDocIds: [outB.id],
+  })), 201);
+  const payableA = await expectStatus(await finance.fetch('/payable-recons', write({
+    reconDate: '2026-12-01', supplierId: supplierA.id, periodAmount: 100,
+    purchaseStockDocIds: [inA.id],
+  })), 201);
+  const payableB = await expectStatus(await finance.fetch('/payable-recons', write({
+    reconDate: '2026-12-01', supplierId: supplierB.id, periodAmount: 100,
+    purchaseStockDocIds: [inB.id],
+  })), 201);
+
+  const idsOf = async (url: string): Promise<string[]> => {
+    const page = await jsonOf(await finance.fetch(url, get()));
+    return (page.items as Row[]).map((item) => String(item.id));
+  };
+  // 对照组：不筛时两张都在；筛 A 只回 A、筛 B 只回 B，删掉过滤条件必然红。
+  const allReceivable = await idsOf('/receivable-recons?pageSize=100');
+  expect(allReceivable).toContain(String(receivableA.id));
+  expect(allReceivable).toContain(String(receivableB.id));
+  expect(await idsOf(`/receivable-recons?customerId=${String(customerA.id)}&pageSize=100`))
+    .toEqual([String(receivableA.id)]);
+  expect(await idsOf(`/receivable-recons?customerId=${String(customerB.id)}&pageSize=100`))
+    .toEqual([String(receivableB.id)]);
+
+  const allPayable = await idsOf('/payable-recons?pageSize=100');
+  expect(allPayable).toContain(String(payableA.id));
+  expect(allPayable).toContain(String(payableB.id));
+  expect(await idsOf(`/payable-recons?supplierId=${String(supplierA.id)}&pageSize=100`))
+    .toEqual([String(payableA.id)]);
+  expect(await idsOf(`/payable-recons?supplierId=${String(supplierB.id)}&pageSize=100`))
+    .toEqual([String(payableB.id)]);
 }, TIMEOUT);

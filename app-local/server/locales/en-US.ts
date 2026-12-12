@@ -83,6 +83,9 @@ const enUS = {
   orders: {
     errors: {
       orderNotFound: 'That order does not exist.',
+      // R-022 第三批 RS-SAL-016：复制专用文案。
+      salesOrderNotFound: 'That sales order does not exist.',
+      notCopyable: 'That sales order is cancelled and cannot be copied.',
       notDraft: 'Only a draft order can be changed or submitted.',
       notCancellable: 'That order cannot be cancelled (it may already have a linked stock document).',
       notIssuable: 'Only a submitted or partially completed order can issue a stock document.',
@@ -103,6 +106,7 @@ const enUS = {
       discountInvalid: 'The discount must not be negative or exceed the tax-included total.',
       dictCodeInvalid: 'The settlement or project code is not active in the dictionary.',
       personInvalid: 'The handler is not an active employee.',
+      handlerNotSelf: 'A new order can only record the signed-in user as its handler; to change it, save the draft first and use a user authorized to change handlers.',
     },
   },
   // R-022 wave 1: quotation rule messages; the route supplies defaultValue for missing keys.
@@ -169,6 +173,22 @@ const enUS = {
       methodInvalid: 'That contact method is not an active dictionary entry: {{reason}}.',
     },
   },
+  // R-071 entry 10 / R-015: supplier quotation rule messages.
+  supplierQuotations: {
+    errors: {
+      invalid: 'The quotation is not valid: {{reason}}.',
+      notFound: 'That quotation does not exist.',
+      notActive: 'Only an active quotation can be updated or voided.',
+      dateInvalid: 'The dates are not valid: {{reason}}.',
+      priceInvalid: 'The tax-included price must be non-negative with at most four decimals: {{reason}}.',
+      supplierNotFound: 'That partner does not exist.',
+      supplierInvalid: 'That partner is not a supplier.',
+      itemNotFound: 'That item does not exist.',
+      itemInactive: 'That item is inactive.',
+      sourceDuplicated: 'That import source key is already used by a quotation: {{reason}}.',
+      fileInvalid: 'The attachment is not valid: {{reason}}.',
+    },
+  },
 
   // R-072: business dictionary type labels and rule-code messages.
   bizDict: {
@@ -201,6 +221,11 @@ const enUS = {
       delivery_address: 'Delivery address',
       quality_item: 'Quality item',
       quality_checklist: 'Quality checklist',
+      seal_type: 'Seal',
+      quotation_method: 'Quotation method',
+      logistics_company: 'Logistics company',
+      delivery_method: 'Delivery method',
+      trade_terms: 'Trade terms',
     },
     errors: {
       typeInvalid: 'Unknown dictionary type: {{reason}}.',
@@ -211,6 +236,7 @@ const enUS = {
       valueInvalid: 'A value is not valid: {{reason}}. Check the name, rate or dates.',
       codeInactive: 'That code is not an active entry of this type: {{reason}}.',
       notFound: 'That dictionary entry does not exist.',
+      typeLocked: 'Entries of this dictionary type cannot be renamed or deactivated: {{reason}}.',
     },
   },
   // R-020 加片：库存单据规则码文案。
@@ -327,6 +353,11 @@ const enUS = {
       body: 'Ticket {{code}} is now {{state}}.',
     },
   },
+  approvals: {
+    errors: {
+      candidateInactive: 'The selected person is not an active employee.',
+    },
+  },
   approvalNotifications: {
     contributor: 'Approvals',
     category: 'Approvals',
@@ -422,6 +453,7 @@ const enUS = {
     errors: {
       notFound: 'That purchase request does not exist.',
       notEditable: 'Only a draft or rejected purchase request can be edited.',
+      notApplicant: 'Only the applicant of this purchase request can withdraw it.',
       noLines: 'A purchase request needs at least one line before submission.',
       notApproved: 'Only an approved purchase request can be converted into an order.',
       converted: 'This purchase request has already been converted.',
@@ -465,6 +497,7 @@ const enUS = {
       personInvalid: 'The handler is not an active employee; choose someone else.',
       partnerInvalid: 'The supplier on the selected order is inactive or unavailable; choose another order.',
       reconNotOpen: 'The linked payable statement must be confirmed before it can be reconciled.',
+      settledOverpaid: 'The per-document settlement amounts cannot exceed the recorded payments or invoices.',
     },
   },
   // R-065 reconciliation slice: readable messages for the new rule codes.
@@ -474,6 +507,7 @@ const enUS = {
       reconNotDraft: 'Only a draft statement can be edited or confirmed.',
       reconVoided: 'This statement has been voided and can no longer be referenced.',
       reconNotOpen: 'The linked statement must be confirmed before it can be reconciled.',
+      settledOverpaid: 'The per-document settlement amounts cannot exceed the recorded receipts or invoices.',
       bindMixed: 'One record cannot mix different binding modes.',
       lineDuplicated: 'The same upstream document is referenced twice in one record.',
       lineInvalid: 'The lines are not valid: add a line and use a positive amount with at most two decimals.',
@@ -576,6 +610,13 @@ const enUS = {
       purchase_price_trend: 'Purchase price trend',
       sales_summary_by_item: 'Sales summary by item',
       sales_summary_by_salesperson: 'Sales summary by salesperson',
+      sales_target_completion: 'Target completion',
+      customer_churn_warning: 'Customer churn warning',
+      defect_analysis: 'Defect analysis',
+      maintenance_task_detail: 'Maintenance task detail',
+      production_cost_analysis: 'Production cost analysis',
+      stock_batch_query: 'Batch query',
+      stock_slow_moving_query: 'Slow-moving stock query',
     },
     columns: {
       date: 'date',
@@ -592,6 +633,7 @@ const enUS = {
       shipStatus: 'shipStatus',
       salesOrder: 'salesOrder',
       deliveryStatus: 'deliveryStatus',
+      deliveryDate: 'Delivery date',
       overdue: 'overdue',
       partner: 'partner',
       docType: 'docType',
@@ -605,6 +647,12 @@ const enUS = {
       payer: 'payer',
       payee: 'payee',
       incomeType: 'incomeType',
+      year: 'Year',
+      periodKey: 'Period',
+      period: 'Period type',
+      targetAmount: 'Target amount',
+      actualAmount: 'Actual amount',
+      completionRate: 'Completion rate (%)',
       qty: 'qty',
       taxExcludedPrice: 'taxExcludedPrice',
       taxIncludedPrice: 'taxIncludedPrice',
@@ -667,6 +715,29 @@ const enUS = {
       orderNo: 'document no',
       department: 'department',
       salesOrderNo: 'Sales order no.',
+      customerLevel: 'Customer level',
+      followUpStatus: 'Follow-up status',
+      churnDays: 'Idle at least (days)',
+      lastTransactionDays: 'Days since last transaction',
+      defectItem: 'Defective item',
+      defectQty: 'Defective qty',
+      defectRate: 'Share (%)',
+      cumulativeRate: 'Cumulative share (%)',
+      maintenanceTaskNo: 'Task no.',
+      maintenanceTaskName: 'Task name',
+      maintenanceStatus: 'Task status',
+      equipmentNo: 'Equipment no.',
+      maintenanceProjectStatus: 'Maintenance status',
+      maintenanceTime: 'Maintenance time',
+      maintenancePerson: 'Maintainer',
+      issueQty: 'Issued qty',
+      returnMaterialQty: 'Returned qty',
+      materialCost: 'Material cost',
+      costShare: 'Cost share',
+      batchNo: 'Batch no',
+      agingTier: 'Aging tier',
+      idleDays: 'Idle days',
+      lastOutboundAt: 'Last outbound date',
     },
     errors: {
       reportNotFound: 'This report does not exist or is inactive.',
@@ -674,6 +745,12 @@ const enUS = {
       fieldInvalid: 'A filter, dimension or measure is invalid.',
       pageInvalid: 'Invalid pagination.',
       exportFailed: 'Export failed; no trace was recorded.',
+    },
+  },
+  // RS-SAL-037: scope rejection for creating or updating employee targets.
+  salesGoals: {
+    errors: {
+      scopeForbidden: 'You can only create or update your own targets; another employee needs view-all scope.',
     },
   },
   outsourcing: {

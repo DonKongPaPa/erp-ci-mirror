@@ -96,7 +96,7 @@ function SupplierEditDialog({
           supplier.id,
           updateInputOf(values, supplier),
         );
-        const failed = await saveRows(client, supplier.id, values, saved, t);
+        const failed = await saveRows(client, supplier.id, values, saved, t, supplier);
         if (failed.length > 0) throw partialSaveError(failed, t);
         return updated;
       }}

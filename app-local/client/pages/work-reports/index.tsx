@@ -1,3 +1,4 @@
+import { labelOrDash } from '../../lib/display-values.js';
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
@@ -99,19 +100,19 @@ export default function WorkReportsPage(): ReactElement {
         header: t('workReports.fields.workOrder'),
         cell: ({ row }) =>
           orders.find((order) => order.id === row.original.workOrderId)?.docNo ??
-          row.original.workOrderId,
+          labelOrDash(row.original.workOrderId),
       },
       {
         id: 'shift',
         header: t('workReports.fields.shift'),
         cell: ({ row }) =>
           shifts.find((shift) => shift.id === row.original.shiftId)?.title ??
-          row.original.shiftId,
+          labelOrDash(row.original.shiftId),
       },
       {
         id: 'employee',
         header: t('workReports.fields.employeeReadOnly'),
-        cell: ({ row }) => row.original.employee.name || row.original.employee.userId,
+        cell: ({ row }) => labelOrDash(row.original.employee.name, labelOrDash(row.original.employee.userId)),
       },
       {
         id: 'workCenter',
@@ -122,6 +123,11 @@ export default function WorkReportsPage(): ReactElement {
         id: 'equipment',
         header: t('workReports.fields.equipment'),
         cell: ({ row }) => row.original.equipment ?? DASH,
+      },
+      {
+        id: 'note',
+        header: t('workReports.fields.note'),
+        cell: ({ row }) => row.original.note ?? DASH,
       },
       {
         id: 'inspectionStatus',

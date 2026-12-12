@@ -5,7 +5,7 @@ import type { EntityPage } from '#components/erp/list-state';
 
 /** R-065 第一片：支出记录与到票记录同构；端点直接回记录或一页，不包 `{ data }`。 */
 export type FinanceStatus = 'draft' | 'confirmed' | 'void';
-export type BindMode = 'purchase_order' | 'payable_recon' | 'none';
+export type BindMode = 'purchase_order' | 'payable_recon' | 'sale_order' | 'none';
 
 export interface PersonSummary {
   readonly userId: string;
@@ -27,6 +27,8 @@ export interface FinanceLine {
   readonly recordId: string;
   readonly purchaseOrderId: string;
   readonly payableReconId: string | null;
+  /** RS-FIN-004：绑定销售订单时的销售订单标识（不绑时为空）。 */
+  readonly salesOrderId: string | null;
   readonly orderNo: string;
   readonly orderPayableAmount: number;
   readonly paidBefore: number;
@@ -95,6 +97,18 @@ export interface PayableReconOption {
   readonly reconciledInvoiceAmount?: number;
 }
 
+/** RS-FIN-004：财务窄读销售订单（与收入/开票的 receivable 同一端点，只有头上的数）。 */
+export interface SaleOrderOption {
+  readonly id: string;
+  readonly orderNo: string;
+  readonly orderDate: string;
+  readonly status: string;
+  readonly payableTotal: number | null;
+  readonly receivedAmount: number;
+  readonly invoicedAmount: number;
+  readonly customer: { readonly id: string; readonly name: string } | null;
+}
+
 export interface FinanceListQuery {
   readonly status?: string;
   readonly supplierId?: string;
@@ -119,6 +133,7 @@ export interface FinanceWriteFields {
   readonly lines?: readonly {
     readonly purchaseOrderId?: string;
     readonly payableReconId?: string;
+    readonly salesOrderId?: string;
     readonly amount: number;
     readonly note?: string;
   }[];
@@ -234,6 +249,18 @@ export class FinanceClient {
     }
     return this.api.request<EntityPage<PayableOrder>>({
       path: `purchase-orders/payable?${search.toString()}`,
+    });
+  }
+
+  /** RS-FIN-004：财务窄读销售订单，复用收入/开票的 receivable 端点，不另开新端点。 */
+  saleOrderOptions(q = ''): Promise<EntityPage<SaleOrderOption>> {
+    // 下拉把空关键词原样发成 ?q=，服务端的 q 校验拒空串；空串等价于不传（同 payable()）。
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries({ q, pageSize: 100 })) {
+      if (value !== undefined && value !== '') search.set(key, String(value));
+    }
+    return this.api.request<EntityPage<SaleOrderOption>>({
+      path: `sales-orders/receivable?${search.toString()}`,
     });
   }
 

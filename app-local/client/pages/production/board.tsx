@@ -1,3 +1,4 @@
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import { resolveListState, useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
@@ -85,6 +86,7 @@ function FilterInput({
 /** R-091 工单进度板：两个只读端点之一，筛选与分页都在 URL 里，刷新可恢复。 */
 export default function ProductionBoardPage(): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const { locale } = useLocale();
   const api = useApiClient();
   const view = useCan(DASHBOARD);
@@ -191,7 +193,7 @@ export default function ProductionBoardPage(): ReactElement {
                 {product.code} {product.name}
               </span>
               <span className='break-words text-xs text-muted-foreground'>
-                {product.spec ?? '—'} · {product.unitCode}
+                {product.spec ?? '—'} · {unitName(dictionaries.data, product.unitCode)}
               </span>
             </span>
           );
@@ -271,7 +273,7 @@ export default function ProductionBoardPage(): ReactElement {
         ),
       },
     ],
-    [t, locale],
+    [ t, locale, dictionaries.data ],
   );
 
   const totals = result?.totals ?? EMPTY_TOTALS;

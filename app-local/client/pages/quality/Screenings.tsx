@@ -1,5 +1,6 @@
+import { useToaster } from '@nocobase/app-client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
-import { Send } from 'lucide-react';
+import { GitBranch, Send } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#components/ui/card';
@@ -31,6 +32,8 @@ export function ScreeningsCard({
   handleError,
   dispatchedScreeningIds,
   onDispatched,
+  canTriage,
+  onTriage,
 }: {
   readonly screenings: readonly QualityScreening[];
   /** 读不到时如实说明原因；有它就不显示「暂无初筛记录」的空态。 */
@@ -41,6 +44,9 @@ export function ScreeningsCard({
   /** 已经派过单的草稿 id：从已加载的工单里算出来，这些行不再给派单按钮。 */
   readonly dispatchedScreeningIds: ReadonlySet<string>;
   readonly onDispatched: () => void;
+  /** R-117：出货质量负责人（oqc_manager）才拿得到 triage 动作。 */
+  readonly canTriage: boolean;
+  readonly onTriage: (screeningId: string) => Promise<void>;
 }): ReactElement {
   const { t } = useTranslation();
   return (
@@ -65,6 +71,8 @@ export function ScreeningsCard({
               handleError={handleError}
               dispatched={dispatchedScreeningIds.has(item.id)}
               onDispatched={onDispatched}
+              canTriage={canTriage}
+              onTriage={onTriage}
             />
           ))}
           {error !== undefined ? (
@@ -104,6 +112,8 @@ function ScreeningItem({
   handleError,
   dispatched,
   onDispatched,
+  canTriage,
+  onTriage,
 }: {
   readonly item: QualityScreening;
   /** 这一行最近一次确认的记录：列表随行带来的。 */
@@ -113,10 +123,14 @@ function ScreeningItem({
   readonly handleError: boolean;
   readonly dispatched: boolean;
   readonly onDispatched: () => void;
+  readonly canTriage: boolean;
+  readonly onTriage: (screeningId: string) => Promise<void>;
 }): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
+  const toaster = useToaster();
   const [dispatchOpen, setDispatchOpen] = useState(false);
+  const [triagePending, setTriagePending] = useState(false);
 
   const knowledgeRefs = (item.knowledgeRefs ?? []).filter((ref) =>
     ref.startsWith('kb:'),
@@ -211,6 +225,28 @@ function ScreeningItem({
             model: item.modelName ?? '-',
           })}
         </p>
+        {canTriage && !dispatched ? (
+          <Button
+            variant='outline'
+            size='sm'
+            data-testid='triage-button'
+            disabled={triagePending}
+            onClick={() => {
+              void (async () => {
+                setTriagePending(true);
+                try {
+                  await onTriage(item.id);
+                  toaster.show({ type: 'success', title: t('quality.screenings.triageDone') });
+                } finally {
+                  setTriagePending(false);
+                }
+              })();
+            }}
+          >
+            <GitBranch data-icon='inline-start' aria-hidden='true' />
+            {t('quality.screenings.triage')}
+          </Button>
+        ) : null}
         {canHandle && !dispatched ? (
           <Button
             variant='outline'

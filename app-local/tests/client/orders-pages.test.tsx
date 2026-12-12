@@ -203,6 +203,24 @@ const writer = (kind: Kind): AuthorizationSnapshot => ({
     grant(kind.partner, ['view']),
   ],
 });
+const proxyWriter = (kind: Kind): AuthorizationSnapshot => ({
+  unrestricted: false,
+  permissions: [
+    grant(kind.l, [
+      'view',
+      'create',
+      'update',
+      'submit',
+      'cancel',
+      kind.makeAction,
+      'proxyEntry',
+    ]),
+    grant('items', ['view']),
+    grant('inventory', ['warehouseView']),
+    grant(kind.partner, ['view']),
+    grant('bizOptions', ['view']),
+  ],
+});
 const viewer = (kind: Kind): AuthorizationSnapshot => ({
   unrestricted: false,
   permissions: [grant(kind.l, ['view']), grant('items', ['view'])],
@@ -300,13 +318,44 @@ const calls = (method: string, path: string): ApiCall[] =>
     .map(([call]) => call)
     .filter((call) => call.method === method && call.path === path);
 
-/** 在一个下拉里选一项。默认整个页面里找；对话框里的控件传对话框的节点。 */
+/**
+ * 在控件里选一项。会增长的字段（往来单位、仓库、项目、明细物料）已于 2026-12-04
+ * 改成模态选择器：点字段按钮 → 选行 → 选定；其余小字典仍是内联下拉。
+ */
+const PICKER_FIELDS = new Set([
+  'Supplier', 'Customer', 'Warehouse', 'Project', 'Item, line 1',
+]);
+
 async function choose(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
   option: string,
   scope: HTMLElement = document.body,
 ): Promise<void> {
+  if (PICKER_FIELDS.has(name) && scope === document.body) {
+    await user.click(await within(scope).findByRole('button', { name }, WAIT));
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    // 行分两列显示「编码」「名称」；先试整串，再试去掉编码的名称。
+    const candidates = [option];
+    const space = option.indexOf(' ');
+    if (space > 0) candidates.push(option.slice(space + 1));
+    let row = candidates
+      .map((text) => within(dialog).queryByText(text))
+      .find((found) => found !== null);
+    if (!row) {
+      row = await within(dialog).findByText(
+        (_content, element) =>
+          candidates.some((text) => element?.textContent?.includes(text)),
+        {},
+        WAIT,
+      );
+    }
+    await user.click(row as HTMLElement);
+    await user.click(
+      within(dialog).getByRole('button', { name: enUS.erp.partyPick.pick }),
+    );
+    return;
+  }
   await user.click(await within(scope).findByRole('combobox', { name }, WAIT));
   await user.click(await screen.findByRole('option', { name: option }, WAIT));
 }
@@ -328,6 +377,16 @@ beforeEach(() => {
   getSession.mockClear();
   handlers = {
     'GET items': () => page(ITEM_A, ITEM_B),
+    'GET items/options': () =>
+      page(
+        ...[ITEM_A, ITEM_B].map((item) => ({
+          id: item.id,
+          code: item.code,
+          name: item.name,
+          spec: item.spec,
+          unit: 'KG',
+        })),
+      ),
     'GET suppliers/options': () => page(PARTNER),
     'GET customers/options': () => page(PARTNER),
     'GET warehouses': () => page(WAREHOUSE),
@@ -339,6 +398,127 @@ beforeEach(() => {
 });
 
 describe.each(KINDS)('$kind order pages', (kind: Kind) => {
+  it('代录的单据在编辑表单里显示「谁代谁录入」', async () => {
+    handlers = {
+      ...handlers,
+      [`GET ${kind.api}/o1`]: () => rawOrder(kind, {
+        handlerUserId: 'u-nominee',
+        handler: { userId: 'u-nominee', name: 'Nominee Buyer' },
+        createdBy: { userId: 'u-recorder', name: 'Actual Recorder' },
+      }),
+    };
+    await renderAt(`${kind.path}/o1/edit`, writer(kind));
+
+    // 先等到经办人字段真的出现，再断言标识，别拿骨架凑一个永远绿的「不存在」。
+    const current = await screen.findByTestId('handler-current', {}, WAIT);
+    expect(current).toHaveTextContent('Nominee Buyer');
+    expect(await screen.findByTestId('handler-proxy-hint', {}, WAIT)).toHaveTextContent(
+      enUS.orderDocs.form.handlerProxyHint
+        .replace('{{actor}}', 'Actual Recorder')
+        .replace('{{handler}}', 'Nominee Buyer'),
+    );
+  });
+
+  it('经办人就是录入人时不显示代录标识', async () => {
+    handlers = {
+      ...handlers,
+      [`GET ${kind.api}/o1`]: () => rawOrder(kind, {
+        handlerUserId: 'u-recorder',
+        handler: { userId: 'u-recorder', name: 'Actual Recorder' },
+        createdBy: { userId: 'u-recorder', name: 'Actual Recorder' },
+      }),
+    };
+    await renderAt(`${kind.path}/o1/edit`, writer(kind));
+
+    expect(
+      await screen.findByTestId('handler-current', {}, WAIT),
+    ).toHaveTextContent('Actual Recorder');
+    expect(screen.queryByTestId('handler-proxy-hint')).toBeNull();
+  });
+
+  it('没有 proxyEntry 授权：编辑页没有更改经办人的入口，保存也不送 handlerUserId', async () => {
+    const user = userEvent.setup();
+    let patched: unknown;
+    handlers = {
+      ...handlers,
+      [`GET ${kind.api}/o1`]: () => rawOrder(kind, {
+        handlerUserId: 'u-nominee',
+        handler: { userId: 'u-nominee', name: 'Nominee Buyer' },
+        createdBy: { userId: 'u-recorder', name: 'Actual Recorder' },
+      }),
+      [`PATCH ${kind.api}/o1`]: (call) => {
+        patched = call.json;
+        return rawOrder(kind, {
+          handlerUserId: 'u-nominee',
+          handler: { userId: 'u-nominee', name: 'Nominee Buyer' },
+          createdBy: { userId: 'u-recorder', name: 'Actual Recorder' },
+        });
+      },
+    };
+    await renderAt(`${kind.path}/o1/edit`, writer(kind));
+
+    expect(
+      await screen.findByTestId('handler-current', {}, WAIT),
+    ).toHaveTextContent('Nominee Buyer');
+    expect(
+      screen.queryByRole('combobox', { name: enUS[kind.l].handlerLabel }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: enUS.orderDocs.actions.changeHandler }),
+    ).toBeNull();
+
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Note' }, WAIT),
+      ' edited',
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Save draft' }, WAIT),
+    );
+    await waitFor(() => expect(patched).toBeDefined(), WAIT);
+    expect(patched).not.toHaveProperty('handlerUserId');
+  });
+
+  it('有 proxyEntry 授权：编辑页能改经办人，保存时送新经办人', async () => {
+    const user = userEvent.setup();
+    let patched: unknown;
+    const base = {
+      handlerUserId: 'u-self',
+      handler: { userId: 'u-self', name: 'Self Buyer' },
+      createdBy: { userId: 'u-self', name: 'Self Buyer' },
+    };
+    handlers = {
+      ...handlers,
+      'GET person-options': () => page(
+        { userId: 'u-self', name: 'Self Buyer', departmentId: null, departmentName: null },
+        { userId: 'u-other', name: 'Other Buyer', departmentId: null, departmentName: null },
+      ),
+      [`GET ${kind.api}/o1`]: () => rawOrder(kind, base),
+      [`PATCH ${kind.api}/o1`]: (call) => {
+        patched = call.json;
+        return rawOrder(kind, {
+          ...base,
+          handlerUserId: 'u-other',
+          handler: { userId: 'u-other', name: 'Other Buyer' },
+        });
+      },
+    };
+    await renderAt(`${kind.path}/o1/edit`, proxyWriter(kind));
+
+    const combo = await screen.findByRole(
+      'combobox',
+      { name: enUS[kind.l].handlerLabel },
+      WAIT,
+    );
+    expect(combo).toHaveTextContent('Self Buyer');
+    await user.click(combo);
+    await user.click(await screen.findByRole('option', { name: 'Other Buyer' }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: 'Save draft' }, WAIT),
+    );
+    await waitFor(() => expect(patched).toBeDefined(), WAIT);
+    expect(patched).toMatchObject({ handlerUserId: 'u-other' });
+  });
+
   const text = say(kind);
   const makePath = `${kind.api}/o1/${kind.makeSegment}`;
 
@@ -437,14 +617,14 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
     await renderAt(`${kind.path}/o1/edit`, writer(kind));
 
     const trigger = await screen.findByRole(
-      'combobox',
+      'button',
       { name: text.partnerLabel },
       WAIT,
     );
     await waitFor(
       () =>
         expect(trigger).toHaveTextContent(
-          `${PARTNER.code} ${PARTNER.name}（Deactivated）`,
+          `${PARTNER.code} ${PARTNER.name}`,
         ),
       WAIT,
     );
@@ -506,6 +686,13 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
     };
     const view = await renderAt(`${kind.path}/new`, writer(kind));
 
+    // R-022 第三批 RS-SAL-008：销售订单新建页默认勾选「连续新建」，会停在新建页；
+    // 这条用例验的是保存后落到详情，所以先取消勾选。采购订单没有这个勾选框。
+    if (kind.kind === 'sales') {
+      await user.click(
+        await screen.findByRole('checkbox', { name: 'Continue creating' }, WAIT),
+      );
+    }
     await choose(user, text.partnerLabel, `${PARTNER.code} ${PARTNER.name}`);
     await user.click(
       await screen.findByRole('button', { name: 'Add line' }, WAIT),
@@ -529,7 +716,8 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
           [kind.partnerKey]: PARTNER.id,
           orderDate: today(),
           remark: '',
-          lines: [{ itemId: ITEM_A.id, qty: 10, price: 2.5 }],
+          // RS-SAL-005：单位系数缺省 1，基本单位数量随数量算出 10。
+          lines: [{ itemId: ITEM_A.id, qty: 10, price: 2.5, baseQty: 10 }],
         }),
       WAIT,
     );
@@ -565,6 +753,218 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
       'href',
       `${kind.path}/o9/${kind.makeSegment}`,
     );
+  });
+
+  it('RS-SAL-005：明细三列可填，基本单位数量按单位系数换算，保存后详情与编辑可见', async () => {
+    const user = userEvent.setup();
+    const auxItem = { ...ITEM_A, auxUnitCode: 'BOX', unitRatio: 24 };
+    const stored: Raw = {};
+    const savedOrder = (body: Raw): Raw =>
+      rawOrder(kind, {
+        id: 'o-aux',
+        orderNo: kind.no.created,
+        lines: [{
+          id: 'l-aux',
+          itemId: auxItem.id,
+          qty: 2,
+          price: 10,
+          receivedQty: 0,
+          shippedQty: 0,
+          remainingQty: 2,
+          unitRelation: '1 box = 24 pcs',
+          baseQty: 48,
+          auxUnit: 'box',
+        }],
+        ...(body as object),
+      });
+    handlers = {
+      ...handlers,
+      'GET items': () => page(auxItem, ITEM_B),
+      [`POST ${kind.api}`]: (call) => {
+        stored.body = call.json;
+        stored.order = savedOrder(call.json as Raw);
+        return stored.order;
+      },
+      [`GET ${kind.api}/o-aux`]: () => stored.order,
+    };
+    await renderAt(`${kind.path}/new`, writer(kind));
+
+    if (kind.kind === 'sales') {
+      await user.click(
+        await screen.findByRole('checkbox', { name: 'Continue creating' }, WAIT),
+      );
+    }
+    await choose(user, text.partnerLabel, `${PARTNER.code} ${PARTNER.name}`);
+    await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+    await choose(user, 'Item, line 1', `${auxItem.code} ${auxItem.name}`);
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+      '2',
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Unit price, line 1' }, WAIT),
+      '10',
+    );
+    // 单位系数 24：基本单位数量默认算成 2 × 24。
+    expect(
+      await screen.findByRole('textbox', { name: 'Base quantity, line 1' }, WAIT),
+    ).toHaveValue('48');
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Unit relation, line 1' }, WAIT),
+      '1 box = 24 pcs',
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Auxiliary unit, line 1' }, WAIT),
+      'box',
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole('textbox', { name: 'Unit relation, line 1' }),
+      ).toHaveValue('1 box = 24 pcs');
+      expect(
+        screen.getByRole('textbox', { name: 'Auxiliary unit, line 1' }),
+      ).toHaveValue('box');
+      expect(
+        screen.getByRole('textbox', { name: 'Base quantity, line 1' }),
+      ).toHaveValue('48');
+    }, WAIT);
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+
+    await waitFor(
+      () => expect(stored.body).toMatchObject({
+        lines: [{
+          itemId: auxItem.id,
+          qty: 2,
+          price: 10,
+          unitRelation: '1 box = 24 pcs',
+          baseQty: 48,
+          auxUnit: 'box',
+        }],
+      }),
+      WAIT,
+    );
+    // 保存后落到详情：三列都画出来。
+    expect(await screen.findByText('1 box = 24 pcs', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('48', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('box', {}, WAIT)).toBeVisible();
+
+    // 再进编辑：表单里三列原样回读，基本数量仍是 48。
+    await user.click(await screen.findByRole('button', { name: 'Edit' }, WAIT));
+    expect(
+      await screen.findByRole('textbox', { name: 'Unit relation, line 1' }, WAIT),
+    ).toHaveValue('1 box = 24 pcs');
+    expect(
+      await screen.findByRole('textbox', { name: 'Base quantity, line 1' }, WAIT),
+    ).toHaveValue('48');
+    expect(
+      await screen.findByRole('textbox', { name: 'Auxiliary unit, line 1' }, WAIT),
+    ).toHaveValue('box');
+  });
+
+  it('RS-SAL-005：明细五列只读属性随选中物料带出，换物料后跟着变，空值画横线', async () => {
+    const user = userEvent.setup();
+    const attrItem = {
+      ...ITEM_A,
+      id: 'i-attr',
+      code: 'M2611180009',
+      name: 'Sample Bearing',
+      brand: 'Sample Brand',
+      manufacturerModel: '6205-2RS',
+      englishName: 'Sample Bearing EN',
+      categoryCode: 'CAT-33',
+      barcode: '6901234567890',
+    };
+    // 从选择器新选、且不在档案列表里的物品：五列的值只能来自选项端点的回包。
+    const pickedOnly = {
+      ...ITEM_B,
+      id: 'i-picked',
+      code: 'M2611180010',
+      name: 'Sample Pulley',
+      brand: 'Other Brand',
+      manufacturerModel: 'PL-90',
+      englishName: 'Sample Pulley EN',
+      categoryCode: 'CAT-99',
+      barcode: '6901234500001',
+    };
+    const category = {
+      id: 'c3',
+      code: 'CAT-33',
+      name: 'Bearings',
+      parentId: 'c2',
+      sort: 0,
+      status: 'active',
+      // 服务端从根拼到它自己；页面只负责用「 / 」连起来。
+      path: [
+        { code: 'CAT-11', name: 'Mechanical' },
+        { code: 'CAT-22', name: 'Parts' },
+        { code: 'CAT-33', name: 'Bearings' },
+      ],
+    };
+    const optionOf = (item: Raw): Raw => ({
+      id: item.id,
+      code: item.code,
+      name: item.name,
+      spec: item.spec,
+      unit: 'KG',
+      brand: item.brand ?? null,
+      manufacturerModel: item.manufacturerModel ?? null,
+      englishName: item.englishName ?? null,
+      barcode: item.barcode ?? null,
+      categoryCode: item.categoryCode ?? null,
+    });
+    handlers = {
+      ...handlers,
+      'GET items': () => page(attrItem, ITEM_B),
+      'GET items/options': () =>
+        page(optionOf(attrItem), optionOf(pickedOnly), optionOf(ITEM_B)),
+      'GET units': () => page(),
+      'GET item-categories': () => page(category),
+    };
+    await renderAt(`${kind.path}/new`, writer(kind));
+    await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+    await choose(user, 'Item, line 1', `${attrItem.code} ${attrItem.name}`);
+
+    // 先等到物品的值装配出来，再断言列头与其余格子，不拿选择器的中间态凑数。
+    expect(await screen.findByText('Sample Brand', {}, WAIT)).toBeVisible();
+    const headers = screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent?.trim() ?? '');
+    expect(headers).toEqual(
+      expect.arrayContaining([
+        enUS.orderDocs.fields.brand,
+        enUS.orderDocs.fields.manufacturerModel,
+        enUS.orderDocs.fields.englishName,
+        enUS.orderDocs.fields.category,
+        enUS.orderDocs.fields.barcode,
+      ]),
+    );
+    // 五列的值与物品一致；类目是一整条层级路径，不是编码。
+    expect(screen.getByText('6205-2RS')).toBeVisible();
+    expect(screen.getByText('Sample Bearing EN')).toBeVisible();
+    expect(screen.getByText('Mechanical / Parts / Bearings')).toBeVisible();
+    expect(screen.getByText('6901234567890')).toBeVisible();
+
+    // 换一个不在档案列表里的物品：值跟着选项回包变，不留上一件的值。
+    await choose(user, 'Item, line 1', `${pickedOnly.code} ${pickedOnly.name}`);
+    expect(await screen.findByText('Other Brand', {}, WAIT)).toBeVisible();
+    expect(screen.getByText('PL-90')).toBeVisible();
+    expect(screen.getByText('Sample Pulley EN')).toBeVisible();
+    expect(screen.getByText('6901234500001')).toBeVisible();
+    // 字典里没有这个类目时退回编码本身，不露 UUID。
+    expect(screen.getByText('CAT-99')).toBeVisible();
+    expect(screen.queryByText('Sample Brand')).toBeNull();
+    expect(screen.queryByText('Mechanical / Parts / Bearings')).toBeNull();
+
+    // 再换到没有这些属性的物品：五格都画「—」。
+    await choose(user, 'Item, line 1', `${ITEM_B.code} ${ITEM_B.name}`);
+    await waitFor(() => {
+      expect(screen.queryByText('Other Brand')).toBeNull();
+      expect(screen.queryByText('PL-90')).toBeNull();
+      expect(screen.queryByText('Sample Pulley EN')).toBeNull();
+      expect(screen.queryByText('CAT-99')).toBeNull();
+      expect(screen.queryByText('6901234500001')).toBeNull();
+    }, WAIT);
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(5);
   });
 
   it('generates a draft stock document from the order and returns to the order', async () => {
@@ -925,7 +1325,6 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
     await choose(user, 'Warehouse', `${WAREHOUSE.code} ${WAREHOUSE.name}`);
     await choose(user, 'Settlement method', 'Cash');
     await choose(user, 'Project', 'Sample Project');
-    await choose(user, kind.kind === 'purchase' ? 'Buyer' : 'Salesperson', 'Sam Buyer');
     await user.type(await screen.findByRole('textbox', { name: 'Contact' }, WAIT), 'Sam');
     await user.type(await screen.findByRole('textbox', { name: 'Phone' }, WAIT), '000-1234');
     await user.type(await screen.findByRole('textbox', { name: kind.kind === 'purchase' ? 'Delivery address' : 'Delivery address' }, WAIT), 'Sample Street 1');
@@ -945,7 +1344,6 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
       contactPhone: '000-1234',
       settlementCode: 'CASH',
       projectCode: 'PRJ-1',
-      handlerUserId: 'u1',
       discountAmount: 0.1235,
       lines: [{
         itemId: ITEM_A.id,
@@ -989,12 +1387,49 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
     expect(qty()).toHaveValue('2.2345');
 
     const taxRate = async () =>
-      screen.findByRole('textbox', { name: 'Tax rate, line 1' }, WAIT);
+      screen.findByLabelText('Tax rate, line 1', {}, WAIT);
     expect(
       await within((await taxRate()).closest('[data-slot=input-group]')!).findByText('%'),
     ).toBeInTheDocument();
     fireEvent.change(await taxRate(), { target: { value: '101' } });
     expect(await screen.findByRole('alert', WAIT)).toHaveTextContent('tax rate');
+  });
+
+  it('明细税率默认取字典 rate，档位可下拉选，不是 TR-xx', async () => {
+    const user = userEvent.setup();
+    const tiers = [
+      { id: 't0', dictType: 'tax_rate', code: 'TR-00', name: '0%', rate: 0, isDefault: false, sort: 0 },
+      { id: 't6', dictType: 'tax_rate', code: 'TR-06', name: '6%', rate: 6, isDefault: false, sort: 1 },
+      { id: 't13', dictType: 'tax_rate', code: 'TR-13', name: '13%', rate: 13, isDefault: true, sort: 2 },
+    ];
+    const taxWriter: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        ...writer(kind).permissions,
+        grant('bizDict', ['view']),
+        grant('bizOptions', ['view']),
+      ],
+    };
+    handlers = {
+      ...handlers,
+      'GET biz-dict/entries': (call) =>
+        call.query?.dictType === 'tax_rate' ? page(...tiers) : page(),
+    };
+    await renderAt(`${kind.path}/new`, taxWriter);
+
+    await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+    const taxRate = await screen.findByLabelText('Tax rate, line 1', {}, WAIT);
+    // 钉住用户截图里的 bug：默认值必须是 rate 13，不能是 code TR-13。
+    expect(taxRate).toHaveValue('13');
+    expect(taxRate).not.toHaveValue('TR-13');
+
+    await user.click(taxRate);
+    expect(await screen.findByRole('option', { name: '13%' }, WAIT)).toBeVisible();
+    expect(screen.getByRole('option', { name: '6%' })).toBeVisible();
+    expect(screen.getByRole('option', { name: '0%' })).toBeVisible();
+
+    await user.click(screen.getByRole('option', { name: '6%' }));
+    expect(taxRate).toHaveValue('6');
   });
 
   it('draws price and amount columns only with viewPrice', async () => {
@@ -1135,11 +1570,22 @@ describe('R-021 条目 8：一键填充与从销售订单选择', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Add line' }));
     const fill = await screen.findByRole(
-      'textbox',
+      'button',
       { name: 'Fill the delivery date for every line' },
       WAIT,
     );
-    await user.type(fill, '2026-12-01');
+    // 列头一眼看出是「批量」按钮，不再是一个和行内长得一样的日期框。
+    expect(fill).toHaveTextContent('Fill all rows');
+    expect(
+      screen.queryByRole('textbox', {
+        name: 'Fill the delivery date for every line',
+      }),
+    ).toBeNull();
+    await user.click(fill);
+    const grid = await screen.findByRole('grid', {}, WAIT);
+    const day = grid.querySelector('button[data-day="12/1/2026"]');
+    expect(day).not.toBeNull();
+    await user.click(day as HTMLElement);
     await waitFor(
       () => {
         expect(screen.getByRole('textbox', { name: 'Delivery date, line 1' }))
@@ -1150,8 +1596,15 @@ describe('R-021 条目 8：一键填充与从销售订单选择', () => {
       WAIT,
     );
 
-    // 清空列头日期：所有行的交付日期一起清空。
-    fireEvent.change(fill, { target: { value: '' } });
+    // 清空：所有行的交付日期一起清空。
+    await user.click(fill);
+    await user.click(
+      await screen.findByRole(
+        'button',
+        { name: enUS.datePicker.clear },
+        WAIT,
+      ),
+    );
     await waitFor(
       () => {
         expect(screen.getByRole('textbox', { name: 'Delivery date, line 1' }))
@@ -1225,7 +1678,7 @@ describe('R-021 条目 8：一键填充与从销售订单选择', () => {
 
     // 带出明细：物料、数量在；单价留空。
     expect(
-      await screen.findByRole('combobox', { name: 'Item, line 1' }, WAIT),
+      await screen.findByRole('button', { name: 'Item, line 1' }, WAIT),
     ).toHaveTextContent(`${ITEM_A.code} ${ITEM_A.name}`);
     expect(
       screen.getByRole('textbox', { name: 'Quantity, line 1' }),
@@ -1245,5 +1698,91 @@ describe('R-021 条目 8：一键填充与从销售订单选择', () => {
         }),
       WAIT,
     );
+  });
+});
+
+/** R-022 复刻补齐（第三批）RS-SAL-004：销售方只属于销售订单。 */
+describe('RS-SAL-004 sales party', () => {
+  const SALES_KIND = KINDS[1]!;
+  const SALES_PARTY = { code: 'SP-01', name: 'Sample Seller', status: 'active' };
+  const withDict = (kind: Kind): AuthorizationSnapshot => ({
+    unrestricted: false,
+    permissions: [...writer(kind).permissions, grant('bizDict', ['view'])],
+  });
+
+  it('lets the new sales order pick a seller from the dictionary and sends its code', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'GET biz-dict/entries': (call) =>
+        call.query?.dictType === 'sales_party'
+          ? page(SALES_PARTY)
+          : page(),
+      'POST sales-orders': (call) => {
+        stored.created = call.json;
+        return rawOrder(SALES_KIND, { id: 'o9', orderNo: SALES_KIND.no.created });
+      },
+      'GET sales-orders/o9': () => rawOrder(SALES_KIND, {
+        id: 'o9',
+        orderNo: SALES_KIND.no.created,
+      }),
+    };
+    await renderAt('/sales-orders/new', withDict(SALES_KIND));
+
+    await choose(user, 'Sales party', SALES_PARTY.name);
+    await choose(user, enUS.salesOrders.partnerLabel, `${PARTNER.code} ${PARTNER.name}`);
+    await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+    await choose(user, 'Item, line 1', `${ITEM_A.code} ${ITEM_A.name}`);
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+      '3',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+
+    await waitFor(
+      () => expect(stored.created).toMatchObject({
+        salesPartyCode: SALES_PARTY.code,
+        lines: [{ itemId: ITEM_A.id, qty: 3 }],
+      }),
+      WAIT,
+    );
+  });
+
+  it('shows the seller name on the sales detail', async () => {
+    handlers = {
+      ...handlers,
+      'GET sales-orders/o1': () => rawOrder(SALES_KIND, {
+        salesPartyCode: SALES_PARTY.code,
+        salesParty: { code: SALES_PARTY.code, name: SALES_PARTY.name },
+      }),
+    };
+    await renderAt('/sales-orders/o1', withDict(SALES_KIND));
+    expect(await screen.findByText(SALES_PARTY.name, {}, WAIT)).toBeVisible();
+  });
+
+  it('falls back to the seller code when the dictionary has no such entry', async () => {
+    handlers = {
+      ...handlers,
+      'GET sales-orders/o1': () => rawOrder(SALES_KIND, {
+        salesPartyCode: 'SP-GONE',
+        salesParty: { code: 'SP-GONE', name: 'SP-GONE' },
+      }),
+    };
+    await renderAt('/sales-orders/o1', withDict(SALES_KIND));
+    expect(await screen.findByText('SP-GONE', {}, WAIT)).toBeVisible();
+  });
+
+  it('does not draw the seller select on the purchase order form', async () => {
+    handlers = {
+      ...handlers,
+      'GET biz-dict/entries': () => page(SALES_PARTY),
+    };
+    await renderAt('/purchase-orders/new', withDict(KINDS[0]!));
+    // 先等表单真的画出来，再断言这个下拉不存在。
+    expect(
+      await screen.findByRole('button', { name: 'Supplier' }, WAIT),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Sales party' })).toBeNull();
   });
 });

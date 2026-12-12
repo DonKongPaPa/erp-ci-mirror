@@ -32,7 +32,7 @@ import { dateOnly } from '../helpers/date-only.js';
  */
 export type FinanceKind = 'expense' | 'invoiceReceipt';
 export type FinanceStatus = 'draft' | 'confirmed' | 'void';
-export type BindMode = 'purchase_order' | 'none' | 'payable_recon';
+export type BindMode = 'purchase_order' | 'none' | 'payable_recon' | 'sale_order';
 
 export type FinanceRuleCode =
   | 'finance-not-found'
@@ -44,7 +44,8 @@ export type FinanceRuleCode =
   | 'dict-code-invalid'
   | 'person-invalid'
   | 'partner-invalid'
-  | 'recon-not-open';
+  | 'recon-not-open'
+  | 'settled-overpaid';
 
 export class FinanceRuleError extends Error {
   public constructor(
@@ -67,6 +68,8 @@ export interface FinanceLine {
   readonly purchaseOrderId: string;
   /** R-065 复刻波 2：绑应付对账单时有值，绑采购订单时恒为 null；键始终出现。 */
   readonly payableReconId: string | null;
+  /** RS-FIN-004：绑销售订单时有值，其它模式恒为 null；键始终出现。 */
+  readonly salesOrderId: string | null;
   readonly orderNo: string;
   readonly orderPayableAmount: number;
   readonly paidBefore: number;
@@ -119,6 +122,29 @@ export interface FinanceRecord {
   readonly files?: readonly DocFileView[];
 }
 
+/** RS-FIN-019：采购物品入库追踪表的一行（订单行 × 物品）。无表结构变更，数量全是回写列的函数。 */
+export interface DeliveryTrackingRow {
+  readonly order: { readonly id: string; readonly no: string; readonly date: string };
+  readonly partner: { readonly id: string; readonly code: string; readonly name: string } | null;
+  readonly item: {
+    readonly id: string; readonly code: string; readonly name: string;
+    readonly spec: string | null; readonly unitCode: string;
+    readonly barcode: string | null; readonly categoryCode: string | null;
+  };
+  readonly taxIncludedPrice: number | null;
+  readonly qty: number;
+  readonly taxIncludedAmount: number | null;
+  readonly doneQty: number;
+  readonly returnQty: number;
+  readonly actualQty: number;
+  readonly pendingQty: number;
+  readonly projectCode: string | null;
+  readonly deliveryDate: string | null;
+  readonly deliveryStatus: 'shipped' | 'partial' | 'none';
+  readonly overdue: boolean;
+  readonly overdueDays: number | null;
+}
+
 export interface PayableOrder {
   readonly id: string;
   readonly orderNo: string;
@@ -149,11 +175,15 @@ export interface FinancePageQuery {
   readonly q?: string;
   /** R-021 条目 11：按行上的采购订单反查（到票 / 付款页签的取数参数）。 */
   readonly purchaseOrderId?: string;
+  /** RS-SAL-022：按行上的销售订单反查（销售详情的支出页签）。 */
+  readonly salesOrderId?: string;
 }
 
 export interface FinanceLineInput {
   readonly purchaseOrderId: string;
   readonly payableReconId?: string | null;
+  /** RS-FIN-004：绑销售订单时的销售订单标识。 */
+  readonly salesOrderId?: string | null;
   readonly amount: number;
   readonly note?: string | null;
 }
@@ -209,6 +239,8 @@ export interface FinanceReader {
   supplierOptions(query: FinancePageQuery): Promise<{
     items: readonly SupplierRef[]; total: number;
   }>;
+  /** RS-FIN-019：财务侧采购物品入库追踪表（只读）。 */
+  deliveryTracking(): Promise<readonly DeliveryTrackingRow[]>;
 }
 
 export interface FinanceMutations {
@@ -330,6 +362,7 @@ interface LineRow {
   record_id: string;
   purchase_order_id: string | null;
   payable_recon_id: string | null;
+  sales_order_id?: string | null;
   order_payable_amount: string | number;
   paid_before?: string | number;
   invoiced_before?: string | number;
@@ -414,13 +447,19 @@ async function labelsOf(
     .map((entry) => [`${entry.dict_type}|${entry.code}`, entry.name]));
 }
 
-function lineView(kind: FinanceKind, row: LineRow, orderNos: Map<string, string>): FinanceLine {
+function lineView(
+  kind: FinanceKind, row: LineRow, orderNos: Map<string, string>, saleOrderNos: Map<string, string>,
+): FinanceLine {
+  const salesOrderId = row.sales_order_id ?? null;
   return {
     id: row.id,
     recordId: row.record_id,
     purchaseOrderId: row.purchase_order_id ?? '',
     payableReconId: row.payable_recon_id ?? null,
-    orderNo: row.purchase_order_id === null ? '' : orderNos.get(row.purchase_order_id) ?? '',
+    salesOrderId,
+    orderNo: salesOrderId !== null
+      ? saleOrderNos.get(salesOrderId) ?? ''
+      : row.purchase_order_id === null ? '' : orderNos.get(row.purchase_order_id) ?? '',
     orderPayableAmount: num(row.order_payable_amount),
     paidBefore: kind === 'expense' ? num(row.paid_before ?? 0) : 0,
     invoicedBefore: kind === 'invoiceReceipt' ? num(row.invoiced_before ?? 0) : 0,
@@ -484,6 +523,13 @@ export class DatabaseFinanceReader implements FinanceReader {
             .where('purchase_order_id', query.purchaseOrderId),
         );
       }
+      // RS-SAL-022：支出页签只回行上绑了这张销售订单的单据；不带时行为逐字不变。
+      if (kind === 'expense' && query.salesOrderId !== undefined) {
+        void builder.whereIn(
+          'id',
+          knex(config.lineTable).select('record_id').where('sales_order_id', query.salesOrderId),
+        );
+      }
     });
     const total = await countOf(base);
     const rows = (await base.clone()
@@ -517,9 +563,19 @@ export class DatabaseFinanceReader implements FinanceReader {
       : [...new Set(lines.map((line) => line.purchase_order_id).filter((id): id is string => id !== null))];
     const orderNos = new Map<string, string>();
     if (orderIds.length > 0) {
-      const orders = await knex<{ id: string; order_no: string }>('purchase_orders')
-        .select('id', 'order_no').whereIn('id', orderIds);
+      const orders = await knex('purchase_orders')
+        .select('id', 'order_no').whereIn('id', orderIds) as unknown as readonly { id: string; order_no: string }[];
       for (const order of orders) orderNos.set(order.id, order.order_no);
+    }
+    // RS-FIN-004：销售订单的单号同样只读联表，不落列。
+    const saleOrderIds = lines === undefined
+      ? []
+      : [...new Set(lines.map((line) => line.sales_order_id).filter((id): id is string => id !== null && id !== undefined))];
+    const saleOrderNos = new Map<string, string>();
+    if (saleOrderIds.length > 0) {
+      const orders = await knex('sales_orders')
+        .select('id', 'order_no').whereIn('id', saleOrderIds) as unknown as readonly { id: string; order_no: string }[];
+      for (const order of orders) saleOrderNos.set(order.id, order.order_no);
     }
     const labels = await labelsOf(knex, [
       ['project', row.project_code],
@@ -545,7 +601,7 @@ export class DatabaseFinanceReader implements FinanceReader {
       createdAt: String(iso(row.created_at)),
       updatedAt: String(iso(row.updated_at)),
       ...(withDetail ? {
-        lines: (lines ?? []).map((line) => lineView(kind, line, orderNos)),
+        lines: (lines ?? []).map((line) => lineView(kind, line, orderNos, saleOrderNos)),
         files: await this.docFiles.filesOf(knex, config.ownerType, row.id),
       } : { lines: [] }),
     };
@@ -574,6 +630,90 @@ export class DatabaseFinanceReader implements FinanceReader {
       issuerName: row.issuer_name,
       invoiceNo: row.invoice_no,
     };
+  }
+
+  /**
+   * RS-FIN-019（财务侧，不动报表域）：采购物品入库追踪表。
+   * 口径照 R-065.md:672-700 与「待确认 4」的甲：已入库取订单行回写列，退货取已过账退货单，
+   * 实际入库 = 已入库 − 退货（不小于 0），未入库 = 采购 − 实际入库；
+   * 交付日期过今天且未入齐算超期，超期天数是自然日数；状态同销16 的 shipped/partial/none。
+   * 只读、不落表：全部是现有列的函数，报表中心的同类定义由 RPT 片负责，这里不碰。
+   */
+  public async deliveryTracking(): Promise<readonly DeliveryTrackingRow[]> {
+    const knex = await this.knex();
+    const orders = await knex('purchase_orders').whereNotIn('status', ['draft', 'cancelled'])
+      .select('id', 'order_no', 'order_date', 'supplier_id', 'project_code') as unknown as readonly {
+        id: string; order_no: string; order_date: string | Date; supplier_id: string | null;
+        project_code: string | null;
+      }[];
+    const lines = await knex('purchase_order_lines').select(
+      'id', 'order_id', 'item_id', 'qty', 'received_qty', 'delivery_date', 'price',
+    ) as unknown as readonly {
+      id: string; order_id: string; item_id: string; qty: string | number;
+      received_qty: string | number; delivery_date: string | Date | null;
+      price: string | number | null;
+    }[];
+    const items = await knex('items').select('id', 'code', 'name', 'spec', 'unit_code', 'barcode', 'category_code') as unknown as readonly {
+      id: string; code: string; name: string; spec: string | null; unit_code: string;
+      barcode: string | null; category_code: string | null;
+    }[];
+    const returns = await knex('return_doc_lines as l')
+      .join('return_docs as d', 'd.id', 'l.doc_id')
+      .where('d.status', 'posted')
+      .whereNotNull('l.source_line_id')
+      .select('l.source_line_id', 'l.return_qty') as unknown as readonly {
+        source_line_id: string | null; return_qty: string | number;
+      }[];
+    const suppliers = await knex('suppliers as s').join('business_entities as e', 'e.id', 's.entity_id')
+      .select('s.id', 's.code', 'e.name') as unknown as readonly {
+        id: string; code: string; name: string;
+      }[];
+
+    const returnByLine = new Map<string, number>();
+    for (const row of returns) {
+      if (row.source_line_id === null) continue;
+      returnByLine.set(row.source_line_id, (returnByLine.get(row.source_line_id) ?? 0) + num(row.return_qty));
+    }
+    const itemById = new Map(items.map((item) => [item.id, item]));
+    const supplierById = new Map(suppliers.map((supplier) => [supplier.id, supplier]));
+    const orderById = new Map(orders.map((order) => [order.id, order]));
+    const today = dateOnly(new Date());
+    const rows: DeliveryTrackingRow[] = [];
+    for (const line of lines) {
+      const order = orderById.get(line.order_id);
+      const item = itemById.get(line.item_id);
+      if (order === undefined || item === undefined) continue;
+      const qty = num(line.qty);
+      const doneQty = num(line.received_qty);
+      const returnQty = returnByLine.get(line.id) ?? 0;
+      const actualQty = Math.max(0, doneQty - returnQty);
+      const pendingQty = Math.max(0, qty - actualQty);
+      const deliveryDate = line.delivery_date === null || line.delivery_date === undefined
+        ? null : day(line.delivery_date);
+      const overdue = deliveryDate !== null && deliveryDate < today && pendingQty > 0;
+      const overdueDays = deliveryDate === null
+        ? null
+        : Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${deliveryDate}T00:00:00Z`)) / 86_400_000);
+      const price = line.price === null || line.price === undefined ? null : num(line.price);
+      rows.push({
+        order: { id: order.id, no: order.order_no, date: day(order.order_date) },
+        partner: order.supplier_id === null ? null : (supplierById.get(order.supplier_id) ?? null),
+        item: {
+          id: item.id, code: item.code, name: item.name, spec: item.spec,
+          unitCode: item.unit_code, barcode: item.barcode, categoryCode: item.category_code,
+        },
+        taxIncludedPrice: price,
+        qty,
+        taxIncludedAmount: price === null ? null : roundAmount(price * qty, 2),
+        doneQty, returnQty, actualQty, pendingQty,
+        projectCode: order.project_code,
+        deliveryDate,
+        deliveryStatus: pendingQty <= 0 && qty > 0 ? 'shipped' : doneQty > 0 ? 'partial' : 'none',
+        overdue,
+        overdueDays,
+      });
+    }
+    return rows;
   }
 
   public async payable(query: FinancePageQuery) {
@@ -709,7 +849,7 @@ export class DatabaseFinanceMutations implements FinanceMutations {
     _kind: FinanceKind,
     input: FinanceInputLike,
   ): Promise<{ lines: readonly FinanceLineInput[]; supplierId: string | null; total: number }> {
-    if (input.bindMode !== undefined && !['purchase_order', 'none', 'payable_recon'].includes(input.bindMode)) {
+    if (input.bindMode !== undefined && !['purchase_order', 'none', 'payable_recon', 'sale_order'].includes(input.bindMode)) {
       return fail('line-invalid', 'bindMode');
     }
     const bindMode = input.bindMode ?? 'purchase_order';
@@ -764,6 +904,46 @@ export class DatabaseFinanceMutations implements FinanceMutations {
       return {
         lines,
         supplierId: [...suppliers][0] || null,
+        total: roundAmount(lines.reduce((sum, line) => sum + line.amount, 0), 2),
+      };
+    }
+    if (bindMode === 'sale_order') {
+      // RS-FIN-004：只存「这张支出挂在哪些销售订单上」的关系。
+      // 设计 R-065.md:227/483 把金额回写留给后片且未给口径，这里不碰销售订单的任何金额列，
+      // 不替财务计算采购费用，供应商也不从销售订单推——按表单选的 supplierId 落库。
+      if (lines.length === 0) return fail('line-invalid', 'empty');
+      const seen = new Set<string>();
+      for (const [index, line] of lines.entries()) {
+        const row = index + 1;
+        if (
+          typeof line.amount !== 'number' || !Number.isFinite(line.amount) ||
+          line.amount <= 0 || roundAmount(line.amount, 2) !== line.amount ||
+          (line.note ?? '').length > 500
+        ) {
+          mark(row, 'amount', 'line-invalid', 'amount');
+          continue;
+        }
+        const saleOrderId = line.salesOrderId;
+        if (saleOrderId === null || saleOrderId === undefined || saleOrderId === '') {
+          mark(row, 'salesOrderId', 'line-invalid', 'sale-order');
+          continue;
+        }
+        if (seen.has(saleOrderId)) {
+          mark(row, 'salesOrderId', 'line-invalid', 'duplicated');
+          continue;
+        }
+        seen.add(saleOrderId);
+        const order = await knex<{ id: string; status: string }>('sales_orders')
+          .select('id', 'status').where({ id: saleOrderId }).first();
+        if (order === undefined || order.status === 'draft' || order.status === 'cancelled') {
+          mark(row, 'salesOrderId', 'order-not-payable', saleOrderId);
+          continue;
+        }
+      }
+      throwIfMarked();
+      return {
+        lines,
+        supplierId: input.supplierId ?? null,
         total: roundAmount(lines.reduce((sum, line) => sum + line.amount, 0), 2),
       };
     }
@@ -831,19 +1011,32 @@ export class DatabaseFinanceMutations implements FinanceMutations {
         .whereIn('id', reconIds);
     const byId = new Map(orders.map((order) => [order.id, order]));
     const reconById = new Map(recons.map((recon) => [recon.id, recon]));
+    // RS-FIN-004：销售订单的优惠后金额做只读快照，金额回写口径未定，不写任何销售订单列。
+    const saleOrderIds = lines.map((line) => line.salesOrderId)
+      .filter((id): id is string => id !== null && id !== undefined);
+    const saleOrders = saleOrderIds.length === 0
+      ? []
+      : await knex<{ id: string; payable_total: string | number | null }>('sales_orders')
+        .select('id', 'payable_total').whereIn('id', saleOrderIds);
+    const saleOrderById = new Map(saleOrders.map((order) => [order.id, order]));
     for (const line of lines) {
       const order = byId.get(line.purchaseOrderId);
       const recon = line.payableReconId === null || line.payableReconId === undefined
         ? undefined : reconById.get(line.payableReconId);
-      const before = kind === 'expense'
+      const saleOrder = line.salesOrderId === null || line.salesOrderId === undefined
+        ? undefined : saleOrderById.get(line.salesOrderId);
+      const before = saleOrder !== undefined ? 0 : kind === 'expense'
         ? (order === undefined ? num(recon?.reconciled_paid_amount ?? 0) : num(order.paid_amount))
         : (order === undefined ? num(recon?.reconciled_invoice_amount ?? 0) : num(order.invoiced_amount));
       await knex(config.lineTable).insert({
         id: randomUUID(),
         record_id: recordId,
-        purchase_order_id: line.purchaseOrderId,
+        purchase_order_id: line.salesOrderId !== null && line.salesOrderId !== undefined ? '' : line.purchaseOrderId,
         payable_recon_id: line.payableReconId ?? null,
-        order_payable_amount: order === undefined ? num(recon?.period_amount ?? 0) : nullableNum(order.payable_total) ?? 0,
+        ...(kind === 'expense' ? { sales_order_id: line.salesOrderId ?? null } : {}),
+        order_payable_amount: saleOrder !== undefined
+          ? nullableNum(saleOrder.payable_total) ?? 0
+          : order === undefined ? num(recon?.period_amount ?? 0) : nullableNum(order.payable_total) ?? 0,
         [config.before]: before,
         amount: line.amount,
         note: line.note ?? null,
@@ -1040,9 +1233,41 @@ export class DatabaseFinanceMutations implements FinanceMutations {
     return rows.map((row) => ({
       purchaseOrderId: row.purchase_order_id ?? '',
       payableReconId: row.payable_recon_id,
+      salesOrderId: row.sales_order_id ?? null,
       amount: num(row.amount),
       note: row.note,
     }));
+  }
+
+  /**
+   * 用户 2026-12-03 裁决后新增：对账快照上逐单明示的核销金额之和，不能超过同一张对账单
+   * 上已确认的支出 / 到票记录金额之和。设计没有写明「必须相等」还是「不能超过」，按后者做。
+   */
+  private async assertSettledWithinRecords(
+    knex: Knex, reconIds: readonly string[],
+  ): Promise<void> {
+    for (const reconId of [...new Set(reconIds)].filter((id) => id !== '')) {
+      const declared = await knex.raw<{ rows?: readonly { total: string | number }[] }>(
+        'select coalesce(sum(settled_amount), 0) as total from recon_snapshot_lines where recon_id = ?',
+        [reconId],
+      );
+      const settled = num(declared.rows?.[0]?.total ?? 0);
+      if (settled <= 0) continue;
+      // 一张对账单只有一列逐单核销金额，同时供付款腿与到票腿使用，校验按两腿已登记的金额合计。
+      const recorded = await knex.raw<{ rows?: readonly { total: string | number }[] }>(
+        `select coalesce(sum(amounts.amount), 0) as total from (
+           select l.amount from expense_record_lines l
+             join expense_records r on r.id = l.record_id
+            where l.payable_recon_id = ? and r.status = 'confirmed'
+           union all
+           select l.amount from invoice_receipt_record_lines l
+             join invoice_receipt_records r on r.id = l.record_id
+            where l.payable_recon_id = ? and r.status = 'confirmed'
+         ) amounts`,
+        [reconId, reconId],
+      );
+      if (settled > num(recorded.rows?.[0]?.total ?? 0) + 0.005) fail('settled-overpaid', reconId);
+    }
   }
 
   private async confirmIn(knex: Knex, kind: FinanceKind, id: string, _byUserId: string): Promise<void> {
@@ -1054,6 +1279,10 @@ export class DatabaseFinanceMutations implements FinanceMutations {
     await knex(CONFIG[kind].headerTable).where({ id }).update({
       status: 'confirmed', confirmed_at: at, updated_at: at,
     });
+    await this.assertSettledWithinRecords(
+      knex,
+      lines.map((line) => line.payableReconId).filter((id): id is string => id !== null && id !== undefined),
+    );
     await this.writeBack(
       knex, kind,
       lines.map((line) => line.purchaseOrderId),

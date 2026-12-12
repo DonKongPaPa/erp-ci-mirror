@@ -31,6 +31,13 @@ type WorkerCase = {
   ci?: boolean;
   githubActions?: boolean;
   override?: string;
+  /**
+   * 2026-12-03：本机分支现在按 `/proc/loadavg` 动态收紧 worker（多路 agent 并行时
+   * 每路各开 8 worker 会把机器压满、随机哪个测试撞 30s 阈值就红）。
+   * 假 PATH 里没法伪造 loadavg，所以算法支持 `HS_GATE_LOAD_OVERRIDE` 注入。
+   * 不传这个字段时用 0（= 机器很闲，走原来的「核数减 4、至多 8」）。
+   */
+  load?: number;
 };
 
 function runWorkerAlgorithm(options: WorkerCase) {
@@ -47,6 +54,8 @@ function runWorkerAlgorithm(options: WorkerCase) {
     delete env.CI;
     delete env.GITHUB_ACTIONS;
     delete env.VITEST_MAX_WORKERS;
+    // 本机分支的负载收紧：默认 0（机器闲），要测收紧就显式给 load。
+    env.HS_GATE_LOAD_OVERRIDE = String(options.load ?? 0);
     if (options.ci) env.CI = 'true';
     if (options.githubActions) env.GITHUB_ACTIONS = 'true';
     if (options.override !== undefined) env.VITEST_MAX_WORKERS = options.override;
@@ -178,6 +187,39 @@ describe('gate.sh 并发治理（R-055 / R-058）', () => {
     const result = runWorkerAlgorithm({ cores: 6 });
     expect(result.status, `脚本退出 ${result.status}；${result.output}`).toBe(0);
     expect(result.output, '期望 worker=2、核数=6').toBe('2|6');
+  });
+
+  // 2026-12-03：多路 agent 并行时，每路 gate 都以为自己是独占的，各开 8 worker 把机器压满。
+  // #757 两轮 gate 各 6 条 30s 超时、**失败文件每轮不同** —— 就是同一个并发模式。
+  // 本机分支改成按当前负载收紧：负载越高 worker 越少，避免各自为战把机器打死。
+  it('本机 16 核、负载 0 → 仍 8：机器闲时不收紧', () => {
+    const result = runWorkerAlgorithm({ cores: 16, load: 0 });
+    expect(result.output, '负载 0 应保持至多 8').toBe('8|16');
+  });
+
+  it('本机 16 核、负载 5 → 4：轻负载收紧一档', () => {
+    const result = runWorkerAlgorithm({ cores: 16, load: 5 });
+    expect(result.output, '负载 ≥4 收紧到 4').toBe('4|16');
+  });
+
+  it('本机 16 核、负载 10 → 3：中负载再收紧', () => {
+    const result = runWorkerAlgorithm({ cores: 16, load: 10 });
+    expect(result.output, '负载 ≥8 收紧到 3').toBe('3|16');
+  });
+
+  it('本机 16 核、负载 20 → 2：重负载压到下限', () => {
+    const result = runWorkerAlgorithm({ cores: 16, load: 20 });
+    expect(result.output, '负载 ≥12 收紧到 2').toBe('2|16');
+  });
+
+  it('CI 上不按负载收紧：CI 的判据要可复现', () => {
+    const result = runWorkerAlgorithm({ cores: 8, ci: true, load: 30 });
+    expect(result.output, 'CI 上负载再高也不收紧').toBe('8|8');
+  });
+
+  it('显式 VITEST_MAX_WORKERS 优先于负载收紧', () => {
+    const result = runWorkerAlgorithm({ cores: 16, load: 20, override: '6' });
+    expect(result.output, '显式覆盖不被负载改写').toBe('6|16');
   });
 
   it('CI 4 核 → 4：CI=true 与 GITHUB_ACTIONS=true 都不留核', () => {

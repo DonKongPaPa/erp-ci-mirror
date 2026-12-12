@@ -183,7 +183,7 @@ describe('order ledger page (R-064)', () => {
       (node) => node.closest('tr') as HTMLElement,
     );
     await waitFor(() => {
-      expect(within(paidRow).getByText('100')).toBeVisible();
+      expect(within(paidRow).getByText('¥100.00')).toBeVisible();
     }, WAIT);
   });
 

@@ -35,8 +35,8 @@ import {
   InvalidAttachment,
   mutateState,
   readAttachment,
+  readChecklist,
   readFeedbackState,
-  readRegistry,
   saveAttachment,
 } from '../dev-tools/feedback-files.js';
 import { isDevAccountSwitcherEnabled } from '../dev-tools/settings.js';
@@ -66,20 +66,20 @@ const ItemSchema = z.object({
   notes: z.array(z.object({ text: z.string(), at: z.string() })),
   updatedAt: z.string(),
 });
-const RegistryRowSchema = z.object({
+const ChecklistRowSchema = z.object({
   id: z.string(),
-  module: z.string(),
-  page: z.string(),
-  feature: z.string(),
-  route: z.string().optional(),
-  source: z.string(),
+  domain: z.string(),
+  name: z.string(),
+  lane: z.string(),
   status: z.string(),
-  betaAt: z.string(),
+  criteria: z.string(),
+  verdict: z.string(),
+  links: z.array(z.object({ title: z.string(), url: z.string() })),
 });
 const SnapshotSchema = z.object({
   generatedAt: z.string(),
   items: z.array(ItemSchema),
-  registry: z.array(RegistryRowSchema),
+  checklist: z.array(ChecklistRowSchema),
   seen: z.record(z.string(), z.string()),
   counts: z.object({
     new: z.number(),
@@ -149,9 +149,9 @@ export function createFeedbackRoutes(): AppApiRouteContribution<Application> {
       '/dev/feedback',
       describeRoute({
         tags: ['Dev tools'],
-        summary: 'Read the test feedback and the feature registry',
+        summary: 'Read the test feedback and the acceptance checklist',
         description:
-          'Development builds only, administrators only. Reads the untracked state file and the in-repo registry on every request.',
+          'Development builds only, administrators only. Reads the untracked state file and the in-repo acceptance checklist on every request.',
         operationId: 'getDevFeedback',
         responses: {
           '200': dataResponse(SnapshotSchema),
@@ -163,11 +163,11 @@ export function createFeedbackRoutes(): AppApiRouteContribution<Application> {
       async (context) => {
         await requireAdmin(context, authz);
         try {
-          const [registry, state] = await Promise.all([
-            readRegistry(),
+          const [checklist, state] = await Promise.all([
+            readChecklist(),
             readFeedbackState(),
           ]);
-          const snapshot: FeedbackSnapshot = buildSnapshot(registry, state);
+          const snapshot: FeedbackSnapshot = buildSnapshot(checklist, state);
           return context.json({ data: snapshot });
         } catch (error) {
           if (error instanceof FeedbackUnavailable) throw unavailable(error);
@@ -246,8 +246,8 @@ export function createFeedbackRoutes(): AppApiRouteContribution<Application> {
             const next = appendNote(current, id, body.text, at);
             return { state: next, result: next };
           });
-          const registry = await readRegistry();
-          return context.json({ data: buildSnapshot(registry, state) }, 201);
+          const checklist = await readChecklist();
+          return context.json({ data: buildSnapshot(checklist, state) }, 201);
         } catch (error) {
           if (error instanceof InvalidFeedback) throw badRequest(error.reason);
           if (error instanceof FeedbackUnavailable) throw unavailable(error);
@@ -260,7 +260,7 @@ export function createFeedbackRoutes(): AppApiRouteContribution<Application> {
       '/dev/feedback/seen',
       describeRoute({
         tags: ['Dev tools'],
-        summary: 'Mark a registry row as seen with no feedback needed',
+        summary: 'Mark a checklist row as seen with no feedback needed',
         description:
           'Development builds only, administrators only. Records the latest timestamp in the untracked state file; repeated marks only replace the timestamp, never add a second entry.',
         operationId: 'postDevFeedbackSeen',
@@ -284,8 +284,8 @@ export function createFeedbackRoutes(): AppApiRouteContribution<Application> {
         const { registryId } = context.req.valid('json');
         const at = new Date().toISOString();
         try {
-          const registry = await readRegistry();
-          if (!registry.some((row) => row.id === registryId)) {
+          const checklist = await readChecklist();
+          if (!checklist.some((row) => row.id === registryId)) {
             throw badRequest('UNKNOWN_REGISTRY_ID');
           }
           const recordedAt = await mutateState((current) => {

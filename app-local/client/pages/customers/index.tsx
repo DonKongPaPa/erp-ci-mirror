@@ -1,10 +1,13 @@
 import { useCan } from '@nocobase/app-plugin-authorization/client';
+import { useApiClient } from '@nocobase/app-client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
-import { useMemo, useState, type ReactElement } from 'react';
+import { DownloadIcon } from 'lucide-react';
+import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
+import { downloadCsv, toCsv, type ExportColumn } from '#components/erp/list-import-export-csv';
 import {
   FilterRow,
   FilterToggle,
@@ -21,8 +24,11 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { DateField } from '#components/erp/date-field';
+import { RecordCard, RecordCardSkeleton } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
+import { StatusBadge } from '#components/status-badge';
+import { Button } from '#components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -31,7 +37,7 @@ import {
   DialogTitle,
 } from '#components/ui/dialog';
 
-import type { CustomerRow } from './client.js';
+import { CustomersClient, type CustomerRow } from './client.js';
 import { useCustomerDictionaries } from './dictionaries.js';
 import { CUSTOMERS_LIST_KEYS, CUSTOMERS_RESOURCE } from './page-id.js';
 import { CONTACT_RECORDS_RESOURCE } from '../contact-records/page-id.js';
@@ -70,10 +76,62 @@ export default function CustomersPage(): ReactElement {
   ).length;
   const optionOf = (entries: readonly { code: string; name: string }[]) =>
     entries.map((entry) => ({ value: entry.code, label: entry.name }));
+  const detailLink = useCallback(
+    (customer: CustomerRow) =>
+      `/customers/${encodeURIComponent(customer.id)}${location.search}`,
+    [location.search],
+  );
+
+  const api = useApiClient();
+  const client = useMemo(() => new CustomersClient(api), [api]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  /** RS-CUS-009：只发送被切换的那一个键；成功后回读列表，状态徽标随之变化。 */
+  const setFlag = useCallback(
+    async (
+      customer: CustomerRow,
+      patch: { readonly hiddenFromMall?: boolean; readonly isRecommended?: boolean },
+    ) => {
+      if (busyId !== null) return;
+      setBusyId(customer.id);
+      try {
+        await client.update(customer.id, patch);
+        list.reload();
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [busyId, client, list],
+  );
+
+  /** RS-CUS-006：导出当前列表的行，列与表格列同源；CSV 拼接走共用导出器。 */
+  const exportCsv = useCallback(() => {
+    const columns: ExportColumn<CustomerRow>[] = [
+      { key: 'code', label: t('erp.fields.code'), value: (row) => row.code },
+      { key: 'name', label: t('erp.fields.name'), value: (row) => row.name },
+      {
+        key: 'primaryContact',
+        label: t('customers.fields.primaryContact'),
+        value: (row) => [row.primaryContact?.name, row.primaryContact?.phone,
+          row.primaryContact?.title].filter(Boolean).join(' · '),
+      },
+      { key: 'salesperson', label: t('customers.fields.salesperson'), value: (row) => row.salesperson?.name ?? '' },
+      { key: 'group', label: t('customers.fields.group'), value: (row) => row.group ?? '' },
+      { key: 'source', label: t('customers.fields.source'), value: (row) => row.source ?? '' },
+      { key: 'level', label: t('customers.fields.level'), value: (row) => row.level ?? '' },
+      { key: 'followUpStatus', label: t('customers.fields.followUpStatus'), value: (row) => row.followUpStatus ?? '' },
+      { key: 'lastContactAt', label: t('customers.fields.lastContactAt'), value: (row) => row.lastContactAt ?? '' },
+      ...(orderView.can
+        ? [{
+            key: 'relatedOrderCount',
+            label: t('customers.relatedOrders'),
+            value: (row: CustomerRow) => String(row.relatedOrderCount ?? 0),
+          }]
+        : []),
+    ];
+    downloadCsv(`${t('customers.title')}.csv`, toCsv(columns, list.rows));
+  }, [t, orderView.can, list.rows]);
 
   const columns = useMemo<ColumnDef<CustomerRow>[]>(() => {
-    const detailLink = (customer: CustomerRow) =>
-      `/customers/${encodeURIComponent(customer.id)}${location.search}`;
     const base: ColumnDef<CustomerRow>[] = [
       {
         id: 'code',
@@ -85,7 +143,17 @@ export default function CustomersPage(): ReactElement {
       {
         id: 'name',
         header: t('erp.fields.name'),
-        cell: ({ row }) => row.original.name,
+        cell: ({ row }) => (
+          <span className='flex min-w-0 flex-wrap items-center gap-1'>
+            <span className='min-w-0 truncate'>{row.original.name}</span>
+            {row.original.hiddenFromMall ? (
+              <StatusBadge size='sm'>{t('customers.hidden')}</StatusBadge>
+            ) : null}
+            {row.original.isRecommended ? (
+              <StatusBadge size='sm'>{t('customers.recommended')}</StatusBadge>
+            ) : null}
+          </span>
+        ),
       },
       {
         id: 'primaryContact',
@@ -170,12 +238,33 @@ export default function CustomersPage(): ReactElement {
                 label: t('customers.actions.addContactRecord'),
                 onClick: () => setContactCustomer(row.original),
               },
+              // RS-CUS-009：两项状态标记按 customers.update 裁切，只发被切换的键。
+              update.can && {
+                key: 'toggleHidden',
+                label: t(row.original.hiddenFromMall
+                  ? 'customers.actions.showInMall'
+                  : 'customers.actions.hideFromMall'),
+                disabled: busyId === row.original.id,
+                onClick: () => void setFlag(row.original, {
+                  hiddenFromMall: !row.original.hiddenFromMall,
+                }),
+              },
+              update.can && {
+                key: 'toggleRecommend',
+                label: t(row.original.isRecommended
+                  ? 'customers.actions.unrecommend'
+                  : 'customers.actions.recommend'),
+                disabled: busyId === row.original.id,
+                onClick: () => void setFlag(row.original, {
+                  isRecommended: !row.original.isRecommended,
+                }),
+              },
             ]}
           />
         ),
       });
     return base;
-  }, [t, locale, orderView.can, update.can, contactCreate.can, location.search]);
+  }, [t, locale, orderView.can, update.can, contactCreate.can, detailLink, busyId, setFlag]);
 
   const skeleton = list.skeleton;
   return (
@@ -183,8 +272,18 @@ export default function CustomersPage(): ReactElement {
       title={t('customers.title')}
       description={t('customers.description')}
       actions={
-        create.can ? (
-          <NewButton to='/customers/new' label={t('customers.newTitle')} />
+        view.can || create.can ? (
+          <div className='flex items-center gap-2'>
+            {view.can ? (
+              <Button size='sm' variant='outline' onClick={exportCsv}>
+                <DownloadIcon data-icon='inline-start' aria-hidden='true' />
+                {t('customers.export')}
+              </Button>
+            ) : null}
+            {create.can ? (
+              <NewButton to='/customers/new' label={t('customers.newTitle')} />
+            ) : null}
+          </div>
         ) : undefined
       }
     >
@@ -216,6 +315,38 @@ export default function CustomersPage(): ReactElement {
         pagination={!skeleton}
         showSelectedCount={false}
         emptyMessage={t('customers.empty')}
+        renderCard={(row, card) =>
+          skeleton ? (
+            <RecordCardSkeleton />
+          ) : (
+            <RecordCard
+              to={detailLink(row.original)}
+              title={row.original.name}
+              status={
+                row.original.followUpStatus === null ? undefined : (
+                  <StatusBadge size='sm'>
+                    {row.original.followUpStatus}
+                  </StatusBadge>
+                )
+              }
+              fields={[
+                { label: t('erp.fields.code'), value: row.original.code },
+                {
+                  label: t('customers.fields.group'),
+                  value: row.original.group ?? DASH,
+                },
+                {
+                  label: t('customers.fields.lastContactAt'),
+                  value:
+                    row.original.lastContactAt === null
+                      ? DASH
+                      : formatDateTime(row.original.lastContactAt, locale),
+                },
+              ]}
+              actions={card.actions}
+            />
+          )
+        }
         search={
           <ListSearch
             value={list.q}

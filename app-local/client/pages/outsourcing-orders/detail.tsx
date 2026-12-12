@@ -1,3 +1,4 @@
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import {
   useApiClient,
   usePageBreadcrumb,
@@ -44,6 +45,7 @@ import { useOutsourcing } from './record.js';
 /** 一张委外单的详情：两区明细、生成的领料出库单、按动作显隐的完成与作废。 */
 export default function OutsourcingDetailPage(): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
@@ -161,7 +163,7 @@ export default function OutsourcingDetailPage(): ReactElement {
         header: t('outsourcing.fields.qty'),
         cell: ({ row }) => (
           <span className='text-right tabular-nums'>
-            {formatQty(row.original.qty, locale)} {row.original.item.unitCode}
+            {formatQty(row.original.qty, locale)} {unitName(dictionaries.data, row.original.item.unitCode)}
           </span>
         ),
       },
@@ -171,7 +173,7 @@ export default function OutsourcingDetailPage(): ReactElement {
         cell: ({ row }) => row.original.note || <Dash />,
       },
     ],
-    [t, locale],
+    [ t, locale, dictionaries.data ],
   );
 
   let status: ReactElement;

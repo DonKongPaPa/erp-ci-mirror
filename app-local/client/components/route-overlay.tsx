@@ -214,6 +214,8 @@ function RouteOverlayFrame({
   const { t } = useTranslation();
   const parentPopup = useContext(ParentPopupContext);
   const popupRef = useRef<HTMLDivElement>(null);
+  // The body wraps the page's form. Focusing it on open puts keyboard users at the form instead of the sidebar.
+  const initialFocusRef = useRef<HTMLDivElement>(null);
   const [portal, setPortal] = useState<HTMLDivElement | null>(null);
   // A parent route's Activity can stop at its first DOM element, while this portal lives outside that element.
   // Base UI creates the portal after mount, so track the actual node before connecting its visibility lifecycle.
@@ -304,6 +306,7 @@ function RouteOverlayFrame({
               ref={popupRef}
               data-slot='route-overlay-content'
               data-presentation={drawer ? 'drawer' : 'dialog'}
+              initialFocus={initialFocusRef}
               finalFocus={() => {
                 const previous = previousFocusRef.current;
                 if (parentPopup?.current) {
@@ -345,9 +348,11 @@ function RouteOverlayFrame({
                 </DialogHeader>
               </header>
               <div
+                ref={initialFocusRef}
                 data-slot='route-overlay-body'
+                tabIndex={-1}
                 className={cn(
-                  'min-h-0 flex-1 overflow-y-auto px-6 pt-5',
+                  'min-h-0 flex-1 overflow-y-auto px-6 pt-5 outline-none',
                   footer != null ? 'pb-5' : 'pb-6',
                 )}
               >

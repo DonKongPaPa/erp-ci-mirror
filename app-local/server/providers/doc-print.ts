@@ -25,6 +25,37 @@ const OPLOG_SENSITIVE = ['lastPrintedBy'] as const;
 
 export type PrintDocReason = 'internal_use' | 'sales_issue' | 'purchase_receipt';
 
+/**
+ * RS-MFG-012：工单打印走同一套打印视图，但没有三联与金额，也没有打印痕迹列。
+ * 版式只回单头、工序行与签收处需要的事实，不带工价与人员联系方式。
+ */
+export interface PrintWorkOrderOperation {
+  seq: number;
+  code: string;
+  name: string;
+  workCenterName: string;
+  planQty: number;
+  goodQty: number;
+  badQty: number;
+  status: string;
+}
+export interface PrintWorkOrderData {
+  docType: 'work_order';
+  docNo: string;
+  name: string | null;
+  status: string;
+  product: { code: string; name: string; spec: string | null; unitCode: string };
+  planQty: number;
+  demandDate: string | null;
+  priority: string | null;
+  ownerName: string;
+  salesOrderNo: string;
+  lockedBom: { docNo: string; version: string };
+  remark: string;
+  operations: PrintWorkOrderOperation[];
+  printedAt: string;
+}
+
 export class DocPrintRuleError extends Error {
   public constructor(
     readonly code: 'doc-type-invalid' | 'doc-not-found' | 'mark-conflict',
@@ -103,6 +134,8 @@ export interface PrintMarkResult {
 
 export interface DocPrintService {
   read(docNo: string, reason: PrintDocReason, withPrice: boolean): Promise<PrintData>;
+  /** RS-MFG-012：工单打印数据；工单没有打印痕迹列，也不走 mark。 */
+  readWorkOrder(docNo: string): Promise<PrintWorkOrderData>;
   mark(docNo: string, reason: PrintDocReason, byUserId: string, log?: OperationLogCall, docType?: string): Promise<PrintMarkResult>;
 }
 
@@ -155,6 +188,44 @@ interface LineRow {
 
 interface RefRow { id: string; name: string | null; code?: string | null; }
 interface ItemRef extends RefRow { spec: string | null; unitCode: string }
+
+/** RS-MFG-012：工单打印读取的原始行（snake_case，与 stock_docs 的写法一致）。 */
+interface WorkOrderPrintRow {
+  id: string;
+  doc_no: string;
+  name: string | null;
+  status: string;
+  product_id: string;
+  plan_qty: string | number | null;
+  demand_date: string | Date | null;
+  priority: string | null;
+  sales_order_id: string | null;
+  locked_bom_id: string;
+  owner_user_id: string | null;
+  remark: string | null;
+}
+interface WorkOrderPrintOperationRow {
+  work_order_id: string;
+  step_no: number;
+  operation_id: string;
+  plan_qty: string | number | null;
+  good_qty: string | number | null;
+  bad_qty: string | number | null;
+  status: string;
+}
+interface WorkOrderPrintItemRef {
+  id: string;
+  code: string;
+  name: string;
+  spec: string | null;
+  unitCode: string;
+}
+interface WorkOrderPrintOperationRef {
+  id: string;
+  code: string | null;
+  name: string | null;
+  default_work_center_id: string | null;
+}
 
 const num = (value: string | number | null | undefined): number | null =>
   value === null || value === undefined ? null : Number(value);
@@ -359,6 +430,96 @@ export class DatabaseDocPrintService implements DocPrintService {
         approvalFlow: '',
       },
       printCount: Number(row.print_count ?? 0),
+    };
+  }
+
+  /**
+   * RS-MFG-012：一张工单的打印版式。只读 workOrders.view 已覆盖的列：
+   * 单头、成品摘要、锁定 BOM、销售订单号、负责人姓名与工序累计；没有工价与金额。
+   */
+  public async readWorkOrder(docNo: string): Promise<PrintWorkOrderData> {
+    const knex = await this.knex();
+    const order = await knex<WorkOrderPrintRow>('work_orders')
+      .where({ doc_no: docNo })
+      .first();
+    if (order === undefined) throw new DocPrintRuleError('doc-not-found');
+    const operations = await knex<WorkOrderPrintOperationRow>('work_order_operations')
+      .where({ work_order_id: order.id })
+      .orderBy('step_no', 'asc');
+    const operationIds = [...new Set(operations.map((row) => String(row.operation_id)))];
+    const product: WorkOrderPrintItemRef | undefined = await knex<WorkOrderPrintItemRef>('items')
+      .select('code', 'name', 'spec', 'unit_code as unitCode')
+      .where({ id: String(order.product_id) })
+      .first<WorkOrderPrintItemRef>();
+    const operationRows: WorkOrderPrintOperationRef[] = operationIds.length === 0
+      ? []
+      : await knex<WorkOrderPrintOperationRef>('operations')
+          .select('id', 'code', 'name', 'default_work_center_id')
+          .whereIn('id', operationIds);
+    const workCenters: { id: string; name: string | null }[] = await knex<{
+      id: string;
+      name: string | null;
+    }>('work_centers').select('id', 'name');
+    const salesOrders: { order_no: string } | undefined =
+      order.sales_order_id === null || order.sales_order_id === undefined
+        ? undefined
+        : await knex<{ id: string; order_no: string }>('sales_orders')
+            .select('order_no')
+            .where({ id: String(order.sales_order_id) })
+            .first<{ order_no: string }>();
+    const boms: { doc_no: string; version: string } | undefined =
+      await knex<{ id: string; doc_no: string; version: string }>('boms')
+        .select('doc_no', 'version')
+        .where({ id: String(order.locked_bom_id) })
+        .first<{ doc_no: string; version: string }>();
+    const users: { name: string | null } | undefined =
+      order.owner_user_id === null || order.owner_user_id === undefined
+        ? undefined
+        : await knex<{ id: string; name: string | null }>('user')
+            .select('name')
+            .where({ id: String(order.owner_user_id) })
+            .first<{ name: string | null }>();
+    const operationById = new Map(
+      operationRows.map((row) => [String(row.id), row]),
+    );
+    const centerById = new Map(
+      workCenters.map((row) => [String(row.id), row.name ?? '']),
+    );
+    return {
+      docType: 'work_order',
+      docNo: String(order.doc_no),
+      name: order.name === null || order.name === undefined ? null : String(order.name),
+      status: String(order.status),
+      product: {
+        code: product?.code ?? '',
+        name: product?.name ?? '',
+        spec: product?.spec ?? null,
+        unitCode: product?.unitCode ?? '',
+      },
+      planQty: Number(order.plan_qty ?? 0),
+      demandDate: day(order.demand_date),
+      priority: order.priority === null || order.priority === undefined ? null : String(order.priority),
+      ownerName: users?.name ?? '',
+      salesOrderNo: salesOrders?.order_no ?? '',
+      lockedBom: {
+        docNo: boms?.doc_no ?? '',
+        version: boms?.version ?? '',
+      },
+      remark: String(order.remark ?? ''),
+      operations: operations.map((row, index) => {
+        const operation = operationById.get(String(row.operation_id));
+        return {
+          seq: index + 1,
+          code: operation?.code ?? '',
+          name: operation?.name ?? '',
+          workCenterName: centerById.get(String(operation?.default_work_center_id ?? '')) ?? '',
+          planQty: Number(row.plan_qty ?? 0),
+          goodQty: Number(row.good_qty ?? 0),
+          badQty: Number(row.bad_qty ?? 0),
+          status: String(row.status),
+        };
+      }),
+      printedAt: shanghaiNow(),
     };
   }
 

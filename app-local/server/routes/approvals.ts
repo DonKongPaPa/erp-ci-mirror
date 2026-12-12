@@ -15,6 +15,7 @@ import {
 import {
   databaseManagerToken,
   type DatabaseManager,
+  type RepositoryFilter,
   type RepositoryPolicy,
 } from '@nocobase/db';
 import {
@@ -28,6 +29,10 @@ import {
   listResponse,
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
+import {
+  getRequestLocale,
+  getRequestTranslator,
+} from '@nocobase/i18n/server';
 import { Hono, type Context } from 'hono';
 import type { Knex } from 'knex';
 import { z } from 'zod';
@@ -54,6 +59,7 @@ import {
   type ApprovalRow,
   type RecordRow,
 } from '../approvals-service.js';
+import { employeeServiceToken } from '../providers/employee-service.js';
 
 type ApprovalContext = Context<AuthEnv & AuthorizationEnv>;
 type Decision = AuthorizationDecision<CompositeResourceConditions>;
@@ -77,6 +83,28 @@ const errorResponses = {
   '422': unprocessableResponse,
   '500': apiErrorResponse(500),
 } as const;
+
+/** 转交/加签的在职拒绝按请求语言回文案；错误码 CANDIDATE_INACTIVE 保持不变。 */
+function localizeCandidateInactive(error: unknown, context: ApprovalContext): never {
+  if (error instanceof ApiError && error.reason === 'CANDIDATE_INACTIVE') {
+    const translate = getRequestTranslator(context);
+    throw new ApiError({
+      status: error.status,
+      reason: error.reason,
+      domain: error.domain,
+      message: error.message,
+      localizedMessage: {
+        locale: getRequestLocale(context) ?? 'zh-CN',
+        message: translate('approvals.errors.candidateInactive', {
+          defaultValue: error.message,
+        }),
+      },
+      httpStatus: error.code,
+      cause: error,
+    });
+  }
+  throw error;
+}
 
 /**
  * 一个请求只授权一次；拿到决策里的数据库范围后再查内容。
@@ -300,6 +328,43 @@ async function docNoByApprovalId(
 }
 
 /**
+ * 待办列表「事项」列的金额按权限裁：金额来自提交快照，快照是财务单据的内容。
+ * 「财务读」按 financeRequestDocs 的行级范围判定 —— 范围是全量（finance 角色
+ * 没有「仅本人」这把，看全部）才回金额；只有 creatorOwn 过滤器（staff 基线）
+ * 或没有授权的会话读不到别人的单，也不回别人单据的金额。组合动作的决策恒为
+ * conditional，effect 判不出宽窄，只有范围能。
+ */
+async function mayReadFinanceAmounts(context: ApprovalContext): Promise<boolean> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: 'financeRequests' },
+    action: 'view',
+  });
+  const read = decision.conditions?.database?.financeRequestDocs?.read;
+  return read === true || (typeof read === 'object' && read !== null && read.scope === true);
+}
+
+/** 快照里的金额只有 finance_request 工作流带；没有这个键回 null，不编 0。 */
+function snapshotAmount(snapshot: unknown): number | null {
+  if (snapshot === null || typeof snapshot !== 'object') return null;
+  const value = (snapshot as Record<string, unknown>).amount;
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** 申请人/经办人只回姓名（与详情端点同一口径），不回电话邮箱这类收件地址。 */
+function snapshotApplicantName(snapshot: unknown): string | null {
+  if (snapshot === null || typeof snapshot !== 'object') return null;
+  const record = snapshot as Record<string, unknown>;
+  for (const key of ['requester', 'handler']) {
+    const person = record[key];
+    if (person !== null && typeof person === 'object') {
+      const name = (person as Record<string, unknown>).name;
+      if (typeof name === 'string' && name !== '') return name;
+    }
+  }
+  return null;
+}
+
+/**
  * 我的待办里当前可见的行：待办要连到进行中的审批单才算一条（已撤回、已结束的不算）。
  * 列表与只回计数共用这一份口径；`paged` 给了就只取那一页。
  */
@@ -310,7 +375,7 @@ async function visibleTasks(
   paged: { readonly limit: number; readonly offset: number } | Record<never, never>,
 ): Promise<{
   readonly visible: Partial<RecordRow>[];
-  readonly rounds: { id: string; approvalId: string }[];
+  readonly rounds: { id: string; approvalId: string; snapshot: unknown }[];
   readonly approvals: ApprovalRow[];
 }> {
   const rows = await database
@@ -331,7 +396,7 @@ async function visibleTasks(
     ? []
     : await database
         .connection()
-        .repository<{ id: string; approvalId: string }>('approvalRounds')
+        .repository<{ id: string; approvalId: string; snapshot: unknown }>('approvalRounds')
         .findMany({
           filter: (filter) =>
             filter.or(
@@ -371,6 +436,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   const authz = app.container.resolve(authorizationToken);
   const database = app.container.resolve(databaseManagerToken);
   const service = app.container.resolve(approvalsServiceToken);
+  const employees = app.container.resolve(employeeServiceToken);
 
   // 没有全局兜底：每个路由自己挂登录与授权中间件，授权动作在 handler 里逐条做。
   router.use('/approvals', auth.required(), authz.middleware());
@@ -401,49 +467,94 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         completed: ['approved', 'rejected', 'aborted'],
         all: [...statusesAll],
       };
-      const rows = await database
+      const scopeFilter: RepositoryFilter<ApprovalRow> = (filter) =>
+        filter.or(
+          [...statuses[query.scope]].map((status) =>
+            filter.string('status').eq(status),
+          ),
+        );
+      const repository = database
         .connection()
         .repository<ApprovalRow>('approvals')
-        .withPolicy(policyOf(decision, 'approvals'))
-        .findMany({
-          filter: (filter) =>
-            filter.or(
-              [...statuses[query.scope]].map((status) =>
-                filter.string('status').eq(status),
-              ),
-            ),
-          // 只回计数时不分页：总数要按权限裁剪后的全部行算，不是一页的行数。
-          ...(query.countOnly
-            ? {}
-            : { limit: query.pageSize, offset: (query.page - 1) * query.pageSize }),
-        });
-      const visible = query.q
-        ? rows.filter((row) =>
-            `${row.collectionName} ${row.dataKey} ${row.workflowKey}`
-              .toLowerCase()
-              .includes(query.q!.toLowerCase()),
-          )
-        : rows;
-      // 只回计数：meta.total 是真实总数；分页时仍是本页可见的行数。
+        .withPolicy(policyOf(decision, 'approvals'));
+      const rows = await repository.findMany({
+        filter: scopeFilter,
+        // 只回计数时不分页：总数要按权限裁剪后的全部行算，不是一页的行数。
+        ...(query.countOnly
+          ? {}
+          : { limit: query.pageSize, offset: (query.page - 1) * query.pageSize }),
+      });
+      const withKeyword = (source: readonly Partial<ApprovalRow>[]): ApprovalRow[] =>
+        (query.q
+          ? source.filter((row) =>
+              `${row.collectionName} ${row.dataKey} ${row.workflowKey}`
+                .toLowerCase()
+                .includes(query.q!.toLowerCase()),
+            )
+          : source) as ApprovalRow[];
+      // 带策略的 findMany 给 Partial<ApprovalRow>；id 必有的行才继续往下取窄字段。
+      const visible = withKeyword(rows);
+      // total 必须与 countOnly 同一口径：分页时另跑一次不分页的全量查询，
+      // 不能拿已经 limit/offset 过的本页行数当总数。
+      const total = query.countOnly
+        ? visible.length
+        : withKeyword(await repository.findMany({ filter: scopeFilter })).length;
+      // 只回计数：单据编号这些明细不再去取。
       if (query.countOnly) {
         return context.json({
           data: [],
-          meta: { page: query.page, pageSize: query.pageSize, total: visible.length },
+          meta: { page: query.page, pageSize: query.pageSize, total },
         });
       }
+      // 只补三个窄字段：金额与姓名来自最新一轮快照，单号由单据类型解析。
+      // 退回重提会开新轮，历史轮次留痕 —— 取 round 最大的那一轮，不取第一条。
+      const roundRows = visible.length === 0
+        ? []
+        : await database
+            .connection()
+            .repository<{ approvalId: string; round: number; snapshot: unknown }>('approvalRounds')
+            .findMany({
+              filter: (filter) =>
+                filter.or(visible.map((row) => filter.string('approvalId').eq(row.id))),
+            });
+      const latestByApproval = new Map<string, { round: number; snapshot: unknown }>();
+      for (const round of roundRows) {
+        const approvalId = String(round.approvalId ?? '');
+        const current = latestByApproval.get(approvalId);
+        if (current === undefined || Number(round.round) > current.round) {
+          latestByApproval.set(approvalId, {
+            round: Number(round.round),
+            snapshot: round.snapshot,
+          });
+        }
+      }
+      const docNos = await docNoByApprovalId(database, visible);
+      // 申请人是审批单自身的 applicantId，不是业务单据快照里的经办人。一次批量取
+      // 员工档案对应账号的姓名；查不到档案才回落到旧快照，不逐行查、不编造姓名。
+      const applicantNames = await employees.displayByIds(
+        [...new Set(visible.map((row) => row.applicantId))],
+      );
+      // 金额按财务读动作裁一次，与待办列表同一口径；姓名不受它裁。
+      const canReadAmounts = await mayReadFinanceAmounts(context);
       return context.json({
-        data: visible.map((row) => ({
-          id: row.id,
-          status: row.status,
-          currentRound: row.currentRound,
-          workflowKey: row.workflowKey,
-          collectionName: row.collectionName,
-          dataKey: row.dataKey,
-          lifecycleVersion: row.lifecycleVersion,
-          createdAt: row.createdAt,
-          updatedAt: row.updatedAt,
-        })),
-        meta: { page: query.page, pageSize: query.pageSize, total: visible.length },
+        data: visible.map((row) => {
+          const snapshot = latestByApproval.get(row.id)?.snapshot;
+          return {
+            id: row.id,
+            status: row.status,
+            currentRound: row.currentRound,
+            workflowKey: row.workflowKey,
+            collectionName: row.collectionName,
+            dataKey: row.dataKey,
+            docNo: docNos.get(row.id) ?? null,
+            amount: canReadAmounts ? snapshotAmount(snapshot) : null,
+            applicantName: applicantNames[row.applicantId]?.name ?? snapshotApplicantName(snapshot),
+            lifecycleVersion: row.lifecycleVersion,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+          };
+        }),
+        meta: { page: query.page, pageSize: query.pageSize, total },
       });
     },
   );
@@ -464,20 +575,26 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       const decision = await authorizeApproval(context, 'review');
       const query = context.req.valid('query');
+      const policy = policyOf(decision, 'approvalRecords');
       const { visible, rounds, approvals } = await visibleTasks(
         database,
-        policyOf(decision, 'approvalRecords'),
+        policy,
         query.scope,
         // 只回计数时不分页：总数要按全部待办算，不是一页的行数。
         query.countOnly
           ? {}
           : { limit: query.pageSize, offset: (query.page - 1) * query.pageSize },
       );
-      // 只回计数：单据编号这些明细不再去取。meta.total 是真实总数；分页时仍是本页可见的行数。
+      // total 必须与 countOnly 同一口径：分页时再跑一次不分页的全量查询，
+      // 不能拿已经 limit/offset 过的本页行数当总数。
+      const total = query.countOnly
+        ? visible.length
+        : (await visibleTasks(database, policy, query.scope, {})).visible.length;
+      // 只回计数：单据编号这些明细不再去取。
       if (query.countOnly) {
         return context.json({
           data: [],
-          meta: { page: query.page, pageSize: query.pageSize, total: visible.length },
+          meta: { page: query.page, pageSize: query.pageSize, total },
         });
       }
       const roundById = new Map(
@@ -487,10 +604,13 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const approvalById = new Map(
         approvals.map((approval) => [String(approval.id), approval]),
       );
+      // 金额按财务读动作裁一次，不逐行问；姓名只回申请人/经办人的姓名。
+      const canReadAmounts = await mayReadFinanceAmounts(context);
       return context.json({
         data: visible.map((row) => {
-          const approvalId =
-            roundById.get(String(row.roundId ?? ''))?.approvalId ?? '';
+          const round = roundById.get(String(row.roundId ?? ''));
+          const approvalId = round?.approvalId ?? '';
+          const snapshot = round?.snapshot;
           return {
             id: row.id,
             approvalId,
@@ -500,9 +620,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
             dueAt: row.dueAt ?? null,
             collectionName: approvalById.get(approvalId)?.collectionName ?? '',
             docNo: docNos.get(approvalId) ?? null,
+            amount: canReadAmounts ? snapshotAmount(snapshot) : null,
+            applicantName: snapshotApplicantName(snapshot),
           };
         }),
-        meta: { page: query.page, pageSize: query.pageSize, total: visible.length },
+        meta: { page: query.page, pageSize: query.pageSize, total },
       });
     },
   );
@@ -918,7 +1040,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           toUserId: body.toUserId,
           userIds: body.userIds,
           position: body.position,
-        }, actor);
+        }, actor).catch((error: unknown) => localizeCandidateInactive(error, context));
         return context.json({ data: viewOf(changed) });
       },
     );

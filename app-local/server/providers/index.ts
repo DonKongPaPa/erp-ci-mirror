@@ -1,4 +1,5 @@
 import ApiKeysPolicyProvider from './api-keys-policy.js';
+import AppSettingsProvider from './app-settings.js';
 import ApproverResolutionProvider from './approver-resolution.js';
 import ApprovalNotificationsProvider from './approval-notifications.js';
 import ApprovalTimeoutProvider from './approval-timeout.js';
@@ -7,6 +8,8 @@ import AuthorizationResourcesProvider from './authorization-resources.js';
 import BizDictProvider from './biz-dict.js';
 import CodesProvider from './codes.js';
 import ContactRecordsProvider from './contact-records.js';
+import SupplierQuotationsProvider from './supplier-quotations.js';
+import SalesGoalsProvider from './sales-goals.js';
 import DocFileCleanupProvider from './doc-file-cleanup.js';
 import DocFilesProvider from './doc-files.js';
 import DocPrintProvider from './doc-print.js';
@@ -24,6 +27,7 @@ import FeedbackFileCleanupProvider from './feedback-file-cleanup.js';
 import ImportToolProvider from './import-tool.js';
 import InventoryProvider from './inventory.js';
 import StockDetailProvider from './stock-detail.js';
+import StockReportsProvider from './stock-reports.js';
 import ItemsProvider from './items.js';
 import BomsProvider from './boms.js';
 import BomExplodeProvider from './bom-explode.js';
@@ -31,6 +35,7 @@ import MaterialShortageProvider from './material-shortage.js';
 import ProcessDocumentsProvider from './process-documents.js';
 import ProcessDocumentNotificationsProvider from './process-document-notifications.js';
 import IqcProvider from './iqc.js';
+import HomeStatsProvider from './home-stats.js';
 import KnowledgeAccessProvider from './knowledge-access.js';
 import LifecycleProvider from './lifecycles.js';
 import MesSettingsProvider from './mes-settings.js';
@@ -73,6 +78,10 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   CodesProvider,
   // R-071 第 3 条：客户联系记录的读写服务。
   ContactRecordsProvider,
+  // R-071 条目 10 / R-015：供应商报价的读写服务；发号器与附件层同上，顺序无关。
+  SupplierQuotationsProvider,
+  // R-086 第 8 条：销售目标与流程的读写服务，顺序无关。
+  SalesGoalsProvider,
   // R-080 一期第二片：审批人解析的共享服务；请购与更正申请共用，顺序无关。
   ApproverResolutionProvider,
   // R-080 一期第二片：更正申请读写服务；审批终态回写挂在 lifecycle 回调上，顺序无关。
@@ -118,6 +127,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   InventoryProvider,
   // R-020 复刻补齐第二批：库存明细查询，六类口径读时算；依赖 BOM 展开，顺序无关。
   StockDetailProvider,
+  // RS-INV-029/030：批次与呆滞料的只读查询服务；零表结构变更，顺序无关。
+  StockReportsProvider,
   // R-070：采购检验单的读写服务；入库挂点在库存写服务里按需调用，顺序无关。
   IqcProvider,
   // R-020 波 1：盘点与调拨复用库存过账，登记顺序无关。
@@ -141,6 +152,10 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   FinanceRequestsProvider,
   // R-072：业务字典的读服务与写服务；assertActiveCodes 供各单据片共用。无调用方时也可解析。
   BizDictProvider,
+  // RS-SET-025 / 026：全局设置（提醒天数、业务通知规则）的读写服务。顺序无关。
+  AppSettingsProvider,
+  // R-086 复刻补齐（RS-HOM-001）：首页统计卡的只读合计；无表、无迁移，顺序无关。
+  HomeStatsProvider,
   // R-023 W3-1：基础设置的读写服务；发号器复用 CodesProvider，顺序无关。
   MesSettingsProvider,
   // R-023 W3-3/4：工单与报工读写服务；复用发号器、BOM 版本服务与员工服务，顺序无关。

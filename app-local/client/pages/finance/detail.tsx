@@ -25,8 +25,12 @@ import { errorText } from '#components/erp/messages';
 import { useRecord } from '#components/erp/record';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
+import { TableCell } from '#components/ui/table';
+
+import { dateTimeText } from '#lib/format';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
+import { formatAmount } from '../orders/model.js';
 import { FinanceClient, type FinanceLine, type FinanceRecord } from './client.js';
 import { Dash, FinanceStatusBadge } from './fields.js';
 import type { FinanceKind } from './kinds.js';
@@ -135,7 +139,7 @@ export function FinanceDetailPage({
         id: 'payable',
         header: t('finance.orderPayable'),
         cell: ({ row }) => (
-          <span className='tabular-nums'>{row.original.orderPayableAmount}</span>
+          <span className='tabular-nums'>{formatAmount(row.original.orderPayableAmount, locale)}</span>
         ),
       },
       {
@@ -143,7 +147,7 @@ export function FinanceDetailPage({
         header: t(kind.id === 'expense' ? 'finance.paidBefore' : 'finance.invoicedBefore'),
         cell: ({ row }) => (
           <span className='tabular-nums'>
-            {kind.id === 'expense' ? row.original.paidBefore : row.original.invoicedBefore}
+            {formatAmount(kind.id === 'expense' ? row.original.paidBefore : row.original.invoicedBefore, locale)}
           </span>
         ),
       },
@@ -151,13 +155,13 @@ export function FinanceDetailPage({
         {
           id: 'requestAmount', header: t('finance.requestAmount'),
           cell: ({ row }: { row: { original: FinanceLine } }) => (
-            <span className='tabular-nums'>{row.original.requestAmount ?? <Dash />}</span>
+            <span className='tabular-nums'>{row.original.requestAmount === null || row.original.requestAmount === undefined ? <Dash /> : formatAmount(row.original.requestAmount, locale)}</span>
           ),
         },
         {
           id: 'requestPaidAmount', header: t('finance.requestPaidAmount'),
           cell: ({ row }: { row: { original: FinanceLine } }) => (
-            <span className='tabular-nums'>{row.original.requestPaidAmount ?? <Dash />}</span>
+            <span className='tabular-nums'>{row.original.requestPaidAmount === null || row.original.requestPaidAmount === undefined ? <Dash /> : formatAmount(row.original.requestPaidAmount, locale)}</span>
           ),
         },
         {
@@ -168,7 +172,7 @@ export function FinanceDetailPage({
       {
         id: 'amount',
         header: t(kind.id === 'expense' ? 'finance.expenseAmount' : 'finance.invoiceAmount'),
-        cell: ({ row }) => <span className='tabular-nums'>{row.original.amount}</span>,
+        cell: ({ row }) => <span className='tabular-nums'>{formatAmount(row.original.amount, locale)}</span>,
       },
       {
         id: 'note',
@@ -176,7 +180,7 @@ export function FinanceDetailPage({
         cell: ({ row }) => row.original.note ?? <Dash />,
       },
     ],
-    [t, kind.id],
+    [t, kind.id, locale],
   );
 
   if (!doc)
@@ -226,7 +230,7 @@ export function FinanceDetailPage({
     { label: t('finance.supplier'), value: doc.supplier?.name },
     { label: t('finance.project'), value: doc.projectLabel },
     { label: t('finance.handler'), value: doc.handler?.name },
-    { label: t('finance.totalAmount'), value: <span className='tabular-nums'>{doc.totalAmount}</span> },
+    { label: t('finance.totalAmount'), value: <span className='tabular-nums'>{formatAmount(doc.totalAmount, locale)}</span> },
     { label: t('erp.fields.note'), value: doc.remark, wide: true },
   ];
 
@@ -245,9 +249,7 @@ export function FinanceDetailPage({
         ) : doc.status === 'confirmed' ? (
           <DocumentStatusBar tone='info'>
             {t('finance.confirmedStatus', {
-              time: doc.confirmedAt
-                ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(doc.confirmedAt))
-                : '',
+              time: doc.confirmedAt ? dateTimeText(doc.confirmedAt, locale) : '',
             })}
           </DocumentStatusBar>
         ) : (
@@ -287,6 +289,17 @@ export function FinanceDetailPage({
           columns={columns}
           rows={doc.lines}
           getRowId={(line) => line.id}
+          totals={
+            <>
+              <TableCell colSpan={columns.length - 2} className='text-right font-medium'>
+                {t('finance.totalAmount')}
+              </TableCell>
+              <TableCell className='text-right font-medium'>
+                <span className='tabular-nums'>{formatAmount(doc.totalAmount, locale)}</span>
+              </TableCell>
+              <TableCell />
+            </>
+          }
           emptyMessage={t('finance.noLines')}
         />
       </DocumentSection>

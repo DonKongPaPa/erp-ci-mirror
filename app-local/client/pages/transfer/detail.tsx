@@ -1,3 +1,4 @@
+import { unitName, categoryName, useItemDictionaries } from '../items/dictionaries.js';
 import {
   useApiClient,
   usePageBreadcrumb,
@@ -43,6 +44,7 @@ function qty(value: number, locale: string): ReactNode {
 /** 一张调拨单的详情：逐行申请数与实调数、生成的两张单据链接与过账动作。 */
 export default function TransferDetailPage(): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
@@ -162,7 +164,7 @@ export default function TransferDetailPage(): ReactElement {
       {
         id: 'unit',
         header: t('transfer.fields.unit'),
-        cell: ({ row }) => row.original.item.unitCode || <Dash />,
+        cell: ({ row }) => unitName(dictionaries.data, row.original.item.unitCode) || <Dash />,
       },
       {
         id: 'spec',
@@ -172,7 +174,7 @@ export default function TransferDetailPage(): ReactElement {
       {
         id: 'category',
         header: t('transfer.fields.category'),
-        cell: ({ row }) => row.original.item.categoryCode || <Dash />,
+        cell: ({ row }) => categoryName(dictionaries.data, row.original.item.categoryCode) || <Dash />,
       },
       {
         id: 'barcode',
@@ -200,7 +202,7 @@ export default function TransferDetailPage(): ReactElement {
         cell: ({ row }) => row.original.note ?? <Dash />,
       },
     ],
-    [t, locale],
+    [ t, locale, dictionaries.data ],
   );
 
   let status: ReactNode;

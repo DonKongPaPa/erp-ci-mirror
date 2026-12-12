@@ -13,6 +13,16 @@ export default {
       description:
         '只在本机开发环境可见：订单 BOM 核算阶段，按 BOM 物料行比选供应商；批次表现按批次累积，新供应商单独一段。演示数据，不写入。',
       demoBadge: '演示数据，不写入',
+      itemPicker: {
+        ariaLabel: '物料选择',
+        placeholder: '选择物料',
+        searchLabel: '搜索物料编码或名称',
+        emptyLabel: '没有匹配的物料',
+        loadingLabel: '正在加载物料…',
+        errorLabel: '物料加载失败',
+        retryLabel: '重试',
+        clearLabel: '清空物料选择',
+      },
       bomLines: '物料行数',
       unquotedLines: '未比价行数',
       estimatedSavings: '预计节省',

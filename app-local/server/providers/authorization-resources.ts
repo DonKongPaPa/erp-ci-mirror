@@ -12,6 +12,15 @@ import {
   customerContactRecords as customerContactRecordsResource,
 } from '../contact-records-resources.js';
 import {
+  SUPPLIER_QUOTATION_COLLECTIONS,
+  supplierQuotations as supplierQuotationsResource,
+} from '../supplier-quotation-resources.js';
+import {
+  SALES_GOAL_COLLECTIONS,
+  salesFlowStages as salesFlowStagesResource,
+  salesTargets as salesTargetsResource,
+} from '../sales-goals-resources.js';
+import {
   BIZ_DICT_COLLECTIONS,
   bizDict as bizDictResource,
   bizOptions as bizOptionsResource,
@@ -208,6 +217,10 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       ...REPORT_COLLECTIONS,
       // R-071 第 3 条：客户联系记录表，动作只有 read / create。
       ...CONTACT_RECORD_COLLECTIONS,
+      // R-071 条目 10 / R-015：供应商报价表，动作 read / create / update。
+      ...SUPPLIER_QUOTATION_COLLECTIONS,
+      // R-086 第 8 条：销售目标与流程三张表（进度表只读）。
+      ...SALES_GOAL_COLLECTIONS,
     ]) {
       authz.database.collections.add(collection);
     }
@@ -289,6 +302,11 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     authz.compositeResources.define(productionDashboards);
     // R-071 第 3 条：客户联系记录只声明 view / create，不做 ui.place（页面走页面授权）。
     authz.compositeResources.define(customerContactRecordsResource);
+    // R-071 条目 10 / R-015：供应商报价四个动作只声明，不做 ui.place（页面走页面授权）。
+    authz.compositeResources.define(supplierQuotationsResource);
+    // R-086 第 8 条：销售目标与流程各三个动作只声明，不做 ui.place（页面走页面授权）。
+    authz.compositeResources.define(salesFlowStagesResource);
+    authz.compositeResources.define(salesTargetsResource);
     const departmentService = this.app.container.resolve(
       departmentServiceToken,
     );

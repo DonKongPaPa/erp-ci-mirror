@@ -33,6 +33,13 @@ const line = (patch: Partial<LineDraft>): LineDraft => ({
   itemId: 'i1',
   qty: '10',
   price: '2.5',
+  deliveryDate: '',
+  taxRate: '',
+  taxExcludedPrice: '',
+  note: '',
+  unitRelation: '',
+  baseQty: '',
+  auxUnit: '',
   ...patch,
 });
 
@@ -152,6 +159,60 @@ describe('order pages: the model behind the forms', () => {
         { itemId: 'i1', qty: 4 },
       ],
     });
+  });
+
+  it('RS-SAL-005：单位关系 / 基本单位数量 / 辅助单位进请求体，清空时显式送 null', () => {
+    const values = {
+      partnerId: 'p1',
+      orderDate: '2026-12-04',
+      remark: '',
+      lines: [
+        line({ unitRelation: '1 箱 = 24 个', baseQty: '48', auxUnit: '箱' }),
+      ],
+    };
+    expect(orderInputOf(values).lines[0]).toMatchObject({
+      unitRelation: '1 箱 = 24 个',
+      baseQty: 48,
+      auxUnit: '箱',
+    });
+    // 老单据没有这三列：不送键，请求形状与加片前一致。
+    const plain = orderInputOf({ ...values, lines: [line({})] }).lines[0];
+    expect(plain).not.toHaveProperty('unitRelation');
+    expect(plain).not.toHaveProperty('baseQty');
+    expect(plain).not.toHaveProperty('auxUnit');
+    // 编辑过加片字段的表单清空时送 null，端点才会把旧值清掉。
+    const cleared = orderInputOf({
+      ...values,
+      hasAddons: true,
+      lines: [line({})],
+    }).lines[0];
+    expect(cleared).toMatchObject({
+      unitRelation: null,
+      baseQty: null,
+      auxUnit: null,
+    });
+  });
+
+  it('RS-SAL-005：三列的格式错误落到各自的行字段', () => {
+    const errors = validateOrderForm(
+      {
+        partnerId: 'p1',
+        orderDate: '2026-12-04',
+        remark: '',
+        lines: [
+          line({
+            unitRelation: 'x'.repeat(33),
+            baseQty: '1.00001',
+            auxUnit: 'y'.repeat(33),
+          }),
+        ],
+      },
+      'Customer',
+      t,
+    );
+    expect(keys(errors)).toEqual(
+      expect.arrayContaining(['unitRelation-k', 'baseQty-k', 'auxUnit-k']),
+    );
   });
 
   it('validates the stock-document dialog against what is left on each line', () => {

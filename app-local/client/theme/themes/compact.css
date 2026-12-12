@@ -70,8 +70,9 @@
   --accent-foreground: rgb(0 42 209);
   --hover: color-mix(in srgb, var(--muted) 70%, var(--card));
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.9 0 0 / 60%);
-  --input: oklch(0.9 0 0);
+  --border: oklch(0.9 0 0 / 80%);
+  /* WCAG 1.4.11: input borders need >=3:1 against both the card and the page. */
+  --input: oklch(0.64 0 0);
   --ring: var(--primary);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
@@ -111,7 +112,8 @@
   --hover: color-mix(in srgb, var(--muted) 70%, var(--card));
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
+  /* 36% reaches >=3:1 on both the dark page and card; 15% was only 1.5:1. */
+  --input: oklch(1 0 0 / 36%);
   --ring: var(--primary);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);

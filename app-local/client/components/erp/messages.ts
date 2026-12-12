@@ -137,6 +137,9 @@ const RULE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   WO_NOT_EDITABLE: 'workOrders.rules.WO_NOT_EDITABLE',
   WO_OPERATION_NOT_IN_ROUTE: 'workOrders.rules.WO_OPERATION_NOT_IN_ROUTE',
   WO_INVALID_INPUT: 'workOrders.rules.WO_INVALID_INPUT',
+  // RS-SAL-038：同一年份同一员工的月度目标已存在；服务端与新建前置核对共用这一码。
+  SALES_TARGET_PERIOD_DUPLICATED: 'salesTargets.errors.duplicated',
+  SALES_TARGET_SCOPE_FORBIDDEN: 'salesTargets.errors.scopeForbidden',
 };
 
 /**

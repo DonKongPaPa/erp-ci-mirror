@@ -257,10 +257,11 @@ it('the development extensions entry contributes exactly one provider and only d
     expect(contribution.parent).toBe('app');
   }
   const routes = contributions.flatMap((contribution) => contribution.routes ?? []);
-  expect(routes).toHaveLength(5);
+  expect(routes).toHaveLength(6);
   expect(routes.map((route) => route.path)).toEqual([
     '/dev/requirements-board',
     '/dev/confirmations',
+    '/dev/acceptance',
     '/dev/feedback',
     '/dev/design-samples/list',
     '/dev/design-samples/price-compare',

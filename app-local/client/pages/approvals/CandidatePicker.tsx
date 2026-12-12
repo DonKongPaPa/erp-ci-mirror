@@ -1,6 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactElement,
@@ -51,6 +52,7 @@ export function CandidatePicker({
     readonly position?: 'before' | 'after';
   }) => void;
 }): ReactElement {
+  const positionId = useId();
   const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<readonly CandidateRow[]>([]);
@@ -176,9 +178,9 @@ export function CandidatePicker({
             </div>
             {type === 'add' ? (
               <div className='flex flex-col gap-1'>
-                <Label>{t('approvals.addSign.position')}</Label>
+                <Label htmlFor={positionId}>{t('approvals.addSign.position')}</Label>
                 <Select value={position} onValueChange={(value) => setPosition(value as 'before' | 'after')}>
-                  <SelectTrigger aria-label={t('approvals.addSign.position')}>
+                  <SelectTrigger id={positionId} aria-label={t('approvals.addSign.position')}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

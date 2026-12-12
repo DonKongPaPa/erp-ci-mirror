@@ -215,12 +215,12 @@ describe('工序批量配置与保存排序', () => {
     });
   });
 
-  it('没有导入 / 导出按钮；没有 maintain 的会话看不到批量与排序入口', async () => {
+  it('导出随 view 出现；导入与批量、排序只给 maintain', async () => {
     await renderAt(reader);
     await screen.findByText('Alpha', {}, WAIT);
-    for (const label of ['Import', 'Export', '导入', '导出']) {
-      expect(screen.queryByText(label), `不该出现 ${label}`).toBeNull();
-    }
+    // RS-MFG-004：导出是只读动作，随 view 出现；导入要 create/update 的 maintain。
+    expect(screen.getByRole('button', { name: L.exportAction })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: L.import.action })).toBeNull();
     expect(screen.queryByRole('button', { name: L.reorder.action })).toBeNull();
     expect(screen.queryByRole('button', { name: L.bulk.action })).toBeNull();
     expect(screen.queryByRole('checkbox', { name: L.bulk.selectAll })).toBeNull();

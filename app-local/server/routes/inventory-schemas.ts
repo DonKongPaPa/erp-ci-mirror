@@ -46,6 +46,8 @@ const headerExtras = {
   inspectionId: z.string().min(1).max(64).optional(),
   // R-070 加片二：完工入库可选挂 FQC 检验单；不带这个键的路径逐字节照旧。
   fqcInspectionId: z.string().min(1).max(64).optional(),
+  // R-117：销售出库可选挂 OQC 检验单；不带这个键的路径逐字节照旧。
+  oqcInspectionId: z.string().min(1).max(64).optional(),
   // R-020 复刻波 3：完工入库可选挂工单；reason=production_receipt 时必须给。
   workOrderId: z.string().min(1).max(64).optional(),
   // RS-INV-002：勾选（或缺省）时服务端发号、忽略 docNo；显式 false 才用手填号。
@@ -53,6 +55,14 @@ const headerExtras = {
   useSystemNumber: z.boolean().optional(),
   docNo: z.string().max(64).optional(),
 } as const;
+
+/**
+ * R-117 特批放行：理由在 schema 里可选，必填由 recordOperation 统一守（400
+ * OPLOG_REASON_REQUIRED），与作废理由同一口径。
+ */
+export const OqcWaiveBody = z.object({
+  reason: z.string().max(1000).optional(),
+});
 
 export const WarehouseListQuery = z.object({
   status: warehouseStatus.optional(),
@@ -147,6 +157,8 @@ export const DocListQuery = z.object({
     'productionIssue', 'materialReturn', 'workOrder',
   ]).optional(),
   sourceId: z.string().min(1).max(64).optional(),
+  // RS-SAL-022：销售订单详情的出库页签按来源销售单反查；只读筛选，不加列。
+  salesOrderId: z.string().min(1).max(64).optional(),
   dateField: z.literal('docDate').optional(),
   q: z.string().min(1).max(128).optional(),
   from: isoDate.optional(),
@@ -290,6 +302,8 @@ const StockDocSchema = z.object({
   totalQty: z.number().nullable().optional(),
   stocktakingId: z.string().optional(),
   transferDocId: z.string().optional(),
+  // R-117：带 OQC 要求的出库单才回这个键。
+  oqcInspectionId: z.string().optional(),
   discountAmount: z.number().optional(),
   taxIncludedTotal: z.number().nullable().optional(),
   taxExcludedTotal: z.number().nullable().optional(),

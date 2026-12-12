@@ -324,7 +324,8 @@ test('加片拒绝路径与价格反向：仅 view 的会话读列表与详情�
   await reject({ lines: [{ itemId: item, qty: 1, taxExcludedPrice: 10 }] }, 'ORDER_LINE_PRICE_INVALID');
   await reject({ lines: [{ itemId: item, qty: 1, price: 226, taxRate: 13 }], discountAmount: 500 }, 'ORDER_DISCOUNT_INVALID');
   await reject({ settlementCode: 'OFF-SET' }, 'ORDER_DICT_CODE_INVALID');
-  await reject({ handlerUserId: unique('NO-PERSON') }, 'ORDER_PERSON_INVALID');
+  // A 方案下经办人只能写登录人本人；这里用 root 自己的 id 走到「不是在职员工」那条。
+  await reject({ handlerUserId: admin.user.id }, 'ORDER_PERSON_INVALID');
 
   const order = await createOrder(admin, 'sales', {
     lines: [{ itemId: item, qty: 5, price: 226, taxRate: 13 }],
@@ -412,11 +413,19 @@ test('经办人缺省：非员工建单留空且能改草稿；在职员工取�
   expect(staffOrder.handler).toMatchObject({ userId });
   expect(staffOrder.handlerUserId).toBe(userId);
 
-  // 显式离职员工照旧 422。
-  const leftId = unique('LEFT');
+  // 显式把自己的 id 写成经办人，但本人已离职：仍是 ORDER_PERSON_INVALID。
+  const leftName = unique('r022left');
+  const leftPassword = 'R022-left-123!';
+  const leftCreated = await admin.fetch('/users', write({
+    name: leftName, username: leftName, email: `${leftName.toLowerCase()}@example.test`,
+    password: leftPassword, roleScopes: { app: ['sales'] },
+  }));
+  expect(leftCreated.status, `建离职用户失败：${await leftCreated.clone().text()}`).toBe(201);
+  const leftId = String((await jsonOf(leftCreated)).data?.id);
   await createEmployee(connection, leftId, 'left');
-  const rejected = await admin.fetch('/sales-orders', write({ ...base, handlerUserId: leftId }));
-  expect(rejected.status, `显式离职员工应当被拒：${await rejected.clone().text()}`).toBe(422);
+  const leftSession = await signIn(testApp, { username: leftName, password: leftPassword });
+  const rejected = await leftSession.fetch('/sales-orders', write({ ...base, handlerUserId: leftId }));
+  expect(rejected.status, `离职员工把自己写成经办人应当被拒：${await rejected.clone().text()}`).toBe(422);
   expect((await jsonOf(rejected)).error?.reason).toBe('ORDER_PERSON_INVALID');
 }, TIMEOUT);
 
@@ -587,3 +596,166 @@ test('R-071 条目 5：待发货窄读按单号、客户、物品与状态收敛
   expect((await denied.fetch(`${PATH}/shippable?page=1&pageSize=5`, get())).status).toBe(403);
 }, TIMEOUT);
 
+
+test('RS-SAL-004：销售方存字典码，详情与列表回名称，按码筛选，PATCH 可清空', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const suffix = unique('P');
+  const codeA = `SP-${suffix}-A`;
+  const codeB = `SP-${suffix}-B`;
+  await createDictEntry(connection, 'sales_party', codeA);
+  await createDictEntry(connection, 'sales_party', codeB);
+  const customer = await createPartner(admin, { isCustomer: true });
+  const item = await createItem(connection);
+
+  const first = await createOrder(admin, 'sales', {
+    customerId: customer.id,
+    salesPartyCode: codeA,
+    lines: [{ itemId: item, qty: 1 }],
+  });
+  expect(first.salesPartyCode).toBe(codeA);
+  expect(first.salesParty).toEqual({ code: codeA, name: `测试${codeA}` });
+  const stored = await connection.repository<Row>('salesOrders').findOne({
+    filter: { id: first.id },
+  });
+  expect(stored?.salesPartyCode).toBe(codeA);
+
+  const second = await createOrder(admin, 'sales', {
+    customerId: customer.id,
+    salesPartyCode: codeB,
+    lines: [{ itemId: item, qty: 2 }],
+  });
+
+  const detail = await jsonOf(await admin.fetch(`${PATH}/${String(first.id)}`, get()));
+  expect(detail).toMatchObject({
+    salesPartyCode: codeA,
+    salesParty: { code: codeA, name: `测试${codeA}` },
+  });
+
+  const page = await jsonOf(await admin.fetch(
+    `${PATH}?salesPartyCode=${encodeURIComponent(codeA)}&page=1&pageSize=50`, get(),
+  ));
+  const ids = (page.items as Row[]).map((row) => String(row.id));
+  expect(ids).toEqual([String(first.id)]);
+  expect(ids).not.toContain(String(second.id));
+  const listRow = (page.items as Row[])[0]!;
+  expect(listRow).toMatchObject({
+    salesPartyCode: codeA,
+    salesParty: { code: codeA, name: `测试${codeA}` },
+  });
+
+  // PATCH 换成另一个码，再清成 null：两处都要从库里读回。
+  const swapped = await jsonOf(await admin.fetch(
+    `${PATH}/${String(first.id)}`, write({ salesPartyCode: codeB }, 'PATCH'),
+  ));
+  expect(swapped.salesParty).toEqual({ code: codeB, name: `测试${codeB}` });
+  const cleared = await jsonOf(await admin.fetch(
+    `${PATH}/${String(first.id)}`, write({ salesPartyCode: null }, 'PATCH'),
+  ));
+  expect(cleared.salesPartyCode).toBeNull();
+  expect(cleared.salesParty).toBeNull();
+  const afterClear = await connection.repository<Row>('salesOrders').findOne({
+    filter: { id: first.id },
+  });
+  expect(afterClear?.salesPartyCode).toBeNull();
+
+  // 采购侧 schema 不收这个键：请求体带上也写不进、响应里也没有这两个键。
+  const purchase = await createOrder(admin, 'purchase', {
+    salesPartyCode: codeA,
+    lines: [{ itemId: item, qty: 1 }],
+  });
+  expect(Object.keys(purchase)).not.toContain('salesPartyCode');
+  expect(Object.keys(purchase)).not.toContain('salesParty');
+  const purchaseStored = await connection.repository<Row>('purchaseOrders').findOne({
+    filter: { id: purchase.id },
+  });
+  expect(purchaseStored).not.toHaveProperty('salesPartyCode');
+}, TIMEOUT);
+
+test('RS-SAL-004：字典里没有或已停用的销售方码被拒（422），字段落回 ORDER_DICT_CODE_INVALID', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const suffix = unique('Q');
+  const inactiveCode = `SP-${suffix}-OLD`;
+  await createDictEntry(connection, 'sales_party', inactiveCode, 'inactive');
+  const customer = await createPartner(admin, { isCustomer: true });
+  const item = await createItem(connection);
+  const lines = [{ itemId: item, qty: 1 }];
+
+  const missing = await admin.fetch(PATH, write({
+    customerId: customer.id,
+    orderDate: '2026-12-02',
+    salesPartyCode: `SP-${suffix}-NONE`,
+    lines,
+  }));
+  expect(missing.status).toBe(422);
+  expect((await jsonOf(missing)).error?.reason).toBe('ORDER_DICT_CODE_INVALID');
+
+  const inactive = await admin.fetch(PATH, write({
+    customerId: customer.id,
+    orderDate: '2026-12-02',
+    salesPartyCode: inactiveCode,
+    lines,
+  }));
+  expect(inactive.status).toBe(422);
+  expect((await jsonOf(inactive)).error?.reason).toBe('ORDER_DICT_CODE_INVALID');
+}, TIMEOUT);
+
+test('RS-SAL-005：明细单位关系 / 基本单位数量 / 辅助单位新建与更新原样回读，且不改数量与金额', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const created = await createOrder(admin, 'sales', {
+    orderDate: '2026-12-04',
+    lines: [{
+      itemId: item,
+      qty: 2,
+      price: 10,
+      unitRelation: '1箱=24个',
+      baseQty: 48,
+      auxUnit: '箱',
+    }],
+  });
+  const createdLine = (created.lines as Row[])[0];
+  expect(createdLine).toMatchObject({
+    itemId: item,
+    qty: 2,
+    unitRelation: '1箱=24个',
+    baseQty: 48,
+    auxUnit: '箱',
+  });
+  expect(Number(created.totalQty)).toBe(2);
+  const payable = Number(created.payableTotal);
+
+  const id = String(created.id);
+  const replaced = await admin.fetch(`${PATH}/${id}`, write({
+    lines: [{
+      itemId: item,
+      qty: 2,
+      price: 10,
+      unitRelation: '1盒=12个',
+      baseQty: 24,
+      auxUnit: '盒',
+    }],
+  }, 'PATCH'));
+  expect(replaced.status, `更新失败：${await replaced.clone().text()}`).toBe(200);
+  const updated = await jsonOf(replaced);
+  expect((updated.lines as Row[])[0]).toMatchObject({
+    unitRelation: '1盒=12个',
+    baseQty: 24,
+    auxUnit: '盒',
+  });
+  // baseQty 只是录单记录：数量与金额不随它变。
+  expect(Number(updated.totalQty)).toBe(2);
+  expect(Number(updated.payableTotal)).toBe(payable);
+
+  const detail = await jsonOf(await admin.fetch(`${PATH}/${id}`, get()));
+  expect((detail.lines as Row[])[0]).toMatchObject({
+    unitRelation: '1盒=12个',
+    baseQty: 24,
+    auxUnit: '盒',
+  });
+}, TIMEOUT);

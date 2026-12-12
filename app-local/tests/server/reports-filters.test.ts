@@ -169,7 +169,17 @@ test('名称解析逐张覆盖所有带 ref 列的第一批报表', async ({ tes
     const itemId = await createItem(connection);
     const partner = await createPartner(admin, { isSupplier: true });
     const warehouse = await createWarehouse(admin);
-    await createDictEntry(connection, 'expense_type', 'TRAVEL_R078');
+    // 新报表的 dict ref 声明了 customer_level / follow_up_status：按列上的 dictType 逐个建词条，
+    // 让「逐张覆盖所有 ref 列」继续覆盖全部，而不是跳过新列。
+    const dictTypes = new Set<string>(['expense_type']);
+    for (const definition of REPORT_DEFINITION_BY_KEY.values()) {
+      for (const column of definition.columns) {
+        if (column.ref?.type === 'dict' && column.ref.dictType !== undefined) {
+          dictTypes.add(column.ref.dictType);
+        }
+      }
+    }
+    for (const dictType of dictTypes) await createDictEntry(connection, dictType, 'TRAVEL_R078');
     await createDictEntry(connection, 'project', 'P_R078');
     const user = await knex<{ id: string; name: string }>('user').select('id', 'name').first();
     expect(user).toBeDefined();

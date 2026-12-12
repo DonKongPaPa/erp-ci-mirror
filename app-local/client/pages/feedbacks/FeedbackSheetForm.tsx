@@ -1,5 +1,5 @@
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
-import { Loader2, Paperclip, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import {
   useCallback,
   useMemo,
@@ -8,13 +8,21 @@ import {
   type ReactElement,
 } from 'react';
 
+import {
+  AttachmentPanel,
+  type AttachmentFile,
+} from '#components/attachment-list';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
+
+import { dateTimeText } from '#lib/format';
 import { Label } from '#components/ui/label';
 import { RadioGroup, RadioGroupItem } from '#components/ui/radio-group';
+import { Spinner } from '#components/ui/spinner';
 import { Textarea } from '#components/ui/textarea';
 
+import { feedbackAttachmentLabels } from './attachment-labels.js';
 import {
   FeedbackClient,
   type FeedbackRow,
@@ -29,6 +37,14 @@ interface FailedUpload {
   readonly key: string;
   readonly file: File;
   readonly message: string;
+}
+
+/** 上传响应没有内容地址；详情读到的旧附件带 url，作为下载链接。 */
+type FormAttachment = UploadedFeedbackFile & { readonly url?: string };
+
+interface UploadingFile {
+  readonly key: string;
+  readonly name: string;
 }
 
 export interface FeedbackFormValues {
@@ -80,30 +96,35 @@ export function FeedbackSheetForm({
   const [batchNo, setBatchNo] = useState(feedback?.batchNo ?? '');
   const [content, setContent] = useState(feedback?.content ?? '');
   const [note, setNote] = useState(feedback?.note ?? '');
-  const [files, setFiles] = useState<readonly UploadedFeedbackFile[]>(
-    feedback?.attachments.map(({ id, filename, mimeType, size, purgedAt }) => ({
-      id,
-      filename,
-      mimeType,
-      size,
-      purgedAt: purgedAt ?? null,
-    })) ?? [],
+  const [files, setFiles] = useState<readonly FormAttachment[]>(
+    feedback?.attachments.map(
+      ({ id, filename, mimeType, size, purgedAt, url }) => ({
+        id,
+        filename,
+        mimeType,
+        size,
+        purgedAt: purgedAt ?? null,
+        url,
+      }),
+    ) ?? [],
   );
-  const [uploading, setUploading] = useState(0);
+  const [uploading, setUploading] = useState<readonly UploadingFile[]>([]);
   const [failed, setFailed] = useState<readonly FailedUpload[]>([]);
   const [validationError, setValidationError] = useState<string>();
   const [serverError, setServerError] = useState<string>();
   const formRef = useRef<HTMLFormElement>(null);
   const failureKeyRef = useRef(0);
+  const uploadKeyRef = useRef(0);
 
   const submitLabel =
     mode === 'create' ? t('feedbacks.form.submit') : t('feedbacks.form.save');
   const proxy = channel === 'proxy';
-  const busy = saving || uploading > 0;
+  const busy = saving || uploading.length > 0;
+  const labels = useMemo(() => feedbackAttachmentLabels(t), [t]);
 
   /** 每个文件独立成败：一个失败不吞掉同批里其它上传，面板能逐个重试。 */
   const sendOne = useCallback(
-    async (file: File): Promise<void> => {
+    async (file: File, key: string): Promise<void> => {
       try {
         const uploaded = await client.upload(file);
         setFiles((previous) => [...previous, uploaded]);
@@ -111,9 +132,16 @@ export function FeedbackSheetForm({
         failureKeyRef.current += 1;
         // key 必须在 updater 之外定：同一批失败时 updater 会延后执行，
         // 在里面读 ref 会让多条拿到同一个值，移除一条就把别的也带走。
-        const key = `failed-${failureKeyRef.current}`;
+        const failureKey = `failed-${failureKeyRef.current}`;
         const message = feedbackErrorText(error, t);
-        setFailed((previous) => [...previous, { key, file, message }]);
+        setFailed((previous) => [
+          ...previous,
+          { key: failureKey, file, message },
+        ]);
+      } finally {
+        setUploading((previous) =>
+          previous.filter((item) => item.key !== key),
+        );
       }
     },
     [client, t],
@@ -121,40 +149,50 @@ export function FeedbackSheetForm({
 
   const retry = (item: FailedUpload): void => {
     setFailed((previous) => previous.filter((entry) => entry.key !== item.key));
-    setUploading((count) => count + 1);
-    void sendOne(item.file).finally(() =>
-      setUploading((count) => Math.max(0, count - 1)),
-    );
+    uploadKeyRef.current += 1;
+    const key = `upload-${uploadKeyRef.current}`;
+    setUploading((previous) => [...previous, { key, name: item.file.name }]);
+    void sendOne(item.file, key);
   };
 
   const upload = useCallback(
-    async (picked: FileList | null) => {
-      if (!picked || picked.length === 0) return;
+    (picked: readonly File[]): void => {
+      if (picked.length === 0 || files.length >= MAX_ATTACHMENTS) return;
       setServerError(undefined);
       // 先截再传：多出来的文件不上传，免得留下没人引用的孤儿文件。
-      const accepted = [...picked].slice(
-        0,
-        Math.max(0, MAX_ATTACHMENTS - files.length),
-      );
-      setUploading((count) => count + accepted.length);
-      try {
-        await Promise.all(accepted.map(sendOne));
-      } finally {
-        setUploading((count) => Math.max(0, count - accepted.length));
-      }
+      const accepted = picked.slice(0, MAX_ATTACHMENTS - files.length);
+      accepted.forEach((file) => {
+        uploadKeyRef.current += 1;
+        const key = `upload-${uploadKeyRef.current}`;
+        setUploading((previous) => [...previous, { key, name: file.name }]);
+        void sendOne(file, key);
+      });
     },
     [files.length, sendOne],
   );
 
-  const fileSize = useCallback(
-    (size: number) =>
-      new Intl.NumberFormat(locale, {
-        style: 'unit',
-        unit: 'byte',
-        unitDisplay: 'narrow',
-      }).format(size),
-    [locale],
+  /** AttachmentList 只能画自己的一套芯片；已清除的旧附件不能给会 410 的链接。 */
+  const purged = files.flatMap((file) =>
+    file.purgedAt
+      ? [
+          {
+            file,
+            date: dateTimeText(file.purgedAt, locale),
+          },
+        ]
+      : [],
   );
+  const shown: readonly AttachmentFile[] = files
+    .filter((file) => !file.purgedAt)
+    .map((file) => ({
+      id: file.id,
+      name: file.filename,
+      size: file.size,
+      url: file.url ?? '',
+      downloadUrl: file.url ?? '',
+      image: false,
+      canRemove: true,
+    }));
 
   const submit = async (): Promise<void> => {
     setValidationError(undefined);
@@ -321,51 +359,34 @@ export function FeedbackSheetForm({
       ) : null}
 
       <div className='flex flex-col gap-2'>
-        <Label htmlFor='feedback-attachments'>
+        <Label htmlFor='attachment-file-input'>
           {t('feedbacks.form.attachments')}
         </Label>
-        <p className='text-xs text-muted-foreground'>
-          {t('feedbacks.form.attachmentHint')}
-        </p>
-        <Input
-          id='feedback-attachments'
-          type='file'
-          multiple
-          accept='.jpg,.jpeg,.png,.webp,.pdf'
-          disabled={files.length >= MAX_ATTACHMENTS || busy}
-          onChange={(event) => void upload(event.target.files)}
-        />
-        {/* 固定高度的上传状态行：上传提示出现/消失不顶动下面的字段与按钮。 */}
-        <div className='flex min-h-5 items-center'>
-          {uploading > 0 ? (
-            <p role='status' className='flex items-center gap-2 text-sm'>
-              <Loader2 className='size-4 animate-spin' />
-              {t('feedbacks.form.uploading')}
-            </p>
-          ) : null}
-        </div>
         {/* 定高的附件窗口：0 个附件也占位，多了在内部滚动，不把提交按钮顶走（R-026）。 */}
-        <ul
+        <div
           data-testid='feedback-attachment-list'
           className='flex h-20 flex-col gap-1 overflow-y-auto'
         >
-          {files.map((file) => (
-            <li key={file.id} className='flex items-center gap-2 text-sm'>
-              <Paperclip className='size-4 shrink-0' />
-              <span className='truncate'>{file.filename}</span>
-              {file.purgedAt ? (
-                <span className='text-xs text-muted-foreground'>
-                  {t('feedbacks.attachmentPurged', {
-                    date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
-                      new Date(file.purgedAt),
-                    ),
-                  })}
-                </span>
-              ) : (
-                <span className='text-xs text-muted-foreground'>
-                  {fileSize(file.size)}
-                </span>
-              )}
+          <AttachmentPanel
+            files={shown}
+            labels={labels}
+            locale={locale}
+            uploading={uploading.map((item) => item.name)}
+            hint={t('feedbacks.form.attachmentHint')}
+            onUpload={upload}
+            onRemove={async (file) => {
+              setFiles((previous) =>
+                previous.filter((item) => item.id !== file.id),
+              );
+            }}
+          />
+          {/* 已清除的旧附件不给会 410 的链接，AttachmentList 没有逐条自定义插槽，单独留一行说明。 */}
+          {purged.map(({ file, date }) => (
+            <div key={file.id} className='flex items-center gap-2 text-sm'>
+              <span className='min-w-0 truncate'>{file.filename}</span>
+              <span className='text-xs text-muted-foreground'>
+                {t('feedbacks.attachmentPurged', { date })}
+              </span>
               <Button
                 type='button'
                 variant='ghost'
@@ -379,9 +400,9 @@ export function FeedbackSheetForm({
               >
                 <X className='size-4' />
               </Button>
-            </li>
+            </div>
           ))}
-        </ul>
+        </div>
         {/* S2b：失败项单独一列，不混进已上传清单；文字说明原因，逐个可重试。 */}
         {failed.length > 0 ? (
           <ul data-testid='feedback-upload-failures' className='flex flex-col gap-1'>
@@ -445,7 +466,9 @@ export function FeedbackSheetForm({
         className='sticky bottom-0 z-10 flex items-center gap-2 bg-popover'
       >
         <Button type='submit' disabled={busy}>
-          {busy ? <Loader2 data-icon='inline-start' className='animate-spin' /> : null}
+          {busy ? (
+            <Spinner data-icon='inline-start' aria-hidden='true' />
+          ) : null}
           {submitLabel}
         </Button>
         <Button type='button' variant='outline' onClick={onCancel}>

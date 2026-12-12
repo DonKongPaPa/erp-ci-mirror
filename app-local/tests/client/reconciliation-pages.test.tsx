@@ -22,10 +22,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import enUS from '../../client/locales/en-US.js';
 import SalesOrderDetailPage from '../../client/pages/sales-orders/detail/index.js';
 import IncomeRecordDetailPage from '../../client/pages/income-records/detail/index.js';
+import IncomeRecordEditPage from '../../client/pages/income-records/edit.js';
 import IncomeRecordsPage from '../../client/pages/income-records/index.js';
 import IncomeRecordNewPage from '../../client/pages/income-records/new.js';
 import ReceivableReconDetailPage from '../../client/pages/receivable-recons/detail/index.js';
+import ReceivableReconEditPage from '../../client/pages/receivable-recons/edit.js';
 import ReceivableReconsPage from '../../client/pages/receivable-recons/index.js';
+import PayableReconDetailPage from '../../client/pages/payable-recons/detail/index.js';
+import PayableReconEditPage from '../../client/pages/payable-recons/edit.js';
 import PayableReconsPage from '../../client/pages/payable-recons/index.js';
 import ReceivableReconNewPage from '../../client/pages/receivable-recons/new.js';
 import SaleInvoiceRecordsPage from '../../client/pages/sale-invoice-records/index.js';
@@ -86,7 +90,7 @@ const sourceOut = {
 const snapshot = {
   id: 'sl1', reconId: 'r1', side: 'out', sourceDocId: 'out1', itemId: 'i1',
   item: { id: 'i1', code: 'M0001', name: 'Sample Sheet', spec: null, unitCode: 'KG' },
-  qty: 5, taxRate: 13, taxIncludedPrice: 20, taxIncludedAmount: 100, note: null,
+  qty: 5, taxRate: 13, taxIncludedPrice: 20, taxIncludedAmount: 100, settledAmount: 60, note: null,
 };
 const recon = (overrides: Record<string, unknown> = {}) => ({
   id: 'r1', docNo: 'YS-20261128-0001', reconDate: '2026-11-28',
@@ -117,6 +121,12 @@ const salesOrder = {
   customerId: 'c1', customer, payableTotal: 500, paidAmount: 0,
   receivedAmount: 120, invoicedAmount: 80, remark: '', submittedAt: at,
   createdAt: at, updatedAt: at, lines: [],
+};
+/** RS-FIN-010：上游单据的客户刻意不在下拉的前 100 个里，证明客户框的值来自单据。 */
+const orderCustomer = { id: 'c2', code: 'CU2', name: 'Order Customer' };
+const salesOrderWithOtherCustomer = {
+  ...salesOrder, id: 'o2', orderNo: 'XS-20261127-0002',
+  customerId: orderCustomer.id, customer: orderCustomer,
 };
 /** 应付对账单的列表行：供应商只有窄引用（id/code/name）；数据编造。 */
 const supplier = { id: 's1', code: 'SU1', name: 'Sample Supplier' };
@@ -153,16 +163,24 @@ async function renderAt(route: string, grants: AuthorizationSnapshot) {
       <Routes>
         <Route path='/income-records' element={<IncomeRecordsPage />}>
           <Route path='new' element={<IncomeRecordNewPage />} />
-          <Route path=':incomeRecordId' element={<IncomeRecordDetailPage />} />
+          <Route path=':incomeRecordId' element={<IncomeRecordDetailPage />}>
+            <Route path='edit' element={<IncomeRecordEditPage />} />
+          </Route>
         </Route>
         <Route path='/sale-invoice-records' element={<SaleInvoiceRecordsPage />}>
           <Route path='new' element={<SaleInvoiceRecordNewPage />} />
         </Route>
         <Route path='/receivable-recons' element={<ReceivableReconsPage />}>
           <Route path='new' element={<ReceivableReconNewPage />} />
-          <Route path=':receivableReconId' element={<ReceivableReconDetailPage />} />
+          <Route path=':receivableReconId' element={<ReceivableReconDetailPage />}>
+            <Route path='edit' element={<ReceivableReconEditPage />} />
+          </Route>
         </Route>
-        <Route path='/payable-recons' element={<PayableReconsPage />} />
+        <Route path='/payable-recons' element={<PayableReconsPage />}>
+          <Route path=':payableReconId' element={<PayableReconDetailPage />}>
+            <Route path='edit' element={<PayableReconEditPage />} />
+          </Route>
+        </Route>
         <Route path='/sales-orders/:salesOrderId' element={<SalesOrderDetailPage />} />
       </Routes>
     </AuthenticationProvider>,
@@ -267,6 +285,37 @@ describe('R-065 reconciliation pages', () => {
     // 快照只读：详情里没有可改的数量或金额输入框。
     expect(screen.queryByRole('textbox', { name: /quantity/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /remove line/i })).not.toBeInTheDocument();
+  });
+
+  it('逐单核销金额：明细表逐单可填，保存带到请求，编辑页回读原值', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'receivable-recons') {
+        created = call.json;
+        return recon();
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/receivable-recons/new', finance());
+    expect(await screen.findByRole('button', { name: 'Select sales outbound documents' }, WAIT)).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Select sales outbound documents' }, WAIT));
+    await user.click(await screen.findByRole('checkbox', { name: 'Select document CK-20261127-0001' }, WAIT));
+    await user.click(await screen.findByRole('button', { name: 'Add selected documents' }, WAIT));
+    // 等明细行上的核销金额框真的出现，再填；填之前不碰保存按钮。
+    const amount = await screen.findByRole('textbox', { name: 'Settlement amount out1' }, WAIT);
+    await user.type(amount, '60');
+    await user.click(await screen.findByRole('combobox', { name: 'Customer' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'CU1 Sample Customer' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Current period amount' }, WAIT), '500');
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({ settledAmounts: { out1: 60 } });
+
+    await renderAt('/receivable-recons/r1/edit', finance());
+    expect(
+      await screen.findByRole('textbox', { name: 'Settlement amount out1' }, WAIT),
+    ).toHaveValue('60.00');
   });
 
   it('uses the application DatePicker on the income form, blocks an empty date and submits YYYY-MM-DD', async () => {
@@ -388,6 +437,121 @@ describe('R-065 reconciliation pages', () => {
     expect(created).not.toHaveProperty('confirm');
   });
 
+  it('RS-FIN-010：绑销售订单后客户框禁用，值来自订单', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'income-records') {
+        created = call.json;
+        return income();
+      }
+      if (call.path.startsWith('sales-orders/receivable')) {
+        return pageOf([salesOrderWithOtherCustomer]);
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/income-records/new', finance());
+    await user.click(
+      await screen.findByRole('button', { name: 'Select a sales order' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Select order XS-20261127-0002' }, WAIT),
+    );
+
+    const customerBox = await screen.findByRole('combobox', { name: 'Customer' }, WAIT);
+    expect(customerBox).toBeDisabled();
+    expect(customerBox).toHaveTextContent('CU2 Order Customer');
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Income amount' }, WAIT),
+      '100',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({
+      bindMode: 'sales_order', customerId: 'c2',
+      lines: [{ salesOrderId: 'o2', amount: 100 }],
+    });
+  });
+
+  it('RS-FIN-010：绑应收对账单后客户框禁用，值来自对账单', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'income-records') {
+        created = call.json;
+        return income();
+      }
+      if (call.path.startsWith('receivable-recons/options')) {
+        return pageOf([{
+          id: 'r1', docNo: recon().docNo, reconDate: recon().reconDate,
+          periodAmount: 500, reconciledIncomeAmount: 0, reconciledInvoiceAmount: 0,
+          customerId: orderCustomer.id, customer: orderCustomer,
+        }]);
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/income-records/new', finance());
+    await user.click(await screen.findByRole('combobox', { name: 'Bind mode' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'Bind a receivable statement' }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: 'Select a receivable statement' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Select statement YS-20261128-0001' }, WAIT),
+    );
+
+    const customerBox = await screen.findByRole('combobox', { name: 'Customer' }, WAIT);
+    expect(customerBox).toBeDisabled();
+    expect(customerBox).toHaveTextContent('CU2 Order Customer');
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Income amount' }, WAIT),
+      '100',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({
+      bindMode: 'receivable_recon', customerId: 'c2',
+      lines: [{ receivableReconId: 'r1', amount: 100 }],
+    });
+  });
+
+  it('RS-FIN-010：不绑单据时客户框可选，手工选的客户随请求体发送', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'income-records') {
+        created = call.json;
+        return income();
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/income-records/new', finance());
+    await user.click(await screen.findByRole('combobox', { name: 'Bind mode' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'No binding' }, WAIT));
+
+    const customerBox = await screen.findByRole('combobox', { name: 'Customer' }, WAIT);
+    expect(customerBox).toBeEnabled();
+    await user.click(customerBox);
+    await user.click(await screen.findByRole('option', { name: 'CU1 Sample Customer' }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Total amount' }, WAIT),
+      '50',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({ bindMode: 'none', amount: 50, customerId: 'c1' });
+  });
+
+  it('RS-FIN-010：编辑已绑单据的收入记录，客户框同样禁用并显示单据客户', async () => {
+    await renderAt('/income-records/in1/edit', finance());
+    const customerBox = await screen.findByRole('combobox', { name: 'Customer' }, WAIT);
+    expect(customerBox).toBeDisabled();
+    expect(customerBox).toHaveTextContent('CU1 Sample Customer');
+  });
+
   it('shows the two reconciled amounts and status, and reverts them after voiding the record', async () => {
     answer = (call) => {
       if (call.method === 'POST' && call.path === 'income-records/in1/void') {
@@ -409,11 +573,12 @@ describe('R-065 reconciliation pages', () => {
     expect((await screen.findAllByText('INCM-20261128-0001', {}, WAIT)).length).toBeGreaterThan(0);
 
     await renderAt('/receivable-recons/r1', finance());
-    expect(await screen.findByText('Reconciled receipts', {}, WAIT)).toBeVisible();
-    expect(screen.getByText('Reconciled invoices')).toBeVisible();
-    expect(screen.getByText('Partially settled')).toBeVisible();
+    // 列表也有「已核销收款」列头（详情以浮层盖在列表上），所以断言限定在详情的核销区块里。
     const panel = await screen.findByRole('region', { name: 'Reconciliation' }, WAIT);
-    expect(within(panel).getByText('100')).toBeVisible();
+    expect(await within(panel).findByText('Reconciled receipts', {}, WAIT)).toBeVisible();
+    expect(within(panel).getByText('Reconciled invoices')).toBeVisible();
+    expect(within(panel).getByText('Partially settled')).toBeVisible();
+    expect(within(panel).getByText('¥100.00')).toBeVisible();
 
     await renderAt('/income-records/in1', finance());
     await user.click(await screen.findByRole('button', { name: 'Void' }, WAIT));
@@ -435,10 +600,10 @@ describe('R-065 reconciliation pages', () => {
     expect(voidCall?.json).toEqual({ reason: 'R080 重复单据' });
 
     await renderAt('/receivable-recons/r1', finance());
-    expect(await screen.findByText('Reconciled receipts', {}, WAIT)).toBeVisible();
-    expect(screen.getByText('Not settled')).toBeVisible();
     const after = await screen.findByRole('region', { name: 'Reconciliation' }, WAIT);
-    expect(within(after).getAllByText('0').length).toBeGreaterThan(0);
+    expect(await within(after).findByText('Reconciled receipts', {}, WAIT)).toBeVisible();
+    expect(within(after).getByText('Not settled')).toBeVisible();
+    expect(within(after).getAllByText('¥0.00').length).toBeGreaterThan(0);
   });
 
   it('shows received and invoiced amounts on the sales order detail without touching purchase links', async () => {
@@ -556,12 +721,12 @@ describe('取消按钮与金额列', () => {
       : lookups(call));
     await renderAt('/income-records', finance());
 
-    const amount = await screen.findByText('1,200.00', {}, WAIT);
+    const amount = await screen.findByText('¥1,200.00', {}, WAIT);
     expect(amount).toHaveClass('text-right');
     expect(amount).toHaveClass('tabular-nums');
     const header = await screen.findByRole('columnheader', { name: enUS.reconciliation.totalAmount }, WAIT);
     expect(header.querySelector('.text-right')).not.toBeNull();
-    expect(screen.queryByText('0.00')).toBeNull();
+    expect(screen.queryByText('¥0.00')).toBeNull();
   });
 });
 
@@ -603,7 +768,7 @@ describe('finance list and form adaptation', () => {
   it('right-aligns amount cells and keeps two decimals', async () => {
     answer = (call) => (call.path === 'income-records' ? pageOf([income()]) : lookups(call));
     await renderAt('/income-records', finance());
-    const amount = await screen.findByText('100.00', {}, WAIT);
+    const amount = await screen.findByText('¥100.00', {}, WAIT);
     expect(amount).toHaveClass('text-right');
     expect(amount).toHaveClass('tabular-nums');
   });
@@ -704,5 +869,148 @@ describe('finance list and form adaptation', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/income-records'), WAIT);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * RS-FIN-012/013/014/015：对账单表头三字段、两张列表的三列与逐列只读明细表。
+ * 数据一律编造；界面上不许出现 expectedPayDate / contactName 这类原始键名。
+ */
+describe('RS-FIN-012/013/014/015 reconciliation columns', () => {
+  it('RS-FIN-012 fills the three header fields and echoes them when editing', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'receivable-recons') {
+        created = call.json;
+        return recon();
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/receivable-recons/new', finance());
+    // 先等表单真的出现，再填；每一个字段都用可访问名定位。
+    expect(await screen.findByRole('button', { name: 'Select sales outbound documents' }, WAIT)).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Select sales outbound documents' }, WAIT));
+    await user.click(await screen.findByRole('checkbox', { name: 'Select document CK-20261127-0001' }, WAIT));
+    await user.click(await screen.findByRole('button', { name: 'Add selected documents' }, WAIT));
+    await user.click(await screen.findByRole('combobox', { name: 'Customer' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'CU1 Sample Customer' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Current period amount' }, WAIT), '500');
+
+    const expectedPay = await screen.findByLabelText(/Expected payment date/u, {}, WAIT);
+    expect(expectedPay).toHaveAttribute('type', 'text');
+    fireEvent.change(expectedPay, { target: { value: '2027-03-15' } });
+    await user.type(
+      await screen.findByRole('textbox', { name: enUS.reconciliation.contactName }, WAIT),
+      'Jane Doe',
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: enUS.reconciliation.phone }, WAIT),
+      '021-88888888',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({
+      expectedPayDate: '2027-03-15', contactName: 'Jane Doe', phone: '021-88888888',
+    });
+    expect(document.body.textContent).not.toContain('expectedPayDate');
+    expect(document.body.textContent).not.toContain('contactName');
+
+    // 回显：编辑页从详情回包取三个值，input 里必须真的有值。
+    answer = (call) => (call.path === 'receivable-recons/r1'
+      ? recon({
+          expectedPayDate: '2027-03-15', contactName: 'Jane Doe', phone: '021-88888888',
+        })
+      : lookups(call));
+    await renderAt('/receivable-recons/r1/edit', finance());
+    expect(await screen.findByLabelText(/Expected payment date/u, {}, WAIT)).toHaveValue('2027-03-15');
+    expect(
+      await screen.findByRole('textbox', { name: enUS.reconciliation.contactName }, WAIT),
+    ).toHaveValue('Jane Doe');
+    expect(
+      await screen.findByRole('textbox', { name: enUS.reconciliation.phone }, WAIT),
+    ).toHaveValue('021-88888888');
+  });
+
+  it('RS-FIN-013/015 shows expected payment date, handler and remark on both recon lists', async () => {
+    answer = (call) => {
+      if (call.path === 'receivable-recons')
+        return pageOf([recon({
+          expectedPayDate: '2027-02-20',
+          handler: { userId: 'u2', name: 'Zhang San' },
+          remark: '一期对账',
+        })]);
+      if (call.path === 'payable-recons')
+        return pageOf([recon({
+          ...payableRecon,
+          expectedPayDate: '2027-04-01',
+          handler: { userId: 'u3', name: 'Li Si' },
+          remark: '季度对账',
+        })]);
+      return lookups(call);
+    };
+
+    await renderAt('/receivable-recons', finance());
+    for (const name of [
+      enUS.reconciliation.expectedPayDate,
+      enUS.reconciliation.handler,
+      enUS.reconciliation.remark,
+    ]) {
+      expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
+    }
+    let docCell = await screen.findByText('YS-20261128-0001', {}, WAIT);
+    let row = docCell.closest('tr');
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent('2027-02-20');
+    expect(row).toHaveTextContent('Zhang San');
+    expect(row).toHaveTextContent('一期对账');
+
+    await renderAt('/payable-recons', finance());
+    for (const name of [
+      enUS.reconciliation.expectedPayDate,
+      enUS.reconciliation.handler,
+      enUS.reconciliation.remark,
+    ]) {
+      expect(await screen.findByRole('columnheader', { name }, WAIT)).toBeVisible();
+    }
+    docCell = await screen.findByText('YF-20261128-0001', {}, WAIT);
+    row = docCell.closest('tr');
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent('2027-04-01');
+    expect(row).toHaveTextContent('Li Si');
+    expect(row).toHaveTextContent('季度对账');
+    expect(document.body.textContent).not.toContain('expectedPayDate');
+  });
+
+  it('RS-FIN-014 shows one read-only column per existing snapshot key in the detail table', async () => {
+    await renderAt('/receivable-recons/r1', finance());
+    // 骨架表也在 DOM 里：先等到真实快照行出现，再取它所在的表。
+    const codeCell = await screen.findByText('M0001', {}, WAIT);
+    const table = codeCell.closest('table');
+    expect(table).not.toBeNull();
+    for (const name of [
+      enUS.reconciliation.sourceDoc,
+      enUS.reconciliation.itemCode,
+      enUS.reconciliation.itemName,
+      enUS.reconciliation.spec,
+      enUS.reconciliation.unit,
+      enUS.reconciliation.qty,
+      enUS.reconciliation.taxRate,
+      enUS.reconciliation.taxIncludedPrice,
+      enUS.reconciliation.taxIncludedAmount,
+      enUS.reconciliation.remark,
+    ]) {
+      expect(await within(table).findByRole('columnheader', { name }, WAIT)).toBeVisible();
+    }
+    expect(within(table).getByText('M0001')).toBeVisible();
+    expect(within(table).getByText('Sample Sheet')).toBeVisible();
+    expect(within(table).getByText('13')).toBeVisible();
+    expect(within(table).getByText('¥20.00')).toBeVisible();
+    expect(within(table).getByText('¥100.00')).toBeVisible();
+    // 逐列只读：表格里没有输入控件，也没有删行按钮。
+    expect(within(table).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(table).queryByRole('button', { name: /remove line/i })).not.toBeInTheDocument();
+    expect(table.textContent).not.toContain('taxIncludedAmount');
   });
 });

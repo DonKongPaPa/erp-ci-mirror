@@ -60,6 +60,8 @@ const customerReplicaBody = {
   tagCodes: z.array(z.string().min(1).max(32)).max(20).nullable().optional(),
   legalPerson: nullableText(128),
   followUpStatusCode: nullableText(32),
+  // RS-CUS-013：旧系统「绑定百卓账号」的外部账号标识，纯文本记录，不校验、不联动。
+  legacyAccount: nullableText(128),
   customFields: z.array(customField).nullable().optional(),
 } as const;
 const partyAddress = z.object({
@@ -152,6 +154,9 @@ export const CustomerListRowSchema = z.object({
   level: z.string().nullable(),
   followUpStatus: z.string().nullable(),
   lastContactAt: z.string().nullable(),
+  // RS-CUS-009：行末「设为隐藏 / 推荐」写下的状态列；null 表示未设置。
+  hiddenFromMall: z.boolean().nullable(),
+  isRecommended: z.boolean().nullable(),
   // 只有 salesOrders.view 才回这一列；没有权限时键不存在，不是 0。
   relatedOrderCount: z.number().optional(),
   createdAt: z.string(),
@@ -180,12 +185,19 @@ export const CustomerDetailSchema = z.object({
   customFields: z.array(customField).nullable(),
   lastContactAt: z.string().nullable(),
   nextContactDate: z.string().nullable(),
+  // RS-CUS-009：客户行末设置的状态；null 表示未设置。
+  hiddenFromMall: z.boolean().nullable(),
+  isRecommended: z.boolean().nullable(),
+  // RS-CUS-013：绑定账号的历史记录；null 表示未填写。
+  legacyAccount: z.string().nullable(),
   // R-071 第 4 条：客户附件只有这四列，不回存储键与上传人。
   files: z.array(z.object({
     id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
   })),
   contacts: z.array(partyContact),
   addresses: z.array(partyAddress),
+  // RS-CUS-022：新建人只回标识与姓名（没有邮箱、手机号、工号）。
+  createdBy: z.object({ userId: z.string(), name: z.string() }).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   // 写端点的回包才有：新建时是否挂到已有实体、该实体是否也是供应商；
@@ -224,6 +236,9 @@ export const CreateCustomerBody = z.object({
   ...createPartyBody,
   ...customerReplicaBody,
   salespersonUserId: nullableText(64),
+  // RS-CUS-009：行末两项状态标记，可空；不填表示未设置。
+  hiddenFromMall: z.boolean().nullable().optional(),
+  isRecommended: z.boolean().nullable().optional(),
   // R-071 第 4 条：整组附件 id，最多 10 个；上传走通用 /doc-files。
   fileIds: z.array(z.string().min(1).max(64)).optional(),
 });
@@ -233,6 +248,9 @@ export const UpdateCustomerBody = z.object({
   ...updatePartyBody,
   ...customerReplicaBody,
   salespersonUserId: nullableText(64),
+  // RS-CUS-009：行末两项状态标记；只发要改的那一个键。
+  hiddenFromMall: z.boolean().nullable().optional(),
+  isRecommended: z.boolean().nullable().optional(),
   fileIds: z.array(z.string().min(1).max(64)).optional(),
 });
 export type UpdateCustomerInput = z.infer<typeof UpdateCustomerBody>;
@@ -248,6 +266,8 @@ export type UpdateCustomerInput = z.infer<typeof UpdateCustomerBody>;
  */
 const supplierReplicaBody = {
   legalPerson: nullableText(128),
+  // RS-PUR-012：只记外部账号标识；商城访问权限不在此列（另走设计门）。
+  legacyAccount: nullableText(128),
   customFields: z.unknown().optional(),
 } as const;
 
@@ -289,6 +309,10 @@ export const SupplierListRowSchema = z.object({
   buyer: personRef.nullable(),
   primaryContact: primaryContact.nullable(),
   status,
+  // RS-PUR-012 / RS-PUR-007：列表新列与行末状态标记。
+  legacyAccount: z.string().nullable(),
+  hiddenFromMall: z.boolean().nullable(),
+  isRecommended: z.boolean().nullable(),
   // 只有 purchaseOrders.view 才回这一列；没有权限时键不存在，不是 0。
   relatedOrderCount: z.number().optional(),
   createdAt: z.string(),
@@ -310,6 +334,9 @@ export const SupplierDetailSchema = z.object({
   status,
   // 复刻补齐（第三批，R-015）：法人姓名、自定义字段与附件窄视图（只有四列）。
   legalPerson: z.string().nullable(),
+  legacyAccount: z.string().nullable(),
+  hiddenFromMall: z.boolean().nullable(),
+  isRecommended: z.boolean().nullable(),
   customFields: z.array(customField).nullable(),
   files: z.array(z.object({
     id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
@@ -332,6 +359,9 @@ export const CreateSupplierBody = z.object({
   payeeBankName: nullableText(128),
   payeeBankCode: nullableBankCode,
   ...supplierReplicaBody,
+  // RS-PUR-007：行末两项状态标记，可空；不填表示未设置。
+  hiddenFromMall: z.boolean().nullable().optional(),
+  isRecommended: z.boolean().nullable().optional(),
   // 整组附件 id，最多 10 个（超出的在服务层 422）；上传走通用 /doc-files。
   fileIds: z.array(z.string().min(1).max(64)).optional(),
 });
@@ -345,6 +375,9 @@ export const UpdateSupplierBody = z.object({
   payeeBankCode: nullableBankCode,
   status: status.optional(),
   ...supplierReplicaBody,
+  // RS-PUR-007：只发要改的那一个键；另一个键保持原值。
+  hiddenFromMall: z.boolean().nullable().optional(),
+  isRecommended: z.boolean().nullable().optional(),
   fileIds: z.array(z.string().min(1).max(64)).optional(),
 });
 export type UpdateSupplierInput = z.infer<typeof UpdateSupplierBody>;

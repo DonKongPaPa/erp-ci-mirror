@@ -994,7 +994,7 @@ export const ItemListQuery = z.object({
 });
 export type ItemListQueryInput = z.infer<typeof ItemListQuery>;
 
-/** 选项端点：只回五列，q 匹配编码与名称；unit 是单位名，取不到时退回编码。 */
+/** 选项端点：q 匹配编码与名称；unit 是单位名，取不到时退回编码。 */
 export const ItemOptionsQuery = z.object({
   q: z.string().min(1).max(64).optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -1006,6 +1006,12 @@ export const ItemOptionSchema = z.object({
   name: itemName,
   spec: z.string().nullable(),
   unit: z.string(),
+  // RS-SAL-005：订单明细的五列物品属性随选项回包带出；价格与库存仍不出现。
+  englishName: z.string().nullable(),
+  barcode: z.string().nullable(),
+  brand: z.string().nullable(),
+  manufacturerModel: z.string().nullable(),
+  categoryCode: z.string().nullable(),
 });
 export const ItemOptionsSchema = z.object({
   items: z.array(ItemOptionSchema),
@@ -1308,11 +1314,37 @@ export const ImportReportSchema = z.object({
 /** 路径参数先按字符串收，非法种类留给端点回 404 IMPORT_KIND_INVALID。 */
 export const ImportKindRawParam = z.object({ kind: z.string().min(1) });
 
+/** RS-SAL-007 / RS-PUR-017 / RS-INV-006：preview=true 时回解析后的行与解析出的 id。 */
+export const ImportPreviewRowSchema = z.object({
+  row: z.number().int().nonnegative(),
+  values: z.record(z.string(), z.string()),
+  ids: z.record(z.string(), z.string()),
+  issues: z.array(ImportIssueSchema),
+});
 export const ImportParseResponseSchema = z.object({
   token: z.string().min(1),
   rowCount: z.number().int().nonnegative(),
   headers: z.array(z.string()),
   issues: z.array(ImportIssueSchema),
+  preview: z.object({
+    rows: z.array(ImportPreviewRowSchema),
+    items: z.array(z.object({
+      id: z.string(),
+      code: z.string(),
+      name: z.string(),
+      spec: z.string().nullable(),
+      itemType: z.string(),
+      categoryCode: z.string().nullable(),
+      unitCode: z.string(),
+      status: z.string(),
+    })),
+    warehouses: z.array(z.object({
+      id: z.string(),
+      code: z.string(),
+      name: z.string(),
+      status: z.string(),
+    })),
+  }).optional(),
 });
 
 /* -------------------------------------------------------------------------- */
@@ -1329,7 +1361,8 @@ export const BomLineSchema = z.object({
   lineNo: z.number().int(),
   itemId: z.string(),
   qty: z.number(),
-  lossRate: z.number(),
+  // RS-ITM-019：损耗率是 0 到 1 的小数，越界在路由 schema 就拒绝。
+  lossRate: z.number().min(0).max(1),
   childBomId: z.string().nullable(),
   note: z.string().nullable(),
   // 七个键，不含两个基准价：它们是 items 上另一把锁管的列。
@@ -1391,6 +1424,8 @@ export const BomSchema = z.object({
   effectiveFrom: z.string(),
   effectiveTo: z.string().nullable(),
   dailyOutput: z.number().nullable(),
+  // RS-ITM-024: BOM group code from the bom_group business dictionary; null when ungrouped.
+  groupCode: z.string().nullable(),
   status: z.enum(['active', 'inactive']),
   remark: z.string(),
   createdAt: z.string(),
@@ -1460,7 +1495,8 @@ export const EffectiveQuery = z.object({
 const bomLineBody = z.object({
   itemId: bomId,
   qty: z.number(),
-  lossRate: z.number().optional(),
+  // RS-ITM-019：同上，0 到 1；provider 层另有同一道边界，两层都保留。
+  lossRate: z.number().min(0).max(1).optional(),
   childBomId: bomId.optional(),
   note: bomNullableText(500),
 });
@@ -1488,6 +1524,7 @@ export const CreateBomBody = z.object({
   effectiveFrom: bomDate,
   effectiveTo: bomDate.nullable().optional(),
   dailyOutput: z.number().nullable().optional(),
+  groupCode: z.string().max(64).nullable().optional(),
   remark: z.string().max(1000).optional(),
   fileIds: z.array(z.string().min(1)).max(10).optional(),
   lines: z.array(bomLineBody),
@@ -1502,6 +1539,7 @@ export const UpdateBomBody = z.object({
   effectiveTo: bomDate.nullable().optional(),
   dailyOutput: z.number().nullable().optional(),
   status: z.enum(['active', 'inactive']).optional(),
+  groupCode: z.string().max(64).nullable().optional(),
   remark: z.string().max(1000).optional(),
   fileIds: z.array(z.string().min(1)).max(10).optional(),
   lines: z.array(bomLineBody).optional(),

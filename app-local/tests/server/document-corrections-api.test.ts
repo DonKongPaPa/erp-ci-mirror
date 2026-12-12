@@ -105,7 +105,11 @@ async function submittedOrder(session: TestSession, connection: Conn): Promise<R
   expect(submitted.status, `提交订单失败：${await submitted.clone().text()}`).toBe(200);
   const body = await jsonOf(submitted);
   expect(body.status).toBe('ordered');
-  return { id: String(order.id), docNo: String(body.orderNo ?? order.orderNo ?? '') };
+  return {
+    id: String(order.id),
+    docNo: String(body.orderNo ?? order.orderNo ?? ''),
+    orderDate: String(body.orderDate ?? order.orderDate ?? ''),
+  };
 }
 
 async function requestCorrection(
@@ -297,4 +301,63 @@ test('明细裁剪：没有价格动作的申请人读详情只回改过，敏�
   const raw = await connection.query.selectFrom('documentCorrections')
     .select('details').where('id', '=', id).executeTakeFirst();
   expect(String(raw?.details)).not.toContain(secretPhone);
+}, TIMEOUT);
+
+test('明细只收该单据类型已登记的表头字段：嵌套路径与未知字段 422', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const { applicant } = await setup(admin, testApp, connection);
+  const order = await submittedOrder(applicant.session, connection);
+
+  // 明细行的嵌套路径与编造的字段都不在登记表里；字段值的类型先不校验，先看字段键。
+  for (const field of ['lines.0.qty', 'lines[0].qty', 'notAField']) {
+    const refused = await requestCorrection(applicant.session, order, {
+      details: [{ field, after: 1 }],
+    });
+    expect(
+      refused.status,
+      `${field} 应当 422：${await refused.clone().text()}`,
+    ).toBe(422);
+    expect((await jsonOf(refused)).error?.reason).toBe('CORRECTION_FIELD_UNSUPPORTED');
+  }
+
+  const rows = await connection.query.selectFrom('documentCorrections')
+    .select('id').where('docId', '=', order.id).execute();
+  expect(rows, '被拒绝的申请不落库').toHaveLength(0);
+}, TIMEOUT);
+
+test('明细的值类型要跟字段类型匹配：日期 / 金额字段各一条，合法值仍可发起', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const { applicant } = await setup(admin, testApp, connection);
+  const order = await submittedOrder(applicant.session, connection);
+
+  const badDate = await requestCorrection(applicant.session, order, {
+    details: [{ field: 'orderDate', before: order.orderDate, after: '不是日期' }],
+  });
+  expect(badDate.status, `日期字段收非法值应当 422：${await badDate.clone().text()}`).toBe(422);
+  expect((await jsonOf(badDate)).error?.reason).toBe('CORRECTION_FIELD_TYPE_MISMATCH');
+
+  const badAmount = await requestCorrection(applicant.session, order, {
+    details: [{ field: 'discountAmount', before: 0, after: 'abc' }],
+  });
+  expect(badAmount.status, `金额字段收非数字应当 422：${await badAmount.clone().text()}`).toBe(422);
+  expect((await jsonOf(badAmount)).error?.reason).toBe('CORRECTION_FIELD_TYPE_MISMATCH');
+
+  const good = await requestCorrection(applicant.session, order, {
+    details: [
+      { field: 'orderDate', before: order.orderDate, after: '2026-12-31' },
+      { field: 'discountAmount', before: 0, after: 12.5 },
+    ],
+  });
+  expect(good.status, `合法明细应当 201：${await good.clone().text()}`).toBe(201);
+  const details = (((await jsonOf(good)).data as Row).details as { changed: Row[] }).changed;
+  expect(details.find((entry) => entry.field === 'orderDate')).toMatchObject({
+    before: order.orderDate, after: '2026-12-31',
+  });
+  expect(details.find((entry) => entry.field === 'discountAmount')).toMatchObject({
+    before: 0, after: 12.5,
+  });
 }, TIMEOUT);

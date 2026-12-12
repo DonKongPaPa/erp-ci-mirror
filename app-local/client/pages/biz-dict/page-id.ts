@@ -9,9 +9,9 @@ export const BIZ_DICT_PAGE_ID = 'bizDict' as const;
 /** 服务端登记的业务资源：读要 view，建改停用要 manage（只有 root）。 */
 export const BIZ_DICT_RESOURCE = { type: 'composite', id: 'bizDict' } as const;
 
-export interface ListAccess {
-  readonly dictType: string;
-  readonly canView: boolean;
+export interface DictListAccess {
+  /** `/biz-dict/types` 给的分组中文/英文标签，给筛选下拉与「所属分组」列用。 */
+  readonly types: readonly { readonly dictType: string; readonly label: string }[];
   readonly canManage: boolean;
   readonly pending: boolean;
 }

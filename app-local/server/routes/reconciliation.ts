@@ -69,6 +69,7 @@ const CODE_STATUS: Readonly<Record<ReconciliationRuleCode, { status: ApiErrorSta
   'recon-not-draft': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'recon-voided': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'recon-not-open': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'settled-overpaid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'bind-mixed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'line-duplicated': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'line-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -195,12 +196,14 @@ interface ReconBody {
   handlerUserId?: string | null; projectCode?: string | null; remark?: string;
   fileIds?: string[];
   outStockDocIds?: string[]; returnDocIds?: string[]; purchaseStockDocIds?: string[];
+  settledAmounts?: Readonly<Record<string, number | null>>;
 }
 interface Query {
   page: number; pageSize: number;
   kind?: string;
   status?: string; customerId?: string; supplierId?: string; typeCode?: string;
   bindMode?: CreateDocInput['bindMode']; from?: string; to?: string; q?: string;
+  salesOrderId?: string;
 }
 
 function docInput(kind: DocKind, body: DocBody): CreateDocInput {
@@ -248,6 +251,7 @@ function reconInput(body: ReconBody): CreateReconInput {
     remark: body.remark, fileIds: body.fileIds,
     outStockDocIds: body.outStockDocIds, returnDocIds: body.returnDocIds,
     purchaseStockDocIds: body.purchaseStockDocIds,
+    settledAmounts: body.settledAmounts,
   };
 }
 
@@ -262,6 +266,7 @@ function updateReconInput(body: ReconBody): UpdateReconInput {
     remark: body.remark, fileIds: body.fileIds,
     outStockDocIds: body.outStockDocIds, returnDocIds: body.returnDocIds,
     purchaseStockDocIds: body.purchaseStockDocIds,
+    settledAmounts: body.settledAmounts,
   };
 }
 

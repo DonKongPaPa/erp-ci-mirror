@@ -68,6 +68,7 @@ export interface Bom {
   readonly effectiveTo: string | null;
   readonly dailyOutput: number | null;
   readonly status: BomStatus;
+  readonly groupCode: string | null;
   readonly remark: string;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -115,6 +116,7 @@ export interface CreateBomInput {
   readonly effectiveFrom: string;
   readonly effectiveTo?: string | null;
   readonly dailyOutput?: number | null;
+  readonly groupCode?: string | null;
   readonly remark?: string;
   readonly fileIds?: readonly string[];
   readonly lines: readonly BomLineInput[];
@@ -128,6 +130,7 @@ export interface UpdateBomInput {
   readonly effectiveTo?: string | null;
   readonly dailyOutput?: number | null;
   readonly status?: BomStatus;
+  readonly groupCode?: string | null;
   readonly remark?: string;
   readonly fileIds?: readonly string[];
   readonly lines?: readonly BomLineInput[];
@@ -222,6 +225,14 @@ export class BomsClient {
       path: `boms/${encodeURIComponent(id)}/void`,
       method: 'POST',
       json: { reason },
+    });
+  }
+
+  /** RS-ITM-023：复制生成新版本；新单号与新版本名由服务端发，页面只带源单 id。 */
+  copy(id: string): Promise<Bom> {
+    return this.api.request<Bom>({
+      path: `boms/${encodeURIComponent(id)}/copy`,
+      method: 'POST',
     });
   }
 

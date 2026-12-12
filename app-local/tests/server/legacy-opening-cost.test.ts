@@ -135,7 +135,7 @@ test('给定期初成本值：落 stock_balances.opening_cost，并能在现存�
   }
 }, TIMEOUT);
 
-test('重导省略成本保留旧值；显式新值覆盖；归零行清掉成本', async ({ connection }) => {
+test('省略成本：整批阻塞，旧余额保留，issue 列出物料|仓库', async ({ connection }) => {
   const db = await connection.client<Knex>();
   await seed(db);
   const read = async (): Promise<{ qty: string; opening_cost: string | null; opening_cost_currency: string | null } | undefined> =>
@@ -144,18 +144,40 @@ test('重导省略成本保留旧值；显式新值覆盖；归零行清掉成�
       .first('qty', 'opening_cost', 'opening_cost_currency');
   const first = await apply(db, { openingCost: 12.34, currency: 'RMB' });
   expect(await read()).toEqual({ qty: '5.0000', opening_cost: '12.3400', opening_cost_currency: 'CNY' });
-  const second = await apply(db, { openingCost: null });
+  const missing = await apply(db, { openingCost: null });
+  try {
+    const [balance] = await db('stock_balances')
+      .where({ item_id: 'item-cost', warehouse_id: 'wh-cost' })
+      .select('qty');
+    expect(balance).toEqual({ qty: '5.0000' });
+    const issues = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_OPENING_COST_MISSING', field: 'costAmount' })
+      .select<{ source_key: string }[]>('source_key');
+    expect(issues).toEqual([{ source_key: 'I1|WH1' }]);
+  } finally {
+    await rm(first.dir, { recursive: true, force: true });
+    await rm(missing.dir, { recursive: true, force: true });
+  }
+}, TIMEOUT);
+
+test('显式新值覆盖；归零行清掉成本', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seed(db);
+  const read = async (): Promise<{ qty: string; opening_cost: string | null; opening_cost_currency: string | null } | undefined> =>
+    await db('stock_balances')
+      .where({ item_id: 'item-cost', warehouse_id: 'wh-cost', batch_no: '' })
+      .first('qty', 'opening_cost', 'opening_cost_currency');
+  const first = await apply(db, { openingCost: 12.34, currency: 'RMB' });
   expect(await read()).toEqual({ qty: '5.0000', opening_cost: '12.3400', opening_cost_currency: 'CNY' });
-  const third = await apply(db, { openingCost: 20 });
+  const second = await apply(db, { openingCost: 20, currency: 'RMB' });
   expect(await read()).toEqual({ qty: '5.0000', opening_cost: '20.0000', opening_cost_currency: 'CNY' });
-  const fourth = await apply(db, { qty: 0 });
+  const third = await apply(db, { qty: 0, openingCost: 20 });
   try {
     expect(await read()).toEqual({ qty: '0.0000', opening_cost: null, opening_cost_currency: null });
   } finally {
     await rm(first.dir, { recursive: true, force: true });
     await rm(second.dir, { recursive: true, force: true });
     await rm(third.dir, { recursive: true, force: true });
-    await rm(fourth.dir, { recursive: true, force: true });
   }
 }, TIMEOUT);
 

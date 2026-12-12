@@ -10,12 +10,12 @@
  * 成本类 9 张、生产类 17 张明确不在这一批 —— 没定义就没有端点，猜 key 得 404。
  */
 
-export type ReportCategory = 'purchase' | 'sales' | 'stock' | 'finance';
+export type ReportCategory = 'purchase' | 'sales' | 'stock' | 'finance' | 'production';
 export type ReportColumnType = 'text' | 'number' | 'date';
 
 /** 筛选项的值域类型。页面据此给控件，取数层据此匹配；默认 `text`。 */
 export type ReportFilterType =
-  | 'text' | 'date' | 'enum' | 'dict'
+  | 'text' | 'date' | 'enum' | 'dict' | 'minimum'
   | 'partner' | 'item' | 'itemCategory' | 'warehouse' | 'user' | 'project';
 
 export interface ReportFilterOption {
@@ -56,6 +56,8 @@ export interface ReportColumn {
   readonly ref?: ReportColumnRef;
   /** 附加列：只显示、不参与筛选 / 分组，分组后取该组第一行；不算维度或度量。 */
   readonly extra?: boolean;
+  /** 金额列：页面在数字前加货币符号；数量、百分比、天数、次数不带。 */
+  readonly money?: boolean;
 }
 
 export interface ReportDefinition {
@@ -76,6 +78,7 @@ const PURCHASE_PRICE = 'purchaseOrders.viewPrice';
 const SALES_VIEW = 'salesOrders.view';
 const SALES_LEDGER = 'salesOrders.ledgerView';
 const SALES_PRICE = 'salesOrders.viewPrice';
+const SALES_TARGET_VIEW = 'salesTargets.view';
 const STOCK_VIEW = 'inventory.stockView';
 const STOCK_PRICE = 'inventory.stockPriceView';
 const INSPECTION_VIEW = 'inspectionOrders.view';
@@ -87,6 +90,41 @@ const SALE_INVOICE_VIEW = 'saleInvoiceRecords.view';
 
 const STATUS_DIMS = ['receiveStatus', 'payStatus', 'invoiceStatus'] as const;
 const SALES_STATUS_DIMS = ['shipStatus', 'payStatus', 'invoiceStatus'] as const;
+
+/**
+ * 报表度量里哪些是金额：金额列在页面上带货币符号。键名逐一登记而不是按后缀猜 ——
+ * `qty` / `taxRate` / `qualifiedRate` / `costShare` / `deliveryDays` / `orderCount`
+ * 这些同名段结尾的都不是钱，猜错会把百分比画成 ¥。
+ */
+const MONEY_MEASURES: ReadonlySet<string> = new Set([
+  'amount',
+  'avgPrice',
+  'expenseAmount',
+  'expenseAmountLocal',
+  'incomeAmount',
+  'incomeAmountLocal',
+  'invoiceAmount',
+  'invoicedAmount',
+  'materialCost',
+  'orderTaxIncludedAmount',
+  'paidAmount',
+  'postDiscountAmount',
+  'preDiscountAmount',
+  'price',
+  'purchaseAmount',
+  'receivedAmount',
+  'receivedInvoiceAmount',
+  'taxExcludedAmount',
+  'taxExcludedPrice',
+  'taxIncludedAmount',
+  'taxIncludedPrice',
+  'totalExpenseAmount',
+  'totalIncomeAmount',
+  'totalInvoiceAmount',
+  'uninvoicedAmount',
+  'unpaidAmount',
+  'unreceivedAmount',
+]);
 
 const enumSpec = (values: readonly string[]): ReportFilterSpec => ({
   type: 'enum',
@@ -115,6 +153,8 @@ export const REPORT_FILTER_SPECS: Readonly<Record<string, ReportFilterSpec>> = {
   salesperson: { type: 'user' },
   handler: { type: 'text' },
   project: { type: 'project' },
+  // RS-SAL-039：员工目标是月度 / 季度两种期间；期间键本身沿用文本精确匹配。
+  period: enumSpec(['month', 'quarter']),
   receiveStatus: enumSpec(['received', 'partial', 'none']),
   payStatus: enumSpec(['paid', 'partial', 'none']),
   invoiceStatus: enumSpec(['invoiced', 'partial', 'none']),
@@ -126,6 +166,12 @@ export const REPORT_FILTER_SPECS: Readonly<Record<string, ReportFilterSpec>> = {
   incomeExpenseType: { type: 'dict', dictType: 'income_type' },
   incomeType: { type: 'dict', dictType: 'income_type' },
   invoiceType: { type: 'dict', dictType: 'invoice_type' },
+  // RS-RPT-019 客户流失预警：客户级别与跟进状态沿用 R-096 已建字典，天数做「至少 N 天」阈值。
+  customerLevel: { type: 'dict', dictType: 'customer_level' },
+  followUpStatus: { type: 'dict', dictType: 'follow_up_status' },
+  churnDays: { type: 'minimum' },
+  // RS-RPT-025 生产类三张的列头在旧系统读到，筛选项照清单登记；其余 14 张没有列头，不定义。
+  defectItem: { type: 'item' },
 };
 
 interface DefInput {
@@ -162,6 +208,7 @@ function define(input: DefInput): ReportDefinition {
         labelKey: `reporting.columns.${key}`,
         type: 'number' as const,
         ...(requiredActions === undefined ? {} : { requiredActions }),
+        ...(MONEY_MEASURES.has(key) ? { money: true } : {}),
       };
     }),
     ...(input.extras ?? []).map((key) => ({
@@ -206,6 +253,8 @@ export const REPORT_DEFINITIONS: readonly ReportDefinition[] = [
     dimensions: ['date', 'supplier', 'project', ...STATUS_DIMS],
     measures: ['receivedQty', 'returnQty', 'unreceivedQty', 'paidAmount', 'unpaidAmount', 'invoicedAmount', 'uninvoicedAmount'],
     refs: { supplier: PARTNER },
+    // RS-FIN-019：交付日期与超期天数只显示，不参与筛选 / 分组。
+    extras: ['deliveryDate', 'overdueDays'],
     gated: {
       returnQty: ['purchaseReturns.view'],
       paidAmount: [PURCHASE_PRICE], unpaidAmount: [PURCHASE_PRICE],
@@ -361,6 +410,17 @@ export const REPORT_DEFINITIONS: readonly ReportDefinition[] = [
     dimensions: ['date', 'salesOrder', 'project', 'item', 'deliveryStatus', 'overdue'],
     measures: ['baseQty', 'shippedQty', 'deliveryDays', 'overdueDays'],
   }),
+  // RS-SAL-039 目标完成情况表：定义标题不用旧系统目录编号（销17 已由客户流失预警表占用）。
+  // 取数复用 GET /sales-targets/progress 的同一套服务：完成率只算金额，金额列受 viewPrice 管。
+  define({
+    key: 'sales_target_completion', title: '目标完成情况表', category: 'sales',
+    source: 'salesTargetProgress', baseActions: [SALES_TARGET_VIEW],
+    // 年度 / 期间 / 员工三档维度；期间用 period + periodKey 区分月度与季度。
+    dimensions: ['year', 'periodKey', 'salesperson', 'period'],
+    measures: ['targetAmount', 'actualAmount', 'completionRate', 'actualQty'],
+    refs: { salesperson: USER },
+    gated: { targetAmount: [SALES_PRICE], actualAmount: [SALES_PRICE] },
+  }),
   define({
     key: 'stock_movement_detail', title: '入1 出入库明细表', category: 'stock',
     source: 'stockDocs', baseActions: [STOCK_VIEW],
@@ -394,6 +454,24 @@ export const REPORT_DEFINITIONS: readonly ReportDefinition[] = [
     measures: ['openingQty', 'closingQty', 'inCount', 'outCount', 'inQty', 'outQty', 'avgPrice', 'amount'],
     refs: { itemCategory: ITEM_CATEGORY, item: ITEM, warehouse: WAREHOUSE },
     gated: { avgPrice: [STOCK_PRICE], amount: [STOCK_PRICE] },
+  }),
+  // RS-RPT-026 库存查询类：报表中心只登记定义，取数复用 INV 独立页的
+  // DatabaseStockReports.listBatches / listSlowMoving，不在报表侧另写 SQL。
+  define({
+    key: 'stock_batch_query', title: '批次查询表', category: 'stock',
+    source: 'stockBatchQuery', baseActions: [STOCK_VIEW],
+    dimensions: ['item', 'warehouse', 'batchNo'],
+    measures: ['qty'],
+    refs: { item: ITEM, warehouse: WAREHOUSE },
+    extras: ['itemCode', 'itemSpec', 'itemUnit'],
+  }),
+  define({
+    key: 'stock_slow_moving_query', title: '呆滞料查询表', category: 'stock',
+    source: 'stockSlowMovingQuery', baseActions: [STOCK_VIEW],
+    dimensions: ['item', 'warehouse', 'batchNo', 'agingTier'],
+    measures: ['qty', 'idleDays'],
+    refs: { item: ITEM, warehouse: WAREHOUSE },
+    extras: ['itemCode', 'itemSpec', 'lastOutboundAt'],
   }),
   define({
     key: 'income_expense_detail', title: '财1 收支明细表', category: 'finance',
@@ -430,14 +508,71 @@ export const REPORT_DEFINITIONS: readonly ReportDefinition[] = [
     measures: ['postDiscountAmount', 'expenseAmount', 'totalExpenseAmount'],
     refs: {},
   }),
+  // RS-RPT-019 客户流失预警表：R-096 的 customer_level / follow_up_status 已建；
+  // 「上次交易」按任务书口径取最近一笔销售订单日期，不引入出库或收款口径。
+  define({
+    key: 'customer_churn_warning', title: '销17 客户流失预警表', category: 'sales',
+    source: 'customerChurn', baseActions: [SALES_VIEW],
+    dimensions: ['customer', 'customerLevel', 'followUpStatus', 'salesperson', 'churnDays'],
+    measures: ['lastTransactionDays'],
+    refs: {
+      customer: PARTNER, salesperson: USER,
+      customerLevel: { type: 'dict', dictType: 'customer_level' },
+      followUpStatus: { type: 'dict', dictType: 'follow_up_status' },
+    },
+  }),
+  // RS-RPT-025 生产类：只做旧系统列头读到的 3 张。生15 取数层按检验不良行算；
+  // 生8 依赖本应用没有的维保任务、生9 依赖 R-105 未定案的成本，先给列骨架、不发明数据。
+  define({
+    key: 'defect_analysis', title: '生15 不良记录分析表', category: 'production',
+    source: 'defectAnalysis', baseActions: [INSPECTION_VIEW],
+    dimensions: ['date', 'defectItem'],
+    measures: ['defectQty', 'defectRate', 'cumulativeRate'],
+    refs: { defectItem: ITEM },
+  }),
+  define({
+    key: 'maintenance_task_detail', title: '生8 维保任务明细表', category: 'production',
+    source: 'emptySkeleton', baseActions: [STOCK_VIEW],
+    dimensions: [
+      'maintenanceTaskNo', 'maintenanceTaskName', 'maintenanceStatus',
+      'equipmentNo', 'maintenanceProjectStatus', 'maintenanceTime', 'maintenancePerson',
+    ],
+    measures: [],
+  }),
+  define({
+    key: 'production_cost_analysis', title: '生9 生产成本分析表', category: 'production',
+    source: 'emptySkeleton', baseActions: [PURCHASE_VIEW],
+    dimensions: ['item', 'itemCategory'],
+    measures: ['issueQty', 'returnMaterialQty', 'materialCost', 'costShare'],
+    refs: { item: ITEM, itemCategory: ITEM_CATEGORY },
+  }),
 ];
+
+/**
+ * RS-RPT-024 成本类的列骨架。R-105 四要素按推荐方案写了，但仍有 6 道待确认题、
+ * 成本层两张表还没迁移，故只登记列名、不进 REPORT_DEFINITIONS、不写计价算法。
+ * 列名逐字来自旧系统功能清单入5–入11 / 销6 / 销18 / 销19 的列头。
+ */
+export const COST_REPORT_SKELETONS = [
+  { key: 'inventory_amount_summary', title: '入5 库存金额汇总表', columns: [
+    'itemNo', 'itemName', 'spec', 'unit', 'openingQty', 'openingAmount',
+    'inQty', 'inAmount', 'outQty', 'outCostAmount', 'closingQty', 'closingAmount',
+  ] },
+  { key: 'gross_margin', title: '入10 毛利润统计表', columns: [
+    'itemNo', 'itemName', 'salesQty', 'salesAmount', 'costAmount', 'grossMargin',
+  ] },
+  { key: 'cost_custom', title: '入11 毛利润统计表（成本自选）', columns: [
+    'itemNo', 'itemName', 'salesQty', 'salesAmount', 'costAmount', 'grossMargin',
+  ] },
+] as const;
 
 export const REPORT_DEFINITION_BY_KEY = new Map(
   REPORT_DEFINITIONS.map((definition) => [definition.key, definition]),
 );
 
-/** 成本计价未定，明确拒绝；不要为这些 key 临时编一份定义。 */
-export const EXCLUDED_REPORT_KEYS = [
-  'inventory_amount_summary', 'gross_margin', 'cost_custom',
-  'in5', 'in6', 'in7', 'in8', 'in10', 'in11', 'sale_gross_margin_forecast',
-] as const;
+/**
+ * RS-RPT-024：用户 2026-12-02 裁定了 R068-07 的移动加权平均，成本类不再「设计明确拒绝」，
+ * 原排除清单清空。R-105 还有 6 道待确认题、成本层两张表未迁移，故列名登记在
+ * COST_REPORT_SKELETONS，但不进定义、不写计价算法 —— 猜 key 仍是 404 REPORT_NOT_FOUND。
+ */
+export const EXCLUDED_REPORT_KEYS = [] as const;

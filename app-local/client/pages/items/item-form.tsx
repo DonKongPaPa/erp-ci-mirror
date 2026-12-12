@@ -1,6 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement } from 'react';
 
+import { AmountField } from '#components/erp/amount-field';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import {
   FormApi,
@@ -216,16 +217,14 @@ export function ItemFields({
           label={t('items.columns.basePurchasePrice')}
         >
           {(id, invalid) => (
-            <Input
+            <AmountField
               id={id}
-              type='number'
+              label={t('items.columns.basePurchasePrice')}
+              precision={4}
               min={0}
-              step='any'
-              aria-invalid={invalid}
               value={values.basePurchasePrice}
-              onChange={(event) =>
-                form.set('basePurchasePrice', event.target.value)
-              }
+              onChange={(value) => form.set('basePurchasePrice', value)}
+              error={invalid ? form.errors.basePurchasePrice : undefined}
             />
           )}
         </FormField>
@@ -236,16 +235,14 @@ export function ItemFields({
           label={t('items.columns.baseSalesPrice')}
         >
           {(id, invalid) => (
-            <Input
+            <AmountField
               id={id}
-              type='number'
+              label={t('items.columns.baseSalesPrice')}
+              precision={4}
               min={0}
-              step='any'
-              aria-invalid={invalid}
               value={values.baseSalesPrice}
-              onChange={(event) =>
-                form.set('baseSalesPrice', event.target.value)
-              }
+              onChange={(value) => form.set('baseSalesPrice', value)}
+              error={invalid ? form.errors.baseSalesPrice : undefined}
             />
           )}
         </FormField>

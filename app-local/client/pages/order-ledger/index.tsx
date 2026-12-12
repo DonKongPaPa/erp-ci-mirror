@@ -1,5 +1,5 @@
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
@@ -23,6 +23,7 @@ import { dictChoices, useDictEntries } from '#components/erp/options';
 import { RecordLink } from '#components/record-link';
 
 import { Dash } from '../orders/fields.js';
+import { formatAmount } from '../orders/model.js';
 import {
   isEmptySegment,
   type LedgerRow,
@@ -36,6 +37,7 @@ import {
  */
 export default function OrderLedgerPage(): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const location = useLocation();
   const access = useCan({
     resource: { type: 'composite', id: 'salesOrders' },
@@ -73,8 +75,8 @@ export default function OrderLedgerPage(): ReactElement {
     };
     // 收款段的钱在 total、qty 恒为 null；通用渲染器只画「qty / total」，这里单独画金额。
     const payment = (value: LedgerSegment): ReactNode =>
-      isEmptySegment(value) ? <Dash /> : (
-        <span className='tabular-nums'>{value.total}</span>
+      isEmptySegment(value) || value.total === null ? <Dash /> : (
+        <span className='tabular-nums'>{formatAmount(value.total, locale)}</span>
       );
     return [
       {
@@ -157,7 +159,7 @@ export default function OrderLedgerPage(): ReactElement {
         cell: ({ row }) => row.original.status,
       },
     ];
-  }, [t, location.search]);
+  }, [t, locale, location.search]);
 
   const applied = [
     list.filters.projectCode,

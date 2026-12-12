@@ -17,7 +17,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import StocktakingDetailPage from '../../client/pages/stocktaking/detail.js';
@@ -198,7 +198,19 @@ beforeEach(() => {
   };
 });
 
+/** jsdom 没有布局：按查询串回答断点，手机认 max-width。 */
+function viewport(width: number): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: width >= 768 ? !query.includes('max-width') : query.includes('max-width'),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
 describe('R-020 盘点单页面', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('新建提交契约里的仓库与实盘数量，系统数量只回显不由页面计算', async () => {
     const user = userEvent.setup();
     const stored: Raw = {};
@@ -333,6 +345,34 @@ describe('R-020 盘点单页面', () => {
     const row = summary.closest('tr');
     expect(row).not.toBeNull();
     expect(within(row!).getByText('PD-20261127-0001')).toBeVisible();
+  });
+
+  it('手机卡片：单号链接 + 状态 + 仓库/盘点日期上卡，行操作跟着卡走', async () => {
+    viewport(375);
+    await renderAt('/stocktakings', warehouse);
+
+    const title = await screen.findByRole(
+      'link',
+      { name: 'PD-20261127-0001' },
+      WAIT,
+    );
+    // 手机宽不吃表格，吃卡片；先等到真实记录（不是骨架卡）再断言。
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const card = title.closest('[data-slot="record-card"]');
+    expect(card).not.toBeNull();
+    expect(within(card!).getByText(L.columns.warehouse)).toBeVisible();
+    expect(within(card!).getByText(WAREHOUSE.name)).toBeVisible();
+    expect(within(card!).getByText(L.columns.docDate)).toBeVisible();
+    expect(within(card!).getByText(L.status.staging)).toBeVisible();
+    // staging 的单有行操作：卡上有同一套 ⋮ 菜单。
+    expect(
+      within(card!).getByRole('button', {
+        name: enUS.erp.fields.actionsFor.replace(
+          '{{name}}',
+          'PD-20261127-0001',
+        ),
+      }),
+    ).toBeVisible();
   });
 
   it('明细列出规格、单位、类目与条码四列，值来自物料主档', async () => {

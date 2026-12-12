@@ -1,3 +1,4 @@
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
@@ -11,6 +12,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -115,7 +117,9 @@ export default function ShortageFormPage({
   readonly editing: boolean;
 }): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const { locale } = useLocale();
+  const departmentSelectId = useId();
   const api = useApiClient();
   const toaster = useToaster();
   const navigate = useNavigate();
@@ -376,7 +380,7 @@ export default function ShortageFormPage({
     <>
       <TableCell>{`${line.item.code} ${line.item.name}`}</TableCell>
       <TableCell>{line.item.spec ?? t('materialShortages.notProvided')}</TableCell>
-      <TableCell>{line.item.unitCode}</TableCell>
+      <TableCell>{unitName(dictionaries.data, line.item.unitCode)}</TableCell>
       <TableCell className='text-right'>
         <NumberCell value={qtyText(line.demandQty, locale)} />
       </TableCell>
@@ -503,7 +507,7 @@ export default function ShortageFormPage({
                   className='grid items-end gap-3 md:grid-cols-3'
                 >
                   <div className='flex flex-col gap-1.5'>
-                    <Label>
+                    <Label htmlFor={`product-${row.key}`}>
                       {t('materialShortages.fields.product', { row: index + 1 })}
                     </Label>
                     <Select
@@ -513,6 +517,7 @@ export default function ShortageFormPage({
                       }
                     >
                       <SelectTrigger
+                        id={`product-${row.key}`}
                         aria-label={t('materialShortages.fields.product', {
                           row: index + 1,
                         })}
@@ -535,10 +540,11 @@ export default function ShortageFormPage({
                     </Select>
                   </div>
                   <div className='flex flex-col gap-1.5'>
-                    <Label>
+                    <Label htmlFor={`sets-${row.key}`}>
                       {t('materialShortages.fields.sets', { row: index + 1 })}
                     </Label>
                     <Input
+                      id={`sets-${row.key}`}
                       inputMode='decimal'
                       autoComplete='off'
                       aria-label={t('materialShortages.fields.sets', {
@@ -691,7 +697,7 @@ export default function ShortageFormPage({
                       ) : null}
                     </div>
                     <p className='text-muted-foreground'>
-                      {`${line.item.spec ?? t('materialShortages.notProvided')} · ${line.item.unitCode}`}
+                      {`${line.item.spec ?? t('materialShortages.notProvided')} · ${unitName(dictionaries.data, line.item.unitCode)}`}
                     </p>
                     <div className='flex flex-wrap gap-x-3 tabular-nums'>
                       <span>
@@ -716,12 +722,12 @@ export default function ShortageFormPage({
           {editing && status === 'draft' && convert.can && transferable.length > 0 ? (
             <div className='flex flex-wrap items-end gap-3'>
               <div className='flex flex-col gap-1.5'>
-                <Label>{t('materialShortages.fields.department')}</Label>
+                <Label htmlFor={departmentSelectId}>{t('materialShortages.fields.department')}</Label>
                 <Select
                   value={departmentId}
                   onValueChange={(value) => setDepartmentId(value ?? '')}
                 >
-                  <SelectTrigger aria-label={t('materialShortages.fields.department')}>
+                  <SelectTrigger id={departmentSelectId} aria-label={t('materialShortages.fields.department')}>
                     <SelectValue
                       placeholder={t('materialShortages.form.chooseDepartment')}
                     />

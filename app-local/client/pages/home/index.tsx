@@ -10,8 +10,11 @@ import {
   DEFAULT_ROLE,
   IGNORED_REMINDERS_KEY,
   PREFERENCE_KEY,
+  REMINDER_DAYS_KEY,
+  WIDGET_PREFERENCES_VERSION,
   parseDashboardPreference,
   parseIgnoredReminders,
+  parseReminderDays,
 } from './dashboard-config.js';
 import { Dashboard } from './dashboard.js';
 import { useDashboardRole } from './use-dashboard-role.js';
@@ -49,6 +52,11 @@ function PreferenceDashboard({
     IGNORED_REMINDERS_KEY,
     { defaultValue: [], parse: parseIgnoredReminders },
   );
+  // RS-HOM-007：全局提醒天数只管页签默认天数，越界值按没有设置处理。
+  const [reminderDays] = useUserPreference<number | undefined>(REMINDER_DAYS_KEY, {
+    defaultValue: undefined,
+    parse: parseReminderDays,
+  });
   const preference = parseDashboardPreference(value);
   return (
     <Dashboard
@@ -56,9 +64,15 @@ function PreferenceDashboard({
       preference={preference}
       ignoredReminders={ignored}
       onIgnoredRemindersChange={setIgnored}
-      // 「恢复默认」写成 widgets:null，解析时按没有覆盖处理。
+      reminderDays={reminderDays}
+      // 「恢复默认」写成 widgets:null，解析时按没有覆盖处理。其余写回都盖上当前
+      // 版本：用户主动隐藏的部件以后才不会被当成「新增」反复补回来。
       onChange={(next) =>
-        setValue(next === undefined ? { widgets: null } : next)
+        setValue(
+          next === undefined
+            ? { widgets: null }
+            : { version: WIDGET_PREFERENCES_VERSION, widgets: next.widgets },
+        )
       }
     />
   );

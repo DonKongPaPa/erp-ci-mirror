@@ -2,6 +2,33 @@
 <html lang="en-US">
   <head>
     <meta charset="utf-8" />
+    <script data-a11y-lang>
+      // The server writes <html lang> from configuration. A visitor who switched
+      // language keeps that choice in localStorage under nocobase.locale:<base>;
+      // apply it before first paint so a screen reader never reads Chinese text
+      // with English pronunciation rules.
+      (function () {
+        try {
+          var prefix = 'nocobase.locale:';
+          var keys = [];
+          for (var i = 0; i < localStorage.length; i++) {
+            var key = localStorage.key(i);
+            if (key && key.indexOf(prefix) === 0) keys.push(key);
+          }
+          if (keys.length === 0) return;
+          keys.sort(function (a, b) { return b.length - a.length; });
+          var stored = keys.find(function (key) {
+            return location.pathname.indexOf(key.slice(prefix.length)) === 0;
+          }) || keys[0];
+          var locale = localStorage.getItem(stored);
+          if (locale && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(locale)) {
+            document.documentElement.lang = locale;
+          }
+        } catch (error) {
+          // Storage can be blocked; the client sets the language once it starts.
+        }
+      })();
+    </script>
     <link rel="icon" href="/assets/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
     <link rel="manifest" href="./manifest.json" />

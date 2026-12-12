@@ -65,6 +65,7 @@ const RULE_STATUS: Readonly<
 > = {
   'not-found': { status: 'NOT_FOUND' },
   'not-editable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'not-applicant': { status: 'PERMISSION_DENIED' },
   'no-lines': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'not-approved': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'converted': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -82,6 +83,7 @@ const RULE_STATUS: Readonly<
 const RULE_REASON: Readonly<Record<PurchaseRequestRuleCode, string>> = {
   'not-found': 'PURCHASE_REQUEST_NOT_FOUND',
   'not-editable': 'PURCHASE_REQUEST_NOT_EDITABLE',
+  'not-applicant': 'PURCHASE_REQUEST_NOT_APPLICANT',
   'no-lines': 'PURCHASE_REQUEST_NO_LINES',
   'not-approved': 'PURCHASE_REQUEST_NOT_APPROVED',
   'converted': 'PURCHASE_REQUEST_CONVERTED',
@@ -428,6 +430,32 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           service.submit(id, actor, policyOf(decision)),
         );
         return context.json(submitted);
+      },
+    );
+
+    router.post(
+      '/purchase-requests/:id/withdraw',
+      describeRoute({
+        tags: ['Purchase requests'],
+        summary: 'Withdraw a purchase request that is being approved',
+        operationId: 'withdrawPurchaseRequest',
+        responses: {
+          '200': objectResponse(PurchaseRequestSchema, 'The withdrawn draft'),
+          ...errorResponses,
+        },
+      }),
+      apiValidator('param', RequestIdParam),
+      authorizeFirst('submit'),
+      apiValidator('json', VoidReasonBody),
+      async (context) => {
+        const decision = await authorizeRequest(context, 'submit');
+        requireOrigin(context);
+        const actor = actorOf(context);
+        const { id } = context.req.valid('param');
+        const withdrawn = await withMappedErrors(context, () =>
+          service.withdraw(id, actor, policyOf(decision), context.req.valid('json').reason),
+        );
+        return context.json(withdrawn);
       },
     );
 

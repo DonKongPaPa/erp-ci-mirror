@@ -73,6 +73,19 @@ export interface ReminderRow {
   readonly scope: 'overdue' | 'upcoming';
 }
 
+/**
+ * R-086 复刻补齐（RS-HOM-008）：采购订单的交付提醒行。与销售行同形，只是对方是供应商、
+ * 链接进采购订单详情。响应只回单号、对方名称、基准日与超期天数，没有明细、单价、备注与联系方式。
+ */
+export interface PurchaseReminderRow {
+  readonly purchaseOrderId: string;
+  readonly orderNo: string;
+  readonly supplier: string | null;
+  readonly baselineDate: string;
+  readonly overdueDays: number;
+  readonly scope: 'overdue' | 'upcoming';
+}
+
 export interface LedgerQuery {
   readonly q?: string;
   readonly customerId?: string;
@@ -99,6 +112,11 @@ export interface OrderLedgerReader {
   }>;
   reminders(query: ReminderQuery): Promise<{
     readonly items: readonly ReminderRow[];
+    readonly total: number;
+  }>;
+  /** RS-HOM-008：采购订单按最迟到货日算超期 / 即将到期，形状与销售行分开。 */
+  purchaseReminders(query: ReminderQuery): Promise<{
+    readonly items: readonly PurchaseReminderRow[];
     readonly total: number;
   }>;
 }
@@ -366,6 +384,65 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
         customer: row.customer,
         baselineDate: row.baselineDate!,
         overdueDays: row.overdueDays ?? 0,
+        scope: query.scope,
+      })),
+      total: matching.length,
+    };
+  }
+
+  /**
+   * RS-HOM-008：采购侧只读投影。最迟到货日 `latest_delivery_date` 作基准日；
+   * 已过账（posted）且有基准日的单才进提醒，草稿与作废不进。
+   * 天数沿用销售的口径：今天 − 基准日，负数是将来、0 是今天、正数才是超期。
+   */
+  public async purchaseReminders(query: ReminderQuery): Promise<{
+    readonly items: readonly PurchaseReminderRow[];
+    readonly total: number;
+  }> {
+    const knex = await this.database.connection().client<Knex>();
+    const orders = (await knex('purchase_orders')
+      .select('id', 'order_no', 'supplier_id', 'latest_delivery_date')
+      .where('status', 'posted')
+      .whereNotNull('latest_delivery_date')
+      .orderBy('latest_delivery_date', 'asc')) as unknown as readonly {
+      id: string;
+      order_no: string;
+      supplier_id: string;
+      latest_delivery_date: string | Date;
+    }[];
+    const suppliers = await partnerRefs(
+      knex,
+      'suppliers',
+      orders.map((order) => order.supplier_id),
+    );
+    const today = shanghaiDay(new Date());
+    const soon = addDays(today, query.days);
+    const matching = orders
+      .map((order) => {
+        const baselineDate = day(order.latest_delivery_date) ?? '';
+        return { order, baselineDate, overdueDays: daysBetween(baselineDate, today) };
+      })
+      .filter((entry) =>
+        query.scope === 'overdue'
+          ? entry.overdueDays > 0
+          : entry.overdueDays <= 0 && entry.baselineDate <= soon,
+      )
+      .sort((left, right) =>
+        left.baselineDate < right.baselineDate
+          ? -1
+          : left.baselineDate > right.baselineDate
+            ? 1
+            : left.order.id < right.order.id
+              ? -1
+              : 1,
+      );
+    return {
+      items: matching.slice(0, query.limit).map(({ order, baselineDate, overdueDays }) => ({
+        purchaseOrderId: order.id,
+        orderNo: order.order_no,
+        supplier: suppliers.get(order.supplier_id)?.name ?? null,
+        baselineDate,
+        overdueDays,
         scope: query.scope,
       })),
       total: matching.length,

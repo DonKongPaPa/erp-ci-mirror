@@ -1,6 +1,6 @@
 import { ChevronDownIcon } from 'lucide-react';
 import { useTranslation } from '@nocobase/i18n/client';
-import type { ReactElement, ReactNode } from 'react';
+import { useId, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { DataTableSearch } from '#components/data-table';
@@ -226,9 +226,11 @@ export function IncludeInactiveFilter({
   readonly onCheckedChange: (checked: boolean) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const id = useId();
   return (
-    <Label className='h-8 whitespace-nowrap font-normal'>
+    <Label htmlFor={id} className='h-8 whitespace-nowrap font-normal'>
       <Checkbox
+        id={id}
         checked={checked}
         onCheckedChange={(next) => onCheckedChange(next === true)}
       />

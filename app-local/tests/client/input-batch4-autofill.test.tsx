@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -65,7 +65,8 @@ const partyDetail = (flat: typeof DETAIL_A) => ({
   },
   group: null, salesperson: null, note: null,
   contacts: [{ id: 'c1', name: flat.contactName, title: null, phone: flat.phone, email: null, isPrimary: true }],
-  addresses: [],
+  // 销售订单的交付地址按 R-120 从客户交货地址里取默认项，不再取 registeredAddress。
+  addresses: [{ id: `a-${flat.id}`, address: flat.address, isDefault: true, status: 'active' }],
   createdAt: '2026-11-29T00:00:00.000Z', updatedAt: '2026-11-29T00:00:00.000Z',
 });
 const ITEM = {
@@ -166,7 +167,38 @@ const calls = (method: string, path: string): ApiCall[] =>
     .map(([call]) => call)
     .filter((call) => call.method === method && call.path === path);
 
-async function choose(
+/**
+ * 会增长的字段（往来单位、明细物料）在 R-120 之后是「按钮 + 模态选择器」：
+ * 点字段按钮（可访问名是字段标签 Customer / Supplier / Item, line N）→ 在弹窗里
+ * 点行 → 选定。报价单的客户仍是内联下拉，走 combobox。
+ */
+async function pickFromDialog(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  option: string,
+): Promise<void> {
+  await user.click(await screen.findByRole('button', { name }, WAIT));
+  const dialog = await screen.findByRole('dialog', {}, WAIT);
+  // 行分两列显示「编码」「名称」；先试整串，再试去掉编码的名称。
+  const candidates = [option];
+  const space = option.indexOf(' ');
+  if (space > 0) candidates.push(option.slice(space + 1));
+  const row = candidates
+    .map((text) => within(dialog).queryByText(text))
+    .find((found) => found !== null);
+  expect(row).not.toBeNull();
+  await user.click(row as HTMLElement);
+  const pick = await within(dialog).findByRole(
+    'button',
+    { name: enUS.erp.partyPick.pick },
+    WAIT,
+  );
+  await waitFor(() => expect(pick).toBeEnabled(), WAIT);
+  await user.click(pick);
+}
+
+/** 内联下拉：报价单的客户等小字典仍用 combobox。 */
+async function chooseInline(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
   option: string,
@@ -190,6 +222,8 @@ function baseHandlers(): Record<string, (call: ApiCall) => unknown> {
     'GET customers/p1': () => partyDetail(DETAIL_A),
     'GET customers/p2': () => partyDetail(DETAIL_B),
     'GET items': () => pageOf(ITEM),
+    // 明细物料的模态选择器读窄端点；行里显示单位。
+    'GET items/options': () => pageOf({ ...ITEM, unit: ITEM.unitCode }),
     'GET warehouses': () => pageOf([]),
     'GET biz-dict/entries': () => pageOf([]),
     'GET person-options': () => pageOf([]),
@@ -215,7 +249,7 @@ afterEach(() => {
 
 async function fillOneOrderLine(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
-  await choose(user, 'Item, line 1', `${ITEM.code} ${ITEM.name}`);
+  await pickFromDialog(user, 'Item, line 1', `${ITEM.code} ${ITEM.name}`);
   await user.type(
     await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
     '10',
@@ -238,7 +272,7 @@ describe('input batch 4: partner autofill on order and quotation forms', () => {
     };
     await renderAt('/sales-orders/new', orderWriter);
 
-    await choose(user, 'Customer', `${PARTNER_A.code} ${PARTNER_A.name}`);
+    await pickFromDialog(user, 'Customer', `${PARTNER_A.code} ${PARTNER_A.name}`);
     await waitFor(async () => {
       expect((await fieldValue('Contact')).value).toBe(DETAIL_A.contactName);
     }, WAIT);
@@ -261,7 +295,7 @@ describe('input batch 4: partner autofill on order and quotation forms', () => {
     const user = userEvent.setup();
     await renderAt('/sales-orders/new', orderWriter);
 
-    await choose(user, 'Customer', `${PARTNER_A.code} ${PARTNER_A.name}`);
+    await pickFromDialog(user, 'Customer', `${PARTNER_A.code} ${PARTNER_A.name}`);
     await waitFor(async () => {
       expect((await fieldValue('Contact')).value).toBe(DETAIL_A.contactName);
     }, WAIT);
@@ -270,7 +304,7 @@ describe('input batch 4: partner autofill on order and quotation forms', () => {
       await screen.findByRole('textbox', { name: 'Contact' }, WAIT),
       'Typed by user',
     );
-    await choose(user, 'Customer', `${PARTNER_B.code} ${PARTNER_B.name}`);
+    await pickFromDialog(user, 'Customer', `${PARTNER_B.code} ${PARTNER_B.name}`);
 
     await waitFor(async () => {
       expect((await fieldValue('Phone')).value).toBe(DETAIL_B.phone);
@@ -287,7 +321,7 @@ describe('input batch 4: partner autofill on order and quotation forms', () => {
       await screen.findByRole('textbox', { name: 'Phone' }, WAIT),
       'Typed first',
     );
-    await choose(user, 'Customer', `${PARTNER_A.code} ${PARTNER_A.name}`);
+    await pickFromDialog(user, 'Customer', `${PARTNER_A.code} ${PARTNER_A.name}`);
     await waitFor(async () => {
       expect((await fieldValue('Delivery address')).value).toBe(DETAIL_A.address);
     }, WAIT);
@@ -315,14 +349,14 @@ describe('input batch 4: partner autofill on order and quotation forms', () => {
     };
     await renderAt('/quotations/new', quotationWriter);
 
-    await choose(user, 'Customer', `${PARTNER_A.code} ${PARTNER_A.name}`);
+    await chooseInline(user, 'Customer', `${PARTNER_A.code} ${PARTNER_A.name}`);
     await waitFor(async () => {
       expect((await fieldValue('Contact')).value).toBe(DETAIL_A.contactName);
     }, WAIT);
     expect((await fieldValue('Phone')).value).toBe(DETAIL_A.phone);
     expect((await fieldValue('Delivery address')).value).toBe(DETAIL_A.address);
     await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
-    await choose(user, 'Item, line 1', `${ITEM.code} ${ITEM.name}`);
+    await pickFromDialog(user, 'Item, line 1', `${ITEM.code} ${ITEM.name}`);
     await user.type(
       await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
       '2',

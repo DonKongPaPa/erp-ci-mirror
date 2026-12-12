@@ -125,6 +125,9 @@ export interface CustomerListRow {
   readonly level: string | null;
   readonly followUpStatus: string | null;
   readonly lastContactAt: string | null;
+  /** RS-CUS-009：行末设置的状态；null 表示未设置。 */
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
   /** 只有调用方持有 salesOrders.view 时才查、才回；没有权限时这个键不存在。 */
   readonly relatedOrderCount?: number;
   readonly createdAt: string;
@@ -153,6 +156,13 @@ export interface CustomerDetailView {
   readonly files: readonly DocFileView[];
   readonly contacts: readonly PartyContactRecord[];
   readonly addresses: readonly PartyAddressRecord[];
+  /** RS-CUS-022：只回新建人的标识与姓名；邮箱、手机号、工号一概不查。 */
+  readonly createdBy: PartyPersonRef | null;
+  /** RS-CUS-009：行末设置的状态；null 表示未设置。 */
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
+  /** RS-CUS-013：绑定账号是外部账号标识的历史记录，不是凭据。 */
+  readonly legacyAccount: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly linkedExistingEntity?: boolean;
@@ -173,6 +183,10 @@ export interface SupplierListRow {
   readonly buyer: PartyPersonRef | null;
   readonly primaryContact: PartyPrimaryContact | null;
   readonly status: PartyStatus;
+  /** RS-PUR-012 / RS-PUR-007：列表绑定账号列与行末两项状态标记。 */
+  readonly legacyAccount: string | null;
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
   /** 只有调用方持有 purchaseOrders.view 时才查、才回；没有权限时这个键不存在。 */
   readonly relatedOrderCount?: number;
   readonly createdAt: string;
@@ -193,6 +207,9 @@ export interface SupplierDetailView {
   readonly status: PartyStatus;
   // 复刻补齐（第三批，R-015）：法人姓名、自定义字段与附件窄视图。
   readonly legalPerson: string | null;
+  readonly legacyAccount: string | null;
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
   readonly customFields: readonly { readonly name: string; readonly value: string }[] | null;
   readonly files: readonly DocFileView[];
   readonly contacts: readonly PartyContactRecord[];
@@ -285,12 +302,20 @@ export interface CreatePartyInput {
 
 export interface CreateCustomerInput extends CreatePartyInput {
   readonly salespersonUserId?: string | null;
+  /** RS-CUS-009：行末两项状态标记；不填就是未设置。 */
+  readonly hiddenFromMall?: boolean | null;
+  readonly isRecommended?: boolean | null;
+  readonly legacyAccount?: string | null;
   readonly fileIds?: readonly string[];
 }
 
 export interface UpdateCustomerInput {
   readonly name?: string;
   readonly fileIds?: readonly string[];
+  /** RS-CUS-009：只发要改的那一个键。 */
+  readonly hiddenFromMall?: boolean | null;
+  readonly isRecommended?: boolean | null;
+  readonly legacyAccount?: string | null;
   readonly taxId?: string | null;
   readonly address?: string | null;
   readonly phone?: string | null;
@@ -307,6 +332,9 @@ export interface CreateSupplierInput extends CreatePartyInput {
   readonly payeeBankCode?: string | null;
   // 复刻补齐（第三批，R-015）：形状由服务层判（非 {name,value} 数组 422）。
   readonly legalPerson?: string | null;
+  readonly legacyAccount?: string | null;
+  readonly hiddenFromMall?: boolean | null;
+  readonly isRecommended?: boolean | null;
   readonly customFields?: unknown;
   readonly fileIds?: readonly string[];
 }
@@ -343,6 +371,9 @@ interface CustomerRow {
   readonly id: string;
   readonly entityId: string;
   readonly code: string;
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
+  readonly legacyAccount: string | null;
   readonly customerGroupCode: string | null;
   readonly salespersonUserId: string | null;
   readonly note: string | null;
@@ -377,6 +408,9 @@ interface SupplierRow {
   readonly status: PartyStatus;
   // 复刻补齐（第三批，R-015）：法人姓名与自定义字段，原样存取。
   readonly legalPerson: string | null;
+  readonly legacyAccount: string | null;
+  readonly hiddenFromMall: boolean | null;
+  readonly isRecommended: boolean | null;
   readonly customFields: readonly { readonly name: string; readonly value: string }[] | null;
   readonly primaryContactId: string | null;
   readonly createdById: string | null;
@@ -415,6 +449,10 @@ interface AddressRow {
 interface ListRow {
   readonly id: string;
   readonly code: string;
+  readonly hidden_from_mall: boolean | null;
+  readonly is_recommended: boolean | null;
+  /** 供应商列表才 select 这一列；客户列表不读绑定账号。 */
+  readonly legacy_account: string | null;
   readonly group_code: string | null;
   readonly person_user_id: string | null;
   readonly status: string | null;
@@ -545,7 +583,7 @@ async function assertCustomerReplica(
     if (value !== null) await assertDict(tx, dictType, value);
     values[field] = value;
   }
-  for (const field of ['alias', 'website', 'legalPerson'] as const) {
+  for (const field of ['alias', 'website', 'legalPerson', 'legacyAccount'] as const) {
     if (hasOwn(input, field)) values[field] = text(input[field] as string | null | undefined);
   }
   if (hasOwn(input, 'tagCodes')) {
@@ -580,6 +618,10 @@ async function assertSupplierReplica(
   const values: Record<string, unknown> = {};
   if (hasOwn(input, 'legalPerson')) {
     values.legalPerson = text(input.legalPerson as string | null | undefined);
+  }
+  // RS-PUR-012：外部账号标识原样存取的空串转 null，不对接百卓、不做校验或联动。
+  if (hasOwn(input, 'legacyAccount')) {
+    values.legacyAccount = text(input.legacyAccount as string | null | undefined);
   }
   if (hasOwn(input, 'customFields')) {
     const raw = input.customFields;
@@ -822,6 +864,8 @@ class CustomerService {
       .select(
         'c.id as id',
         'c.code as code',
+        'c.hidden_from_mall as hidden_from_mall',
+        'c.is_recommended as is_recommended',
         'c.customer_group_code as group_code',
         'c.salesperson_user_id as person_user_id',
         'c.note as note',
@@ -918,6 +962,8 @@ class CustomerService {
         lastContactAt: row.last_contact_at === null || row.last_contact_at === undefined
           ? null
           : iso(row.last_contact_at),
+        hiddenFromMall: row.hidden_from_mall ?? null,
+        isRecommended: row.is_recommended ?? null,
         ...(counts === undefined ? {} : { relatedOrderCount: counts.get(row.id) ?? 0 }),
         createdAt: iso(row.created_at),
         updatedAt: iso(row.updated_at),
@@ -1020,6 +1066,14 @@ class CustomerService {
       hasArchive(connection, 'suppliers', row.entity.id),
       this.docFiles.filesOf(knex, 'customer', id),
     ]);
+    // RS-CUS-022：新建人按 createdById 读姓名；只取 user 表的 id / name 两列。
+    const creator = row.customer.createdById === null ||
+      row.customer.createdById === undefined
+      ? undefined
+      : await knex<{ id: string; name: string | null }>('user')
+        .select('id', 'name')
+        .where('id', row.customer.createdById)
+        .first();
     return {
       id: row.customer.id,
       code: row.customer.code,
@@ -1053,6 +1107,12 @@ class CustomerService {
       files,
       contacts: contacts.map(contactRecord),
       addresses: addresses.map(addressRecord),
+      createdBy: creator === undefined
+        ? null
+        : { userId: creator.id, name: creator.name ?? creator.id },
+      hiddenFromMall: row.customer.hiddenFromMall ?? null,
+      isRecommended: row.customer.isRecommended ?? null,
+      legacyAccount: row.customer.legacyAccount ?? null,
       createdAt: iso(row.customer.createdAt),
       updatedAt: iso(row.customer.updatedAt),
       alsoSupplier,
@@ -1149,6 +1209,9 @@ class CustomerService {
             salespersonUserId: salesperson,
             note: input.note ?? null,
             ...replica,
+            // RS-CUS-009：不填就是未设置；空值不回填成 false。
+            hiddenFromMall: input.hiddenFromMall ?? null,
+            isRecommended: input.isRecommended ?? null,
             // 客户没有状态列：旧适配层的停用行为随第五片下线，这里不再写 status。
             primaryContactId: null,
             createdById: actorId ?? null,
@@ -1234,6 +1297,8 @@ class CustomerService {
         group: row.customer.customerGroupCode,
         salespersonUserId: row.customer.salespersonUserId,
         note: row.customer.note,
+        hiddenFromMall: row.customer.hiddenFromMall,
+        isRecommended: row.customer.isRecommended,
       };
       const entityValues: Record<string, unknown> = {};
       const valuesForLog: Record<string, unknown> = {};
@@ -1266,6 +1331,16 @@ class CustomerService {
       if (hasOwn(raw, 'note')) {
         archiveValues.note = raw.note;
         valuesForLog.note = raw.note;
+      }
+      // RS-CUS-009：只接受布尔或 null；只改发来的那一个键，不连带改另一个。
+      for (const key of ['hiddenFromMall', 'isRecommended'] as const) {
+        const value = raw[key];
+        if (value !== undefined && typeof value !== 'boolean' && value !== null)
+          return fail('invalid-update');
+        if (hasOwn(raw, key)) {
+          archiveValues[key] = value ?? null;
+          valuesForLog[key] = value ?? null;
+        }
       }
       for (const [field, value] of Object.entries(replica)) {
         archiveValues[field] = value;
@@ -1473,6 +1548,67 @@ class CustomerService {
     });
   }
 
+  /**
+   * P0：删除联系人。与端点同一口径按 ownerId 限定，别的档案的 id 回 contact-not-found；
+   * 删主联系人时把同档案其余行的 isPrimary 一并置假，并清档案的 primaryContactId。
+   * 操作记录只在字段白名单里记值，姓名 / 电话 / 邮箱 / 社媒账号只记「改过」。
+   */
+  public async deleteContact(
+    customerId: string,
+    contactId: string,
+    op?: PartyOperationContext,
+  ): Promise<void> {
+    return await this.database.transaction(async (tx) => {
+      const row = await this.load(tx, customerId);
+      if (row === undefined) return fail('not-found');
+      const contact = await this.contactOf(tx, customerId, contactId);
+      if (contact === undefined) return fail('contact-not-found', contactId);
+      const now = new Date();
+      if (contact.isPrimary || row.customer.primaryContactId === contactId) {
+        const primaryRows = await tx
+          .repository<ContactRow>('contacts')
+          .findMany({ filter: { ownerId: customerId, isPrimary: true } });
+        for (const entry of primaryRows) {
+          if (entry.ownerType !== 'customer') continue;
+          await tx.repository<ContactRow>('contacts').updateOne({
+            filter: { id: entry.id },
+            values: { isPrimary: false, updatedAt: now },
+          });
+        }
+        await tx.repository<CustomerRow>('customers').updateOne({
+          filter: { id: customerId },
+          values: { primaryContactId: null, updatedAt: now },
+        });
+      }
+      await tx.repository<ContactRow>('contacts').deleteOne({ filter: { id: contactId } });
+      await logOperation(
+        tx,
+        op,
+        'customers',
+        {
+          docId: customerId,
+          docNo: row.customer.code,
+          action: 'remove_contact',
+          changeSummary: {
+            changed: [
+              { field: 'name', before: contact.name },
+              { field: 'title', before: contact.title },
+              { field: 'phone', before: contact.phone },
+              { field: 'email', before: contact.email },
+              { field: 'isPrimary', before: contact.isPrimary },
+              { field: 'socialMediaType', before: contact.socialMediaType },
+              { field: 'socialAccount', before: contact.socialAccount },
+              { field: 'department', before: contact.department },
+              { field: 'decisionRole', before: contact.decisionRole },
+            ],
+          },
+        },
+        CONTACT_WHITELIST,
+        CONTACT_SENSITIVE,
+      );
+    });
+  }
+
   public async createAddress(
     customerId: string,
     input: CreateAddressInput,
@@ -1593,6 +1729,56 @@ class CustomerService {
       return addressRecord(record);
     });
   }
+
+  /**
+   * P0：删除交货地址。按 customerId 限定，别的档案的 id 回 address-not-found；
+   * 删默认地址时把该客户其余行的 isDefault 一并置假（地址表没有档案级默认指针）。
+   */
+  public async deleteAddress(
+    customerId: string,
+    addressId: string,
+    op?: PartyOperationContext,
+  ): Promise<void> {
+    return await this.database.transaction(async (tx) => {
+      const row = await this.load(tx, customerId);
+      if (row === undefined) return fail('not-found');
+      const address = await this.addressOf(tx, customerId, addressId);
+      if (address === undefined) return fail('address-not-found', addressId);
+      if (address.isDefault) {
+        const defaultRows = await tx
+          .repository<AddressRow>('customerAddresses')
+          .findMany({ filter: { customerId, isDefault: true } });
+        for (const entry of defaultRows) {
+          await tx.repository<AddressRow>('customerAddresses').updateOne({
+            filter: { id: entry.id },
+            values: { isDefault: false },
+          });
+        }
+      }
+      await tx.repository<AddressRow>('customerAddresses').deleteOne({
+        filter: { id: addressId, customerId },
+      });
+      await logOperation(
+        tx,
+        op,
+        'customers',
+        {
+          docId: customerId,
+          docNo: row.customer.code,
+          action: 'remove_address',
+          changeSummary: {
+            changed: [
+              { field: 'address', before: address.address },
+              { field: 'isDefault', before: address.isDefault },
+              { field: 'status', before: address.status },
+            ],
+          },
+        },
+        ADDRESS_WHITELIST,
+        ADDRESS_SENSITIVE,
+      );
+    });
+  }
 }
 
 class SupplierService {
@@ -1618,6 +1804,9 @@ class SupplierService {
         'c.buyer_user_id as person_user_id',
         'c.status as status',
         'c.note as note',
+        'c.legacy_account as legacy_account',
+        'c.hidden_from_mall as hidden_from_mall',
+        'c.is_recommended as is_recommended',
         'c.created_at as created_at',
         'c.updated_at as updated_at',
         'e.name as name',
@@ -1685,6 +1874,9 @@ class SupplierService {
           : { userId: row.person_user_id, name: names.get(row.person_user_id) ?? null },
         primaryContact: primaryContactOf(row),
         status: (row.status ?? 'active') as PartyStatus,
+        legacyAccount: row.legacy_account ?? null,
+        hiddenFromMall: row.hidden_from_mall ?? null,
+        isRecommended: row.is_recommended ?? null,
         ...(counts === undefined ? {} : { relatedOrderCount: counts.get(row.id) ?? 0 }),
         createdAt: iso(row.created_at),
         updatedAt: iso(row.updated_at),
@@ -1792,6 +1984,9 @@ class SupplierService {
       note: row.supplier.note ?? null,
       status: row.supplier.status,
       legalPerson: row.supplier.legalPerson ?? null,
+      legacyAccount: row.supplier.legacyAccount ?? null,
+      hiddenFromMall: row.supplier.hiddenFromMall ?? null,
+      isRecommended: row.supplier.isRecommended ?? null,
       customFields: row.supplier.customFields ?? null,
       files,
       contacts: contacts.map(contactRecord),
@@ -1894,6 +2089,9 @@ class SupplierService {
             note: input.note ?? null,
             status: 'active',
             ...replica,
+            // RS-PUR-007：不填就是未设置；空值不回填成 false。
+            hiddenFromMall: input.hiddenFromMall ?? null,
+            isRecommended: input.isRecommended ?? null,
             primaryContactId: null,
             createdById: actorId ?? null,
             createdAt: now,
@@ -1920,7 +2118,8 @@ class SupplierService {
               ...([
                 'group', 'buyerUserId', 'note', 'taxId', 'phone', 'email', 'address',
                 'payeeAccountNo', 'payeeBankName', 'payeeBankCode',
-                'legalPerson', 'customFields',
+                'legalPerson', 'legacyAccount', 'hiddenFromMall', 'isRecommended',
+                'customFields',
               ] as const)
                 .filter((field) => (input as unknown as Record<string, unknown>)[field] !== undefined)
                 .map((field) => ({
@@ -1978,6 +2177,9 @@ class SupplierService {
         payeeBankCode: row.supplier.payeeBankCode,
         note: row.supplier.note,
         status: row.supplier.status,
+        legacyAccount: row.supplier.legacyAccount,
+        hiddenFromMall: row.supplier.hiddenFromMall,
+        isRecommended: row.supplier.isRecommended,
       };
       const entityValues: Record<string, unknown> = {};
       const valuesForLog: Record<string, unknown> = {};
@@ -2014,6 +2216,16 @@ class SupplierService {
       for (const [field, value] of Object.entries(replica)) {
         archiveValues[field] = value;
         valuesForLog[field] = value;
+      }
+      // RS-PUR-007：只接受布尔或 null；只改发来的那一个键，不连带改另一个。
+      for (const key of ['hiddenFromMall', 'isRecommended'] as const) {
+        const value = raw[key];
+        if (value !== undefined && typeof value !== 'boolean' && value !== null)
+          return fail('invalid-update');
+        if (hasOwn(raw, key)) {
+          archiveValues[key] = value ?? null;
+          valuesForLog[key] = value ?? null;
+        }
       }
       if (Object.keys(entityValues).length > 0) {
         try {
@@ -2086,6 +2298,10 @@ class SupplierService {
       const row = await this.load(tx, supplierId);
       if (row === undefined) return fail('not-found');
       const now = new Date();
+      const replica = await assertContactReplica(
+        tx,
+        input as unknown as Record<string, unknown>,
+      );
       const id = randomUUID();
       await tx.repository<ContactRow>('contacts').createOne({
         values: {
@@ -2097,6 +2313,11 @@ class SupplierService {
           phone: input.phone ?? null,
           email: input.email ?? null,
           isPrimary: false,
+          socialMediaType: null,
+          socialAccount: null,
+          department: null,
+          decisionRole: null,
+          ...replica,
           createdAt: now,
           updatedAt: now,
         },
@@ -2119,6 +2340,7 @@ class SupplierService {
               { field: 'phone', after: input.phone ?? null },
               { field: 'email', after: input.email ?? null },
               { field: 'isPrimary', after: input.isPrimary ?? false },
+              ...Object.entries(replica).map(([field, after]) => ({ field, after })),
             ],
           },
         },
@@ -2155,6 +2377,10 @@ class SupplierService {
           values[key] = (input as unknown as Record<string, unknown>)[key];
         }
       }
+      Object.assign(
+        values,
+        await assertContactReplica(tx, input as unknown as Record<string, unknown>),
+      );
       if (Object.keys(values).length === 0) return fail('invalid-update');
       const now = new Date();
       const before = {
@@ -2193,6 +2419,70 @@ class SupplierService {
       return contactRecord(record);
     });
   }
+
+  /** P0：删除供应商联系人，规则与客户侧同形：按 ownerId 限定、删主联系人清档案指针、写操作记录。 */
+  public async deleteContact(
+    supplierId: string,
+    contactId: string,
+    op?: PartyOperationContext,
+  ): Promise<void> {
+    return await this.database.transaction(async (tx) => {
+      const row = await this.load(tx, supplierId);
+      if (row === undefined) return fail('not-found');
+      const contact = await tx
+        .repository<ContactRow>('contacts')
+        .findOne({ filter: { id: contactId } });
+      if (
+        contact === undefined || contact === null ||
+        contact.ownerType !== 'supplier' || contact.ownerId !== supplierId
+      ) {
+        return fail('contact-not-found', contactId);
+      }
+      const now = new Date();
+      if (contact.isPrimary || row.supplier.primaryContactId === contactId) {
+        const primaryRows = await tx
+          .repository<ContactRow>('contacts')
+          .findMany({ filter: { ownerId: supplierId, isPrimary: true } });
+        for (const entry of primaryRows) {
+          if (entry.ownerType !== 'supplier') continue;
+          await tx.repository<ContactRow>('contacts').updateOne({
+            filter: { id: entry.id },
+            values: { isPrimary: false, updatedAt: now },
+          });
+        }
+        await tx.repository<SupplierRow>('suppliers').updateOne({
+          filter: { id: supplierId },
+          values: { primaryContactId: null, updatedAt: now },
+        });
+      }
+      await tx.repository<ContactRow>('contacts').deleteOne({ filter: { id: contactId } });
+      await logOperation(
+        tx,
+        op,
+        'suppliers',
+        {
+          docId: supplierId,
+          docNo: row.supplier.code,
+          action: 'remove_contact',
+          changeSummary: {
+            changed: [
+              { field: 'name', before: contact.name },
+              { field: 'title', before: contact.title },
+              { field: 'phone', before: contact.phone },
+              { field: 'email', before: contact.email },
+              { field: 'isPrimary', before: contact.isPrimary },
+              { field: 'socialMediaType', before: contact.socialMediaType },
+              { field: 'socialAccount', before: contact.socialAccount },
+              { field: 'department', before: contact.department },
+              { field: 'decisionRole', before: contact.decisionRole },
+            ],
+          },
+        },
+        CONTACT_WHITELIST,
+        CONTACT_SENSITIVE,
+      );
+    });
+  }
 }
 
 const CUSTOMER_WHITELIST: readonly string[] = [
@@ -2201,15 +2491,15 @@ const CUSTOMER_WHITELIST: readonly string[] = [
 ];
 const CUSTOMER_SENSITIVE: readonly string[] = [
   'phone', 'email', 'address', 'taxId', 'salespersonUserId',
-  'alias', 'website', 'legalPerson', 'lastContactAt',
+  'alias', 'website', 'legalPerson', 'lastContactAt', 'legacyAccount',
 ];
 const SUPPLIER_WHITELIST: readonly string[] = [
-  'name', 'group', 'note', 'status', 'customFields',
+  'name', 'group', 'note', 'status', 'customFields', 'hiddenFromMall', 'isRecommended',
 ];
 // 法人姓名是自然人名，操作记录里只记「改过」（与客户侧同口径）。
 const SUPPLIER_SENSITIVE: readonly string[] = [
   'phone', 'email', 'address', 'taxId', 'buyerUserId',
-  'payeeAccountNo', 'payeeBankName', 'payeeBankCode', 'legalPerson',
+  'payeeAccountNo', 'payeeBankName', 'payeeBankCode', 'legalPerson', 'legacyAccount',
 ];
 const CONTACT_WHITELIST: readonly string[] = [
   'title', 'isPrimary', 'socialMediaType', 'department', 'decisionRole',

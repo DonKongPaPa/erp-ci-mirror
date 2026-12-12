@@ -10,12 +10,14 @@ import { BIZ_DICT_PAGE_ID } from './pages/biz-dict/page-id.js';
 import { PURCHASE_ORDERS_PAGE_ID } from './pages/purchase-orders/page-id.js';
 import { PURCHASE_REQUESTS_PAGE_ID } from './pages/purchase-requests/page-id.js';
 import { INSPECTIONS_PAGE_ID } from './pages/inspections/page-id.js';
+import { INSPECTION_RESULTS_PAGE_ID } from './pages/inspection-results/page-id.js';
 import { MATERIAL_SHORTAGES_PAGE_ID } from './pages/material-shortages/page-id.js';
 import { PRODUCT_UNITS_PATH } from './pages/product-units/page-id.js';
 import { FINANCE_REQUESTS_PAGE_ID } from './pages/finance-requests/page-id.js';
 import { REPORTS_PAGE_ID } from './pages/reports/page-id.js';
 import { OUTSOURCING_ORDERS_PAGE_ID } from './pages/outsourcing-orders/page-id.js';
 import { SALES_ORDERS_PAGE_ID } from './pages/sales-orders/page-id.js';
+import { SALES_TARGETS_PAGE_ID } from './pages/sales-targets/page-id.js';
 import { QUOTATIONS_PAGE_ID } from './pages/quotations/page-id.js';
 import { QUOTATION_PARAMS_PAGE_ID } from './pages/quotation-params/page-id.js';
 import { QUOTATION_FORMULAS_PAGE_ID } from './pages/quotation-formulas/page-id.js';
@@ -27,17 +29,23 @@ import {
   FOLLOW_UPS_PAGE_ID,
 } from './pages/contact-records/page-id.js';
 import { SUPPLIERS_PAGE_ID } from './pages/suppliers/page-id.js';
+import { SUPPLIER_QUOTATIONS_PAGE_ID } from './pages/supplier-quotations/page-id.js';
 import { SHIFTS_PAGE_ID } from './pages/shifts/page-id.js';
 import {
   INBOUND_ORDERS_PAGE_ID,
   OUTBOUND_ORDERS_PAGE_ID,
   STOCK_PAGE_ID,
 } from './pages/stock-docs/page-id.js';
+import {
+  BATCH_QUERY_PAGE_ID,
+  SLOW_MOVING_PAGE_ID,
+} from './pages/stock/page-id.js';
 import { WAREHOUSES_PAGE_ID } from './pages/warehouses/page-id.js';
 import { STOCKTAKINGS_PAGE_ID } from './pages/stocktaking/page-id.js';
 import { TRANSFERS_PAGE_ID } from './pages/transfer/page-id.js';
 import { PURCHASE_RETURNS, SALES_RETURNS } from './pages/returns/page-id.js';
 import {
+  DELIVERY_TRACKING_PAGE_ID,
   EXPENSES_PAGE_ID,
   INVOICE_RECEIPTS_PAGE_ID,
 } from './pages/finance/page-id.js';
@@ -54,6 +62,7 @@ import {
   Archive,
   BookOpen,
   Banknote,
+  Barcode,
   BadgePercent,
   Boxes,
   Coins,
@@ -66,8 +75,10 @@ import {
   ClipboardCheck,
   ClipboardList,
   Contact,
+  ListOrdered,
   ClipboardPenLine,
   Clock,
+  Hourglass,
   CalendarClock,
   Cog,
   Cpu,
@@ -88,6 +99,7 @@ import {
   MonitorSmartphone,
   Network,
   Package,
+  PackageCheck,
   PackageMinus,
   Receipt,
   PackageSearch,
@@ -104,7 +116,9 @@ import {
   ShoppingCart,
   Store,
   Table2,
+  Tags,
   TableProperties,
+  Target,
   Undo2,
   Users,
   WalletCards,
@@ -340,6 +354,32 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         name: 'stock',
         navigation: { title: 'navigation.stock', icon: Boxes },
         path: '/stock',
+      },
+      {
+        // RS-INV-029 批次查询：只读查询页，六项筛选；读数据沿用 inventory.stockView。
+        auth: 'required',
+        authz: {
+          resource: { type: 'page', id: BATCH_QUERY_PAGE_ID },
+          action: 'access',
+        },
+        breadcrumb: { title: 'batchQuery.title' },
+        componentLoader: () => import('./pages/stock/batch-query.js'),
+        name: 'batchQuery',
+        navigation: { title: 'batchQuery.title', icon: Barcode },
+        path: '/batch-query',
+      },
+      {
+        // RS-INV-030 呆滞料查询：只读查询页，按呆滞天数档位筛；读数据沿用 inventory.stockView。
+        auth: 'required',
+        authz: {
+          resource: { type: 'page', id: SLOW_MOVING_PAGE_ID },
+          action: 'access',
+        },
+        breadcrumb: { title: 'slowMoving.title' },
+        componentLoader: () => import('./pages/stock/slow-moving.js'),
+        name: 'slowMoving',
+        navigation: { title: 'slowMoving.title', icon: Hourglass },
+        path: '/slow-moving',
       },
       {
         // R-020 入库单：读要 stockView，建改草稿要 stockWrite，过账要 stockPost，作废要 stockVoid。
@@ -716,6 +756,29 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     ],
   },
   {
+    // R-071 条目 10 / R-015：供应商报价列表。页面授权 `supplierQuotations` 只给采购与 root；
+    // 打开之后读写作废再按 supplierQuotations 业务资源的动作决定。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: SUPPLIER_QUOTATIONS_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'navigation.supplierQuotations' },
+    componentLoader: () => import('./pages/supplier-quotations/index.js'),
+    name: 'supplierQuotations',
+    navigation: { title: 'navigation.supplierQuotations', icon: Tags },
+    path: '/supplier-quotations',
+    children: [
+      {
+        // 新建弹窗盖在列表上；从供应商详情「新建报价」跳进来时带 ?supplierId= 预选。
+        componentLoader: () => import('./pages/supplier-quotations/new.js'),
+        name: 'supplierQuotationNew',
+        path: 'new',
+        presentation: { kind: 'dialog', title: 'supplierQuotations.newTitle' },
+      },
+    ],
+  },
+  {
     // R-021 采购订单：一页，入口直接进页面（《基座ERP前端设计》1.1）。页面授权 `purchaseOrders` 只给采购与 root；
     // 打开之后读、写再分 `purchaseOrders` 资源的各动作。另一类订单的角色一个动作都没有，也进不了这一页。
     auth: 'required',
@@ -875,6 +938,20 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     ],
   },
   {
+    // R-071 检验侧条目 6（RS-IQC-007）：采购检验结果只读列表，数据复用 GET /inspections。
+    // 不进侧栏：入口在检验单列表页头；页面授权单独一发，种子与升级命令给持有
+    // inspectionOrders.view 的三个角色。没有导航标题，权限清单的名字在 page-permission-titles。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: INSPECTION_RESULTS_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'inspectionResults.title' },
+    componentLoader: () => import('./pages/inspection-results/index.js'),
+    name: 'inspectionResults',
+    path: '/inspection-results',
+  },
+  {
     // R-022 销售订单：一页，入口直接进页面（《基座ERP前端设计》1.1）。页面授权 `salesOrders` 只给销售与 root；
     // 打开之后读、写再分 `salesOrders` 资源的各动作。另一类订单的角色一个动作都没有，也进不了这一页。
     auth: 'required',
@@ -918,6 +995,36 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
             componentLoader: () => import('./pages/sales-orders/receipt.js'),
           },
         ],
+      },
+    ],
+  },
+  {
+    // RS-SAL-037 / 038：员工目标管理与新建业绩目标弹窗。页面授权 `salesTargets` 由
+    // 202612020002_seed_sales_goals_grants 给 sales 与 dept_manager；弹窗继承列表页授权，
+    // 实际能不能建再按 salesTargets.create 判定。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: SALES_TARGETS_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'navigation.salesTargets' },
+    componentLoader: () => import('./pages/sales-targets/index.js'),
+    name: 'salesTargets',
+    navigation: { title: 'navigation.salesTargets', icon: Target },
+    path: '/sales-targets',
+    children: [
+      {
+        name: 'salesTargetNew',
+        path: 'new',
+        presentation: { kind: 'dialog', title: 'salesTargets.form.newTitle' },
+        componentLoader: () => import('./pages/sales-targets/new.js'),
+      },
+      {
+        // 按员工 + 年份编辑：复用新建表单的 12 个月/季度字段，保存走既有 PATCH。
+        name: 'salesTargetEdit',
+        path: ':userId/:year/edit',
+        presentation: { kind: 'dialog', title: 'salesTargets.form.editTitle' },
+        componentLoader: () => import('./pages/sales-targets/edit.js'),
       },
     ],
   },
@@ -978,13 +1085,19 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         componentLoader: () => import('./pages/quotation-params/new.js'),
         name: 'quotationParamNew',
         path: 'new',
-        presentation: { kind: 'dialog', title: 'quotationParams.form.newTitle' },
+        presentation: {
+          kind: 'dialog',
+          title: 'quotationParams.form.newTitle',
+        },
       },
       {
         componentLoader: () => import('./pages/quotation-params/edit.js'),
         name: 'quotationParamEdit',
         path: ':paramId/edit',
-        presentation: { kind: 'dialog', title: 'quotationParams.form.editTitle' },
+        presentation: {
+          kind: 'dialog',
+          title: 'quotationParams.form.editTitle',
+        },
       },
     ],
   },
@@ -1005,13 +1118,19 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         componentLoader: () => import('./pages/quotation-formulas/new.js'),
         name: 'quotationFormulaNew',
         path: 'new',
-        presentation: { kind: 'dialog', title: 'quotationFormulas.form.newTitle' },
+        presentation: {
+          kind: 'dialog',
+          title: 'quotationFormulas.form.newTitle',
+        },
       },
       {
         componentLoader: () => import('./pages/quotation-formulas/edit.js'),
         name: 'quotationFormulaEdit',
         path: ':formulaId/edit',
-        presentation: { kind: 'dialog', title: 'quotationFormulas.form.editTitle' },
+        presentation: {
+          kind: 'dialog',
+          title: 'quotationFormulas.form.editTitle',
+        },
       },
     ],
   },
@@ -1133,6 +1252,20 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         ],
       },
     ],
+  },
+  {
+    // RS-FIN-019：财务侧采购物品入库追踪表（只读）。页面授权只给财务与 root，
+    // 数据端点沿用 purchaseOrders.financeView；报表中心的同类定义由 RPT 片负责。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: DELIVERY_TRACKING_PAGE_ID },
+      action: 'access',
+    },
+    breadcrumb: { title: 'deliveryTracking.title' },
+    componentLoader: () => import('./pages/finance/delivery-tracking.js'),
+    name: 'deliveryTracking',
+    navigation: { title: 'deliveryTracking.title', icon: PackageCheck },
+    path: '/finance/delivery-tracking',
   },
   {
     // R-065 到票记录：与支出记录同一骨架，页面授权只给财务与 root。
@@ -1410,13 +1543,17 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         breadcrumb: { title: 'navigation.documentCorrections' },
         componentLoader: () => import('./pages/document-corrections/list.js'),
         name: 'documentCorrections',
-        navigation: { title: 'navigation.documentCorrections', icon: FilePenLine },
+        navigation: {
+          title: 'navigation.documentCorrections',
+          icon: FilePenLine,
+        },
         path: '/document-corrections',
         children: [
           {
             auth: 'required',
             breadcrumb: { title: 'documentCorrections.detail.title' },
-            componentLoader: () => import('./pages/document-corrections/detail.js'),
+            componentLoader: () =>
+              import('./pages/document-corrections/detail.js'),
             name: 'documentCorrectionDetail',
             path: ':id',
           },
@@ -1429,6 +1566,21 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         componentLoader: () => import('./pages/approvals/detail.js'),
         name: 'approvalDetail',
         path: '/approvals/:id',
+        children: [
+          {
+            // 「打开单据」的预览抽屉：审批详情的子路由浮层，URL 直达、刷新可恢复；
+            // 关闭回到审批详情，页签与滚动都在。授权继承详情页的 authz: 'skip'，
+            // 单据内容由抽屉页面按各单据自己的读授权再取。
+            auth: 'required',
+            authz: 'skip',
+            breadcrumb: { title: 'approvals.preview.title' },
+            componentLoader: () =>
+              import('./pages/approvals/document-preview.js'),
+            name: 'approvalDocumentPreview',
+            path: 'preview',
+            presentation: { kind: 'drawer', title: 'approvals.preview.title' },
+          },
+        ],
       },
     ],
   },
@@ -1661,6 +1813,32 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     ],
   },
   {
+    // RS-MFG-015：内部生产单的客户端入口。表与端点（下达 / 生产完成 / 领料 / 退料 / 入库）
+    // 在 R-023 W3-3 已落地；这里只补列表与详情，详情里的物料动作跳到现成的单据页。
+    auth: 'required',
+    authz: {
+      resource: { type: 'composite', id: 'internalProductionOrders' },
+      action: 'view',
+    },
+    breadcrumb: { title: 'navigation.internalProductionOrders' },
+    componentLoader: () => import('./pages/internal-production/index.js'),
+    name: 'internalProductionOrders',
+    navigation: {
+      title: 'navigation.internalProductionOrders',
+      icon: ListOrdered,
+    },
+    path: '/internal-production-orders',
+    children: [
+      {
+        componentLoader: () => import('./pages/internal-production/detail.js'),
+        name: 'internalProductionOrder',
+        path: ':orderId',
+        breadcrumb: { title: 'internalProduction.detailTitle' },
+        presentation: { kind: 'child-page' },
+      },
+    ],
+  },
+  {
     // R-023 W3-3：生产工单。页面进入要 workOrders.view；建单与四个流转动作在页面内按各自动作再判。
     auth: 'required',
     authz: {
@@ -1805,7 +1983,10 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     breadcrumb: { title: 'navigation.productionIssueDocs' },
     componentLoader: () => import('./pages/production-issue-docs/index.js'),
     name: 'productionIssueDocs',
-    navigation: { title: 'navigation.productionIssueDocs', icon: ClipboardPenLine },
+    navigation: {
+      title: 'navigation.productionIssueDocs',
+      icon: ClipboardPenLine,
+    },
     path: '/production-issue-docs',
     children: [
       {
@@ -1816,7 +1997,8 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
         presentation: { kind: 'child-page' },
       },
       {
-        componentLoader: () => import('./pages/production-issue-docs/detail.js'),
+        componentLoader: () =>
+          import('./pages/production-issue-docs/detail.js'),
         name: 'productionIssueDoc',
         path: ':issueId',
         breadcrumb: { title: 'productionMaterials.detailTitle.issue' },

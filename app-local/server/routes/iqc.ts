@@ -39,6 +39,7 @@ import {
   InspectionReferenceSchema,
   OrderOptionsQuery,
   ReceivableQuery,
+  SourceOptionsQuery,
   UpdateInspectionBody,
 } from './iqc-schemas.js';
 import { VoidReasonBody } from './schemas.js';
@@ -81,6 +82,8 @@ const RULE_STATUS: Readonly<
   'inspection-releasable-exceed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'fqc-not-releasable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'fqc-releasable-exceed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'oqc-not-releasable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'oqc-releasable-exceed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 const RULE_REASON: Readonly<Record<IqcRuleCode, string>> = {
@@ -103,6 +106,8 @@ const RULE_REASON: Readonly<Record<IqcRuleCode, string>> = {
   'inspection-releasable-exceed': 'INSPECTION_RELEASABLE_EXCEED',
   'fqc-not-releasable': 'FQC_NOT_RELEASABLE',
   'fqc-releasable-exceed': 'FQC_RELEASABLE_EXCEED',
+  'oqc-not-releasable': 'OQC_NOT_RELEASABLE',
+  'oqc-releasable-exceed': 'OQC_RELEASABLE_EXCEED',
 };
 
 const camelOf = (code: IqcRuleCode): string =>
@@ -127,7 +132,7 @@ const line = z.object({
 });
 const summary = z.object({
   id: z.string(), docNo: z.string(), inspectionDate: z.string(),
-  scene: z.enum(['iqc', 'ipqc', 'fqc']), sourceId: z.string().nullable(),
+  scene: z.enum(['iqc', 'ipqc', 'fqc', 'oqc', 'free']), sourceId: z.string().nullable(),
   verdict: z.enum(['pass', 'fail']).nullable(),
   status: z.enum(['pending', 'passed', 'partial', 'failed', 'void']),
   purchaseOrder: order.nullable(), workOrder: source.nullable(), stockDoc: source.nullable(),
@@ -194,6 +199,21 @@ const OrderOptionSchema = z.object({
 const OrderOptionsListSchema = z.object({
   items: z.array(OrderOptionSchema), total: z.number(), page: z.number(),
   pageSize: z.number(),
+});
+// 新建检验单的来源单据窄读：三张表各认单所需的最小集，不含金额、联系人与地址。
+const sourceOptionList = (item: z.ZodTypeAny) => z.object({
+  items: z.array(item), total: z.number(), page: z.number(), pageSize: z.number(),
+});
+const WorkOrderSourceSchema = z.object({
+  id: z.string(), docNo: z.string(),
+  product: z.object({ code: z.string(), name: z.string() }),
+  status: z.string(),
+});
+const ProductionReceiptSourceSchema = z.object({
+  id: z.string(), docNo: z.string(), docDate: z.string(), warehouseName: z.string(),
+});
+const SalesIssueSourceSchema = z.object({
+  id: z.string(), docNo: z.string(), docDate: z.string(), customerName: z.string().nullable(),
 });
 
 const objectResponse = (schema: Parameters<typeof resolver>[0], description: string) => ({
@@ -327,7 +347,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const action: IqcAction | undefined =
         pathname.endsWith('/receivable-options') ? 'receiveView'
           : pathname.endsWith('/receivable-for-production') ? 'fqcReceiveView'
-            : method === 'GET' ? 'view'
+            // 选来源单据 = 建检验单的能力；不能用别的岗位的读动作。
+            // 路由挂在 /api 下，因此按后缀精确匹配，不依赖挂载前缀。
+            : /\/inspections\/source-(?:work-orders|production-receipts|sales-issues)$/u.test(pathname)
+              ? 'create'
+              : method === 'GET' ? 'view'
             : method === 'PATCH' ? 'update'
               : pathname.endsWith('/complete') ? 'complete'
                 : pathname.endsWith('/void') ? 'void'
@@ -419,6 +443,79 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     },
   );
 
+  // 来源单据窄读：授权 = 建检验单；静态段先于 /inspections/:id 注册。
+  router.get(
+    '/inspections/source-work-orders',
+    describeRoute({
+      tags: ['Inspections'],
+      summary: 'List online or completed work orders as IPQC sources',
+      operationId: 'listIpqcSourceWorkOrders',
+      responses: {
+        '200': objectResponse(sourceOptionList(WorkOrderSourceSchema), 'One page of work order options'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      await authorizeIqc(context, 'create');
+      await next();
+    },
+    apiValidator('query', SourceOptionsQuery),
+    async (context) => {
+      await authorizeIqc(context, 'create');
+      const query = context.req.valid('query');
+      const result = await reader.sourceWorkOrders(query);
+      return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+    },
+  );
+
+  router.get(
+    '/inspections/source-production-receipts',
+    describeRoute({
+      tags: ['Inspections'],
+      summary: 'List posted production receipts as FQC sources',
+      operationId: 'listFqcSourceProductionReceipts',
+      responses: {
+        '200': objectResponse(sourceOptionList(ProductionReceiptSourceSchema), 'One page of receipt options'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      await authorizeIqc(context, 'create');
+      await next();
+    },
+    apiValidator('query', SourceOptionsQuery),
+    async (context) => {
+      await authorizeIqc(context, 'create');
+      const query = context.req.valid('query');
+      const result = await reader.sourceProductionReceipts(query);
+      return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+    },
+  );
+
+  router.get(
+    '/inspections/source-sales-issues',
+    describeRoute({
+      tags: ['Inspections'],
+      summary: 'List posted sales issues as OQC sources',
+      operationId: 'listOqcSourceSalesIssues',
+      responses: {
+        '200': objectResponse(sourceOptionList(SalesIssueSourceSchema), 'One page of sales issue options'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      await authorizeIqc(context, 'create');
+      await next();
+    },
+    apiValidator('query', SourceOptionsQuery),
+    async (context) => {
+      await authorizeIqc(context, 'create');
+      const query = context.req.valid('query');
+      const result = await reader.sourceSalesIssues(query);
+      return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+    },
+  );
+
   router.get(
     '/inspections',
     describeRoute({
@@ -437,7 +534,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     apiValidator('query', InspectionListQuery),
     async (context) => {
       await authorizeIqc(context, 'view');
-      const query = context.req.valid('query');
+      const { status, ...rest } = context.req.valid('query');
+      // 线上的 status 是逗号多值；服务层的键是 statuses。
+      const query = status === undefined ? rest : { ...rest, statuses: status };
       const result = await reader.list(query, await visibleScenes(context));
       return context.json({ ...result, page: query.page, pageSize: query.pageSize });
     },

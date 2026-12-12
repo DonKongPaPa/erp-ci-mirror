@@ -330,6 +330,13 @@ const defineOrderResource = (kind: 'purchase' | 'sales') => {
           .grant(kind === 'purchase' ? 'purchaseOrders' : 'salesOrders', updateHeader(kind))
           .grant(kind === 'purchase' ? 'purchaseOrderLines' : 'salesOrderLines', createLines(kind)),
       )
+      // 2026-12-04 A 方案：更改已有单据的经办人是单独授权，不随 update 默认发放。
+      // 动作本身只做门槛，写库仍由同一次 PATCH 的 update 授权覆盖；这里只留最小读授权。
+      .action('proxyEntry', (action) =>
+        action
+          .title(title(`authorization.${id}.actions.proxyEntry`))
+          .grant(kind === 'purchase' ? 'purchaseOrders' : 'salesOrders', readHeader(kind)),
+      )
       .action('viewPrice', (action) =>
         action
           .title(title(`authorization.${id}.actions.viewPrice`))

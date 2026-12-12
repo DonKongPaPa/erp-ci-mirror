@@ -53,6 +53,13 @@ const writeWithKey = (body: unknown, method = 'POST', key?: string): RequestInit
   body: JSON.stringify(body),
 });
 const patch = (body: unknown): RequestInit => writeWithKey(body, 'PATCH');
+const remove = (): RequestInit => ({
+  method: 'DELETE',
+  headers: {
+    origin: ORIGIN,
+    'Idempotency-Key': `${Date.now()}.${randomUUID()}`,
+  },
+});
 const create = async (session: TestSession, body: Row): Promise<Row> => {
   const response = await session.fetch('/customers', writeWithKey(body));
   if (response.status !== 201) {
@@ -352,6 +359,148 @@ test('R-096: 交货地址只在客户档案下；默认地址至多一条；可�
     address: '不该有',
   }));
   expect([404, 405]).toContain(noRoute.status);
+}, TIMEOUT);
+
+/** 库里 changeSummary 是 JSON 文本；与操作记录测试同口径先解析。 */
+const summaryOf = (row: Row): { changed: Row[] } => {
+  const raw = row.changeSummary;
+  if (typeof raw === 'string') return JSON.parse(raw) as { changed: Row[] };
+  return (raw ?? { changed: [] }) as { changed: Row[] };
+};
+const entryOf = (row: Row, field: string): Row | undefined =>
+  summaryOf(row).changed.find((entry) => entry.field === field);
+
+test('P0: 删除联系人后详情不再出现；删主联系人清档案指针；别的档案 404；无 update 403；留操作记录', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const customer = await create(admin, { name: uniqueName('删除联系人') });
+  const other = await create(admin, { name: uniqueName('别家删除') });
+  const id = String(customer.id);
+
+  const keep = await jsonOf(await admin.fetch(`/customers/${id}/contacts`, writeWithKey({
+    name: '不保留的联系人', title: '经理', phone: '000-0711', isPrimary: false,
+  })));
+  const primary = await jsonOf(await admin.fetch(`/customers/${id}/contacts`, writeWithKey({
+    name: '主联系人', title: '采购', email: `p${unique('x')}@example.test`, isPrimary: true,
+  })));
+
+  // 删非主联系人：204，详情不再出现，档案指针不受影响。
+  const removedKeep = await admin.fetch(
+    `/customers/${id}/contacts/${String(keep.id)}`, remove(),
+  );
+  expect(removedKeep.status, `删联系人失败：${await removedKeep.clone().text()}`).toBe(204);
+  expect(await raw(connection, 'contacts', { id: String(keep.id) })).toHaveLength(0);
+  const afterKeep = await jsonOf(await admin.fetch(`/customers/${id}`, get()));
+  expect((afterKeep.contacts as Row[]).map((row) => row.name)).toEqual(['主联系人']);
+  expect((await raw(connection, 'customers', { id }))[0]?.primaryContactId).toBe(primary.id);
+
+  // 拿别的客户档案的 id 删：404，联系人原样保留（按 ownerId 限定）。
+  const foreign = await admin.fetch(
+    `/customers/${String(other.id)}/contacts/${String(primary.id)}`, remove(),
+  );
+  expect(foreign.status).toBe(404);
+  expect((await jsonOf(foreign)).error?.reason).toBe('CUSTOMER_CONTACT_NOT_FOUND');
+  expect(await raw(connection, 'contacts', { id: String(primary.id) })).toHaveLength(1);
+
+  // 只有 customers.view 的会话：403，联系人原样保留。
+  const reader = await createRoleSession(admin, testApp, 'p0delcus', [
+    { resource: { type: 'composite', id: 'customers' }, actions: [{ action: 'view' }] },
+  ]);
+  const denied = await reader.session.fetch(
+    `/customers/${id}/contacts/${String(primary.id)}`, remove(),
+  );
+  expect(denied.status).toBe(403);
+  expect(await raw(connection, 'contacts', { id: String(primary.id) })).toHaveLength(1);
+
+  // 删主联系人：204；档案的 primaryContactId 清空，别的联系人也不会留着主标记。
+  const removedPrimary = await admin.fetch(
+    `/customers/${id}/contacts/${String(primary.id)}`, remove(),
+  );
+  expect(removedPrimary.status, `删主联系人失败：${await removedPrimary.clone().text()}`)
+    .toBe(204);
+  expect(await raw(connection, 'contacts', { ownerId: id, ownerType: 'customer' }))
+    .toHaveLength(0);
+  expect((await raw(connection, 'customers', { id }))[0]?.primaryContactId).toBeNull();
+  const afterPrimary = await jsonOf(await admin.fetch(`/customers/${id}`, get()));
+  expect(afterPrimary.contacts).toEqual([]);
+
+  // 每个删除恰有一条 remove_contact：标题记值，姓名 / 电话 / 邮箱只记改过。
+  const logs = (await connection.query.selectFrom('operationLogs').selectAll().execute() as Row[])
+    .filter((row) => row.docId === id && row.action === 'remove_contact');
+  expect(logs).toHaveLength(2);
+  for (const log of logs) expect(log.docType).toBe('customers');
+  const primaryLog = logs.find((log) => entryOf(log, 'isPrimary')?.before === true)!;
+  expect(entryOf(primaryLog, 'isPrimary')).toEqual({ field: 'isPrimary', before: true });
+  expect(entryOf(primaryLog, 'title')).toEqual({ field: 'title', before: '采购' });
+  for (const field of ['name', 'email']) {
+    expect(entryOf(primaryLog, field), `${field} 只记改过`).toEqual({ field, changed: true });
+  }
+  expect(JSON.stringify(primaryLog.changeSummary)).not.toContain('主联系人');
+  expect(JSON.stringify(primaryLog.changeSummary)).not.toContain('@example.test');
+}, TIMEOUT);
+
+test('P0: 删除交货地址后详情不再出现；删默认地址后无默认标记；别的档案 404；无 update 403；留操作记录', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const customer = await create(admin, { name: uniqueName('删除地址') });
+  const other = await create(admin, { name: uniqueName('别家地址') });
+  const id = String(customer.id);
+
+  const first = await jsonOf(await admin.fetch(`/customers/${id}/addresses`, writeWithKey({
+    address: '保密地址甲', isDefault: true,
+  })));
+  const second = await jsonOf(await admin.fetch(`/customers/${id}/addresses`, writeWithKey({
+    address: '保密地址乙',
+  })));
+
+  // 删默认地址：204，详情只剩另一条，且没有任何一条还带默认标记。
+  const removedFirst = await admin.fetch(
+    `/customers/${id}/addresses/${String(first.id)}`, remove(),
+  );
+  expect(removedFirst.status, `删地址失败：${await removedFirst.clone().text()}`).toBe(204);
+  expect(await raw(connection, 'customerAddresses', { id: String(first.id) })).toHaveLength(0);
+  const afterFirst = await jsonOf(await admin.fetch(`/customers/${id}`, get()));
+  expect((afterFirst.addresses as Row[]).map((row) => row.id)).toEqual([String(second.id)]);
+  expect((afterFirst.addresses as Row[]).every((row) => row.isDefault === false)).toBe(true);
+  expect((await raw(connection, 'customerAddresses', { customerId: id, isDefault: true })))
+    .toHaveLength(0);
+
+  // 拿别的客户档案的 id 删：404，地址原样保留。
+  const foreign = await admin.fetch(
+    `/customers/${String(other.id)}/addresses/${String(second.id)}`, remove(),
+  );
+  expect(foreign.status).toBe(404);
+  expect((await jsonOf(foreign)).error?.reason).toBe('CUSTOMER_ADDRESS_NOT_FOUND');
+  expect(await raw(connection, 'customerAddresses', { id: String(second.id) })).toHaveLength(1);
+
+  // 只有 customers.view 的会话：403，地址原样保留。
+  const reader = await createRoleSession(admin, testApp, 'p0deladr', [
+    { resource: { type: 'composite', id: 'customers' }, actions: [{ action: 'view' }] },
+  ]);
+  const denied = await reader.session.fetch(
+    `/customers/${id}/addresses/${String(second.id)}`, remove(),
+  );
+  expect(denied.status).toBe(403);
+  expect(await raw(connection, 'customerAddresses', { id: String(second.id) })).toHaveLength(1);
+
+  const removedSecond = await admin.fetch(
+    `/customers/${id}/addresses/${String(second.id)}`, remove(),
+  );
+  expect(removedSecond.status).toBe(204);
+  const afterSecond = await jsonOf(await admin.fetch(`/customers/${id}`, get()));
+  expect(afterSecond.addresses).toEqual([]);
+
+  // 每个删除恰有一条 remove_address：isDefault 记值，地址只记改过。
+  const logs = (await connection.query.selectFrom('operationLogs').selectAll().execute() as Row[])
+    .filter((row) => row.docId === id && row.action === 'remove_address');
+  expect(logs).toHaveLength(2);
+  for (const log of logs) expect(log.docType).toBe('customers');
+  const defaultLog = logs.find((log) => entryOf(log, 'isDefault')?.before === true)!;
+  expect(entryOf(defaultLog, 'isDefault')).toEqual({ field: 'isDefault', before: true });
+  expect(entryOf(defaultLog, 'address')).toEqual({ field: 'address', changed: true });
+  expect(JSON.stringify(defaultLog.changeSummary)).not.toContain('保密地址甲');
 }, TIMEOUT);
 
 test('R-096: 列表 q 多词同时满足、不分大小写、去首尾空格；分组与销售员筛选；按编码排序', async ({
@@ -975,4 +1124,152 @@ test('复刻补齐第 2 条：来源 / 级别 / 跟进状态 / 联系日期按�
   expect(ghost[0]?.source).toBe('GHOST_CODE');
   expect(ghost[0]?.lastContactAt).toBeNull();
   expect(ghost[0]?.level).toBeNull();
+}, TIMEOUT);
+
+test('RS-CUS-022：详情回新建人只有标识与姓名，公司网址与法人按原值回读', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const created = await create(admin, {
+    name: uniqueName('新建人'),
+    website: 'https://example.test',
+    legalPerson: '虚构法人',
+  });
+  const id = String(created.id);
+  const detail = await jsonOf(await admin.fetch(`/customers/${id}`, get()));
+  expect(detail.website).toBe('https://example.test');
+  expect(detail.legalPerson).toBe('虚构法人');
+  expect(detail.createdBy).not.toBeNull();
+  // 只回两列：没有邮箱、手机号、工号这类人员信息。
+  expect(Object.keys(detail.createdBy as Row).sort()).toEqual(['name', 'userId']);
+  const stored = await raw(connection, 'customers', { id });
+  expect(String(stored[0]?.createdById)).toBe(String((detail.createdBy as Row).userId));
+  // 审计列本身不出现在回包里。
+  expect(keysOf(detail)).not.toContain('createdById');
+}, TIMEOUT);
+
+test('RS-CUS-009：不填两列时都是 null；非布尔值被拒且不落库', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const created = await create(admin, { name: uniqueName('未设标记') });
+  const id = String(created.id);
+  const detail = await jsonOf(await admin.fetch(`/customers/${id}`, get()));
+  expect(detail).toMatchObject({ hiddenFromMall: null, isRecommended: null });
+  expect((await raw(connection, 'customers', { id }))[0]).toMatchObject({
+    hiddenFromMall: null,
+    isRecommended: null,
+  });
+  // 只有布尔或 null 能写；字符串值按 422 拒，库里保持原状。
+  const rejected = await admin.fetch(`/customers/${id}`, patch({
+    hiddenFromMall: 'yes',
+  }));
+  expect(rejected.status).toBe(400);
+  expect((await raw(connection, 'customers', { id }))[0]).toMatchObject({
+    hiddenFromMall: null,
+    isRecommended: null,
+  });
+}, TIMEOUT);
+
+test('RS-CUS-030：添加联系人沿用 customers.update；只有读授权时直接调仍是 403', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const customer = await create(admin, { name: uniqueName('联系人入口') });
+  const id = String(customer.id);
+
+  const reader = await createRoleSession(admin, testApp, 'cuscontactr', [
+    { resource: { type: 'composite', id: 'customers' }, actions: [{ action: 'view' }] },
+  ]);
+  const denied = await reader.session.fetch(
+    `/customers/${id}/contacts`,
+    writeWithKey({ name: '越界联系人' }),
+  );
+  expect(denied.status).toBe(403);
+  expect(await raw(connection, 'contacts', { ownerType: 'customer', ownerId: id })).toHaveLength(0);
+
+  const editor = await createRoleSession(admin, testApp, 'cuscontacte', [
+    {
+      resource: { type: 'composite', id: 'customers' },
+      actions: [{ action: 'view' }, { action: 'update' }],
+    },
+  ]);
+  const added = await editor.session.fetch(
+    `/customers/${id}/contacts`,
+    writeWithKey({ name: '新增联系人', title: 'Buyer', isPrimary: true }),
+  );
+  expect(added.status).toBe(201);
+  expect(await jsonOf(added)).toMatchObject({ name: '新增联系人', isPrimary: true });
+  expect(await raw(connection, 'contacts', { ownerType: 'customer', ownerId: id })).toHaveLength(1);
+
+  const detail = await jsonOf(await admin.fetch(`/customers/${id}`, get()));
+  expect((detail.contacts as Row[]).map((row) => row.name)).toEqual(['新增联系人']);
+}, TIMEOUT);
+
+test('RS-CUS-009: 客户隐藏与推荐标记可写可回，列表、详情与库里一致', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const created = await create(admin, {
+    name: uniqueName('展示标记客户'),
+    hiddenFromMall: true,
+    isRecommended: false,
+  });
+  const id = String(created.id);
+  expect(created).toMatchObject({ hiddenFromMall: true, isRecommended: false });
+  expect((await raw(connection, 'customers', { id }))[0]).toMatchObject({
+    hiddenFromMall: true,
+    isRecommended: false,
+  });
+
+  const patched = await jsonOf(
+    await admin.fetch(`/customers/${id}`, patch({
+      hiddenFromMall: false,
+      isRecommended: true,
+    })),
+  );
+  expect(patched).toMatchObject({ hiddenFromMall: false, isRecommended: true });
+  expect((await raw(connection, 'customers', { id }))[0]).toMatchObject({
+    hiddenFromMall: false,
+    isRecommended: true,
+  });
+  const detail = await jsonOf(await admin.fetch(`/customers/${id}`, get()));
+  expect(detail).toMatchObject({ hiddenFromMall: false, isRecommended: true });
+  const list = await jsonOf(await admin.fetch('/customers?page=1&pageSize=100', get()));
+  expect(
+    (list.items as Row[]).find((row) => row.id === id),
+  ).toMatchObject({ hiddenFromMall: false, isRecommended: true });
+}, TIMEOUT);
+
+test('RS-CUS-013：绑定账号可建、可改、可回读，只是历史记录的纯文本', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const created = await create(admin, {
+    name: uniqueName('绑定账号客户'),
+    legacyAccount: 'BZ-CUS-9911',
+  });
+  const id = String(created.id);
+  expect(created).toMatchObject({ legacyAccount: 'BZ-CUS-9911' });
+  expect((await raw(connection, 'customers', { id }))[0]).toMatchObject({
+    legacyAccount: 'BZ-CUS-9911',
+  });
+
+  const patched = await jsonOf(
+    await admin.fetch(`/customers/${id}`, patch({ legacyAccount: 'BZ-CUS-0022' })),
+  );
+  expect(patched).toMatchObject({ legacyAccount: 'BZ-CUS-0022' });
+  const detail = await jsonOf(await admin.fetch(`/customers/${id}`, get()));
+  expect(detail).toMatchObject({ legacyAccount: 'BZ-CUS-0022' });
+
+  // 清空传 null；这个字段没有格式校验、也没有对外系统的联动。
+  const cleared = await jsonOf(
+    await admin.fetch(`/customers/${id}`, patch({ legacyAccount: null })),
+  );
+  expect(cleared).toMatchObject({ legacyAccount: null });
+  expect((await raw(connection, 'customers', { id }))[0]).toMatchObject({
+    legacyAccount: null,
+  });
 }, TIMEOUT);

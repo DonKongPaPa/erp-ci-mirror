@@ -29,6 +29,16 @@ export interface RequestPerson {
   readonly name: string;
 }
 
+/** RS-FIN-017：请款/报销单行明细。 */
+export interface RequestLine {
+  readonly id: string;
+  readonly requestId: string;
+  readonly lineNo: number;
+  readonly expenseTypeCode: string | null;
+  readonly amount: number;
+  readonly note: string | null;
+}
+
 export interface FinanceRequest {
   readonly id: string;
   readonly docType: RequestDocType;
@@ -46,6 +56,7 @@ export interface FinanceRequest {
   readonly expenseRecordId: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly lines: readonly RequestLine[];
   readonly files: readonly RequestFile[];
 }
 
@@ -72,6 +83,9 @@ export interface CreateFinanceRequestInput {
   readonly handlerUserId?: string;
   readonly projectCode?: string;
   readonly fileIds?: readonly string[];
+  readonly lines?: readonly {
+    readonly expenseTypeCode?: string | null; readonly amount: number; readonly note?: string;
+  }[];
 }
 
 export interface UpdateFinanceRequestInput {
@@ -82,6 +96,9 @@ export interface UpdateFinanceRequestInput {
   readonly handlerUserId?: string;
   readonly projectCode?: string | null;
   readonly fileIds?: readonly string[];
+  readonly lines?: readonly {
+    readonly expenseTypeCode?: string | null; readonly amount: number; readonly note?: string;
+  }[];
 }
 
 export interface ConvertedRequest {

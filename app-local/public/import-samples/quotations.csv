@@ -1,0 +1,3 @@
+docNo,customerCode,quoteDate,validUntil,warehouseCode,itemCode,qty,price,taxRate,deliveryDate,note
+QT-DEMO-001,CU-DEMO-001,2026-12-01,2026-12-31,WH01,M-DEMO-0001,3,113.00,13,2026-12-20,样例数据请按实际修改
+QT-DEMO-002,CU-DEMO-001,2026-12-01,2026-12-31,,M-DEMO-0002,1,56.50,13,,样例数据请按实际修改

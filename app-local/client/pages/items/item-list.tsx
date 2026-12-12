@@ -1,7 +1,7 @@
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useUserPreference } from '@nocobase/app-plugin-users/client/preferences';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -19,7 +19,7 @@ import {
   SelectFilter,
   type FilterOption,
 } from '#components/erp/list-page';
-import { useEntityList } from '#components/erp/list-state';
+import type { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 
@@ -31,13 +31,16 @@ import { ITEMS_RESOURCE, type ListAccess } from './page-id.js';
 import { useStatusChange } from './status-change.js';
 
 const DASH = <span className='text-muted-foreground'>—</span>;
-/** 展开行里的两个筛选，都记在地址栏上。 */
-const ITEM_FILTER_KEYS = [
-  'itemType',
-  'categoryCode',
-  'stockStatus',
-  'displayStatus',
-] as const;
+
+/** 基准价与物品详情同一口径：Intl 的货币格式，随语言显示 ¥ / CN¥。 */
+function moneyText(value: number, locale: string): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: 'CNY',
+    minimumFractionDigits: 2,
+  }).format(value);
+}
+type ItemListView = ReturnType<typeof useEntityList<Item>>;
 const detailLink = (item: Item, search = '') =>
   `/items/${encodeURIComponent(item.id)}${search}`;
 
@@ -68,8 +71,10 @@ export function ItemList({
   canView,
   canManage,
   pending,
-}: ListAccess): ReactElement {
+  list,
+}: ListAccess & { readonly list: ItemListView }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const location = useLocation();
   const api = useApiClient();
   const client = useMemo(() => new ItemsClient(api), [api]);
@@ -88,13 +93,6 @@ export function ItemList({
   });
   const dictionaries = useItemDictionaries(canView, pending);
   const isMobile = usePhone();
-  const list = useEntityList<Item>({
-    path: 'items',
-    filterKeys: ITEM_FILTER_KEYS,
-    inactiveParam: 'status',
-    enabled: canView,
-    pending,
-  });
   const { ask, activate, dialog } = useStatusChange<Item>({
     change: (item, status) => client.update(item.id, { status }),
     nameOf: (item) => item.name,
@@ -131,7 +129,9 @@ export function ItemList({
 
   const columns = useMemo<ColumnDef<Item>[]>(() => {
     const actions: ColumnDef<Item> = {
+      // ui-component-exception: 1280 宽下内容区只有 953px，物料表需 1844px、溢出 891px，操作列在屏幕外；按 UX 阶段 3 设计固定在右侧，未溢出的列表不受影响（T1.5）。
       id: 'actions',
+      meta: { sticky: 'right' },
       header: () => <span className='sr-only'>{t('erp.fields.actions')}</span>,
       cell: ({ row }: CellContext<Item, unknown>) => {
         const item = row.original;
@@ -201,6 +201,7 @@ export function ItemList({
     return [
       {
         id: 'code',
+        meta: { sticky: 'left' },
         header: t('erp.fields.code'),
         // 首列点开详情抽屉，列表还在后面。
         cell: ({ row }) => (
@@ -268,7 +269,14 @@ export function ItemList({
               id: 'basePurchasePrice',
               header: t('items.columns.basePurchasePrice'),
               cell: ({ row }: CellContext<Item, unknown>) =>
-                row.original.basePurchasePrice ?? DASH,
+                row.original.basePurchasePrice === null ||
+                row.original.basePurchasePrice === undefined ? (
+                  DASH
+                ) : (
+                  <span className='tabular-nums'>
+                    {moneyText(row.original.basePurchasePrice, locale)}
+                  </span>
+                ),
             },
           ]
         : []),
@@ -278,7 +286,14 @@ export function ItemList({
               id: 'baseSalesPrice',
               header: t('items.columns.baseSalesPrice'),
               cell: ({ row }: CellContext<Item, unknown>) =>
-                row.original.baseSalesPrice ?? DASH,
+                row.original.baseSalesPrice === null ||
+                row.original.baseSalesPrice === undefined ? (
+                  DASH
+                ) : (
+                  <span className='tabular-nums'>
+                    {moneyText(row.original.baseSalesPrice, locale)}
+                  </span>
+                ),
             },
           ]
         : []),
@@ -327,6 +342,7 @@ export function ItemList({
     ];
   }, [
     t,
+    locale,
     location.search,
     canManage,
     dictionaries.data,

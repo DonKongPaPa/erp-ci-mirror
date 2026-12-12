@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+import {
+  DOC_PRINT_TEMPLATE_CODES,
+  DOC_PRINT_TEMPLATE_DOC_TYPES,
+} from '../doc-print-templates.js';
+
 /** R-076 打印端点的 zod schema。docType 的取值在路由里判（非法值回 404 规则码，不是 400）。 */
 
 /** 三条只读路由的 docType 写死在路径里，param 只有 docNo；痕迹路由两者都有。 */
@@ -67,6 +72,58 @@ export const PrintDataSchema = z.object({
   printedAt: z.string(),
   approval,
   printCount: z.number(),
+});
+
+/** RS-MFG-012：工单打印版式；只有单头、成品摘要、锁定 BOM 与工序累计。 */
+export const PrintWorkOrderDataSchema = z.object({
+  docType: z.literal('work_order'),
+  docNo: z.string(),
+  name: z.string().nullable(),
+  status: z.string(),
+  product: z.object({
+    code: z.string(),
+    name: z.string(),
+    spec: z.string().nullable(),
+    unitCode: z.string(),
+  }),
+  planQty: z.number(),
+  demandDate: z.string().nullable(),
+  priority: z.string().nullable(),
+  ownerName: z.string(),
+  salesOrderNo: z.string(),
+  lockedBom: z.object({ docNo: z.string(), version: z.string() }),
+  remark: z.string(),
+  operations: z.array(z.object({
+    seq: z.number(),
+    code: z.string(),
+    name: z.string(),
+    workCenterName: z.string(),
+    planQty: z.number(),
+    goodQty: z.number(),
+    badQty: z.number(),
+    status: z.string(),
+  })),
+  printedAt: z.string(),
+});
+
+/** RS-SET-027：模板列表只回元信息，不回模板内容或文件路径。 */
+export const DocPrintTemplateSchema = z.object({
+  code: z.enum(DOC_PRINT_TEMPLATE_CODES),
+  name: z.string(),
+  docType: z.enum(DOC_PRINT_TEMPLATE_DOC_TYPES),
+  maxLines: z.number().int().positive(),
+});
+export const DocPrintTemplatesSchema = z.object({
+  items: z.array(DocPrintTemplateSchema),
+  /** docType 路径段 → 已设为默认的模板编码；没有行时为空对象。 */
+  defaults: z.record(z.string(), z.string()),
+});
+export const SetDefaultTemplateBody = z.object({
+  docType: z.enum(DOC_PRINT_TEMPLATE_DOC_TYPES),
+  templateCode: z.enum(DOC_PRINT_TEMPLATE_CODES),
+});
+export const DefaultTemplatesResultSchema = z.object({
+  defaultTemplates: z.record(z.string(), z.string()),
 });
 
 export const PrintMarkSchema = z.object({

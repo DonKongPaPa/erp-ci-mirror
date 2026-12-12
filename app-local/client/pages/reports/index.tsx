@@ -2,10 +2,11 @@ import { resolveListState, useApiClient, useToaster } from '@nocobase/app-client
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { useSearchParams } from 'react-router';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 
 import { DataTable } from '#components/data-table';
+import { downloadCsv } from '#components/erp/list-import-export-csv';
 import { DateField } from '#components/erp/date-field';
 import { ItemSearchSelect } from '#components/erp/item-search-select';
 import { PartnerSearchSelect } from '#components/erp/partner-search-select';
@@ -27,6 +28,13 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '#components/ui/card';
 import { Checkbox } from '#components/ui/checkbox';
 import { Input } from '#components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '#components/ui/select';
 
 import {
   formatCell,
@@ -39,6 +47,22 @@ import {
   type ReportSchema,
   type RunReportInput,
 } from './model.js';
+import { chartOptionOf, type ChartGranularity } from './chart.js';
+import { readUrlConfig, type FilterConfig } from './config.js';
+
+/** 图表库只给图表视图付代价：表格视图不加载 echarts。 */
+const ReportChart = lazy(() => import('#components/erp/report-chart'));
+
+const filterConfigKey = (key: string): string => `reports:filter-config:${key}`;
+
+function readFilterConfigs(key: string): Readonly<Record<string, FilterConfig>> {
+  try {
+    const raw = window.localStorage.getItem(filterConfigKey(key));
+    return raw === null ? {} : JSON.parse(raw) as Record<string, FilterConfig>;
+  } catch {
+    return {};
+  }
+}
 
 /** 报表资源上的四个入口动作；每张报表的 baseActions 与列动作由服务端再裁一次。 */
 const entry = (action: string) => ({
@@ -205,6 +229,19 @@ function FilterControl({
       />
     );
   }
+  if (type === 'minimum') {
+    return (
+      <Input
+        id={testId}
+        data-testid={testId}
+        type='number'
+        min={0}
+        inputMode='numeric'
+        value={typeof value === 'string' ? value : ''}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
   if (type === 'enum') {
     return (
       <MultiFilter
@@ -295,7 +332,10 @@ export default function ReportsPage(): ReactElement {
   const { t, i18n } = useTranslation();
   const api = useApiClient();
   const toaster = useToaster();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  // 生成时写 cfg 会改 searchParams；用 ref 读当前 URL，避免 schema effect 依赖 URL 反复重置表单。
+  const searchParamsRef = useRef(searchParams);
   const selectedKey = searchParams.get('key');
   const { q, setSearch } = useListLocation();
   const view = useCan(entry('view'));
@@ -317,6 +357,10 @@ export default function ReportsPage(): ReactElement {
   const [exporting, setExporting] = useState(false);
   const [favoriting, setFavoriting] = useState(false);
   const [resultError, setResultError] = useState<unknown>();
+  const [viewMode, setViewMode] = useState<'table' | 'chart'>('table');
+  const [granularity, setGranularity] = useState<ChartGranularity>('day');
+  const [filterConfigName, setFilterConfigName] = useState('');
+  const [savedConfigs, setSavedConfigs] = useState<Readonly<Record<string, FilterConfig>>>({});
 
   // 标题取服务端白名单里自带的 titleKey，不用键前缀拼一个可能不存在的词条款。
   const selectedBrief = items.find((item) => item.key === selectedKey);
@@ -352,6 +396,10 @@ export default function ReportsPage(): ReactElement {
   }, [api, view.isPending, view.can]);
 
   useEffect(() => {
+    searchParamsRef.current = searchParams;
+  }, [searchParams]);
+
+  useEffect(() => {
     if (selectedKey === null || view.isPending || !view.can) return;
     const controller = new AbortController();
     void api
@@ -363,11 +411,15 @@ export default function ReportsPage(): ReactElement {
         if (controller.signal.aborted) return;
         setSchema({ key: selectedKey, value: next });
         setSchemaErrorKey(null);
-        setFilters({});
-        setDimensions([...next.dimensions]);
-        setMeasures([...next.measures]);
+        // 筛选配置随 URL 恢复：键先过服务端白名单，页面不因为 URL 里塞的键越权取数。
+        const restored = readUrlConfig(new URLSearchParams(searchParamsRef.current), next);
+        setFilters(restored?.filters ?? {});
+        setDimensions(restored?.dimensions ?? [...next.dimensions]);
+        setMeasures(restored?.measures ?? [...next.measures]);
         setPageState({ pageIndex: 0, pageSize: 20 });
         setResult(null);
+        setViewMode('table');
+        setSavedConfigs(readFilterConfigs(selectedKey));
       })
       .catch(() => {
         if (!controller.signal.aborted) setSchemaErrorKey(selectedKey);
@@ -389,26 +441,43 @@ export default function ReportsPage(): ReactElement {
     pageSize,
   });
 
-  const generate = async (pageIndex: number, pageSize: number): Promise<void> => {
+  const rememberConfig = (): void => {
     if (selectedKey === null) return;
+    const config: FilterConfig = { filters, dimensions, measures };
+    setSearchParams(
+      (old) => {
+        const next = new URLSearchParams(old);
+        next.set('cfg', JSON.stringify(config));
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const generate = async (pageIndex: number, pageSize: number): Promise<boolean> => {
+    if (selectedKey === null) return false;
     setRunning(true);
     setResultError(undefined);
     try {
+      const input = inputOf(pageIndex, pageSize);
       const next = await api.request<ReportResult>({
         path: `reports/${encodeURIComponent(selectedKey)}/run`,
         method: 'POST',
-        json: inputOf(pageIndex, pageSize),
+        json: input,
       });
       setResult({ key: selectedKey, value: next });
+      rememberConfig();
+      return true;
     } catch (cause: unknown) {
       setResultError(cause);
+      return false;
     } finally {
       setRunning(false);
     }
   };
 
-  const download = async (): Promise<void> => {
-    if (selectedKey === null) return;
+  const download = async (): Promise<boolean> => {
+    if (selectedKey === null) return false;
     setExporting(true);
     try {
       const csv = await api.request<string>({
@@ -416,17 +485,33 @@ export default function ReportsPage(): ReactElement {
         method: 'POST',
         json: inputOf(0, 100),
       });
-      const url = URL.createObjectURL(
-        new Blob([csv], { type: 'text/csv;charset=utf-8' }),
-      );
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${selectedKey}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL?.(url);
+      downloadCsv(`${selectedKey}.csv`, csv);
       toaster.show({ type: 'success', title: t('reports.exportSuccess') });
+      return true;
+    } catch {
+      toaster.show({
+        type: 'error',
+        title: t('reports.exportFailed'),
+        description: t('reports.exportFailedDetail'),
+      });
+      return false;
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  /** RS-RPT-004 一键生成并导出：同一份输入先出表，再下载 CSV。 */
+  const generateAndExport = async (): Promise<void> => {
+    if (selectedKey === null) return;
+    setExporting(true);
+    setResultError(undefined);
+    try {
+      const generated = await generate(pageState.pageIndex, pageState.pageSize);
+      const exported = generated && await download();
+      // 两步都成功才报成功；失败提示由 generate / download 各自的出口给出，不重复弹。
+      if (generated && exported) {
+        toaster.show({ type: 'success', title: t('reports.generateExportSuccess') });
+      }
     } catch {
       toaster.show({
         type: 'error',
@@ -436,6 +521,29 @@ export default function ReportsPage(): ReactElement {
     } finally {
       setExporting(false);
     }
+  };
+
+  const saveFilterConfig = (): void => {
+    if (selectedKey === null || filterConfigName.trim() === '') return;
+    const next = {
+      ...savedConfigs,
+      [filterConfigName.trim()]: { filters, dimensions, measures },
+    };
+    setSavedConfigs(next);
+    try {
+      window.localStorage.setItem(filterConfigKey(selectedKey), JSON.stringify(next));
+    } catch {
+      // 无痕模式下存不了：本次会话仍然能用，提示由成功 toast 之外的路径给出。
+    }
+    toaster.show({ type: 'success', title: t('reports.filterConfigSaved') });
+  };
+
+  const applyFilterConfig = (name: string): void => {
+    const config = savedConfigs[name];
+    if (config === undefined || activeSchema === null) return;
+    setFilters(config.filters);
+    setDimensions(config.dimensions.filter((key) => activeSchema.dimensions.includes(key)));
+    setMeasures(config.measures.filter((key) => activeSchema.measures.includes(key)));
   };
 
   const toggleFavorite = async (): Promise<void> => {
@@ -470,11 +578,21 @@ export default function ReportsPage(): ReactElement {
                 : 'block break-words'
             }
           >
-            {formatCell(row.original[column.key], column.type, i18n.language)}
+            {formatCell(
+              row.original[column.key],
+              column.type,
+              i18n.language,
+              column.money === true,
+            )}
           </span>
         ),
       })),
     [activeResult, t, i18n.language],
+  );
+
+  const chartOption = useMemo(
+    () => (activeResult === null ? null : chartOptionOf(activeResult, granularity, t)),
+    [activeResult, granularity, t],
   );
 
   const toggle = (
@@ -538,6 +656,19 @@ export default function ReportsPage(): ReactElement {
                 </section>
               );
             })}
+            {/* RS-RPT-026：报表中心只加入口，库存明细与流水仍由 INV 域的库存查询页负责。 */}
+            <section className='flex flex-col gap-1' aria-label={t('reports.stockQueryEntry')}>
+              <Button
+                variant='ghost'
+                className='justify-start text-left text-sm'
+                onClick={() => { void navigate('/stock'); }}
+              >
+                {t('reports.stockQueryEntry')}
+              </Button>
+              <p className='px-3 text-xs text-muted-foreground'>
+                {t('reports.stockQueryHint')}
+              </p>
+            </section>
             {!listPending && items.length === 0 ? (
               <p className='text-sm text-muted-foreground'>
                 {t('reports.noReports')}
@@ -648,6 +779,15 @@ export default function ReportsPage(): ReactElement {
                           {t('reports.export')}
                         </PendingButton>
                       ) : null}
+                      {run.can && exportAllowed.can ? (
+                        <PendingButton
+                          busy={exporting}
+                          variant='outline'
+                          onClick={() => void generateAndExport()}
+                        >
+                          {t('reports.generateAndExport')}
+                        </PendingButton>
+                      ) : null}
                       {favorite.can ? (
                         <PendingButton
                           busy={favoriting}
@@ -662,38 +802,125 @@ export default function ReportsPage(): ReactElement {
                         </PendingButton>
                       ) : null}
                     </div>
+                    <fieldset className='flex flex-col gap-2'>
+                      <legend className='text-sm font-medium'>
+                        {t('reports.filterConfig')}
+                      </legend>
+                      <div className='flex flex-wrap items-center gap-2'>
+                        <Input
+                          data-testid='filter-config-name'
+                          aria-label={t('reports.filterConfigName')}
+                          placeholder={t('reports.filterConfigName')}
+                          value={filterConfigName}
+                          onChange={(event) => setFilterConfigName(event.target.value)}
+                        />
+                        <Button variant='outline' onClick={saveFilterConfig}>
+                          {t('reports.filterConfigSave')}
+                        </Button>
+                      </div>
+                      {Object.keys(savedConfigs).length === 0 ? (
+                        <p className='text-xs text-muted-foreground'>
+                          {t('reports.filterConfigMissing')}
+                        </p>
+                      ) : (
+                        <div className='flex flex-wrap gap-2'>
+                          {Object.keys(savedConfigs).map((name) => (
+                            <Button
+                              key={name}
+                              variant='ghost'
+                              onClick={() => applyFilterConfig(name)}
+                              aria-label={`${t('reports.filterConfigApply')}：${name}`}
+                            >
+                              {name}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </fieldset>
                   </CardContent>
                 </Card>
 
                 <section data-testid='reports-result' className='flex flex-col gap-2'>
-                  <h2 className='text-base font-medium'>{t('reports.result')}</h2>
+                  <div className='flex flex-wrap items-center justify-between gap-2'>
+                    <h2 className='text-base font-medium'>{t('reports.result')}</h2>
+                    <div className='flex flex-wrap items-center gap-2'>
+                      <Button
+                        variant={viewMode === 'table' ? 'secondary' : 'ghost'}
+                        aria-pressed={viewMode === 'table'}
+                        onClick={() => setViewMode('table')}
+                      >
+                        {t('reports.viewTable')}
+                      </Button>
+                      <Button
+                        variant={viewMode === 'chart' ? 'secondary' : 'ghost'}
+                        aria-pressed={viewMode === 'chart'}
+                        onClick={() => setViewMode('chart')}
+                      >
+                        {t('reports.viewChart')}
+                      </Button>
+                      {viewMode === 'chart' ? (
+                        <Select
+                          items={[
+                            { value: 'day', label: t('reports.chartGranularityDay') },
+                            { value: 'month', label: t('reports.chartGranularityMonth') },
+                            { value: 'year', label: t('reports.chartGranularityYear') },
+                          ]}
+                          value={granularity}
+                          onValueChange={(next) => setGranularity(String(next) as ChartGranularity)}
+                        >
+                          <SelectTrigger
+                            size='sm'
+                            aria-label={t('reports.chartGranularity')}
+                            data-testid='chart-granularity'
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value='day'>{t('reports.chartGranularityDay')}</SelectItem>
+                            <SelectItem value='month'>{t('reports.chartGranularityMonth')}</SelectItem>
+                            <SelectItem value='year'>{t('reports.chartGranularityYear')}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      ) : null}
+                    </div>
+                  </div>
                   {resultError !== undefined ? (
                     <p role='alert' className='text-sm text-destructive'>
                       {t('reports.runFailed')}
                     </p>
                   ) : null}
-                  <DataTable<Record<string, string | number | null>>
-                    columns={columns}
-                    data={activeResult?.items ?? []}
-                    manualPagination
-                    rowCount={activeResult?.total ?? 0}
-                    paginationState={pageState}
-                    onPaginationChange={(updater) => {
-                      const next =
-                        typeof updater === 'function' ? updater(pageState) : updater;
-                      setPageState(next);
-                      void generate(next.pageIndex, next.pageSize);
-                    }}
-                    pageSizeOptions={[20, 50, 100]}
-                    loading={running}
-                    listState={resolveListState(
-                      { data: activeResult, error: resultError, isPending: running },
-                      activeResult?.items.length ?? 0,
-                    )}
-                    onRetry={() => void generate(pageState.pageIndex, pageState.pageSize)}
-                    emptyMessage={t('reports.emptyResult')}
-                    showSelectedCount={false}
-                  />
+                  {viewMode === 'chart' ? (
+                    chartOption === null || chartOption.series.length === 0 ? (
+                      <p className='text-sm text-muted-foreground'>{t('reports.emptyResult')}</p>
+                    ) : (
+                      <Suspense fallback={<p className='text-sm'>{t('reports.loading')}</p>}>
+                        <ReportChart option={chartOption} />
+                      </Suspense>
+                    )
+                  ) : (
+                    <DataTable<Record<string, string | number | null>>
+                      columns={columns}
+                      data={activeResult?.items ?? []}
+                      manualPagination
+                      rowCount={activeResult?.total ?? 0}
+                      paginationState={pageState}
+                      onPaginationChange={(updater) => {
+                        const next =
+                          typeof updater === 'function' ? updater(pageState) : updater;
+                        setPageState(next);
+                        void generate(next.pageIndex, next.pageSize);
+                      }}
+                      pageSizeOptions={[20, 50, 100]}
+                      loading={running}
+                      listState={resolveListState(
+                        { data: activeResult, error: resultError, isPending: running },
+                        activeResult?.items.length ?? 0,
+                      )}
+                      onRetry={() => void generate(pageState.pageIndex, pageState.pageSize)}
+                      emptyMessage={t('reports.emptyResult')}
+                      showSelectedCount={false}
+                    />
+                  )}
                 </section>
               </>
             ) : null}

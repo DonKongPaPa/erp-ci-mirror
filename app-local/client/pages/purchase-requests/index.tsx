@@ -26,9 +26,12 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
+import {
+  RecordCard,
+  RecordCardSkeleton,
+} from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
-import { Skeleton } from '#components/ui/skeleton';
 
 import { DateFilter } from '../orders/fields.js';
 import { PurchaseRequestsClient, type RequestSummary } from './client.js';
@@ -267,36 +270,31 @@ export default function PurchaseRequestsPage(): ReactElement {
         showSelectedCount={false}
         renderCard={(row, card) =>
           skeleton ? (
-            <article className='flex flex-col gap-2 rounded-lg border border-border p-4'>
-              <Skeleton aria-hidden='true' className='h-5 w-3/5' />
-              <Skeleton aria-hidden='true' className='h-4 w-1/2' />
-            </article>
+            <RecordCardSkeleton />
           ) : (
-            <article className='flex min-w-0 flex-col gap-2 rounded-lg border border-border p-4 text-sm'>
-              <div className='flex min-w-0 items-start justify-between gap-2'>
-                <RecordLink
-                  to={{
-                    pathname: `/purchase-requests/${encodeURIComponent(row.original.id)}`,
-                    search: location.search,
-                  }}
-                  className='min-w-0 break-words'
-                >
-                  {row.original.docNo}
-                </RecordLink>
-                <div className='min-w-0 shrink-0'>
-                  <RequestStatusBadge status={row.original.status} />
-                </div>
-              </div>
-              <div className='flex min-w-0 flex-col gap-1 text-muted-foreground'>
-                <span className='truncate'>
-                  {row.original.department.name || <Dash />}
-                </span>
-                <span className='tabular-nums'>{row.original.requestDate}</span>
-              </div>
-              {card.actions ? (
-                <div className='flex justify-end'>{card.actions}</div>
-              ) : null}
-            </article>
+            <RecordCard
+              to={{
+                pathname: `/purchase-requests/${encodeURIComponent(row.original.id)}`,
+                search: location.search,
+              }}
+              title={row.original.docNo}
+              status={<RequestStatusBadge status={row.original.status} />}
+              fields={[
+                {
+                  label: t('purchaseRequests.fields.department'),
+                  value: row.original.department.name || <Dash />,
+                },
+                {
+                  label: t('purchaseRequests.fields.requestDate'),
+                  value: (
+                    <span className='tabular-nums'>
+                      {row.original.requestDate}
+                    </span>
+                  ),
+                },
+              ]}
+              actions={card.actions}
+            />
           )
         }
         emptyMessage={t('purchaseRequests.empty')}

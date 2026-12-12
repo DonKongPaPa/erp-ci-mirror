@@ -693,7 +693,7 @@ describe('R-020 入库单', () => {
     await waitFor(() => expect(created).toBeDefined(), WAIT);
     const savedLines = created!.lines as Record<string, unknown>[];
     expect(savedLines[0].taxIncludedPrice).toBe(0.1235);
-    expect(await screen.findByText('0.1235', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('¥0.1235', {}, WAIT)).toBeVisible();
   });
 
   it('金额字段仍按改前的两位小数处理：输入 0.123 得到 0.12', async () => {
@@ -776,7 +776,9 @@ describe('R-020 入库单', () => {
     await user.click(await screen.findByRole('option', { name: 'Sample Warehouse' }, WAIT));
     await user.type(await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT), '10');
     await user.type(await screen.findByRole('textbox', { name: 'Tax-included price, line 1' }, WAIT), '11.3');
-    await user.type(await screen.findByRole('textbox', { name: 'Tax rate, line 1' }, WAIT), '13');
+    await user.clear(await screen.findByLabelText('Tax rate, line 1', {}, WAIT));
+    await user.type(await screen.findByLabelText('Tax rate, line 1', {}, WAIT), '13');
+    await user.keyboard('{Escape}');
     const productionDate = await screen.findByLabelText('Production date, line 1', {}, WAIT);
     const expiryDate = await screen.findByLabelText('Expiry date, line 1', {}, WAIT);
     expect(productionDate).toHaveAttribute('type', 'text');
@@ -808,6 +810,42 @@ describe('R-020 入库单', () => {
       expect(lines[0]).not.toHaveProperty(key);
     }
     expect(created).not.toHaveProperty('taxIncludedTotal');
+  });
+
+  it('出入库明细税率默认取字典 rate，档位可下拉选（不是 TR-xx）', async () => {
+    const user = userEvent.setup();
+    const taxKeeper: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        ...keeper.permissions,
+        permission('bizDict', ['view']),
+        permission('bizOptions', ['view']),
+      ],
+    };
+    const tiers = [
+      { id: 't0', dictType: 'tax_rate', code: 'TR-00', name: '0%', rate: 0, isDefault: false, sort: 0 },
+      { id: 't6', dictType: 'tax_rate', code: 'TR-06', name: '6%', rate: 6, isDefault: false, sort: 1 },
+      { id: 't13', dictType: 'tax_rate', code: 'TR-13', name: '13%', rate: 13, isDefault: true, sort: 2 },
+    ];
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'biz-dict/entries')
+        return pageOf(call.query?.dictType === 'tax_rate' ? tiers : []);
+      return lookups(call);
+    };
+    await renderAt('/inbound-orders/new', taxKeeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+
+    // 初始空行的税率本来就是空；默认档位在「加行」时填进去，钉住旧代码把 TR-13 塞进这一格。
+    await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+    const taxRate = await screen.findByLabelText('Tax rate, line 2', {}, WAIT);
+    expect(taxRate).toHaveValue('13');
+    expect(taxRate).not.toHaveValue('TR-13');
+
+    await user.click(taxRate);
+    expect(await screen.findByRole('option', { name: '13%' }, WAIT)).toBeVisible();
+    expect(screen.getByRole('option', { name: '6%' })).toBeVisible();
+    await user.click(screen.getByRole('option', { name: '6%' }));
+    expect(taxRate).toHaveValue('6');
   });
 
   it('requires a taker on an internal-use draft before saving', async () => {
@@ -1056,6 +1094,10 @@ describe('R-020 出库单', () => {
     };
     await renderAt('/outbound-orders/d1', pricedKeeper);
     expect(await screen.findByRole('columnheader', { name: 'Tax-included price' }, WAIT)).toBeVisible();
+    // 单价与行金额都带货币符号；税率仍是裸数字。
+    expect(await screen.findByText('¥11.30', {}, WAIT)).toBeVisible();
+    expect(screen.getByText('¥10.00')).toBeVisible();
+    expect(screen.getAllByText('13').length).toBeGreaterThanOrEqual(1);
   });
 
 });
@@ -1457,7 +1499,7 @@ describe('R-071 条目 4：出入库列表的入库方、物品摘要、金额�
     expect(screen.getByText('M001 Sample Sheet Metal')).toBeVisible();
     expect(screen.getByRole('columnheader', { name: 'Received from' })).toBeVisible();
     expect(screen.getByRole('columnheader', { name: 'Item summary' })).toBeVisible();
-    expect(await screen.findByText('120', {}, WAIT)).toBeVisible();
+    expect(await screen.findByText('¥120.00', {}, WAIT)).toBeVisible();
   });
 
   it('没有价格动作的会话没有任何金额列', async () => {
@@ -1469,7 +1511,7 @@ describe('R-071 条目 4：出入库列表的入库方、物品摘要、金额�
 
     expect(await screen.findByText('Sample Supplier', {}, WAIT)).toBeVisible();
     expect(screen.getByRole('columnheader', { name: 'Item summary' })).toBeVisible();
-    expect(screen.queryByText('120')).toBeNull();
+    expect(screen.queryByText('¥120.00')).toBeNull();
     expect(screen.queryByRole('columnheader', { name: 'Payable amount' })).toBeNull();
   });
 

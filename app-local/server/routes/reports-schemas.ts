@@ -28,6 +28,7 @@ const column = z.object({
     type: z.enum(['item', 'itemCategory', 'partner', 'warehouse', 'user', 'project', 'dict']),
     dictType: z.string().optional(),
   }).optional(),
+  money: z.boolean().optional(),
 });
 
 export const ReportListQuery = z.object({

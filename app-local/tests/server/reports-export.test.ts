@@ -6,6 +6,7 @@ import {
   signIn,
   type TestSession,
 } from '@nocobase/app-plugin-authentication/testing';
+import { authorizationToken } from '@nocobase/app-plugin-authorization/server';
 import { expect } from 'vitest';
 
 import { createAppTest } from '../helpers/test-app.js';
@@ -172,4 +173,35 @@ test('留痕 from/to 按 +08 日边界：12-31 00:30 命中，前一秒不命中
   const toIds = (to.items as Row[]).map((row) => String(row.id));
   expect(toIds).toContain(beforeId);
   expect(toIds).not.toContain(insideId);
+}, 30_000);
+
+/**
+ * RS-SET-030：下载中心列的是导出留痕，权限按「能导出报表的人」收窄。
+ * 只有 reports.view / run、没有 export 的账号读不到留痕；finance 与 root 照常。
+ */
+test('RS-SET-030: 导出留痕按 reports.export 判，只有 view 的账号 403', async ({
+  testApp, app,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const viewer = await makeUser(admin, testApp, 'staff');
+  const finance = await makeUser(admin, testApp, 'finance');
+  const authz = app.container.resolve(authorizationToken);
+  const key = unique('reportview');
+  await authz.permissionSets.create({
+    key,
+    grants: [
+      {
+        resource: { type: 'composite', id: 'reports' },
+        actions: [{ action: 'view' }, { action: 'run' }],
+      },
+    ] as never,
+  });
+  await authz.permissionSets.assign({
+    subject: { type: 'user', id: viewer.id },
+    permissionSet: key,
+  });
+
+  expect((await viewer.session.fetch('/reports/export-traces', get())).status).toBe(403);
+  expect((await finance.session.fetch('/reports/export-traces', get())).status).toBe(200);
+  expect((await admin.fetch('/reports/export-traces', get())).status).toBe(200);
 }, 30_000);

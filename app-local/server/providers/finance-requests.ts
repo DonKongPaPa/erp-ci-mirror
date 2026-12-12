@@ -23,7 +23,7 @@ import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { roundAmount } from './doc-amounts.js';
 import { financeMutationsToken, type FinanceMutations } from './finance.js';
-import { financeRequestSnapshot } from './finance-requests-snapshot.mjs';
+import { financeRequestSnapshot } from './finance-requests-snapshot.js';
 
 /**
  * R-066：请款单与报销单的读写服务。
@@ -31,6 +31,8 @@ import { financeRequestSnapshot } from './finance-requests-snapshot.mjs';
  * 只在两处接 R-017：submit 建审批单、审批终态由 lifecycle 在转移事务里回调写回。
  * 审批人取持 finance 角色的在岗员工与 root，单节点、无阈值；解析不到就拒绝提交。
  * 转出走 R-065 的建单服务，落一张不自动登记的草稿，附件不复制、收款方留空。
+ * RS-FIN-018：审批通过时在同一个终态回调里自动生成这张草稿；失败不挡审批，
+ * 单据停在 approved，人工 convert 端点仍是兜底路径。
  */
 export type RequestDocType = 'payment_request' | 'expense_claim';
 export type RequestStatus =
@@ -85,6 +87,7 @@ interface RequestRow {
 
 interface RawRow {
   id: string;
+  doc_no: string;
   request_date: string | Date;
   expense_type_code: string | null;
   amount: string | number;
@@ -93,6 +96,21 @@ interface RawRow {
   reason: string;
   status: RequestStatus;
   expense_record_id: string | null;
+}
+
+/** RS-FIN-017：一张请款/报销单可拆多行，每行一个支出类型与金额；head.amount 是明细合计。 */
+export interface RequestLineInput {
+  readonly expenseTypeCode?: string | null;
+  readonly amount: number;
+  readonly note?: string;
+}
+export interface RequestLine {
+  readonly id: string;
+  readonly requestId: string;
+  readonly lineNo: number;
+  readonly expenseTypeCode: string | null;
+  readonly amount: number;
+  readonly note: string | null;
 }
 
 export interface CreateRequestInput {
@@ -104,6 +122,7 @@ export interface CreateRequestInput {
   readonly handlerUserId?: string;
   readonly projectCode?: string;
   readonly fileIds?: readonly string[];
+  readonly lines?: readonly RequestLineInput[];
 }
 
 export interface UpdateRequestInput {
@@ -114,6 +133,7 @@ export interface UpdateRequestInput {
   readonly handlerUserId?: string;
   readonly projectCode?: string | null;
   readonly fileIds?: readonly string[];
+  readonly lines?: readonly RequestLineInput[];
 }
 
 export interface RequestListQuery {
@@ -126,6 +146,8 @@ export interface RequestListQuery {
   readonly mine?: boolean;
   /** 由端点注入的当前用户标识：mine=true 时只回本人的单。 */
   readonly mineOwnerId?: string;
+  /** RS-SAL-022：按转出支出单行上的销售订单反查请款单。 */
+  readonly salesOrderId?: string;
   readonly page: number;
   readonly pageSize: number;
 }
@@ -149,6 +171,8 @@ export interface FinanceRequestView {
   readonly expenseRecordId: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** RS-FIN-017：明细行；旧单没有行时按单金额读成一行。 */
+  readonly lines?: readonly RequestLine[];
   readonly files?: readonly DocFileView[];
 }
 
@@ -172,6 +196,8 @@ const opActor = (actor: FinanceRequestActor) => ({
   actorName: actor.name ?? actor.id,
 });
 const requestIdOf = (actor: FinanceRequestActor): string => actor.requestId ?? randomUUID();
+/** RS-FIN-018：自动生成没有真人操作人；操作记录用系统身份，支出草稿仍归请款单经办人。 */
+const AUTO_ACTOR: FinanceRequestActor = { id: 'system', name: 'system' };
 const EDIT_FIELDS = ['requestDate', 'expenseTypeCode', 'amount', 'reason', 'projectCode', 'handlerUserId'] as const;
 /** 经办人标识、收款账号、开户行与联系方式只记「改过」，绝不存值。 */
 const EDIT_SENSITIVE = [
@@ -259,8 +285,22 @@ export class FinanceRequestService {
     const rows = (policy === undefined
       ? await repository.findMany()
       : await repository.withPolicy(policy).findMany()) as RequestRow[];
+    // 请款单自身没有销售订单列：只按已转出支出单行上的既有 salesOrderId 反查，
+    // 不建新列、不改数据；没有这个筛选时一行都不排除。
+    const linkedExpenses = query.salesOrderId === undefined
+      ? undefined
+      : new Set(
+        (await (await this.knex())('expense_record_lines')
+          .select('record_id')
+          .where('sales_order_id', query.salesOrderId))
+          .map((row: { record_id: string }) => row.record_id),
+      );
     const visible = rows.filter((row) => {
       if (query.docType !== undefined && row.docType !== query.docType) return false;
+      if (
+        linkedExpenses !== undefined &&
+        (row.expenseRecordId === null || !linkedExpenses.has(row.expenseRecordId))
+      ) return false;
       if (query.status !== undefined && row.status !== query.status) return false;
       if (query.expenseTypeCode !== undefined && row.expenseTypeCode !== query.expenseTypeCode) return false;
       if (query.projectCode !== undefined && row.projectCode !== query.projectCode) return false;
@@ -283,7 +323,9 @@ export class FinanceRequestService {
 
   public async create(input: CreateRequestInput, actor: FinanceRequestActor): Promise<FinanceRequestView> {
     const knex = await this.knex();
-    await this.checkAmount(input.amount);
+    // RS-FIN-017：给了明细行就以行合计为单据金额；没给时保持旧的一单一金额行为。
+    const amount = input.lines === undefined ? input.amount : await this.prepareLines(input.lines);
+    if (input.lines === undefined) await this.checkAmount(amount);
     await this.checkPerson(knex, input.handlerUserId ?? actor.id);
     if (input.expenseTypeCode !== undefined) await this.checkDict('expense_type', input.expenseTypeCode);
     if (input.projectCode !== undefined) await this.checkDict('project', input.projectCode);
@@ -298,7 +340,7 @@ export class FinanceRequestService {
         doc_no: await this.codes.nextCode(tx, PREFIX[input.docType]),
         request_date: input.requestDate ?? today(),
         expense_type_code: nullable(input.expenseTypeCode),
-        amount: input.amount,
+        amount,
         reason: input.reason ?? '',
         handler_user_id: input.handlerUserId ?? actor.id,
         project_code: nullable(input.projectCode),
@@ -318,12 +360,13 @@ export class FinanceRequestService {
         changeSummary: { changed: [
           { field: 'requestDate', after: input.requestDate ?? today() },
           { field: 'expenseTypeCode', after: input.expenseTypeCode ?? null },
-          { field: 'amount', after: input.amount },
+          { field: 'amount', after: amount },
           { field: 'reason', after: input.reason ?? '' },
           { field: 'handlerUserId', after: input.handlerUserId ?? actor.id },
           { field: 'projectCode', after: input.projectCode ?? null },
         ] },
       });
+      if (input.lines !== undefined) await this.insertLines(txKnex, id, input.lines);
       await this.docFiles.bind(txKnex, OWNER_TYPE[input.docType], id, input.fileIds, actor.id);
     });
     return this.requireView(await this.detail(id));
@@ -338,7 +381,11 @@ export class FinanceRequestService {
     const row = this.requireRow(await this.findRow(this.connection(), id, policy));
     if (row.status !== 'draft' && row.status !== 'rejected') fail('not-editable', row.status);
     const knex = await this.knex();
-    if (input.amount !== undefined) await this.checkAmount(input.amount);
+    // RS-FIN-017：带 lines 时合计覆盖 head.amount；只带 amount 时保持旧行为。
+    const lineAmount = input.lines === undefined
+      ? undefined
+      : await this.prepareLines(input.lines);
+    if (lineAmount === undefined && input.amount !== undefined) await this.checkAmount(input.amount);
     if (input.handlerUserId !== undefined) await this.checkPerson(knex, input.handlerUserId);
     if (input.expenseTypeCode !== undefined && input.expenseTypeCode !== null) {
       await this.checkDict('expense_type', input.expenseTypeCode);
@@ -349,7 +396,8 @@ export class FinanceRequestService {
     const values: Record<string, unknown> = { updated_at: new Date() };
     if (input.requestDate !== undefined) values.request_date = input.requestDate;
     if (input.expenseTypeCode !== undefined) values.expense_type_code = input.expenseTypeCode;
-    if (input.amount !== undefined) values.amount = input.amount;
+    if (lineAmount !== undefined) values.amount = lineAmount;
+    else if (input.amount !== undefined) values.amount = input.amount;
     if (input.reason !== undefined) values.reason = input.reason;
     if (input.handlerUserId !== undefined) values.handler_user_id = input.handlerUserId;
     if (input.projectCode !== undefined) values.project_code = input.projectCode;
@@ -363,12 +411,18 @@ export class FinanceRequestService {
         changeSummary: { changed: [
           ...(input.requestDate === undefined ? [] : [{ field: 'requestDate', before: dayString(row.requestDate), after: input.requestDate }]),
           ...(input.expenseTypeCode === undefined ? [] : [{ field: 'expenseTypeCode', before: row.expenseTypeCode, after: input.expenseTypeCode }]),
-          ...(input.amount === undefined ? [] : [{ field: 'amount', before: num(row.amount), after: input.amount }]),
+          ...(lineAmount === undefined && input.amount === undefined
+            ? []
+            : [{ field: 'amount', before: num(row.amount), after: lineAmount ?? input.amount }]),
           ...(input.reason === undefined ? [] : [{ field: 'reason', before: row.reason, after: input.reason }]),
           ...(input.handlerUserId === undefined ? [] : [{ field: 'handlerUserId', before: row.handlerUserId, after: input.handlerUserId }]),
           ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', before: row.projectCode, after: input.projectCode }]),
         ] },
       });
+      if (input.lines !== undefined) {
+        await txKnex('finance_request_lines').where({ request_id: id }).delete();
+        await this.insertLines(txKnex, id, input.lines);
+      }
       if (input.fileIds !== undefined) {
         await this.docFiles.bind(txKnex, OWNER_TYPE[row.docType], id, input.fileIds, actor.id);
       }
@@ -500,12 +554,114 @@ export class FinanceRequestService {
     ) {
       return;
     }
-    const knex = await this.knex(event.transactionHandle as DatabaseConnection);
+    const handle = event.transactionHandle as DatabaseConnection;
+    const knex = await this.knex(handle);
     await knex('finance_request_docs')
       .where('id', event.dataKey)
       .where('approval_id', event.approvalId)
       .where('status', 'approving')
       .update({ status: event.status, updated_at: new Date() });
+    if (event.status !== 'approved') return;
+
+    // RS-FIN-018：自动生成放在转移事务里的嵌套 savepoint。建单或回写失败只回滚这一段，
+    // 审批照常完成、单据停在 approved 且 expenseRecordId 为空，人工「转支出」仍可用。
+    try {
+      await handle.transaction(async (nested) => {
+        await this.autoCreateExpense(String(event.dataKey), nested);
+      });
+    } catch (error) {
+      console.warn('[finance-requests] 审批通过后自动生成支出草稿失败，保留人工转支出路径', {
+        requestId: String(event.dataKey),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * RS-FIN-018：审批通过后转出一张支出草稿，形状与人工 convert 一致（同事务、不 confirm、
+   * 附件不复制、收款方留空）。行锁 + expense_record_id 判空保证同一张单只生成一张。
+   */
+  private async autoCreateExpense(id: string, tx: DatabaseConnection): Promise<void> {
+    const knex = await this.knex(tx);
+    const locked = await knex<RawRow>('finance_request_docs').where({ id }).forUpdate().first();
+    if (
+      locked === undefined ||
+      locked.expense_record_id !== null ||
+      locked.status !== 'approved'
+    ) {
+      return;
+    }
+    // 两条操作记录共用同一个 requestId：自动转出是一次业务动作，不是两次孤立的写。
+    const requestId = requestIdOf(AUTO_ACTOR);
+    const record = await this.finance.create('expense', {
+      date: dayString(locked.request_date),
+      bindMode: 'none',
+      amount: num(locked.amount),
+      typeCode: locked.expense_type_code,
+      handlerUserId: locked.handler_user_id,
+      projectCode: locked.project_code,
+      remark: locked.reason,
+      confirm: false,
+    }, locked.handler_user_id, tx, {
+      actor: opActor(AUTO_ACTOR),
+      requestId,
+      reason: `由请款单 ${locked.doc_no} 审批通过后自动生成`,
+    });
+    await knex('finance_request_docs').where({ id }).update({
+      expense_record_id: record.id, status: 'converted', updated_at: new Date(),
+    });
+    await recordOperation(knex, opActor(AUTO_ACTOR), {
+      docType: 'financeRequests', docId: id, docNo: locked.doc_no,
+      action: 'convert', requestId,
+      reason: `审批通过后自动生成费用单 ${record.docNo}`,
+      whitelist: STATUS_FIELDS, sensitiveFields: [],
+      changeSummary: { changed: [{ field: 'status', before: 'approved', after: 'converted' }] },
+    });
+  }
+
+  /** RS-FIN-017：明细行的金额逐行校验；合计由这些行算，服务端不替用户摊派。 */
+  private async prepareLines(lines: readonly RequestLineInput[]): Promise<number> {
+    if (lines.length === 0) fail('amount-invalid');
+    for (const line of lines) await this.checkAmount(line.amount);
+    const codes = [...new Set(lines.map((line) => line.expenseTypeCode)
+      .filter((code): code is string => code !== null && code !== undefined && code !== ''))];
+    if (codes.length > 0) await assertActiveCodes(this.connection(), 'expense_type', codes)
+      .catch(() => fail('dict-code-invalid', codes.join(',')));
+    return roundAmount(lines.reduce((sum, line) => sum + line.amount, 0), 2);
+  }
+
+  private async insertLines(
+    knex: Knex,
+    requestId: string,
+    lines: readonly RequestLineInput[],
+  ): Promise<void> {
+    const now = new Date();
+    for (const [index, line] of lines.entries()) {
+      await knex('finance_request_lines').insert({
+        id: randomUUID(),
+        request_id: requestId,
+        line_no: index + 1,
+        expense_type_code: line.expenseTypeCode ?? null,
+        amount: line.amount,
+        note: line.note ?? null,
+        created_at: now,
+      });
+    }
+  }
+
+  private async linesOf(knex: Knex, requestId: string): Promise<readonly RequestLine[]> {
+    const rows = await knex<{
+      id: string; request_id: string; line_no: number;
+      expense_type_code: string | null; amount: string | number; note: string | null;
+    }>('finance_request_lines').where({ request_id: requestId }).orderBy('line_no', 'asc');
+    return rows.map((row) => ({
+      id: row.id,
+      requestId: row.request_id,
+      lineNo: row.line_no,
+      expenseTypeCode: row.expense_type_code,
+      amount: num(row.amount),
+      note: row.note,
+    }));
   }
 
   private async checkAmount(amount: number): Promise<void> {
@@ -564,7 +720,7 @@ export class FinanceRequestService {
     withFiles: boolean,
   ): Promise<FinanceRequestView> {
     const knex = await this.knex(connection);
-    const [handler, expenseType, project, files] = await Promise.all([
+    const [handler, expenseType, project, files, storedLines] = await Promise.all([
       knex<{ id: string; name: string | null }>('user')
         .select('id', 'name').where({ id: row.handlerUserId }).first(),
       row.expenseTypeCode === null
@@ -578,7 +734,17 @@ export class FinanceRequestService {
       withFiles
         ? this.docFiles.filesOf(knex, OWNER_TYPE[row.docType], row.id)
         : Promise.resolve([] as DocFileView[]),
+      this.linesOf(knex, row.id),
     ]);
+    // RS-FIN-017：旧单没有明细行时，按单金额读成一行（设计 :752）。
+    const lines: readonly RequestLine[] = storedLines.length > 0 ? storedLines : [{
+      id: `${row.id}-line-1`,
+      requestId: row.id,
+      lineNo: 1,
+      expenseTypeCode: row.expenseTypeCode,
+      amount: num(row.amount),
+      note: null,
+    }];
     return {
       id: row.id,
       docType: row.docType,
@@ -596,6 +762,7 @@ export class FinanceRequestService {
       expenseRecordId: row.expenseRecordId,
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt),
+      lines,
       ...(withFiles ? { files } : {}),
     };
   }

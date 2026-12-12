@@ -1,3 +1,4 @@
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import {
   useApiClient,
   usePageBreadcrumb,
@@ -20,7 +21,7 @@ import {
 } from '#components/erp/document';
 import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
-import { errorText, type Translate } from '#components/erp/messages';
+import { errorText } from '#components/erp/messages';
 import { useRecord } from '#components/erp/record';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
@@ -40,13 +41,20 @@ function number(value: number | null, locale: string): ReactElement {
   );
 }
 
-function money(value: number | null, locale: string, t: Translate): ReactElement {
+/** 单价也是钱：同金额一样带货币符号。 */
+function unitPrice(value: number | null, locale: string): ReactElement {
   return value === null || value === undefined ? (
     <Dash />
   ) : (
-    <span className='tabular-nums'>
-      {t('quotations.money', { amount: formatAmount(value, locale) })}
-    </span>
+    <span className='tabular-nums'>{formatAmount(value, locale)}</span>
+  );
+}
+
+function money(value: number | null, locale: string): ReactElement {
+  return value === null || value === undefined ? (
+    <Dash />
+  ) : (
+    <span className='tabular-nums'>{formatAmount(value, locale)}</span>
   );
 }
 
@@ -56,6 +64,7 @@ function money(value: number | null, locale: string, t: Translate): ReactElement
  */
 export default function QuotationDetailPage(): ReactElement {
   const { t } = useTranslation();
+  const dictionaries = useItemDictionaries(true);
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
@@ -169,7 +178,7 @@ export default function QuotationDetailPage(): ReactElement {
       {
         id: 'unit',
         header: t('quotations.fields.unit'),
-        cell: ({ row }) => row.original.item.unitCode || <Dash />,
+        cell: ({ row }) => unitName(dictionaries.data, row.original.item.unitCode) || <Dash />,
       },
       {
         id: 'qty',
@@ -179,12 +188,12 @@ export default function QuotationDetailPage(): ReactElement {
       {
         id: 'price',
         header: t('quotations.fields.price'),
-        cell: ({ row }) => number(row.original.price, locale),
+        cell: ({ row }) => unitPrice(row.original.price, locale),
       },
       {
         id: 'taxExcludedPrice',
         header: t('quotations.fields.taxExcludedPrice'),
-        cell: ({ row }) => number(row.original.taxExcludedPrice, locale),
+        cell: ({ row }) => unitPrice(row.original.taxExcludedPrice, locale),
       },
       {
         id: 'taxRate',
@@ -199,7 +208,7 @@ export default function QuotationDetailPage(): ReactElement {
       {
         id: 'taxIncludedAmount',
         header: t('quotations.fields.taxIncludedAmount'),
-        cell: ({ row }) => money(row.original.taxIncludedAmount, locale, t),
+        cell: ({ row }) => money(row.original.taxIncludedAmount, locale),
       },
       {
         id: 'note',
@@ -207,7 +216,7 @@ export default function QuotationDetailPage(): ReactElement {
         cell: ({ row }) => row.original.note || <Dash />,
       },
     ],
-    [t, locale],
+    [ t, locale, dictionaries.data ],
   );
 
   let status: ReactElement;

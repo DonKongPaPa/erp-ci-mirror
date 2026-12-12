@@ -418,9 +418,11 @@ test('我的审批任务回包带单号窄字段：按请购单解析，不带�
     docNo: draft.docNo,
     collectionName: 'purchaseRequests',
   });
-  // 窄字段契约：任务自身字段之外只补 docNo 与 collectionName 两列。
+  // 窄字段契约：任务自身字段之外只补 docNo、collectionName、amount 与 applicantName 四列。
   expect(Object.keys(rows[0]!).sort()).toEqual([
-    'approvalId', 'collectionName', 'docNo', 'dueAt',
+    'amount', 'applicantName', 'approvalId', 'collectionName', 'docNo', 'dueAt',
     'id', 'nodeKey', 'seq', 'status',
   ]);
+  // 金额按快照的 `amount` 键取；请购工作流的快照只有 `estimatedTotal`，这里钉死为 null，不编 0。
+  expect(rows[0]!.amount).toBeNull();
 }, TIMEOUT);

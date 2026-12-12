@@ -8,9 +8,9 @@ import {
   useMemo,
   useState,
   type ReactElement,
-  type ReactNode,
 } from 'react';
 
+import { DetailFields } from '#components/erp/detail';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { Dialog, DialogContent } from '#components/ui/dialog';
@@ -159,27 +159,35 @@ export function TicketDetailDialog({
             {ticket?.description ? (
               <p className='text-sm leading-6'>{ticket.description}</p>
             ) : null}
-            <dl className='grid grid-cols-2 gap-x-4 gap-y-1 text-sm'>
-              <Field label={t('quality.tickets.fields.department')}>
-                {ticket?.departmentTitle ?? t('quality.unassigned')}
-              </Field>
-              <Field
-                label={t('quality.tickets.assigneeLabel')}
-              >
-                {ticket?.assigneeName ?? t('quality.unassigned')}
-              </Field>
-              <Field label={t('quality.tickets.fields.created')}>
-                {ticket ? formatTime(ticket.createdAt, locale) : null}
-              </Field>
-              <Field label={t('quality.tickets.fields.closed')}>
-                {ticket?.closedAt ? formatTime(ticket.closedAt, locale) : '-'}
-              </Field>
-              {ticket?.reopenCount ? (
-                <Field label={t('quality.tickets.fields.reopenCount')}>
-                  {ticket.reopenCount}
-                </Field>
-              ) : null}
-            </dl>
+            <DetailFields
+              layout='stack'
+              fields={[
+                {
+                  label: t('quality.tickets.fields.department'),
+                  value: ticket?.departmentTitle ?? t('quality.unassigned'),
+                },
+                {
+                  label: t('quality.tickets.assigneeLabel'),
+                  value: ticket?.assigneeName ?? t('quality.unassigned'),
+                },
+                {
+                  label: t('quality.tickets.fields.created'),
+                  value: ticket ? formatTime(ticket.createdAt, locale) : null,
+                },
+                {
+                  label: t('quality.tickets.fields.closed'),
+                  value: ticket?.closedAt
+                    ? formatTime(ticket.closedAt, locale)
+                    : null,
+                },
+                ticket?.reopenCount
+                  ? {
+                      label: t('quality.tickets.fields.reopenCount'),
+                      value: ticket.reopenCount,
+                    }
+                  : null,
+              ]}
+            />
             {ticket?.resolution ? (
               <div className='flex flex-col gap-1'>
                 <p className='text-xs font-medium text-muted-foreground'>
@@ -401,21 +409,6 @@ export function TicketDetailDialog({
         ) : null}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Field({
-  label,
-  children,
-}: {
-  readonly label: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  return (
-    <div className='flex flex-col gap-0.5'>
-      <dt className='text-xs text-muted-foreground'>{label}</dt>
-      <dd>{children}</dd>
-    </div>
   );
 }
 

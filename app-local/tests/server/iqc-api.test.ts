@@ -376,3 +376,93 @@ test('IQC 列表：物品概要与新建人只回窄形状，备注原样回读'
     expect(text, `列表全文不该出现 ${forbidden}`).not.toContain(forbidden);
   }
 }, 30_000);
+
+/**
+ * R-071 检验侧条目 6（RS-IQC-007）：检验结果列表按完成状态筛。
+ * status 可传逗号分隔的多值（passed,partial,failed），单值写法逐字不变；
+ * 待检与作废不出现在结果里，非法取值 400，无 view 的会话仍然 403。
+ */
+test('IQC 列表：status 支持逗号多值，检验结果只出完成检验的单', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'iqcresult', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const manager = await makeRoleUser(admin, testApp, 'iqcresultmgr', 'quality_manager');
+  const keeper = await makeRoleUser(admin, testApp, 'iqcresultkeep', 'warehouse');
+  const itemId = await createItem(connection);
+
+  const createThen = async (
+    over: Row,
+    complete: boolean,
+    voidByManager = false,
+  ): Promise<string> => {
+    const order = await submittedPurchase(admin, itemId);
+    const created = await inspector.session.fetch('/inspections', write({
+      purchaseOrderId: order.id,
+      lines: [line(itemId, over)],
+    }));
+    expect(created.status, `建检验单失败：${await created.clone().text()}`).toBe(201);
+    const id = String((await jsonOf(created)).id);
+    if (complete) {
+      expect((await inspector.session.fetch(`/inspections/${id}/complete`, write())).status).toBe(200);
+    }
+    if (voidByManager) {
+      expect((await manager.session.fetch(`/inspections/${id}/void`, write({ reason: '结果列表测试作废' }))).status).toBe(200);
+    }
+    return id;
+  };
+
+  const passedId = await createThen(
+    { receivedQty: 10, inspectionQty: 10, qualifiedQty: 10, samplingQty: 0, samplingQualifiedQty: 0 },
+    true,
+  );
+  const partialId = await createThen(
+    { receivedQty: 10, inspectionQty: 8, qualifiedQty: 7, samplingQty: 2, samplingQualifiedQty: 2 },
+    true,
+  );
+  const failedId = await createThen(
+    { receivedQty: 10, inspectionQty: 10, qualifiedQty: 0, samplingQty: 0, samplingQualifiedQty: 0 },
+    true,
+  );
+  const pendingId = await createThen(
+    { receivedQty: 10, inspectionQty: 8, qualifiedQty: 7, samplingQty: 2, samplingQualifiedQty: 2 },
+    false,
+  );
+  const voidedId = await createThen(
+    { receivedQty: 10, inspectionQty: 8, qualifiedQty: 7, samplingQty: 2, samplingQualifiedQty: 2 },
+    false,
+    true,
+  );
+
+  const listOf = async (query: string): Promise<Row> =>
+    await jsonOf(await inspector.session.fetch(`/inspections?${query}`, { method: 'GET' }));
+  const idsOf = (body: Row): Set<string> =>
+    new Set((body.items as Row[]).map((row) => String(row.id)));
+
+  // 结果口径：三种完成状态都出，待检与作废不出现。
+  const results = await listOf('status=passed%2Cpartial%2Cfailed&pageSize=100');
+  const resultIds = idsOf(results);
+  expect(resultIds, '合格单应当在结果里').toContain(passedId);
+  expect(resultIds, '部分合格单应当在结果里').toContain(partialId);
+  expect(resultIds, '不合格单应当在结果里').toContain(failedId);
+  expect(resultIds, '待检单不该在结果里').not.toContain(pendingId);
+  expect(resultIds, '作废单不该在结果里').not.toContain(voidedId);
+
+  // 单值写法逐字不变：只出对应状态的那一张。
+  const failedOnly = idsOf(await listOf('status=failed&pageSize=100'));
+  expect(failedOnly).toContain(failedId);
+  expect(failedOnly, '单值筛选不该带出其它完成状态').not.toContain(partialId);
+  expect(failedOnly, '单值筛选不该带出待检').not.toContain(pendingId);
+
+  // 不带 status：默认口径逐字不变，待检仍然出现。
+  expect(idsOf(await listOf('pageSize=100'))).toContain(pendingId);
+
+  // 非法取值 400，不是悄悄当成没有筛选。
+  const bad = await inspector.session.fetch('/inspections?status=passed%2Cbogus', { method: 'GET' });
+  expect(bad.status, '非法状态取值应当 400').toBe(400);
+
+  // 无 view 的会话调同一查询仍然 403。
+  const denied = await keeper.session.fetch('/inspections?status=passed%2Cpartial%2Cfailed', { method: 'GET' });
+  expect(denied.status, '仓管没有 view，结果查询 403').toBe(403);
+}, 60_000);

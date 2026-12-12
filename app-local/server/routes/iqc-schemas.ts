@@ -7,7 +7,30 @@ const page = z.coerce.number().int().min(1).default(1);
 const pageSize = z.coerce.number().int().min(1).max(100).default(20);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 const id = z.string().min(1).max(64);
-const status = z.enum(['pending', 'passed', 'partial', 'failed', 'void']);
+/** 逗号分隔的状态多值；每一项都必须落在状态枚举里。 */
+const statusList = z
+  .string()
+  .refine(
+    (value) =>
+      value
+        .split(',')
+        .every((part) =>
+          (['pending', 'passed', 'partial', 'failed', 'void'] as const).includes(
+            part as 'pending' | 'passed' | 'partial' | 'failed' | 'void',
+          ),
+        ),
+    { message: 'status must be a comma-separated list of inspection statuses' },
+  )
+  .transform(
+    (value) =>
+      value.split(',') as (
+        | 'pending'
+        | 'passed'
+        | 'partial'
+        | 'failed'
+        | 'void'
+      )[],
+  );
 const inspectionTypeCode = z.enum(['full', 'sampling', 'exempt']);
 
 const lineInput = z.object({
@@ -24,12 +47,15 @@ const lineInput = z.object({
   workOrderOperationId: id.nullable().optional(),
   sourceLineId: id.nullable().optional(),
 });
-const scene = z.enum(['iqc', 'ipqc', 'fqc']);
+// R-117：OQC 与自由质检单沿用同一批端点，靠 scene 区分。
+const scene = z.enum(['iqc', 'ipqc', 'fqc', 'oqc', 'free']);
 // 业务判定码由服务层校验成 422 INSPECTION_VERDICT_INVALID，不在 zod 里先回 400。
 const verdict = z.string().max(16);
 
 export const InspectionListQuery = z.object({
-  status: status.optional(),
+  // R-071 检验侧条目 6（RS-IQC-007）：检验结果列表按完成状态筛，status 可传逗号
+  // 分隔的多值（如 `passed,partial,failed`）；单值写法逐字不变，非法取值 400。
+  status: statusList.optional(),
   scene: scene.optional(),
   workOrderId: id.optional(),
   purchaseOrderId: id.optional(),
@@ -59,6 +85,12 @@ export const OrderOptionsQuery = z.object({
   q: z.string().min(1).max(128).optional(),
   // R-021 条目 11：采购订单详情的「检验」按钮按订单 id 预填；不带时行为逐字不变。
   purchaseOrderId: id.optional(),
+  page,
+  pageSize,
+});
+/** 新建检验单按场景选来源单据的三个窄读共用：只按单号搜，不收别的筛选。 */
+export const SourceOptionsQuery = z.object({
+  q: z.string().min(1).max(128).optional(),
   page,
   pageSize,
 });

@@ -80,10 +80,16 @@ export const DOC_PRINT_RESOURCES = [
   docPrintPurchaseReceipt,
 ] as const;
 
-/** 端点路径段 → 资源 id / reason，一处定义，路由与种子各自引用。 */
+/**
+ * 端点路径段 → 资源 id / 动作 / reason，一处定义，路由与种子各自引用。
+ * RS-MFG-012：工单打印沿用 workOrders.view（打印只是只读版式，不另开授权）；
+ * reason 只对三种库存单据有意义，工单为空串。
+ */
 export const PRINT_DOC_TYPES = {
-  'internal-use': { resource: 'docPrintInternalIssue', reason: 'internal_use' },
-  'sales-issue': { resource: 'docPrintSalesIssue', reason: 'sales_issue' },
-  'purchase-receipt': { resource: 'docPrintPurchaseReceipt', reason: 'purchase_receipt' },
+  'internal-use': { resource: 'docPrintInternalIssue', reason: 'internal_use', action: 'print' },
+  'sales-issue': { resource: 'docPrintSalesIssue', reason: 'sales_issue', action: 'print' },
+  'purchase-receipt': { resource: 'docPrintPurchaseReceipt', reason: 'purchase_receipt', action: 'print' },
+  'work-order': { resource: 'workOrders', reason: '', action: 'view' },
 } as const;
 export type PrintDocTypePath = keyof typeof PRINT_DOC_TYPES;
+export type StockPrintDocTypePath = Exclude<PrintDocTypePath, 'work-order'>;

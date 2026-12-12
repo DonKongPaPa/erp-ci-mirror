@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
+
 import type { Knex } from 'knex';
 
 import type {
-  LegacyDomain,
   LegacyRawRow,
   LoadedDomain,
   LoadedExport,
@@ -69,11 +70,21 @@ export interface ReconcileReport {
   readonly reconciledAt: string;
 }
 
-const MASTER_TARGET: Readonly<Record<Exclude<LegacyDomain, 'stock_opening'>, string>> = {
+const MASTER_TARGET: Readonly<Record<'item' | 'customer' | 'supplier' | 'bom' | 'item_category' | 'warehouse', string>> = {
   item: 'items',
   customer: 'customers',
   supplier: 'suppliers',
   bom: 'boms',
+  item_category: 'item_categories',
+  warehouse: 'warehouses',
+};
+
+const RECON_OPENING: Readonly<Record<'receivable_opening' | 'payable_opening', {
+  readonly table: string;
+  readonly domain: string;
+}>> = {
+  receivable_opening: { table: 'receivable_recons', domain: 'receivable_recon' },
+  payable_opening: { table: 'payable_recons', domain: 'payable_recon' },
 };
 
 const DOC_HEAD: Readonly<Record<LegacyDocDomain, { table: string; docNo: string }>> = {
@@ -96,6 +107,12 @@ function amountKey(value: number): number {
   return Math.round(value * 10_000);
 }
 
+function textOf(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  return '';
+}
+
 function rowAmount(row: LegacyRawRow, key: string): number | null {
   return amountOf(row[key]);
 }
@@ -108,8 +125,17 @@ function openingCost(row: LegacyRawRow): number | null {
   return rowAmount(row, 'openingCost') ?? rowAmount(row, 'costAmount');
 }
 
+function reconAmount(row: LegacyRawRow): number | null {
+  return rowAmount(row, 'periodAmount') ?? rowAmount(row, 'amount');
+}
+
 function sorted(values: Iterable<string>): string[] {
   return [...values].sort((left, right) => left.localeCompare(right));
+}
+
+/** 与 legacy-import.ts 的 stockBalanceMappingId 同一算法（new_id 只有 64 位）。 */
+function balanceMappingId(itemId: string, warehouseId: string): string {
+  return createHash('sha256').update(`${itemId}|${warehouseId}`).digest('hex');
 }
 
 async function masterRows(db: Knex, domain: LoadedDomain): Promise<{
@@ -125,9 +151,42 @@ async function masterRows(db: Knex, domain: LoadedDomain): Promise<{
       .select<{ item_id: string; warehouse_id: string; opening_cost: string | null }[]>(
         'item_id', 'warehouse_id', 'opening_cost',
       );
-    const present = balances.filter((row) => keys.has(`${row.item_id}|${row.warehouse_id}`));
+    const present = balances.filter((row) =>
+      keys.has(balanceMappingId(row.item_id, row.warehouse_id))
+      || keys.has(`${row.item_id}|${row.warehouse_id}`));
     const total = present.reduce((sum, row) => sum + (Number(row.opening_cost) || 0), 0);
     return { newRows: present.length, newAmount: total };
+  }
+  if (domain.domain === 'value_map') {
+    const rows = await db('legacy_value_maps').select<{ map_type: string; legacy_value: string }[]>(
+      'map_type', 'legacy_value',
+    );
+    const present = new Set(rows.map((row) => `${row.map_type}\u0000${row.legacy_value}`));
+    const newRows = domain.rows.filter((row) => {
+      const mapType = textOf(row.mapType ?? row.map_type);
+      const legacyValue = textOf(row.legacyValue ?? row.legacy_value);
+      return present.has(`${mapType}\u0000${legacyValue}`);
+    }).length;
+    return { newRows, newAmount: null };
+  }
+  if (domain.domain === 'receivable_opening' || domain.domain === 'payable_opening') {
+    const target = RECON_OPENING[domain.domain];
+    const rows = await db('legacy_code_mappings as m')
+      .join(`${target.table} as t`, 't.id', 'm.new_id')
+      .where('m.domain', '=', target.domain)
+      .select<{ amount: string | null }[]>('t.period_amount as amount');
+    return {
+      newRows: rows.length,
+      newAmount: rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0),
+    };
+  }
+  if (domain.domain === 'unit') {
+    const count = await db('legacy_code_mappings as m')
+      .join('units as t', 't.code', 'm.new_code')
+      .where('m.domain', '=', 'unit')
+      .count<{ count: string }>('* as count')
+      .first();
+    return { newRows: Number(count?.count ?? 0), newAmount: null };
   }
   const table = MASTER_TARGET[domain.domain];
   const count = await db('legacy_code_mappings as m')
@@ -162,7 +221,9 @@ function masterResult(domain: LoadedDomain, newRows: number, newAmount: number |
   const oldRows = domain.rows.length;
   const amounts = domain.domain === 'stock_opening'
     ? domain.rows.map(openingCost).filter((value): value is number => value !== null)
-    : [];
+    : domain.domain === 'receivable_opening' || domain.domain === 'payable_opening'
+      ? domain.rows.map(reconAmount).filter((value): value is number => value !== null)
+      : [];
   const oldAmount = amounts.length === 0 ? null : amounts.reduce((sum, value) => sum + value, 0);
   const amount = oldAmount === null || newAmount === null
     ? 'not-applicable'

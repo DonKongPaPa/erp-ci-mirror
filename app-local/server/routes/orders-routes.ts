@@ -48,6 +48,7 @@ import {
   CreatePurchaseOrderBody,
   CreateReceiptBody,
   CreateSalesOrderBody,
+  CopySalesOrderBody,
   PurchaseOrderListQuery,
   PurchaseOrderListSchema,
   PurchaseOrderNarrowQuery,
@@ -74,7 +75,8 @@ type StockReferenceCode =
 type AnyRuleCode = OrderRuleCode | StockReferenceCode;
 type OrderAction =
   | 'view' | 'viewPrice' | 'create' | 'update' | 'submit' | 'cancel'
-  | 'createReceipt' | 'createIssue' | 'receive' | 'ship' | 'purchaseOptions';
+  | 'createReceipt' | 'createIssue' | 'receive' | 'ship' | 'purchaseOptions'
+  | 'proxyEntry';
 type OrderContext = Context<AuthEnv & AuthorizationEnv>;
 type OrderDecision = AuthorizationDecision<CompositeResourceConditions>;
 
@@ -82,6 +84,9 @@ const RULE_STATUS: Readonly<
   Record<AnyRuleCode, { readonly status: ApiErrorStatus; readonly httpStatus?: 422 }>
 > = {
   'order-not-found': { status: 'NOT_FOUND' },
+  // RS-SAL-016：复制专用规则码，不借通用的 ORDER_NOT_FOUND / ORDER_NOT_CANCELLABLE。
+  'sales-order-not-found': { status: 'NOT_FOUND' },
+  'not-copyable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'not-draft': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'not-cancellable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'not-issuable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -102,11 +107,15 @@ const RULE_STATUS: Readonly<
   'discount-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'dict-code-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'handler-not-self': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'upstream-order-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 规则码逐项写死；订单自己的业务码沿用任务书的大写命名。 */
 const RULE_REASON: Readonly<Record<AnyRuleCode, string>> = {
   'order-not-found': 'ORDER_NOT_FOUND',
+  'sales-order-not-found': 'SALES_ORDER_NOT_FOUND',
+  'not-copyable': 'SALES_ORDER_NOT_COPYABLE',
   'not-draft': 'ORDER_NOT_DRAFT',
   'not-cancellable': 'ORDER_NOT_CANCELLABLE',
   'not-issuable': 'ORDER_NOT_ISSUABLE',
@@ -127,6 +136,8 @@ const RULE_REASON: Readonly<Record<AnyRuleCode, string>> = {
   'discount-invalid': 'ORDER_DISCOUNT_INVALID',
   'dict-code-invalid': 'ORDER_DICT_CODE_INVALID',
   'person-invalid': 'ORDER_PERSON_INVALID',
+  'handler-not-self': 'ORDER_HANDLER_NOT_SELF',
+  'upstream-order-invalid': 'ORDER_UPSTREAM_INVALID',
 };
 
 const camelOf = (code: string): string =>
@@ -273,6 +284,11 @@ interface ListQuery {
   invoiceStatus?: 'none' | 'partial' | 'done';
   settlementCode?: string;
   currencyCode?: string;
+  /** RS-SAL-004：按销售方字典码筛选。 */
+  salesPartyCode?: string;
+  /** RS-SAL-019②：可排的列与方向，只有销售列表端点接受。 */
+  sort?: 'orderNo' | 'orderDate' | 'payableTotal';
+  order?: 'asc' | 'desc';
   page: number;
   pageSize: number;
 }
@@ -297,6 +313,10 @@ interface OrderBody {
   settlementCode?: string | null;
   projectCode?: string | null;
   customerOrderNo?: string | null;
+  /** RS-SAL-004：只有销售订单的 schema 收这个键；采购侧解析后是 undefined。 */
+  salesPartyCode?: string | null;
+  /** RS-PUR-023：只有采购订单的 schema 收这个键。 */
+  upstreamSalesOrderId?: string | null;
   handlerUserId?: string | null;
   discountAmount?: number;
   fileIds?: string[];
@@ -347,7 +367,11 @@ export function createOrderApiRoutes(
         invoiceStatus: query.invoiceStatus,
         settlementCode: query.settlementCode,
         currencyCode: query.currencyCode,
+        salesPartyCode: query.salesPartyCode,
       }),
+      // RS-SAL-019②：列表与页脚合计共用排序，页脚本页合计才和屏幕上的行一致。
+      sort: query.sort,
+      order: query.order,
       page: query.page,
       pageSize: query.pageSize,
     });
@@ -551,6 +575,16 @@ export function createOrderApiRoutes(
       async (context) => {
         await authorizeOrder(context, resourceId, 'create');
         const body = context.req.valid('json') as OrderBody;
+        const actor = actorOf(context);
+        // 2026-12-04 A 方案：新建单据的经办人只能是当前登录人。显式指定别人时明确拒绝，
+        // 不静默改回本人 —— 否则调用方会以为「代录成功了」。
+        if (body.handlerUserId !== undefined && body.handlerUserId !== actor) {
+          throw orderApiError(
+            new OrderRuleError('handler-not-self'),
+            getRequestTranslator(context),
+            getRequestLocale(context) ?? 'zh-CN',
+          );
+        }
         const row = await withMappedErrors(context, async () =>
           mutations.create(kind, {
             partnerId: (purchase ? body.supplierId : body.customerId) ?? '',
@@ -563,15 +597,63 @@ export function createOrderApiRoutes(
             settlementCode: body.settlementCode,
             projectCode: body.projectCode,
             customerOrderNo: body.customerOrderNo,
+            ...(purchase
+              ? { upstreamSalesOrderId: body.upstreamSalesOrderId }
+              : { salesPartyCode: body.salesPartyCode }),
             handlerUserId: body.handlerUserId,
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,
             lines: body.lines,
-          }, actorOf(context), undefined, requestIdOf(context)),
+          }, actor, undefined, requestIdOf(context)),
         );
         return context.json(row, 201);
       },
     );
+
+    if (!purchase) {
+      // RS-SAL-016：只挂在销售订单上。先授权 create + view，再读 body；没有 create 的人 403。
+      router.post(
+        `${base}/:id/copy`,
+        describeRoute({
+          tags: [tag],
+          summary: 'Copy a sales order into a new draft',
+          description:
+            'Requires salesOrders.create and salesOrders.view. Copies header fields and lines with their unit prices into a new draft with a freshly issued number; downstream quantities, received/invoiced amounts, attachments, source keys and the source operation log are not copied. A missing source is 404 SALES_ORDER_NOT_FOUND, a cancelled one 422 SALES_ORDER_NOT_COPYABLE.',
+          operationId: 'copySalesOrder',
+          responses: {
+            '201': objectResponse(detailSchema, 'The new draft sales order'),
+            '400': apiErrorResponse(400),
+            '401': apiErrorResponse(401),
+            '403': apiErrorResponse(403),
+            '404': apiErrorResponse(404),
+            '422': objectResponse(detailSchema, 'SALES_ORDER_NOT_COPYABLE'),
+            '500': apiErrorResponse(500),
+          },
+        }),
+        async (context) => {
+          await authorizeOrder(context, resourceId, 'create');
+          await authorizeOrder(context, resourceId, 'view');
+          const raw: unknown = await context.req.json().catch(() => undefined);
+          const parsed = CopySalesOrderBody.safeParse(raw ?? {});
+          if (!parsed.success) {
+            // 空 body 合法所以不走 apiValidator；形状不对按框架同款 INVALID_INPUT 回 400。
+            throw new ApiError({
+              status: 'INVALID_ARGUMENT',
+              reason: 'INVALID_INPUT',
+              domain: 'app',
+              message: 'The copy body accepts only orderDate (YYYY-MM-DD).',
+            });
+          }
+          const row = await withMappedErrors(context, async () =>
+            mutations.copy(
+              kind, context.req.param('id'), parsed.data,
+              actorOf(context), requestIdOf(context),
+            ),
+          );
+          return context.json(row, 201);
+        },
+      );
+    }
 
     router.patch(
       `${base}/:id`,
@@ -597,8 +679,14 @@ export function createOrderApiRoutes(
       apiValidator('json', updateBody),
       async (context) => {
         await authorizeOrder(context, resourceId, 'update');
-        await assertLegacyDocumentWritable(database, purchase ? 'purchase_orders' : 'sales_orders', context.req.param('id'));
         const body = context.req.valid('json') as OrderBody;
+        // 2026-12-04 A 方案：改经办人是一项单独授权的动作（proxyEntry）。请求里带了
+        // handlerUserId 就必须持有它；客户端只在用户真的改人时才送这个键，未改动的
+        // 普通编辑不会因为回送旧值被拦。先授权，再读单据内容。
+        if (body.handlerUserId !== undefined) {
+          await authorizeOrder(context, resourceId, 'proxyEntry');
+        }
+        await assertLegacyDocumentWritable(database, purchase ? 'purchase_orders' : 'sales_orders', context.req.param('id'));
         const row = await withMappedErrors(context, async () =>
           mutations.update(kind, context.req.param('id'), {
             ...(body.supplierId === undefined && body.customerId === undefined
@@ -613,6 +701,9 @@ export function createOrderApiRoutes(
             settlementCode: body.settlementCode,
             projectCode: body.projectCode,
             customerOrderNo: body.customerOrderNo,
+            ...(purchase
+              ? { upstreamSalesOrderId: body.upstreamSalesOrderId }
+              : { salesPartyCode: body.salesPartyCode }),
             handlerUserId: body.handlerUserId,
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,
@@ -622,6 +713,41 @@ export function createOrderApiRoutes(
         return context.json(row);
       },
     );
+
+    if (purchase) {
+      // RS-PUR-023：记录「已打印」。只改 printStatus 一列，不接任何打印功能；
+      // 沿用采购订单的 update 动作授权，先授权后读单据。
+      router.post(
+        `${base}/:id/mark-printed`,
+        describeRoute({
+          tags: [tag],
+          summary: 'Mark a purchase order as printed',
+          description: 'Records print status only; it does not print anything. Requires purchaseOrders.update.',
+          operationId: 'markPurchaseOrderPrinted',
+          responses: {
+            '200': objectResponse(detailSchema, 'The order whose print status was set'),
+            '401': apiErrorResponse(401),
+            '403': apiErrorResponse(403),
+            '404': apiErrorResponse(404),
+            '422': objectResponse(detailSchema, 'The request violates an order rule'),
+            '500': apiErrorResponse(500),
+          },
+        }),
+        async (context, next) => {
+          await authorizeOrder(context, resourceId, 'update');
+          await next();
+        },
+        async (context) => {
+          await authorizeOrder(context, resourceId, 'update');
+          const row = await withMappedErrors(context, async () =>
+            mutations.markPrinted(
+              kind, context.req.param('id'), actorOf(context), requestIdOf(context),
+            ),
+          );
+          return context.json(row);
+        },
+      );
+    }
 
     router.post(
       `${base}/:id/submit`,

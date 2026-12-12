@@ -36,6 +36,7 @@ import AuthzUpgradeR065Pages from '../../cli/authz/upgrade-r065-pages.js';
 import AuthzUpgradeR066 from '../../cli/authz/upgrade-r066.js';
 import AuthzUpgradeR070Iqc from '../../cli/authz/upgrade-r070-iqc.js';
 import AuthzUpgradeR070IqcPages from '../../cli/authz/upgrade-r070-iqc-pages.js';
+import AuthzUpgradeR071InspectionResultsPages from '../../cli/authz/upgrade-r071-inspection-results-pages.js';
 import AuthzUpgradeR023Mes from '../../cli/authz/upgrade-r023-mes.js';
 import AuthzUpgradeR023WorkOrders from '../../cli/authz/upgrade-r023-work-orders.js';
 import AuthzUpgradeR092ProductUnits from '../../cli/authz/upgrade-r092-product-units.js';
@@ -79,6 +80,8 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r003-quality-manager-routing-rules',
     'upgrade-r014',
     'upgrade-r014-page',
+    // R-071 条目 10 / R-015：给已有环境的采购补供应商报价四动作与页面授权。
+    'upgrade-r015-supplier-quotation',
     'upgrade-r017-assign',
     // R017-07：给 dept_manager 补请购写动作（仅本人）与请购单页面授权。
     'upgrade-r017-dept-manager-requests',
@@ -125,6 +128,8 @@ test('R-013: the authz commands are registered under their own topic', () => {
     'upgrade-r070-ipqc-fqc',
     'upgrade-r070-iqc',
     'upgrade-r070-iqc-pages',
+    // R-071 检验侧条目 6：检验结果页的页面授权，给质量员、质量主管与采购。
+    'upgrade-r071-inspection-results-pages',
     'upgrade-r072',
     'upgrade-r076',
     // R-077 P-3：给 planning 补采购台账窄读与盘点只读。
@@ -189,6 +194,11 @@ test('R-013: the authz commands are registered under their own topic', () => {
   // R-070 页面片：只给质量员、质量主管与采购补检验单页面授权；仓管刻意不补。
   expect(plugin!.commands['upgrade-r070-iqc-pages']).toBe(AuthzUpgradeR070IqcPages);
   expect(AuthzUpgradeR070IqcPages.description).toContain('warehouse set is deliberately left out');
+  // R-071 检验侧条目 6：同一批角色补检验结果页的页面授权，仓管同样不补。
+  expect(plugin!.commands['upgrade-r071-inspection-results-pages']).toBe(
+    AuthzUpgradeR071InspectionResultsPages,
+  );
+  expect(AuthzUpgradeR071InspectionResultsPages.description).toContain('inspectionResults');
   // R-023 W3-1：建 production 并补 mesSettings 的三个窄动作，可单独跑、可重跑。
   expect(plugin!.commands['upgrade-r023-mes']).toBe(AuthzUpgradeR023Mes);
   expect(AuthzUpgradeR023Mes.description).toContain('production');
@@ -793,6 +803,8 @@ test(
         'dept_manager',
         'finance',
         'member',
+        // R-117：出货质量负责人角色，新种子只新增这一颗角色。
+        'oqc_manager',
         'planning',
         'production',
         'purchase',

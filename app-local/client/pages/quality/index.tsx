@@ -59,6 +59,8 @@ export default function QualityPage(): ReactElement {
   // 不会先闪一下再消失。等待期用占位顶住同样的高度，免得下面的卡片被顶下去。
   const submitAccess = useCan({ resource: FQC_RESOURCE, action: 'submit' });
   const handleAccess = useCan({ resource: FQC_RESOURCE, action: 'handle' });
+  // R-117：出货质量负责人的第一道分流；没有 triage 动作时不显示入口。
+  const triageAccess = useCan({ resource: FQC_RESOURCE, action: 'triage' });
   const [tickets, setTickets] = useState<QualityTicket[]>([]);
   const [messages, setMessages] = useState<QualityMessage[]>([]);
   const [screenings, setScreenings] = useState<QualityScreening[]>([]);
@@ -267,6 +269,11 @@ export default function QualityPage(): ReactElement {
           canHandle={handleAccess.can}
           handlePending={handleAccess.isPending}
           handleError={Boolean(handleAccess.error)}
+          canTriage={triageAccess.can}
+          onTriage={async (screeningId) => {
+            await client.triage(screeningId);
+            refresh();
+          }}
           dispatchedScreeningIds={dispatchedScreeningIds}
           onDispatched={handleDispatched}
         />

@@ -1,5 +1,6 @@
+import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
-import { useState, type ReactElement } from 'react';
+import { useId, useState, type CSSProperties, type ReactElement } from 'react';
 
 import { DateField } from '#components/erp/date-field';
 import { errorText } from '#components/erp/messages';
@@ -43,6 +44,8 @@ export function ExplodeDialog({
 }): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
+  const levelsId = useId();
+  const dictionaries = useItemDictionaries(true);
   const [asOf, setAsOf] = useState(defaultAsOf);
   const [levels, setLevels] = useState<(typeof LEVELS)[number]>('1');
   // 服务端是唯一的递归实现：日期或层级一变就换一条查询重新取，不用自己存半棵树。
@@ -84,7 +87,7 @@ export function ExplodeDialog({
             />
           </div>
           <div className='flex w-48 flex-col gap-1.5'>
-            <Label>{t('boms.explode.levels')}</Label>
+            <Label htmlFor={levelsId}>{t('boms.explode.levels')}</Label>
             <Select
               value={levels}
               onValueChange={(value) => {
@@ -92,7 +95,7 @@ export function ExplodeDialog({
                 if (next !== undefined) setLevels(next);
               }}
             >
-              <SelectTrigger aria-label={t('boms.explode.levels')}>
+              <SelectTrigger id={levelsId} aria-label={t('boms.explode.levels')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -134,64 +137,66 @@ export function ExplodeDialog({
                   key={node.nodeId}
                   data-testid='bom-node'
                   data-depth={node.depth}
-                  className='flex items-center gap-2 border-b border-border py-1.5 text-sm'
-                  style={{ paddingLeft: `${(node.depth - 1) * 16}px` }}
+                  className='flex items-center gap-2 border-b border-border py-1.5 text-sm ps-[calc(var(--depth)*--spacing(4))]'
+                  style={{ '--depth': node.depth - 1 } as CSSProperties}
                 >
                   <span className='tabular-nums text-muted-foreground'>
                     {node.depth}
                   </span>
                   <span>{node.item.code} {node.item.name}</span>
                   <span className='ml-auto tabular-nums'>
-                    {qtyText(node.effectiveQty, locale)} {node.item.unitCode}
+                    {qtyText(node.effectiveQty, locale)} {unitName(dictionaries.data, node.item.unitCode)}
                   </span>
                 </div>
               ))}
             </div>
             <h3 className='text-sm font-semibold'>{t('boms.explode.totals')}</h3>
-            <table className='w-full text-sm'>
-              <thead>
-                <tr className='border-b border-border text-left'>
-                  <th>{t('boms.explode.item')}</th>
-                  <th>{t('boms.explode.unit')}</th>
-                  <th className='text-right'>{t('boms.explode.qty')}</th>
-                  {showCost ? (
-                    <th className='text-right' role='columnheader'>
-                      {t('boms.explode.basePurchasePrice')}
-                    </th>
-                  ) : null}
-                  {showCost ? (
-                    <th className='text-right' role='columnheader'>
-                      {t('boms.explode.estimatedCost')}
-                    </th>
-                  ) : null}
-                </tr>
-              </thead>
-              <tbody>
-                {totals.map((row: ExplodeTotal) => (
-                  <tr key={row.itemId} className='border-b border-border'>
-                    <td>{row.code} {row.name}</td>
-                    <td>{row.unitCode}</td>
-                    <td className='text-right tabular-nums'>
-                      {qtyText(row.qty, locale)}
-                    </td>
+            <div className='w-full overflow-x-auto'>
+              <table className='w-full text-sm'>
+                <thead>
+                  <tr className='border-b border-border text-left'>
+                    <th scope='col'>{t('boms.explode.item')}</th>
+                    <th scope='col'>{t('boms.explode.unit')}</th>
+                    <th className='text-right' scope='col'>{t('boms.explode.qty')}</th>
                     {showCost ? (
-                      <td className='text-right tabular-nums'>
-                        {row.basePurchasePrice === undefined || row.basePurchasePrice === null
-                          ? ''
-                          : moneyText(row.basePurchasePrice, locale)}
-                      </td>
+                      <th className='text-right' scope='col'>
+                        {t('boms.explode.basePurchasePrice')}
+                      </th>
                     ) : null}
                     {showCost ? (
-                      <td className='text-right tabular-nums'>
-                        {row.estimatedCost === undefined || row.estimatedCost === null
-                          ? ''
-                          : moneyText(row.estimatedCost, locale)}
-                      </td>
+                      <th className='text-right' scope='col'>
+                        {t('boms.explode.estimatedCost')}
+                      </th>
                     ) : null}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {totals.map((row: ExplodeTotal) => (
+                    <tr key={row.itemId} className='border-b border-border'>
+                      <td>{row.code} {row.name}</td>
+                      <td>{unitName(dictionaries.data, row.unitCode)}</td>
+                      <td className='text-right tabular-nums'>
+                        {qtyText(row.qty, locale)}
+                      </td>
+                      {showCost ? (
+                        <td className='text-right tabular-nums'>
+                          {row.basePurchasePrice === undefined || row.basePurchasePrice === null
+                            ? ''
+                            : moneyText(row.basePurchasePrice, locale)}
+                        </td>
+                      ) : null}
+                      {showCost ? (
+                        <td className='text-right tabular-nums'>
+                          {row.estimatedCost === undefined || row.estimatedCost === null
+                            ? ''
+                            : moneyText(row.estimatedCost, locale)}
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         ) : null}
 

@@ -1,11 +1,12 @@
 import { useApiClient } from '@nocobase/app-client';
 import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { useEffect, useState, type ReactElement } from 'react';
 import { useParams } from 'react-router';
 
 import { Button } from '#components/ui/button';
+import { formatAmount } from '../orders/model.js';
 import { DOC_PRINT_PATHS, type DocPrintPath } from './model.js';
 import { rememberPrintTrace } from './trace.js';
 import './print.css';
@@ -27,7 +28,7 @@ interface PrintLine {
   note: string | null;
 }
 interface PrintData {
-  docType: string;
+  docType: 'internal_use' | 'sales_issue' | 'purchase_receipt';
   docNo: string;
   docDate: string | null;
   header: {
@@ -58,24 +59,54 @@ interface PrintData {
   printCount: number;
 }
 
+/** RS-MFG-012：工单打印版式；没有三联、金额与打印痕迹。 */
+interface WorkOrderPrintOperation {
+  seq: number;
+  code: string;
+  name: string;
+  workCenterName: string;
+  planQty: number;
+  goodQty: number;
+  badQty: number;
+  status: string;
+}
+interface WorkOrderPrintData {
+  docType: 'work_order';
+  docNo: string;
+  name: string | null;
+  status: string;
+  product: { code: string; name: string; spec: string | null; unitCode: string };
+  planQty: number;
+  demandDate: string | null;
+  priority: string | null;
+  ownerName: string;
+  salesOrderNo: string;
+  lockedBom: { docNo: string; version: string };
+  remark: string;
+  operations: WorkOrderPrintOperation[];
+  printedAt: string;
+}
+type PrintPayload = PrintData | WorkOrderPrintData;
+
 /** 没有金额可印时用破折号，不让三联上出现空行或 `null`。 */
 const DASH = '—';
 
 type State =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly data: PrintData }
+  | { readonly kind: 'ready'; readonly data: PrintPayload }
   | { readonly kind: 'failed' };
 
 export default function DocPrintViewPage(): ReactElement {
   const { docType = '', docNo = '' } = useParams();
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const api = useApiClient();
   const { session } = useAuthentication();
   const config = DOC_PRINT_PATHS[docType as DocPrintPath];
   const print = useCan(
     config === undefined
       ? undefined
-      : { resource: { type: 'composite', id: config.resource }, action: 'print' },
+      : { resource: { type: 'composite', id: config.resource }, action: config.action },
   );
   const [state, setState] = useState<{ readonly path: string; readonly value: State }>({
     path: '',
@@ -88,7 +119,7 @@ export default function DocPrintViewPage(): ReactElement {
     if (config === undefined || print.isPending || !print.can) return;
     const controller = new AbortController();
     void api
-      .request<PrintData>({ path, signal: controller.signal })
+      .request<PrintPayload>({ path, signal: controller.signal })
       .then((data) => {
         if (!controller.signal.aborted)
           setState({ path, value: { kind: 'ready', data } });
@@ -103,6 +134,11 @@ export default function DocPrintViewPage(): ReactElement {
 
   /** 痕迹记在「点打印」这一次；回执先写进本地状态，计数当场加一，再打开打印对话框。 */
   const markAndPrint = async (): Promise<void> => {
+    // RS-MFG-012：工单没有打印痕迹列，也不调 print-mark；只触发浏览器打印。
+    if (docType === 'work-order') {
+      window.print?.();
+      return;
+    }
     setMarking(true);
     try {
       const marked = await api.request<{
@@ -113,7 +149,7 @@ export default function DocPrintViewPage(): ReactElement {
         path: `${path}/print-mark`,
         method: 'POST',
       });
-      if (viewState.kind === 'ready') {
+      if (viewState.kind === 'ready' && viewState.data.docType !== 'work_order') {
         setState({
           path,
           value: {
@@ -154,6 +190,70 @@ export default function DocPrintViewPage(): ReactElement {
   }
 
   const data = viewState.data;
+  // RS-MFG-012：工单是单页版式，不画三联、金额与打印次数。
+  if (data.docType === 'work_order') {
+    const headerRows: [string, string][] = [
+      [t('docPrint.columns.docNo'), data.docNo],
+      [t('docPrint.workOrder.product'), `${data.product.code} ${data.product.name}`.trim()],
+      [t('docPrint.workOrder.planQty'), String(data.planQty)],
+      [t('docPrint.workOrder.demandDate'), data.demandDate ?? ''],
+      [t('docPrint.workOrder.status'), t(`workOrders.status.${data.status}`)],
+      [t('docPrint.workOrder.priority'), data.priority ?? ''],
+      [t('docPrint.workOrder.owner'), data.ownerName],
+      [t('docPrint.workOrder.salesOrder'), data.salesOrderNo],
+      [t('docPrint.workOrder.lockedBom'), `${data.lockedBom.docNo} / ${data.lockedBom.version}`.trim()],
+      [t('docPrint.workOrder.remark'), data.remark],
+    ];
+    return (
+      <div className='doc-print-page'>
+        <div data-print-hide className='doc-print-actions'>
+          <Button disabled={marking} onClick={() => void markAndPrint()}>
+            {t('docPrint.print')}
+          </Button>
+        </div>
+        <section className='doc-print-copy'>
+          <h1 className='doc-print-title'>{t('docPrint.workOrder.title')}</h1>
+          <table className='doc-print-sheet' data-testid='work-order-print-header'>
+            <tbody>
+              {headerRows.map(([label, value]) => (
+                <tr key={label}>
+                  <th>{label}</th>
+                  <td>{value || DASH}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <table className='doc-print-sheet' data-testid='work-order-print-operations'>
+            <thead>
+              <tr>
+                <th>{t('docPrint.columns.seq')}</th>
+                <th>{t('docPrint.workOrder.operation')}</th>
+                <th>{t('docPrint.workOrder.workCenter')}</th>
+                <th>{t('docPrint.workOrder.planQty')}</th>
+                <th>{t('docPrint.workOrder.goodQty')}</th>
+                <th>{t('docPrint.workOrder.badQty')}</th>
+                <th>{t('docPrint.workOrder.operationStatus')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.operations.map((operation) => (
+                <tr key={operation.seq}>
+                  <td>{operation.seq}</td>
+                  <td>{`${operation.code} ${operation.name}`.trim()}</td>
+                  <td>{operation.workCenterName || DASH}</td>
+                  <td>{operation.planQty}</td>
+                  <td>{operation.goodQty}</td>
+                  <td>{operation.badQty}</td>
+                  <td>{t(`workOrders.operation.status.${operation.status}`)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className='doc-print-signoff'>{t('docPrint.workOrder.signoff')}</p>
+        </section>
+      </div>
+    );
+  }
   const internal = docType === 'internal-use';
   const title = t(internal ? 'docPrint.title.internalUse' : `docPrint.title.${docType}`);
   const headerCells = internal
@@ -232,7 +332,11 @@ export default function DocPrintViewPage(): ReactElement {
             {t('docPrint.totalQty')}: {data.totals.totalQty ?? DASH}
           </p>
           <p data-testid={`doc-print-amount-${copy}`}>
-            {t('docPrint.payableTotal')}: {data.totals.payableTotal ?? DASH}
+            {t('docPrint.payableTotal')}:{' '}
+            {data.totals.payableTotal === null ||
+            data.totals.payableTotal === undefined
+              ? DASH
+              : formatAmount(data.totals.payableTotal, locale)}
           </p>
           <p data-testid={`doc-print-amount-words-${copy}`}>
             {t('docPrint.amountInWords')}: {data.amountInWords ?? DASH}

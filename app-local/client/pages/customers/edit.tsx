@@ -96,7 +96,7 @@ function CustomerEditDialog({
           customer.id,
           updateInputOf(values, customer),
         );
-        const failed = await saveRows(client, customer.id, values, saved, t);
+        const failed = await saveRows(client, customer.id, values, saved, t, customer);
         if (failed.length > 0) throw partialSaveError(failed, t);
         return updated;
       }}

@@ -57,17 +57,29 @@ const firstItem = (body: Row): Row => {
   return items[0]!;
 };
 
-/** 报表口径只算已提交订单：夹具先走真实提交，再让报表取数。 */
+/**
+ * 报表口径只算已提交订单：夹具先走真实提交，再让报表取数。
+ *
+ * 2026-12-04 A 方案起，建单时经办人只能是当前登录人（POST 指定别人 422）。
+ * 需要把单据记到某个销售员名下时，先由当前账号建草稿，再用持 proxyEntry 的
+ * 账号 PATCH 改经办人 —— 这是保留双身份留痕的合法路径，不是放宽断言。
+ */
 async function createSubmitted(
   admin: Parameters<typeof createOrder>[0],
   kind: 'purchase' | 'sales',
   body: Row = {},
 ): Promise<Row> {
-  const order = await createOrder(admin, kind, body);
-  const path = kind === 'purchase'
-    ? `/purchase-orders/${String(order.id)}/submit`
-    : `/sales-orders/${String(order.id)}/submit`;
-  const response = await admin.fetch(path, write());
+  const { handlerUserId, ...orderBody } = body;
+  const order = await createOrder(admin, kind, orderBody);
+  const base = kind === 'purchase' ? '/purchase-orders' : '/sales-orders';
+  if (handlerUserId !== undefined) {
+    const patched = await admin.fetch(
+      `${base}/${String(order.id)}`,
+      write({ handlerUserId }, 'PATCH'),
+    );
+    expect(patched.status, `改经办人失败：${await patched.clone().text()}`).toBe(200);
+  }
+  const response = await admin.fetch(`${base}/${String(order.id)}/submit`, write());
   expect(response.status, `提交订单失败：${await response.clone().text()}`).toBe(200);
   return order;
 }
@@ -102,11 +114,11 @@ async function prepareItem(connection: DatabaseConnection): Promise<{
   return { itemId, itemCode, unitName };
 }
 
-test('第二批 4 张定义已写入，列表对 root 回 27 张', async ({ testApp }) => {
+test('第二批 4 张定义已写入，列表对 root 回 34 张（含第三批 4 张、库存查询 2 张与 RS-SAL-039）', async ({ testApp }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
-  expect(REPORT_DEFINITIONS).toHaveLength(27);
+  expect(REPORT_DEFINITIONS).toHaveLength(34);
   const list = await jsonOf(await admin.fetch('/reports?pageSize=100', get()));
-  expect(list.total).toBe(27);
+  expect(list.total).toBe(34);
   const keys = (list.items as Row[]).map((row) => String(row.key));
   for (const key of SECOND_BATCH_REPORT_KEYS) expect(keys).toContain(key);
 }, TIMEOUT);

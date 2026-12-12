@@ -26,7 +26,8 @@ import { partnerRefs } from './partner-refs.js';
  */
 export type InspectionStatus = 'pending' | 'passed' | 'partial' | 'failed' | 'void';
 export type InspectionTypeCode = 'full' | 'sampling' | 'exempt';
-export type InspectionScene = 'iqc' | 'ipqc' | 'fqc';
+// R-117：OQC（出货检验）与自由质检单共用同一批端点与两张表，靠 scene 区分。
+export type InspectionScene = 'iqc' | 'ipqc' | 'fqc' | 'oqc' | 'free';
 export type InspectionVerdict = 'pass' | 'fail';
 
 export type IqcRuleCode =
@@ -49,7 +50,10 @@ export type IqcRuleCode =
   | 'inspection-verdict-invalid'
   | 'inspection-releasable-exceed'
   | 'fqc-not-releasable'
-  | 'fqc-releasable-exceed';
+  | 'fqc-releasable-exceed'
+  // R-117：OQC 挂点与出库过账闸门。
+  | 'oqc-not-releasable'
+  | 'oqc-releasable-exceed';
 
 export class IqcRuleError extends Error {
   public constructor(
@@ -220,7 +224,8 @@ export interface PageQuery {
   readonly pageSize: number;
 }
 export interface InspectionListQuery extends PageQuery {
-  readonly status?: InspectionStatus;
+  /** R-071 检验侧条目 6：检验结果列表按完成状态筛；路由把逗号多值拆进来。 */
+  readonly statuses?: readonly InspectionStatus[];
   readonly scene?: InspectionScene;
   readonly workOrderId?: string;
   readonly purchaseOrderId?: string;
@@ -243,6 +248,31 @@ export interface OrderOptionsQuery extends PageQuery {
   readonly q?: string;
   /** R-021 条目 11：按订单 id 预填检验单（详情页「检验」按钮）。 */
   readonly purchaseOrderId?: string;
+}
+/** 新建检验单按场景选来源单据的窄查询；三个端点共用，授权走 inspectionOrders.create。 */
+export interface SourceOptionsQuery extends PageQuery {
+  readonly q?: string;
+}
+/** IPQC 的工单选项：标识、单号、产品摘要与状态，不含工价、客户与经办人。 */
+export interface WorkOrderSourceOption {
+  readonly id: string;
+  readonly docNo: string;
+  readonly product: { readonly code: string; readonly name: string };
+  readonly status: string;
+}
+/** FQC 的完工入库选项：标识、单号、单据日期与仓库名，不含金额与联系人。 */
+export interface ProductionReceiptSourceOption {
+  readonly id: string;
+  readonly docNo: string;
+  readonly docDate: string;
+  readonly warehouseName: string;
+}
+/** OQC 的销售出库选项：标识、单号、单据日期与客户名，不含金额与联系方式。 */
+export interface SalesIssueSourceOption {
+  readonly id: string;
+  readonly docNo: string;
+  readonly docDate: string;
+  readonly customerName: string | null;
 }
 /** 只回建检验单需要的列：单号、日期、供应商摘要与可检明细，不回单价、经办人、联系方式。 */
 export interface InspectionOrderOption {
@@ -303,6 +333,10 @@ export interface InspectionReader {
   receivable(query: ReceivableQuery): Promise<Page<ReceivableInspection>>;
   fqcReceivable(query: FqcReceivableQuery): Promise<Page<FqcReceivableInspection>>;
   orderOptions(query: OrderOptionsQuery): Promise<Page<InspectionOrderOption>>;
+  /** 三个来源窄读：能建检验单就能选它的来源单据；只回认单所需的最小字段。 */
+  sourceWorkOrders(query: SourceOptionsQuery): Promise<Page<WorkOrderSourceOption>>;
+  sourceProductionReceipts(query: SourceOptionsQuery): Promise<Page<ProductionReceiptSourceOption>>;
+  sourceSalesIssues(query: SourceOptionsQuery): Promise<Page<SalesIssueSourceOption>>;
 }
 /** R-079 ⑥a：操作人由端点从会话带来；姓名与请求标识缺省时回落。 */
 export interface InspectionActor {
@@ -512,7 +546,7 @@ const notPendingCodeOf = (scene: InspectionScene): IqcRuleCode =>
 
 function requireScene(value: string | undefined): InspectionScene {
   if (value === undefined || value === null || value === 'iqc') return 'iqc';
-  if (value === 'ipqc' || value === 'fqc') return value;
+  if (value === 'ipqc' || value === 'fqc' || value === 'oqc' || value === 'free') return value;
   return fail('inspection-source-invalid', 'scene');
 }
 
@@ -567,6 +601,36 @@ async function requireFqcSource(
   }
 }
 
+/**
+ * R-117 OQC 的挂点：已过账的销售出库单；明细行必须属于这张出库单。
+ * 与 FQC 一样只校验挂点，不写上游状态；不新表、不新发号器。
+ */
+async function requireOqcSource(
+  knex: Knex,
+  sourceId: string | null | undefined,
+  lines: readonly InspectionLineInput[],
+): Promise<void> {
+  if (sourceId === undefined || sourceId === null || sourceId.trim() === '') {
+    return fail('inspection-source-invalid', 'sourceId');
+  }
+  const doc = await knex<{ id: string; doc_type: string; reason: string; status: string }>(
+    'stock_docs',
+  )
+    .select('id', 'doc_type', 'reason', 'status').where({ id: sourceId }).first();
+  if (doc === undefined || doc.doc_type !== 'out' ||
+      doc.reason !== 'sales_issue' || doc.status !== 'posted') {
+    return fail('inspection-source-invalid', sourceId);
+  }
+  for (const line of lines) {
+    if (line.sourceLineId === undefined || line.sourceLineId === null) continue;
+    const docLine = await knex<{ id: string; item_id: string; doc_id: string }>('stock_doc_lines')
+      .select('item_id').where({ id: line.sourceLineId, doc_id: sourceId }).first();
+    if (docLine === undefined || docLine.item_id !== line.itemId) {
+      return fail('inspection-source-invalid', line.sourceLineId);
+    }
+  }
+}
+
 function summaryOf(
   row: HeaderRow,
   sources: {
@@ -595,7 +659,7 @@ function summaryOf(
     workOrder: row.scene === 'ipqc' && sourceId !== null
       ? (sources.workOrders.get(sourceId) ?? { id: sourceId, docNo: sourceId, status: '' })
       : null,
-    stockDoc: row.scene === 'fqc' && sourceId !== null
+    stockDoc: (row.scene === 'fqc' || row.scene === 'oqc') && sourceId !== null
       ? (sources.stockDocs.get(sourceId) ?? { id: sourceId, docNo: sourceId, status: '' })
       : null,
     supplier: sources.suppliers.get(row.supplier_id ?? '') ?? null,
@@ -658,7 +722,8 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
   const workOrderIds = [...new Set(rows.flatMap((row) =>
     row.scene === 'ipqc' && row.source_id !== null ? [row.source_id] : []))];
   const stockDocIds = [...new Set(rows.flatMap((row) =>
-    row.scene === 'fqc' && row.source_id !== null ? [row.source_id] : []))];
+    (row.scene === 'fqc' || row.scene === 'oqc') && row.source_id !== null
+      ? [row.source_id] : []))];
   const [orders, suppliers, people, workOrders, stockDocs] = await Promise.all([
     orderIds.length === 0 ? [] : knex<OrderRow>('purchase_orders')
       .select('id', 'order_no', 'order_date').whereIn('id', orderIds),
@@ -840,7 +905,9 @@ export class DatabaseInspectionReader implements InspectionReader {
       return { items: [], total: 0 };
     }
     const base = knex<HeaderRow>('inspection_orders').modify((builder) => {
-      if (query.status !== undefined) void builder.where('status', query.status);
+      if (query.statuses !== undefined && query.statuses.length > 0) {
+        void builder.whereIn('status', [...query.statuses]);
+      }
       if (query.scene !== undefined) void builder.where('scene', query.scene);
       if (allowed !== undefined) void builder.whereIn('scene', allowed);
       if (query.workOrderId !== undefined) void builder.where('source_id', query.workOrderId);
@@ -1133,6 +1200,146 @@ export class DatabaseInspectionReader implements InspectionReader {
     }
     return { items, total };
   }
+
+  /**
+   * 新建检验单的来源窄读，与 requireIpqcSource 同口径：只列已上线或完工的工单。
+   * 只回标识、单号、产品摘要与状态；工价、客户与经办人不属于这个授权层级。
+   */
+  public async sourceWorkOrders(
+    query: SourceOptionsQuery,
+  ): Promise<Page<WorkOrderSourceOption>> {
+    const knex = await this.knex();
+    const base = knex<{ id: string; doc_no: string; product_id: string; status: string }>(
+      'work_orders',
+    )
+      .select('id', 'doc_no', 'product_id', 'status')
+      .whereIn('status', ['online', 'completed'])
+      .modify((builder) => {
+        if (query.q !== undefined && query.q !== '') {
+          void builder.whereILike('doc_no', `%${query.q}%`);
+        }
+      });
+    const total = await countOf(base);
+    const rows = (await base.clone()
+      .orderBy('doc_no', 'asc')
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize)) as {
+      id: string; doc_no: string; product_id: string; status: string;
+    }[];
+    const productIds = [...new Set(rows.map((row) => row.product_id))];
+    const products = productIds.length === 0
+      ? []
+      : await knex<ItemRow>('items').select('id', 'code', 'name').whereIn('id', productIds);
+    const byProduct = new Map(products.map((item) => [item.id, item]));
+    return {
+      items: rows.map((row) => {
+        const product = byProduct.get(row.product_id);
+        return {
+          id: row.id,
+          docNo: row.doc_no,
+          product: { code: product?.code ?? '', name: product?.name ?? '' },
+          status: row.status,
+        };
+      }),
+      total,
+    };
+  }
+
+  /** 两个来源库存单据共用的窄查询：只列已过账、指定类型与原因的单据。 */
+  private async sourceDocRows(
+    knex: Knex,
+    query: SourceOptionsQuery,
+    docType: 'in' | 'out',
+    reason: string,
+  ): Promise<{
+    rows: readonly {
+      id: string; doc_no: string; doc_date: string | Date | null; partner_id: string | null;
+    }[];
+    warehouses: Map<string, string>;
+    total: number;
+  }> {
+    const base = knex<{
+      id: string; doc_no: string; doc_date: string | Date | null; partner_id: string | null;
+    }>('stock_docs')
+      .select('id', 'doc_no', 'doc_date', 'partner_id')
+      .where('doc_type', docType)
+      .where('reason', reason)
+      .where('status', 'posted')
+      .modify((builder) => {
+        if (query.q !== undefined && query.q !== '') {
+          void builder.whereILike('doc_no', `%${query.q}%`);
+        }
+      });
+    const total = await countOf(base);
+    const rows = (await base.clone()
+      .orderBy('doc_no', 'asc')
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize)) as {
+      id: string; doc_no: string; doc_date: string | Date | null; partner_id: string | null;
+    }[];
+    const docIds = rows.map((row) => row.id);
+    const lines = docIds.length === 0 ? [] : await knex<{
+      doc_id: string; warehouse_id: string | null;
+    }>('stock_doc_lines').select('doc_id', 'warehouse_id').whereIn('doc_id', docIds);
+    const warehouseIds = [...new Set(lines.map((line) => line.warehouse_id).filter(
+      (id): id is string => id !== null && id !== '',
+    ))];
+    const found = warehouseIds.length === 0 ? [] : await knex<{ id: string; name: string }>(
+      'warehouses',
+    ).select('id', 'name').whereIn('id', warehouseIds);
+    const byWarehouse = new Map(found.map((warehouse) => [warehouse.id, warehouse.name]));
+    const warehouses = new Map<string, string>();
+    for (const line of lines) {
+      if (!warehouses.has(line.doc_id)) {
+        warehouses.set(line.doc_id, line.warehouse_id === null
+          ? '' : (byWarehouse.get(line.warehouse_id) ?? ''));
+      }
+    }
+    return { rows, warehouses, total };
+  }
+
+  /** FQC 窄读：已过账的完工入库，回单号、日期与仓库名，不回金额与联系人。 */
+  public async sourceProductionReceipts(
+    query: SourceOptionsQuery,
+  ): Promise<Page<ProductionReceiptSourceOption>> {
+    const knex = await this.knex();
+    const { rows, warehouses, total } = await this.sourceDocRows(
+      knex, query, 'in', 'production_receipt',
+    );
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        docNo: row.doc_no,
+        docDate: row.doc_date === null ? '' : dayString(row.doc_date),
+        warehouseName: warehouses.get(row.id) ?? '',
+      })),
+      total,
+    };
+  }
+
+  /** OQC 窄读：已过账的销售出库，客户只回名字，不回电话、地址与联系方式。 */
+  public async sourceSalesIssues(
+    query: SourceOptionsQuery,
+  ): Promise<Page<SalesIssueSourceOption>> {
+    const knex = await this.knex();
+    const { rows, total } = await this.sourceDocRows(knex, query, 'out', 'sales_issue');
+    const partnerIds = [...new Set(rows.map((row) => row.partner_id).filter(
+      (id): id is string => id !== null && id !== '',
+    ))];
+    const partners = partnerIds.length === 0
+      ? new Map<string, { name: string | null }>()
+      : await partnerRefs(knex, 'customers', partnerIds);
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        docNo: row.doc_no,
+        docDate: row.doc_date === null ? '' : dayString(row.doc_date),
+        customerName: row.partner_id === null || row.partner_id === ''
+          ? null : (partners.get(row.partner_id)?.name ?? null),
+      })),
+      total,
+    };
+  }
 }
 
 export class DatabaseInspectionMutations implements InspectionMutations {
@@ -1164,7 +1371,10 @@ export class DatabaseInspectionMutations implements InspectionMutations {
     return row;
   }
 
-  /** 三场景各查各的挂点；IQC 走原采购订单，返回供应商摘要供存量响应使用。 */
+  /**
+   * 各场景查各的挂点；IQC 走原采购订单，返回供应商摘要供存量响应使用。
+   * R-117：OQC 挂已过账的销售出库；free 跳过全部上游校验（只放开这一个场景）。
+   */
   private async requireSource(
     knex: Knex,
     scene: InspectionScene,
@@ -1172,6 +1382,7 @@ export class DatabaseInspectionMutations implements InspectionMutations {
     purchaseOrderId: string | null | undefined,
     lines: readonly InspectionLineInput[],
   ): Promise<string | null> {
+    if (scene === 'free') return null;
     if (scene === 'iqc') {
       if (purchaseOrderId === undefined || purchaseOrderId === null || purchaseOrderId === '') {
         return fail('iqc-order-invalid', 'purchaseOrderId');
@@ -1180,6 +1391,7 @@ export class DatabaseInspectionMutations implements InspectionMutations {
       return order.supplier_id ?? null;
     }
     if (scene === 'ipqc') await requireIpqcSource(knex, sourceId, lines);
+    else if (scene === 'oqc') await requireOqcSource(knex, sourceId, lines);
     else await requireFqcSource(knex, sourceId, lines);
     return null;
   }
@@ -1213,7 +1425,8 @@ export class DatabaseInspectionMutations implements InspectionMutations {
         inspection_date: input.inspectionDate ?? today(),
         inspector_user_id: inspectorUserId ?? byUserId,
         scene,
-        source_id: scene === 'iqc' ? null : (input.sourceId ?? null),
+        // 自由质检单三个上游标识一律落 null；即使请求里带了也不保存。
+        source_id: scene === 'iqc' || scene === 'free' ? null : (input.sourceId ?? null),
         verdict,
         purchase_order_id: scene === 'iqc' ? input.purchaseOrderId ?? null : null,
         supplier_id: scene === 'iqc' ? supplierId : null,
@@ -1553,6 +1766,63 @@ export async function reserveFqcInspection(
     }
     const remain = num(inspectionLine.releasable_qty) - (used.get(line.itemId) ?? 0);
     if (line.qty > remain) return fail(exceedCode, line.itemId);
+  }
+}
+
+/**
+ * R-117：销售出库过账时的 OQC 闸门，仿 `reserveFqcInspection`。
+ *
+ * 只在这个键带上时才校验；不带 oqcInspectionId 的出库过账直接返回，老路径逐字节照旧。
+ * 「要求已存在且未通过」→ OQC_NOT_RELEASABLE；超可放行数量 → OQC_RELEASABLE_EXCEED。
+ * 不写上游状态、不生成下游单据；特批由调用方在记录原因后显式跳过本闸门。
+ */
+export async function reserveOqcInspection(
+  knex: Knex,
+  input: {
+    readonly oqcInspectionId?: string;
+    readonly reason?: string;
+    /** 过账时排除这张出库单自己已占的行，草稿重查也不会被自己的数量挡住。 */
+    readonly excludeDocId?: string;
+    readonly lines: readonly {
+      readonly itemId: string;
+      readonly qty: number;
+    }[];
+  },
+): Promise<void> {
+  if (input.oqcInspectionId === undefined) return;
+  if (input.reason !== undefined && input.reason !== 'sales_issue') {
+    return fail('oqc-not-releasable', 'reason');
+  }
+  const result = await knex.raw<{ rows?: readonly HeaderRow[] }>(
+    `select * from inspection_orders where id = ? for update`, [input.oqcInspectionId],
+  );
+  const order = result.rows?.[0];
+  if (order === undefined || order.scene !== 'oqc' ||
+      (order.status !== 'passed' && order.status !== 'partial')) {
+    return fail('oqc-not-releasable', input.oqcInspectionId);
+  }
+  const locked = await knex.raw<{ rows?: readonly LineRow[] }>(
+    `select * from inspection_lines where order_id = ? for update`, [input.oqcInspectionId],
+  );
+  const lines = locked.rows ?? [];
+  const usedRows = await knex.raw<{
+    rows?: readonly { item_id: string; qty: string | number }[];
+  }>(
+    `select sdl.item_id, sum(sdl.qty) as qty
+       from stock_docs sd
+       join stock_doc_lines sdl on sdl.doc_id = sd.id
+      where sd.oqc_inspection_id = ?
+        and sd.status <> 'void'
+        and sd.id <> ?
+      group by sdl.item_id`,
+    [input.oqcInspectionId, input.excludeDocId ?? ''],
+  );
+  const used = new Map((usedRows.rows ?? []).map((row) => [String(row.item_id), Number(row.qty)]));
+  for (const line of input.lines) {
+    const inspectionLine = lines.find((candidate) => candidate.item_id === line.itemId);
+    if (inspectionLine === undefined) return fail('oqc-not-releasable', line.itemId);
+    const remain = num(inspectionLine.releasable_qty) - (used.get(line.itemId) ?? 0);
+    if (line.qty > remain) return fail('oqc-releasable-exceed', line.itemId);
   }
 }
 

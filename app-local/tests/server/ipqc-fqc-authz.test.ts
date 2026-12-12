@@ -76,14 +76,14 @@ const actionsOf = (
     .flatMap((grant) => grant.actions.map((action) => action.action))
     .sort();
 
-test('加片二资源与授权：七个动作齐全，只有车间拿 view、仓管拿 fqcReceiveView', async ({ app }) => {
+test('加片二资源与授权：八个动作齐全，只有车间拿 view、仓管拿 fqcReceiveView', async ({ app }) => {
   const authz = app.container.resolve(authorizationToken);
   expect(
     authz.compositeResources.list()
       .find((entry) => entry.name === 'inspectionOrders')
       ?.actions.map((action) => action.name).sort(),
   ).toEqual([
-    'complete', 'create', 'fqcReceiveView', 'receiveView', 'update', 'view', 'void',
+    'complete', 'create', 'fqcReceiveView', 'oqcWaive', 'receiveView', 'update', 'view', 'void',
   ]);
   const sets = await authz.permissionSets.list();
   const actions = (role: string) =>
@@ -93,6 +93,13 @@ test('加片二资源与授权：七个动作齐全，只有车间拿 view、仓
   for (const role of ['purchase', 'finance', 'sales', 'quality_inspector', 'quality_manager']) {
     expect(actions(role), `${role} 不该拿 fqcReceiveView`).not.toContain('fqcReceiveView');
   }
+  // R-117：oqcWaive 是 root 直通的窄动作，不写进任何权限集；逐集钉一遍。
+  expect(
+    sets
+      .filter((set) => actionsOf(set.grants as PermissionGrant[], 'inspectionOrders').includes('oqcWaive'))
+      .map((set) => set.key),
+    'oqcWaive 只给 root 直通，不该出现在任何权限集里',
+  ).toEqual([]);
   expect(
     authz.ui.placementOf({ type: 'composite', id: 'inspectionOrders' }),
   ).toBeUndefined();

@@ -50,6 +50,7 @@ const isDevToolServerSource = (file: string): boolean =>
     'server/routes/dev-account-switcher.ts',
     'server/routes/dev-requirements-board.ts',
     'server/routes/dev-confirmations.ts',
+    'server/routes/dev-acceptance.ts',
     'server/routes/dev-feedback.ts',
     'server/routes/dev-tendencies.ts',
     'server/providers/dev-account-switcher.ts',
@@ -60,12 +61,13 @@ const isDevToolClientSource = (file: string): boolean =>
   file.startsWith('client/extensions/dev-account-switcher/') ||
   file.startsWith('client/extensions/dev-requirements-board/') ||
   file.startsWith('client/extensions/dev-confirmations/') ||
+  file.startsWith('client/extensions/dev-acceptance/') ||
   file.startsWith('client/extensions/dev-feedback/') ||
   file.startsWith('client/extensions/dev-design-samples/');
 
 /** 服务端开发工具模块的引入路径（源码里写的是 `.js`）。 */
 const DEV_TOOL_SERVER_MODULE =
-  /\/dev-tools\/|\/dev-account-switcher\.js$|\/dev-requirements-board\.js$|\/dev-confirmations\.js$|\/dev-feedback\.js$|\/dev-tendencies\.js$|\/config\/dev-tools\.js$/u;
+  /\/dev-tools\/|\/dev-account-switcher\.js$|\/dev-requirements-board\.js$|\/dev-confirmations\.js$|\/dev-acceptance\.js$|\/dev-feedback\.js$|\/dev-tendencies\.js$|\/config\/dev-tools\.js$/u;
 
 /** 切换器的代码模块；它的词条表不在此列，语言包那一条另有测试。 */
 const SWITCHER_CODE_MODULE =
@@ -77,6 +79,9 @@ const BOARD_CODE_MODULE =
 
 /** 待确认事项的代码模块；词条表同样只由语言包在开发构建里并入。 */
 const CONFIRMATIONS_CODE_MODULE = /\/dev-confirmations\/(?:index|model)\.js$/u;
+
+/** 待验收事项的代码模块；词条表同样只由语言包在开发构建里并入。 */
+const ACCEPTANCE_CODE_MODULE = /\/dev-acceptance\/(?:index|model|question-card)\.js$/u;
 
 /** 测试反馈的代码模块；词条表同样只由语言包在开发构建里并入。 */
 const FEEDBACK_CODE_MODULE =
@@ -98,6 +103,8 @@ const SERVER_ARTIFACT_MARKERS = [
   'requirements-board',
   'dev/confirmations',
   'dev-confirmations',
+  'dev/acceptance',
+  'dev-acceptance',
   'dev/feedback',
   'dev-feedback',
   'dev/tendencies',
@@ -249,6 +256,38 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
     }
   });
 
+  /**
+   * 反向断言：待验收事项页只在开发构建的路由表里存在。非开发构建里 `import.meta.env.DEV`
+   * 是常量假，下面那整段 `defineAppRoutes` 连同动态引入的页面一起被摇掉 —— 生产模块的
+   * 依赖图里没有这个路由；任何一处改成静态引入或移出开发门，这条测试就红。
+   */
+  it('the acceptance page is reached only by a dynamic import behind the development constant', () => {
+    const loader = 'client/extensions/development-extensions.ts';
+    const source = read(loader);
+    const gate = source.indexOf(
+      'if (!import.meta.env.DEV) return defineAppRoutes([]);',
+    );
+    const pageImport = source.search(
+      /componentLoader:\s*\(\)\s*=>\s*import\(\s*['"]\.\/dev-acceptance\/index\.js['"]/u,
+    );
+    expect(
+      gate,
+      '待验收事项的路由没有「非开发构建直接返回空」这道门。',
+    ).toBeGreaterThan(-1);
+    expect(
+      pageImport,
+      '待验收事项的页面不是开发门之后的动态引入：静态引入会把它带进生产构建的模块图。',
+    ).toBeGreaterThan(gate);
+    for (const file of clientSources) {
+      expect(
+        staticImportSpecifiers(read(file)).filter((specifier) =>
+          ACCEPTANCE_CODE_MODULE.test(specifier),
+        ),
+        `${file} 静态引入了待验收事项的代码模块：生产构建的模块图里不能有这一页。`,
+      ).toEqual([]);
+    }
+  });
+
   it('the feedback page and its floating panel are reached only by dynamic imports behind the development constant', () => {
     const loader = 'client/extensions/development-extensions.ts';
     const source = read(loader);
@@ -345,6 +384,12 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
       );
       expect(
         source,
+        `client/locales/${locale}.ts 没有引入待验收事项的词条表。`,
+      ).toContain(
+        `import acceptance from '../extensions/dev-acceptance/locales/${locale}.js';`,
+      );
+      expect(
+        source,
         `client/locales/${locale}.ts 没有引入测试反馈的词条表。`,
       ).toContain(
         `import feedback from '../extensions/dev-feedback/locales/${locale}.js';`,
@@ -359,7 +404,7 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
         source,
         `client/locales/${locale}.ts 并入 devTools 词条时没有用 import.meta.env.DEV 挡：生产构建的语言包会带上「切换账户」「需求池看板」「待确认事项」「测试反馈」「列表搜索与密度打样」这些文案。`,
       ).toMatch(
-        /\.\.\.\(\s*import\.meta\.env\.DEV\s*\?\s*\{\s*devTools:\s*\{\s*\.\.\.devTools,\s*\.\.\.requirementsBoard,\s*\.\.\.confirmations,\s*\.\.\.feedback,\s*\.\.\.designSamples\s*,?\s*\}\s*,?\s*\}\s*:\s*\{\}\s*\),/u,
+        /\.\.\.\(\s*import\.meta\.env\.DEV\s*\?\s*\{\s*devTools:\s*\{\s*\.\.\.devTools,\s*\.\.\.requirementsBoard,\s*\.\.\.confirmations,\s*\.\.\.acceptance,\s*\.\.\.feedback,\s*\.\.\.designSamples\s*,?\s*\}\s*,?\s*\}\s*:\s*\{\}\s*\),/u,
       );
     }
     for (const file of clientSources.filter(
@@ -388,6 +433,14 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
       ).toEqual(
         expect.not.arrayContaining([
           expect.stringMatching(/dev-confirmations\/locales\//u),
+        ]),
+      );
+      expect(
+        specifiers,
+        `${file} 引入了待验收事项的词条表：词条只能由两份语言包并入。`,
+      ).toEqual(
+        expect.not.arrayContaining([
+          expect.stringMatching(/dev-acceptance\/locales\//u),
         ]),
       );
       expect(

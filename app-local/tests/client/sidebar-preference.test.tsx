@@ -1,11 +1,17 @@
+// @pinned-source-test 本测试钉住下面 import 的 client 源文件；改这些源文件必须选到本测试。
 import { createApp } from '../../client/app.js';
+import { DocumentLanguage } from '../../client/document-language.js';
 import { createAppClientConfig } from '@nocobase/app-client';
 import { defineClientPlugins } from '@nocobase/app-client/plugins';
 import {
   defineAppRuntime,
   resolveAppRuntime,
 } from '@nocobase/app-client/runtime';
-import { createElement, type PropsWithChildren } from 'react';
+import {
+  createElement,
+  type ComponentType,
+  type PropsWithChildren,
+} from 'react';
 import {
   act,
   fireEvent,
@@ -35,6 +41,22 @@ function hook(scope = 'app:/main') {
   return renderHook(() => useSidebarPreference(), {
     wrapper: wrapper(createSidebarPreferenceStore(scope)),
   });
+}
+
+// provider 数组里的 sidebar provider 是 createApp 内的局部包装函数，拿不到它的引用
+// 做 === 比较；按稳定的函数 name 找，不按下标。#872 插入 DocumentLanguage 时
+// 下标取法坏过一次（2026-12-04）。
+const sidebarProviderName = 'AppSidebarPreferenceProvider';
+function sidebarPreferenceProvider(
+  providers: readonly ComponentType<PropsWithChildren>[],
+) {
+  const found = providers.find(
+    (provider) => provider.name === sidebarProviderName,
+  );
+  if (!found) {
+    throw new Error(`provider not found: ${sidebarProviderName}`);
+  }
+  return found;
 }
 
 describe('application sidebar preference', () => {
@@ -185,29 +207,34 @@ describe('runtime sidebar scope', () => {
     },
   );
 
+  async function application(basename: string) {
+    const runtime = await resolveAppRuntime(
+      defineAppRuntime({
+        packageName: '@example/app',
+        createAppConfig: createAppClientConfig,
+        serviceProviders: [],
+        reactProviders: [],
+        routes: [],
+        plugins: defineClientPlugins([]),
+      }),
+      { rawConfig: { app: { basePath: basename } } },
+    );
+    const app = createApp(runtime);
+    await app.start();
+    return app;
+  }
+
   it('provides stable, independent stores from each actual runtime basename', async () => {
     localStorage.clear();
-    async function application(basename: string) {
-      const runtime = await resolveAppRuntime(
-        defineAppRuntime({
-          packageName: '@example/app',
-          createAppConfig: createAppClientConfig,
-          serviceProviders: [],
-          reactProviders: [],
-          routes: [],
-          plugins: defineClientPlugins([]),
-        }),
-        { rawConfig: { app: { basePath: basename } } },
-      );
-      const app = createApp(runtime);
-      await app.start();
-      return app;
-    }
     const a = await application('/studio');
     const b = await application('/Team/Nested');
     try {
-      const providerA = a.renderConfig.reactProviders![1];
-      const providerB = b.renderConfig.reactProviders![1];
+      const providerA = sidebarPreferenceProvider(
+        a.renderConfig.reactProviders!,
+      );
+      const providerB = sidebarPreferenceProvider(
+        b.renderConfig.reactProviders!,
+      );
       const first = renderHook(() => useSidebarPreference(), {
         wrapper: providerA,
       });
@@ -233,6 +260,22 @@ describe('runtime sidebar scope', () => {
     } finally {
       await a.shutdown();
       await b.shutdown();
+    }
+  });
+
+  it('finds providers by identity, not by position', async () => {
+    localStorage.clear();
+    const a = await application('/studio');
+    try {
+      const providers = a.renderConfig.reactProviders!;
+      // #872 把 DocumentLanguage 插在 [1]，按下标取拿到的不再是 sidebar provider。
+      // 这条用 === 钉住那个错位；查找函数一旦退回 providers[1]，下面两条都会红。
+      expect(providers[1]).toBe(DocumentLanguage);
+      const found = sidebarPreferenceProvider(providers);
+      expect(found.name).toBe(sidebarProviderName);
+      expect(found).not.toBe(providers[1]);
+    } finally {
+      await a.shutdown();
     }
   });
 });

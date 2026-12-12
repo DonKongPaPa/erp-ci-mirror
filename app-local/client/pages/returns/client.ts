@@ -40,6 +40,7 @@ export interface ReturnLine {
   readonly sourceLineId: string | null;
   readonly itemId: string;
   readonly warehouseId: string;
+  readonly warehouse: Ref | null;
   readonly batchNo: string;
   /** 来源行数量的快照，页面只读。 */
   readonly qty: number;

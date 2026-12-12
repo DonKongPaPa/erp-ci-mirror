@@ -92,6 +92,27 @@ describe('R-085 加片：侧栏只放公司事务', () => {
     ]);
   });
 
+  // RS-FIN-019：到货追踪是财务域页，收在财务分组里，不占侧栏顶层入口。
+  it('groups deliveryTracking with the other finance pages', () => {
+    const menu = buildRouteNavigation(routes, none);
+    const finance = menu.find(
+      ({ route }) => route.name === 'businessFinance',
+    );
+    expect(finance?.children.map(({ route }) => route.name)).toEqual([
+      'financeRequests',
+      'expenses',
+      'deliveryTracking',
+      'invoiceReceipts',
+      'incomeRecords',
+      'saleInvoiceRecords',
+      'receivableRecons',
+      'payableRecons',
+    ]);
+    expect(menu.some(({ route }) => route.name === 'deliveryTracking')).toBe(
+      false,
+    );
+  });
+
   it('puts the five AI pages in the settings AI category and keeps settings selected there', () => {
     const catalog = buildSettingsCatalog(routes, none);
     const ai = catalog.find((category) => category.route.name === 'settingsAi');
@@ -149,10 +170,12 @@ describe('R-085 加片：侧栏只放公司事务', () => {
         'items',
         'purchaseOrders',
         'purchaseRequests',
+        // R-071 条目 10 / R-015：供应商报价页归采购分组，采购角色多一条侧栏链接。
+        'supplierQuotations',
         'financeRequests',
         'feedback',
       ],
-      links: 10,
+      links: 11,
       direct: 1,
     },
     {

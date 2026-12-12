@@ -1,27 +1,30 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import { PlusIcon, Trash2Icon } from 'lucide-react';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 
+import { ConfirmDialog } from '#components/erp/confirm';
+import { ContactTable } from '#components/erp/contact-table';
+import { DataError } from '#components/erp/data-error';
+import { DictSelect } from '#components/erp/dict-select';
 import {
-  CheckRow,
   FormApi,
   FormField,
   FormGrid,
   ReadonlyField,
 } from '#components/erp/form-dialog';
+import { FormSelect } from '#components/erp/form-select';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 
-import { FormSelect } from '../items/form-parts.js';
 import { useDesktopAutofocus } from '../../hooks/use-desktop-autofocus.js';
 import type { SupplierDetail } from './client.js';
 import type { SupplierDictionaries } from './dictionaries.js';
-import { supplierOptions } from './dictionaries.js';
+import { supplierContactOptions, supplierOptions } from './dictionaries.js';
 import type { SupplierFormValues } from './model.js';
-import { contactRowOf, customFieldRowOf } from './model.js';
+import { contactRowOf, customFieldRowOf, type ContactRow } from './model.js';
 
 /**
  * 供应商表单字段，新建与编辑共用。实体信息与档案字段来自两个地方：名称、税号、地址、
@@ -43,11 +46,17 @@ export function SupplierFields({
   const { t } = useTranslation();
   const firstInputRef = useDesktopAutofocus();
   const values = form.values;
+  // 已有联系人（有服务端 id）先从表单移走，保存时按缺失行发 DELETE；移走前二次确认。
+  const [removing, setRemoving] = useState<ContactRow>();
+  const dropContact = (key: string): void => {
+    form.set('contacts', values.contacts.filter((entry) => entry.key !== key));
+  };
   const { groups, people } = supplierOptions(
     options,
     values.group,
     (key) => t(key),
   );
+  const contactOptions = supplierContactOptions(options, (key) => t(key));
   const entityTypes = [
     { value: 'company', label: t('suppliers.entityType.company') },
     { value: 'person', label: t('suppliers.entityType.person') },
@@ -79,6 +88,7 @@ export function SupplierFields({
 
   return (
     <div className='flex flex-col gap-6'>
+      <DataError error={options.error} onRetry={options.reload} />
       <FormGrid>
         <FormField
           name='name'
@@ -123,9 +133,10 @@ export function SupplierFields({
       <FormGrid>
         <FormField name='group' label={t('suppliers.fields.group')}>
           {(id, invalid) => (
-            <FormSelect
+            <DictSelect
               id={id}
               invalid={invalid}
+              dictType='supplier_group'
               value={values.group}
               options={groups}
               onChange={(next) => form.set('group', next)}
@@ -183,6 +194,17 @@ export function SupplierFields({
             />
           )}
         </FormField>
+        {/* RS-PUR-012：只记旧系统的外部账号标识，不对接、不校验、不联动。 */}
+        <FormField name='legacyAccount' label={t('suppliers.fields.legacyAccount')}>
+          {(id, invalid) => (
+            <Input
+              id={id}
+              aria-invalid={invalid}
+              value={values.legacyAccount}
+              onChange={(event) => form.set('legacyAccount', event.target.value)}
+            />
+          )}
+        </FormField>
         <FormField name='status' label={t('erp.fields.status')}>
           {(id, invalid) => (
             <FormSelect
@@ -230,22 +252,32 @@ export function SupplierFields({
         ) : null}
         {values.customFields.map((row, index) => (
           <div key={row.key} className='flex items-end gap-2'>
-            <Input className='min-w-0 flex-1'
-              aria-label={`${t('suppliers.custom.name')} ${index + 1}`}
-              value={row.name}
-              onChange={(event) => form.set('customFields', [
-                ...values.customFields.slice(0, index),
-                { ...row, name: event.target.value },
-                ...values.customFields.slice(index + 1),
-              ])} />
-            <Input className='min-w-0 flex-1'
-              aria-label={`${t('suppliers.custom.value')} ${index + 1}`}
-              value={row.value}
-              onChange={(event) => form.set('customFields', [
-                ...values.customFields.slice(0, index),
-                { ...row, value: event.target.value },
-                ...values.customFields.slice(index + 1),
-              ])} />
+            <label className='flex min-w-0 flex-1 flex-col gap-1'>
+              <span className='text-xs text-muted-foreground'>
+                {t('suppliers.custom.name')}
+              </span>
+              <Input
+                aria-label={`${t('suppliers.custom.name')} ${index + 1}`}
+                value={row.name}
+                onChange={(event) => form.set('customFields', [
+                  ...values.customFields.slice(0, index),
+                  { ...row, name: event.target.value },
+                  ...values.customFields.slice(index + 1),
+                ])} />
+            </label>
+            <label className='flex min-w-0 flex-1 flex-col gap-1'>
+              <span className='text-xs text-muted-foreground'>
+                {t('suppliers.custom.value')}
+              </span>
+              <Input
+                aria-label={`${t('suppliers.custom.value')} ${index + 1}`}
+                value={row.value}
+                onChange={(event) => form.set('customFields', [
+                  ...values.customFields.slice(0, index),
+                  { ...row, value: event.target.value },
+                  ...values.customFields.slice(index + 1),
+                ])} />
+            </label>
             <Button type='button' variant='ghost' size='sm'
               aria-label={`${t('suppliers.custom.remove')} ${index + 1}`}
               onClick={() => form.set('customFields',
@@ -289,89 +321,32 @@ export function SupplierFields({
             {t('suppliers.contact.empty')}
           </p>
         ) : (
-          <div className='flex flex-col gap-3'>
-            {values.contacts.map((row, index) => (
-              <div
-                key={row.key}
-                className='grid gap-2 rounded-lg border p-3 sm:grid-cols-2'
-              >
-                <Input
-                  aria-label={`${t('erp.fields.name')} ${index + 1}`}
-                  aria-invalid={form.errors[`contacts.${row.key}.name`] !== undefined}
-                  value={row.name}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, name: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <Input
-                  aria-label={`${t('suppliers.contact.title')} ${index + 1}`}
-                  value={row.title}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, title: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <Input
-                  aria-label={`${t('erp.fields.phone')} ${index + 1}`}
-                  value={row.phone}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, phone: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <Input
-                  aria-label={`${t('erp.fields.email')} ${index + 1}`}
-                  value={row.email}
-                  onChange={(event) =>
-                    form.set('contacts', [
-                      ...values.contacts.slice(0, index),
-                      { ...row, email: event.target.value },
-                      ...values.contacts.slice(index + 1),
-                    ])
-                  }
-                />
-                <div className='flex items-center justify-between gap-2 sm:col-span-2'>
-                  <CheckRow
-                    label={t('suppliers.contact.setPrimary')}
-                    checked={row.isPrimary}
-                    onCheckedChange={(checked) =>
-                      form.set('contacts', [
-                        ...values.contacts.slice(0, index),
-                        { ...row, isPrimary: checked },
-                        ...values.contacts.slice(index + 1),
-                      ])
-                    }
-                  />
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='sm'
-                    aria-label={`${t('suppliers.contact.remove')} ${index + 1}`}
-                    onClick={() =>
-                      form.set(
-                        'contacts',
-                        values.contacts.filter((entry) => entry.key !== row.key),
-                      )
-                    }
-                  >
-                    <Trash2Icon aria-hidden='true' />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
+          <ContactTable
+            rows={values.contacts}
+            errors={form.errors}
+            onChange={(next) => form.set('contacts', next)}
+            onRemove={(row, index) => {
+              if (row.id === undefined) dropContact(row.key);
+              else setRemoving(values.contacts[index]);
+            }}
+            socialMediaOptions={contactOptions.socialMediaTypes}
+            decisionRoleOptions={contactOptions.decisionRoles}
+          />
         )}
       </section>
+
+      <ConfirmDialog
+        open={removing !== undefined}
+        title={t('suppliers.contact.removeTitle', { name: removing?.name ?? '' })}
+        description={t('suppliers.contact.removeDescription')}
+        confirmLabel={t('suppliers.contact.remove')}
+        busy={false}
+        onCancel={() => setRemoving(undefined)}
+        onConfirm={() => {
+          if (removing !== undefined) dropContact(removing.key);
+          setRemoving(undefined);
+        }}
+      />
     </div>
   );
 }

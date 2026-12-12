@@ -3,6 +3,7 @@ import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
 import { PageContainer } from '#components/page-container';
+import { PageHeader } from '#components/page-header';
 import { Button } from '#components/ui/button';
 import {
   Collapsible,
@@ -33,6 +34,8 @@ export interface DashboardProps {
   /** R-086 第三批复刻：被忽略的提醒与回写；只在有账户偏好时传入。 */
   readonly ignoredReminders?: readonly string[];
   readonly onIgnoredRemindersChange?: (next: readonly string[]) => void;
+  /** RS-HOM-007：全局提醒天数偏好，只定页签默认天数、不授予权限。 */
+  readonly reminderDays?: number;
 }
 
 /**
@@ -43,10 +46,15 @@ export interface DashboardProps {
  */
 const CELL_SPANS: Readonly<Record<WidgetId, string>> = {
   quickActions: 'col-span-12 xl:col-span-8',
+  // R-086 复刻补齐（RS-HOM-001）：两张统计卡在块内 sm 起并排，块本身与快捷入口同宽。
+  financeStats: 'col-span-12 xl:col-span-8',
   myTasks: 'order-first col-span-12 md:order-none md:col-span-6 xl:col-span-4',
   deliveryReminders: 'col-span-12 xl:col-span-8',
   favoriteReports: 'col-span-12 md:col-span-6 xl:col-span-4',
   inventoryShortcuts: 'col-span-12 xl:col-span-8',
+  reminderTabs: 'col-span-12',
+  // 月历的格子要留够宽度；窄屏整行堆叠，宽屏占八栏，当天条目就在下方同块里。
+  calendar: 'col-span-12 xl:col-span-8',
 };
 
 interface RenderUnit {
@@ -81,6 +89,7 @@ export function Dashboard({
   onChange,
   ignoredReminders,
   onIgnoredRemindersChange,
+  reminderDays,
 }: DashboardProps): ReactElement {
   const { t, i18n } = useTranslation();
   const [adjustOpen, setAdjustOpen] = useState(false);
@@ -107,18 +116,16 @@ export function Dashboard({
     // 页面占满外壳给的内容区，不套限宽（R-093 第 1 节第 1 条）；留白按档位显式分三档
     // （手机 16、桌面 24、大屏 32），比外壳默认的 sm:p-6 md:p-8 更贴指引的分档。
     <PageContainer className='p-4 sm:p-4 md:p-6 xl:p-8'>
-      <header className='flex flex-wrap items-end justify-between gap-3'>
-        <div className='flex flex-col gap-1'>
-          <h1 className='font-heading text-2xl font-semibold'>
-            {t('dashboard.greeting')}
-          </h1>
-          <p className='text-sm text-muted-foreground'>{today}</p>
-        </div>
-        <Button variant='outline' onClick={() => setAdjustOpen(true)}>
-          <SlidersHorizontal />
-          {t('dashboard.adjust')}
-        </Button>
-      </header>
+      <PageHeader
+        title={t('dashboard.greeting')}
+        description={today}
+        actions={
+          <Button variant='outline' onClick={() => setAdjustOpen(true)}>
+            <SlidersHorizontal />
+            {t('dashboard.adjust')}
+          </Button>
+        }
+      />
       {effective.length === 0 ? (
         <p className='text-sm text-muted-foreground'>{t('dashboard.empty')}</p>
       ) : (
@@ -156,6 +163,7 @@ export function Dashboard({
                         mergedInventory={unit.mergedInventory}
                         ignoredReminders={ignoredReminders}
                         onIgnoredRemindersChange={onIgnoredRemindersChange}
+                        reminderDays={reminderDays}
                       />
                     </CollapsibleContent>
                   </Collapsible>

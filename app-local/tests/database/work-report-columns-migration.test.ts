@@ -31,4 +31,20 @@ describe('R-023 复刻补齐 报工三列迁移', () => {
       }
     },
   });
+
+  // RS-MFG-013：设备列已在上一支迁移建过，这一支只补备注列。
+  describeMigration('202612040002_add_work_report_note', {
+    sources,
+    up: async ({ expectCollection }) => {
+      await expectCollection('workReports').toExist();
+      await expectCollection('workReports').toHaveField('note', {
+        type: 'string',
+        nullable: true,
+      });
+    },
+    down: async ({ expectCollection }) => {
+      await expectCollection('workReports').toExist();
+      await expectCollection('workReports').not.toHaveField('note');
+    },
+  });
 });
