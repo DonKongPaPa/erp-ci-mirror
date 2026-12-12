@@ -156,7 +156,11 @@ const getSession = vi.fn(async () => ({ data: null }));
 
 function LocationProbe(): ReactElement {
   const location = useLocation();
-  return <span data-testid='location'>{location.pathname}</span>;
+  return (
+    <span data-testid='location'>
+      {`${location.pathname}${location.search}`}
+    </span>
+  );
 }
 
 async function renderAt(route: string, grants: AuthorizationSnapshot) {
@@ -1592,6 +1596,51 @@ describe('R-071 条目 4：出入库列表的入库方、物品摘要、金额�
       () => expect(calls('GET', 'stock-docs').at(-1)?.query).toMatchObject({ sourceId: 'order-1' }),
       WAIT,
     );
+  });
+
+  it('类型筛选写进请求与地址栏，选「全部」后移除（RS-INV-009 / 016）', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'stock-docs'
+        ? pageOf([listed()])
+        : lookups(call);
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders', keeper);
+    await screen.findByText('Sample Supplier', {}, WAIT);
+
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+    // 选项与新建单据用同一份字典：入库方向四种原因都在。
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }, WAIT));
+    for (const label of [
+      'Purchase receipt',
+      'Production receipt',
+      'Sales return',
+      'Other inbound',
+    ])
+      expect(await screen.findByRole('option', { name: label }, WAIT)).toBeVisible();
+    await user.click(screen.getByRole('option', { name: 'Purchase receipt' }));
+    await waitFor(
+      () =>
+        expect(calls('GET', 'stock-docs').at(-1)?.query).toMatchObject({
+          docType: 'in',
+          reason: 'purchase_receipt',
+        }),
+      WAIT,
+    );
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      'reason=purchase_receipt',
+    );
+
+    // 选「全部」与其它筛选一样把这个键从地址栏与请求里去掉。
+    await user.click(screen.getByRole('combobox', { name: 'Type' }));
+    await user.click(await screen.findByRole('option', { name: 'All' }, WAIT));
+    await waitFor(
+      () =>
+        expect(calls('GET', 'stock-docs').at(-1)?.query).not.toHaveProperty(
+          'reason',
+        ),
+      WAIT,
+    );
+    expect(screen.getByTestId('location')).not.toHaveTextContent('reason=');
   });
 });
 describe('R-071 条目 3：出库单物流与销售员、明细辅助单位', () => {

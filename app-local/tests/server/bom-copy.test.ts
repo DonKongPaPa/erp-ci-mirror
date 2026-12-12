@@ -14,8 +14,9 @@ import { createStandaloneServer } from '../../server/standalone.js';
 
 /**
  * RS-ITM-023：BOM 详情复制。新端点 `POST /boms/:id/copy`：
- * 重发单号、版本名换成 `<原版本>-copy`（重复复制顺延 `-copy2`），成品与生效区间照抄，
- * 配件行含损耗率一起复制；默认位、工序区与附件不复制。源单不变。
+ * 重发单号、版本名换成 `<原版本>-copy`（重复复制顺延 `-copy2`），成品照抄，
+ * 生效区间不照抄（源结束日的次日开始、结束日为空），配件行含损耗率一起复制；
+ * 默认位、工序区与附件不复制。源单不变。
  * 授权只要 boms.create（它已含 BOM 两张表的读授权），没有 create 的会话 403。
  */
 const test = createAppTest({
@@ -85,8 +86,8 @@ test('RS-ITM-023：复制生成新单号与新版本，行与损耗率照抄，�
   expect(copied).toMatchObject({
     version: `${version}-copy`,
     product: { id: product.id },
-    effectiveFrom: '2026-03-01',
-    effectiveTo: '2026-09-30',
+    effectiveFrom: '2026-10-01',
+    effectiveTo: null,
     dailyOutput: 12,
     remark: '要复制的 BOM',
     isDefault: false,
@@ -107,8 +108,21 @@ test('RS-ITM-023：复制生成新单号与新版本，行与损耗率照抄，�
   expect(copied.operations).toEqual([]);
   expect(copied.files).toEqual([]);
 
+  // R019-05：新版本从源结束日次日起、此后一直生效，再复制一份会重叠。
+  const overlapping = await admin.fetch(copyPath(sourceId), write({}, 'POST'));
+  expect(overlapping.status).toBe(422);
+  expect((await jsonOf(overlapping)).error?.reason).toBe('BOM_EFFECTIVE_OVERLAP');
+
+  // 停用第一份后它不再参与比较，版本名顺延 -copy2。
+  expect((await admin.fetch(`/boms/${String(copied.id)}/void`, write({
+    reason: '让出区间做第二次复制',
+  }))).status).toBe(200);
   const second = await jsonOf(await admin.fetch(copyPath(sourceId), write({}, 'POST')));
-  expect(second.version).toBe(`${version}-copy2`);
+  expect(second).toMatchObject({
+    version: `${version}-copy2`,
+    effectiveFrom: '2026-10-01',
+    effectiveTo: null,
+  });
 
   // 源单一个字节都不变，默认位还在它身上。
   const sourceAfter = await jsonOf(await admin.fetch(`/boms/${sourceId}`, get()));

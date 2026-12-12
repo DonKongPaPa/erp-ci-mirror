@@ -372,6 +372,8 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
       <FeedbackForm
         className='flex flex-col gap-6'
         error={error}
+        // FeedbackForm 只按状态码给通用句；这里已按 2.8 取好服务端文案，直接原样展示。
+        errorContent={error === undefined ? undefined : <p>{error}</p>}
         submitting={busy}
         onSubmit={(event) => {
           event.preventDefault();

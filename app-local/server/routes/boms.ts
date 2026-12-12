@@ -34,6 +34,7 @@ import {
   BomListQuery,
   BomListSchema,
   BomSchema,
+  CopyBomBody,
   CreateBomBody,
   EffectiveQuery,
   ExplodeQuery,
@@ -66,6 +67,7 @@ const RULE_STATUS: Readonly<
   'line-duplicated': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   cycle: { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'not-effective': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'effective-overlap': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'bom-inactive': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'item-not-found': { status: 'NOT_FOUND' },
   'file-not-found': { status: 'NOT_FOUND' },
@@ -83,6 +85,7 @@ const REASON: Readonly<Record<BomRuleCode, string>> = {
   'line-duplicated': 'BOM_LINE_DUPLICATED',
   cycle: 'BOM_CYCLE',
   'not-effective': 'BOM_NOT_EFFECTIVE',
+  'effective-overlap': 'BOM_EFFECTIVE_OVERLAP',
   'bom-inactive': 'BOM_INACTIVE',
   'item-not-found': 'ITEM_NOT_FOUND',
   'file-not-found': 'FILE_NOT_FOUND',
@@ -94,6 +97,35 @@ const REASON: Readonly<Record<BomRuleCode, string>> = {
 
 const camelOf = (code: BomRuleCode): string =>
   code.replace(/-([a-z])/gu, (_, letter: string) => letter.toUpperCase());
+
+/**
+ * `effective-overlap` 的 detail 由 provider 编码成 JSON：
+ * 撞上已有版本时带 `{ version, from, to }`，复制源版本无结束日时带 `{ open: true, version }`。
+ * 其它规则码的 detail 仍是纯字段名，不走这里。
+ */
+interface EffectiveOverlapDetail {
+  readonly version: string;
+  readonly from?: string;
+  readonly to?: string | null;
+  readonly open?: boolean;
+}
+
+function effectiveOverlapDetail(detail: string | undefined): EffectiveOverlapDetail | undefined {
+  if (detail === undefined) return undefined;
+  try {
+    const parsed = JSON.parse(detail) as Partial<EffectiveOverlapDetail>;
+    if (typeof parsed.version !== 'string') return undefined;
+    if (parsed.open === true) return { version: parsed.version, open: true };
+    if (typeof parsed.from !== 'string') return undefined;
+    return {
+      version: parsed.version,
+      from: parsed.from,
+      to: typeof parsed.to === 'string' ? parsed.to : null,
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 export const objectResponse = (
   schema: Parameters<typeof resolver>[0],
@@ -116,19 +148,40 @@ export function bomApiError(
 ): ApiError {
   if (!(error instanceof BomRuleError)) throw error;
   const rule = RULE_STATUS[error.code];
+  const overlap = error.code === 'effective-overlap'
+    ? effectiveOverlapDetail(error.detail)
+    : undefined;
+  const message = overlap?.open === true
+    ? translate('boms.errors.effectiveOverlapOpen', {
+        version: overlap.version,
+        defaultValue: error.message,
+      })
+    : overlap !== undefined
+      ? translate('boms.errors.effectiveOverlap', {
+          version: overlap.version,
+          from: overlap.from,
+          to: overlap.to ?? '9999-12-31',
+          defaultValue: error.message,
+        })
+      : translate(`boms.errors.${camelOf(error.code)}`, {
+          reason: error.detail ?? '',
+          defaultValue: error.message,
+        });
   return new ApiError({
     status: rule.status,
     reason: REASON[error.code],
     domain: 'boms',
     message: error.message,
-    localizedMessage: {
-      locale,
-      message: translate(`boms.errors.${camelOf(error.code)}`, {
-        reason: error.detail ?? '',
-        defaultValue: error.message,
-      }),
-    },
-    metadata: error.detail === undefined ? undefined : { reason: error.detail },
+    localizedMessage: { locale, message },
+    // reason 给人读；版本号与区间这类结构化信息另放 conflict，不塞进 reason。
+    metadata: overlap !== undefined
+      ? {
+          reason: message,
+          conflict: overlap.open === true
+            ? { version: overlap.version, open: true }
+            : { version: overlap.version, from: overlap.from, to: overlap.to ?? null },
+        }
+      : error.detail === undefined ? undefined : { reason: error.detail },
     ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
     cause: error,
   });
@@ -397,17 +450,24 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['BOM'],
         summary: 'Copy a BOM into a new active version',
         description:
-          'Requires boms.create. Issues a new docNo and a new version name (`-copy`, `-copy2`, ...), copies the product, effective range, daily output, group, remark and lines with their loss rates; the default flag, operations and files are not copied. A missing source is 404 BOM_NOT_FOUND.',
+          'Requires boms.create. Issues a new docNo and a new version name (`-copy`, `-copy2`, ...), copies the product, daily output, group, remark and lines with their loss rates. The effective range is taken from the body when given; otherwise a source with an end date yields a copy from the next day with no end, and a source that stays effective forever is refused because no start can be derived. The default flag, operations and files are not copied. A missing source is 404 BOM_NOT_FOUND; an overlapping range is 422 BOM_EFFECTIVE_OVERLAP.',
         operationId: 'copyBom',
         responses: {
           '201': objectResponse(BomSchema, 'The copied BOM'),
+          '400': apiErrorResponse(400),
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '404': apiErrorResponse(404),
           '409': apiErrorResponse(409),
+          '422': unprocessableResponse,
           '500': apiErrorResponse(500),
         },
       }),
+      async (context, next) => {
+        await authorizeBoms(context, 'create');
+        await next();
+      },
+      apiValidator('json', CopyBomBody),
       async (context) => {
         await authorizeBoms(context, 'create');
         const session = context.get('auth');
@@ -416,7 +476,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         }
         const row = await withBomErrors(context, async () =>
           await mutations.copy(
-            context.req.param('id'), String(session.user.id), operationOf(context),
+            context.req.param('id'),
+            String(session.user.id),
+            context.req.valid('json'),
+            operationOf(context),
           ));
         return context.json(row, 201);
       },

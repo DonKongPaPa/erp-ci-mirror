@@ -38,6 +38,24 @@ const notFound = () => new Response(null, { status: 404 });
 const page = (...items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 20 });
 const L = enUS.boms;
 
+/** RS-ITM-023：只把 CSV 下载函数换成替身，toCsv 保持真实，才能断言导出的列与文件名。 */
+const csv = vi.hoisted(() => ({
+  download: vi.fn<(filename: string, content: string) => void>(),
+}));
+vi.mock('../../client/components/erp/list-import-export-csv.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('../../client/components/erp/list-import-export-csv.js')
+    >();
+  return { ...actual, downloadCsv: csv.download };
+});
+
+/** CSV 首行是列标签；末尾有 CRLF，trimEnd 后按行拆开就是表头 + 数据行。 */
+function csvParts(content: string): { labels: string[]; rows: string[] } {
+  const [labels, ...rows] = content.replace(/^\uFEFF/u, '').trimEnd().split('\r\n');
+  return { labels: labels.split(','), rows };
+}
+
 type Raw = Record<string, unknown>;
 
 const PRODUCT = {
@@ -123,6 +141,8 @@ const craft: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [grant('boms', ['view', 'explode']), grant('items', ['view'])],
 };
+/** 没有任何 BOM 动作：列表与详情都不该出现导出入口。 */
+const nobody: AuthorizationSnapshot = { unrestricted: false, permissions: [] };
 /** 计划经理：与工艺同样的读权限。 */
 const planning: AuthorizationSnapshot = {
   unrestricted: false,
@@ -192,6 +212,7 @@ async function choose(
 beforeEach(() => {
   api.mockClear();
   getSession.mockClear();
+  csv.download.mockClear();
   handlers = {
     'GET items': () => page(PRODUCT, STEEL, BOLT),
     'GET boms': () => page(listRow()),
@@ -256,6 +277,47 @@ describe('R-019 波 2 BOM 页面', () => {
     expect(
       screen.queryByRole('button', { name: L.actions.copy }),
     ).not.toBeInTheDocument();
+  });
+
+  it('RS-ITM-023：详情导出当前这一张 BOM，文件名与列跟列表一致', async () => {
+    const user = userEvent.setup();
+    await renderAt('/boms/b1', admin);
+    expect(await screen.findByText('BOM-20261128-0001', {}, WAIT)).toBeVisible();
+    // 详情是盖在列表上的子路由，列表的导出按钮还在 DOM 里；只点详情这一层的。
+    const layer = document.querySelector<HTMLElement>(
+      '[data-slot="route-child-page"]',
+    )!;
+    await user.click(
+      await within(layer).findByRole('button', { name: enUS.erp.listExport }, WAIT),
+    );
+    await waitFor(() => expect(csv.download).toHaveBeenCalledTimes(1), WAIT);
+    const [filename, content] = csv.download.mock.calls[0]!;
+    // 列表的命名规则是 `<种类>.csv`，详情复用同一个文件名。
+    expect(filename).toBe('boms.csv');
+    const { labels, rows } = csvParts(content);
+    // 列与列表导出逐列一致（列表导出列见 boms/index.tsx 的 exportColumns）。
+    expect(labels).toEqual([
+      L.columns.docNo,
+      L.fields.version,
+      L.fields.product,
+      L.fields.effectiveFrom,
+      L.fields.effectiveTo,
+      L.fields.dailyOutput,
+      L.fields.group,
+      enUS.erp.fields.status,
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain('BOM-20261128-0001');
+  });
+
+  it('RS-ITM-023：没有 boms.view 的会话在详情看不到导出', async () => {
+    await renderAt('/boms/b1', nobody);
+    // 页面壳照常渲染，只是没有导出入口、也不去读这张 BOM。
+    expect(await screen.findByText(L.detailTitle, {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: enUS.erp.listExport }),
+    ).not.toBeInTheDocument();
+    expect(calls('GET', 'boms/b1')).toEqual([]);
   });
 
   it('列表按成品与状态筛选，只发端点支持的查询参数', async () => {
@@ -347,6 +409,51 @@ describe('R-019 波 2 BOM 页面', () => {
       expect(stored.created, `${key} 不该由页面提交`).not.toHaveProperty(key);
     expect(await screen.findByText('BOM-20261128-0002', {}, WAIT)).toBeVisible();
     expect(screen.getByTestId('location')).toHaveTextContent('/boms/b9');
+  });
+
+  it('新建撞上生效区间时显示服务端翻好的工艺文案', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'POST boms': () => Response.json({
+        error: {
+          reason: 'BOM_EFFECTIVE_OVERLAP',
+          message: 'BOM rule violated: effective-overlap',
+          localizedMessage: {
+            locale: 'zh-CN',
+            message: '生效日期与版本 V1（2026-11-01 至 2026-11-30）重叠：同一成品同一天只能有一版生效。',
+          },
+        },
+      }, { status: 422 }),
+    };
+    await renderAt('/boms/new', admin);
+
+    await choose(user, L.fields.product, `${PRODUCT.code} ${PRODUCT.name}`);
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.version }, WAIT),
+      'A',
+    );
+    fireEvent.change(
+      await screen.findByLabelText(L.fields.effectiveFrom, {}, WAIT),
+      { target: { value: '2026-11-01' } },
+    );
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.addLine }, WAIT),
+    );
+    await choose(
+      user,
+      L.fields.itemInLine.replace('{{row}}', '1'),
+      `${STEEL.code} ${STEEL.name}`,
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.qtyInLine.replace('{{row}}', '1') }, WAIT),
+      '2',
+    );
+    await user.click(await screen.findByRole('button', { name: L.actions.save }, WAIT));
+
+    expect(await screen.findByRole('alert', WAIT)).toHaveTextContent(
+      '生效日期与版本 V1（2026-11-01 至 2026-11-30）重叠',
+    );
   });
 
   it('uses shared number fields for daily output, line quantity and loss rate', async () => {
@@ -597,11 +704,11 @@ describe('R-019 波 2 BOM 页面', () => {
     expect(dialog).toBeInTheDocument();
   });
 
-  it('展开层级有 1/2/3/4/全部五档，选 2 只请求两阶，导出按钮不出现', async () => {
+  it('展开层级有 1/2/3/4/全部五档，选 2 只请求两阶，展开结果不提供导出', async () => {
     const user = userEvent.setup();
     await renderAt('/boms/b1', admin);
     await user.click(await screen.findByRole('button', { name: L.actions.explode }, WAIT));
-    await screen.findByRole('dialog', { name: L.explode.title }, WAIT);
+    const dialog = await screen.findByRole('dialog', { name: L.explode.title }, WAIT);
     await user.click(await screen.findByRole('combobox', { name: L.explode.levels }, WAIT));
     for (const count of ['1', '2', '3', '4']) {
       expect(
@@ -621,7 +728,8 @@ describe('R-019 波 2 BOM 页面', () => {
       () => expect(calls('GET', 'boms/explode').at(-1)?.query?.levels).toBe('2'),
       WAIT,
     );
-    expect(screen.queryByRole('button', { name: /export/iu })).toBeNull();
+    // 详情头部有自己的导出；这里守的是展开结果里没有导出。
+    expect(within(dialog).queryByRole('button', { name: /export/iu })).toBeNull();
   });
 
   it('展开结构有价格键时画金额列；成环则整次失败并给出提示', async () => {

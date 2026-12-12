@@ -61,6 +61,32 @@ export interface FeedbackSnapshot {
   readonly scores?: Readonly<Record<string, number>>;
 }
 
+/**
+ * 端点响应缺字段时补成页面能渲染的快照：版本不一致、数据源缺失的空结果、旧夹具都会缺
+ * `items` / `checklist` / `seen` / `counts`。缺列表按空数组、缺计数按 0，页面显示空态，
+ * 不在 `checklist.map` 上抛 TypeError。
+ */
+export function normalizeFeedbackSnapshot(
+  value: Partial<FeedbackSnapshot> | null | undefined,
+): FeedbackSnapshot {
+  const counts: Partial<Record<FeedbackStatus, number>> = value?.counts ?? {};
+  return {
+    generatedAt: typeof value?.generatedAt === 'string' ? value.generatedAt : '',
+    items: Array.isArray(value?.items) ? value.items : [],
+    checklist: Array.isArray(value?.checklist) ? value.checklist : [],
+    seen:
+      typeof value?.seen === 'object' && value.seen !== null ? value.seen : {},
+    counts: {
+      new: counts.new ?? 0,
+      accepted: counts.accepted ?? 0,
+      fixed: counts.fixed ?? 0,
+      wontfix: counts.wontfix ?? 0,
+      duplicate: counts.duplicate ?? 0,
+    },
+    ...(value?.scores === undefined ? {} : { scores: value.scores }),
+  };
+}
+
 export const STATUS_ORDER: readonly FeedbackStatus[] = [
   'new',
   'accepted',

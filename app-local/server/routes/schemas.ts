@@ -1532,6 +1532,16 @@ export const CreateBomBody = z.object({
 });
 export type CreateBomBodyInput = z.infer<typeof CreateBomBody>;
 
+/**
+ * R019-05：复制请求可带生效区间；带了就按请求建，没带时才由服务端推导
+ * （源版本有结束日取其次日、结束日为空；源版本此后一直生效则拒绝并要求先设结束日期）。
+ */
+export const CopyBomBody = z.object({
+  effectiveFrom: bomDate.optional(),
+  effectiveTo: bomDate.nullable().optional(),
+});
+export type CopyBomBodyInput = z.infer<typeof CopyBomBody>;
+
 export const UpdateBomBody = z.object({
   version: z.string().min(1).max(16).optional(),
   isDefault: z.boolean().optional(),

@@ -530,6 +530,9 @@ const enUS = {
       lineDuplicated: 'The same item cannot appear twice in one BOM.',
       cycle: 'The child BOM points back to itself or forms a cycle.',
       notEffective: 'No BOM version is effective on that date.',
+      // R019-05: effective ranges of a product's active versions must not overlap.
+      effectiveOverlap: 'Effective dates overlap version {{version}} ({{from}} to {{to}}): only one version of a product can be effective on any given day.',
+      effectiveOverlapOpen: 'Version {{version}} stays effective indefinitely: set an end date on the original version before copying. Only one version of a product can be effective on any given day.',
       bomInactive: 'The child BOM is inactive; choose another.',
       itemNotFound: 'That item does not exist or is inactive.',
       fileNotFound: 'That attachment does not exist.',

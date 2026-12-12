@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { useState, type ReactElement } from 'react';
 import { beforeEach, expect, it } from 'vitest';
 
+import { APP_TIME_ZONE } from '../../client/config/app.js';
 import QualityPage from '../../client/pages/quality/index.js';
 import enUS from '../../client/locales/en-US.js';
 import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
@@ -700,7 +701,11 @@ it.each([
       await insertTicket(server, createdAt);
     },
   });
+  // 实现走全站固定时区的 dateText（带年份）；期望用同一组选项与同一时区算，
+  // 不跟运行机器的本地时区走，也不写死某个时区的文本。
   const expected = new Intl.DateTimeFormat(locale, {
+    timeZone: APP_TIME_ZONE,
+    year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',

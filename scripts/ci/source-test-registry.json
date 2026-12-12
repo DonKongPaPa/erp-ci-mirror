@@ -1,6 +1,18 @@
 {
   "version": 1,
   "note": "S2 显式「源文件 → 测试」登记：命中的源文件一定选到登记的测试；登记表之外仍走 test-modules.json 的旧 rules（含 moduleTokens/areaToken 派生）。只登记有固定测试组的路径：带 derive 的规则、dependencyManifest 的全量规则留在旧 rules 里，避免固定清单取代派生覆盖。",
+  "mirrorAbsentTests": {
+    "tests/project/ci-mirror.test.ts": "读 scripts/dev/ci-mirror.sh（镜像工具自己的测试）；scripts/dev/ci-mirror.sh 的 APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/project/compliance-audit.test.ts": "读 scripts/compliance/ 与 .agents/rules/ 的治理规则；APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/project/confirmations-list-valid.test.ts": "读 HANDOFF/tasks/confirmations.json 与本机 .local/confirmations/state.json；APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/project/demo-coverage.test.ts": "读 scripts/dev/demo-data/ 下的注入器与数据集（演示数据覆盖）；APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/project/deploy-dist-configs.test.ts": "读 scripts/release/ 下的发布脚本（在 /tmp 的假仓库里真跑）；APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/project/dev-acceptance-checklist.test.ts": "读 HANDOFF/tasks/acceptance-checklist.json 与 wiki/ 的复刻功能语义清单；APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/project/gate-fast-stage.test.ts": "读 .agents/rules/verification.md 的闸门分阶段规则；APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/project/sync-query-guard.test.ts": "读 .agents/rules/verification.md（镜像不带 .agents/）；APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/project/test-tiering.test.ts": "读 wiki/ 的测试分流台账与设计文档；APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/client/material-shortage-registration.test.ts": "模块顶层读 HANDOFF/tasks/feature-registry.json（镜像不带 HANDOFF/）；APP_LOCAL_EXCLUDED 有意不导出。"
+  },
   "entries": [
     {
       "id": "pageTitles",
@@ -223,6 +235,20 @@
       ],
       "tests": [
         "tests/client/suppliers-page.test.tsx"
+      ]
+    },
+    {
+      "id": "demoCoverage",
+      "sources": [
+        "app-local/server/providers/items.ts",
+        "app-local/server/providers/boms.ts",
+        "app-local/server/providers/partners.ts",
+        "app-local/server/providers/inventory.ts",
+        "app-local/server/providers/biz-dict.ts",
+        "app-local/server/providers/product-units.ts"
+      ],
+      "tests": [
+        "tests/project/demo-coverage.test.ts"
       ]
     }
   ]

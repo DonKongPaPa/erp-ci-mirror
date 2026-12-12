@@ -195,7 +195,7 @@ describe('R-020 库存明细查询', () => {
     expect(await screen.findByText('Reference amount', {}, WAIT)).toBeVisible();
     for (const [header, value] of [
       ['On hand', '42'], ['Sales occupied', '10'], ['Available', '32'],
-      ['Purchase in transit', '25'], ['Projected available', '57'], ['Reference amount', '525.00'],
+      ['Purchase in transit', '25'], ['Projected available', '57'], ['Reference amount', '¥525.00'],
     ] as const) {
       expect(await screen.findByRole('columnheader', { name: header }, WAIT)).toBeVisible();
       expect(await screen.findByText(value, {}, WAIT)).toBeVisible();

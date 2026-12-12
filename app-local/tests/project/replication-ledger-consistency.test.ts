@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -14,6 +15,22 @@ const ledgerFile = path.join(
   '需求',
   '复刻功能语义清单.md',
 );
+
+/**
+ * 脱敏镜像（R-049）的导出白名单只有 app-local 与 scripts，不带 wiki/。
+ * 清单文件在镜像检出里必然不存在；跳过条件只看这个文件本身，不看 CI_MIRROR 等
+ * 环境变量 —— 完整检出（本机、主仓库）里文件存在，整份守门照常全量跑。
+ */
+const LEDGER_SKIP_REASON =
+  '清单文件不存在：脱敏镜像不带 wiki/，跳过整份守门而不是在模块顶层抛 ENOENT';
+
+function ledgerSkipReason(file: string): string | null {
+  return existsSync(file) ? null : LEDGER_SKIP_REASON;
+}
+
+const skipReason = ledgerSkipReason(ledgerFile);
+const ledgerText = skipReason === null ? readFileSync(ledgerFile, 'utf8') : '';
+
 
 /** 编号规则：差距状态只用这六个词；多一个词就是台账自己坏掉了。 */
 const STATUSES = [
@@ -174,45 +191,84 @@ function parseSummary(text: string): Summary {
   };
 }
 
-const ledgerText = readFileSync(ledgerFile, 'utf8');
-const ledger = parseLedger(ledgerText);
-const summary = parseSummary(ledgerText);
+const EMPTY_SUMMARY: Summary = {
+  totals: emptyTally(),
+  byDomain: {},
+  verificationRows: 0,
+};
 
-describe('复刻功能语义清单：逐行状态与末尾汇总表自洽', () => {
-  it('状态列只能是六个词之一，验收行必须是 9 列', () => {
-    expect(
-      ledger.invalid.map(({ line, value }) => `:${line} ${value}`).join('；'),
-    ).toBe('');
-  });
+// 跳过条件的回归：两种情形都用临时目录做夹具，没有清单文件时给出理由，有文件时不跳过。
+// 被测的行为是「按文件是否存在决定整份守门跑不跑」，把 ledgerSkipReason 改死
+// （恒 null 或恒返回理由）都会让其中一条变红。
+describe('复刻功能语义清单守门的跳过条件（镜像与本机两种检出）', () => {
+  const temporary = (): string => mkdtempSync(path.join(tmpdir(), 'hs-ledger-guard-'));
 
-  it('逐行状态分布与汇总表合计相等', () => {
-    for (const status of STATUSES) {
-      const actual = ledger.totals[status];
-      const reported = summary.totals[status];
-      expect(actual, `${status}：逐行是 ${actual}、汇总是 ${reported}`).toBe(
-        reported,
+  it('清单文件不存在时给出跳过理由，不在模块顶层读文件而报 ENOENT', () => {
+    const dir = temporary();
+    try {
+      expect(ledgerSkipReason(path.join(dir, '复刻功能语义清单.md'))).toBe(
+        LEDGER_SKIP_REASON,
       );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('各域逐行分布与汇总表该域相等', () => {
-    for (const domain of DOMAINS) {
-      const reported = summary.byDomain[domain];
-      expect(reported, `汇总表缺域：${domain}`).toBeDefined();
-      for (const status of STATUSES) {
-        const actual = ledger.byDomain[domain][status];
-        expect(
-          actual,
-          `${domain} ${status}：逐行是 ${actual}、汇总是 ${reported![status]}`,
-        ).toBe(reported![status]);
-      }
+  it('清单文件存在时不跳过，守门照常跑', () => {
+    const dir = temporary();
+    try {
+      const file = path.join(dir, '复刻功能语义清单.md');
+      writeFileSync(file, '# 复刻功能语义清单\n');
+      expect(ledgerSkipReason(file)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it('汇总表功能点数合计等于验收行数（不含看不出导航行）', () => {
-    const actual = ledger.verificationRows;
-    expect(actual, `逐行是 ${actual}、汇总是 ${summary.verificationRows}`).toBe(
-      summary.verificationRows,
-    );
   });
 });
+
+describe.skipIf(skipReason !== null)(
+  '复刻功能语义清单：逐行状态与末尾汇总表自洽（清单文件不存在时跳过：脱敏镜像不带 wiki/）',
+  () => {
+    // skipIf 为真时 vitest 仍会执行收集回调，所以这里不能用 ledgerText 的读取结果：
+    // 文件不存在时解析空串得到空台账，这组用例整体 skip，占位值不会被断言读到。
+    const ledger = parseLedger(ledgerText);
+    const summary = skipReason === null ? parseSummary(ledgerText) : EMPTY_SUMMARY;
+
+    it('状态列只能是六个词之一，验收行必须是 9 列', () => {
+      expect(
+        ledger.invalid.map(({ line, value }) => `:${line} ${value}`).join('；'),
+      ).toBe('');
+    });
+
+    it('逐行状态分布与汇总表合计相等', () => {
+      for (const status of STATUSES) {
+        const actual = ledger.totals[status];
+        const reported = summary.totals[status];
+        expect(actual, `${status}：逐行是 ${actual}、汇总是 ${reported}`).toBe(
+          reported,
+        );
+      }
+    });
+
+    it('各域逐行分布与汇总表该域相等', () => {
+      for (const domain of DOMAINS) {
+        const reported = summary.byDomain[domain];
+        expect(reported, `汇总表缺域：${domain}`).toBeDefined();
+        for (const status of STATUSES) {
+          const actual = ledger.byDomain[domain][status];
+          expect(
+            actual,
+            `${domain} ${status}：逐行是 ${actual}、汇总是 ${reported![status]}`,
+          ).toBe(reported![status]);
+        }
+      }
+    });
+
+    it('汇总表功能点数合计等于验收行数（不含看不出导航行）', () => {
+      const actual = ledger.verificationRows;
+      expect(actual, `逐行是 ${actual}、汇总是 ${summary.verificationRows}`).toBe(
+        summary.verificationRows,
+      );
+    });
+  },
+);

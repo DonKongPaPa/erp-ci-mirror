@@ -181,7 +181,8 @@ it('16 个主数据写端点逐条在同事务追加操作记录', async ({ test
   // ⑦ BOM 3 条：建 / 改 / 作废（无理由入参，记固定理由）。
   let bomId = '';
   const bomBody = {
-    version: unique('V'), productId, effectiveFrom: '2026-01-01',
+    version: unique('V'), productId,
+    effectiveFrom: '2026-01-01', effectiveTo: '2026-12-31',
     lines: [{ itemId: materialId, qty: 2, lossRate: 0 }],
   };
   await run('boms 建单', 201, { docType: DOC_TYPE.boms, action: 'create' }, async () => {
@@ -196,7 +197,7 @@ it('16 个主数据写端点逐条在同事务追加操作记录', async ({ test
     return { response, docId: bomId };
   });
   const voidSource = await admin.fetch('/boms', write({
-    version: unique('V'), productId, effectiveFrom: '2026-01-01',
+    version: unique('V'), productId, effectiveFrom: '2027-01-01',
     lines: [{ itemId: materialId, qty: 1 }],
   }));
   expect(voidSource.status, `备作废 BOM 失败：${await voidSource.clone().text()}`).toBe(201);
@@ -313,7 +314,7 @@ it('失败回滚：BOM 建单后续绑定附件失败时，业务写入与日志
   const before = await countLogs(connection);
   const version = unique('V');
   const failed = await admin.fetch('/boms', write({
-    version, productId, effectiveFrom: '2026-01-01',
+    version, productId, effectiveFrom: '2028-01-01',
     lines: [{ itemId: materialId, qty: 1 }],
     fileIds: [randomUUID()], // 不存在的附件：绑定在事务内报错，整单回滚。
   }));

@@ -79,7 +79,11 @@ test('默认混列所有分组，选一个 dictType 只看这一组', async ({ t
     startDate: '2026-01-01', endDate: '2026-12-31',
   });
 
-  const all = await listEntries(admin);
+  // 默认页大小 20 会被已有系统默认清单（company_scale / contact_method /
+  // decision_role / social_media_type 共 29 条）吃满，新的 rate / project 条目
+  // 落在第二页；本用例要验的是「混列不打 dictType 时两条都在其中」，
+  // 所以显式取到路由允许的最大页（100），仍是混列、不分组。
+  const all = await listEntries(admin, { pageSize: '100' });
   const allCodes = codesOf(all);
   expect(allCodes).toContain(rateCode);
   expect(allCodes).toContain(projectCode);

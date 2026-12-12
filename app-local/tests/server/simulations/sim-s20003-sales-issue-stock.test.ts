@@ -169,8 +169,11 @@ test('第1步：销售员从已提交订单生成出库草稿，生成动作进�
   expect((draft.lines as Row[])[0]!.qty, '按剩余全量生成').toBe(10);
 
   const logs = await logsOf(ctx.root, 'salesOrders', String(ctx.order.id));
+  expect(String(draft.docNo ?? ''), '草稿要带单号').not.toBe('');
+  // 84aea6fd 起 changeSummary 记可读单号（field=stockDocId 的 after），不再记草稿的 UUID。
   const issueLog = logs.find((row) => row.action === 'create' &&
-    String((row.changeSummary as Row)?.changed?.[0]?.stockDocId ?? (row.changeSummary as Row)?.changed?.[0]?.after ?? '') === String(draft.id));
+    String(((row.changeSummary as Row)?.changed as Row[] | undefined)
+      ?.find((change) => change.field === 'stockDocId')?.after ?? '') === String(draft.docNo));
   expect(issueLog, '生成草稿在订单上留痕').toBeDefined();
   expect((issueLog!.actor as Row).actorId, '操作人是销售员').toBe(ctx.salesId);
 });

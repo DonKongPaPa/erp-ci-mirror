@@ -122,6 +122,10 @@ test('R-071 条目 4：仓库 / 物料 / 来源单据筛选收敛，回包带往
   );
   expect(bySource).toEqual([String(withSource.id)]);
 
+  // 按类型（出入库原因）筛：两个不同值逐个筛，各回自己那张，另一个值不能混进来。
+  expect(await idsOf('reason=purchase_receipt')).toEqual([String(withSource.id)]);
+  expect(await idsOf('reason=other_in')).toEqual([String(manual.id)]);
+
   // 回包：itemSummary 是四键数组、与物料主档一致；partner 是往来单位摘要。
   const page = await jsonOf(await admin.fetch(
     `/stock-docs?docType=in&itemId=${encodeURIComponent(itemA)}&page=1&pageSize=50`, get(),

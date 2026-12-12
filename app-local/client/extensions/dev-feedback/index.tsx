@@ -48,6 +48,7 @@ import {
   inChecklistGroup,
   KIND_KEY,
   KIND_ORDER,
+  normalizeFeedbackSnapshot,
   STATUS_KEY,
   STATUS_ORDER,
   targetLabel,
@@ -506,7 +507,8 @@ export default function FeedbackPage(): ReactElement {
         signal: controller.signal,
       })
       .then((body) => {
-        if (!controller.signal.aborted) setSnapshot(body.data);
+        if (!controller.signal.aborted)
+          setSnapshot(normalizeFeedbackSnapshot(body.data));
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);

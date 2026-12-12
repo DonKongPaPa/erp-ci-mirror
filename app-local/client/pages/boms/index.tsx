@@ -9,7 +9,6 @@ import { Link, Outlet, useLocation } from 'react-router';
 import { DataTable } from '#components/data-table';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import { ListImportExport } from '#components/erp/list-import-export';
-import type { ExportColumn } from '#components/erp/list-import-export-csv';
 import {
   FilterRow,
   FilterToggle,
@@ -31,6 +30,7 @@ import { Skeleton } from '#components/ui/skeleton';
 
 import { BomsClient, type BomSummary } from './client.js';
 import { BomStatusBadge } from './fields.js';
+import { BOMS_EXPORT_FILENAME, bomExportColumns } from './export.js';
 import { qtyText } from './format.js';
 import { BOMS_RESOURCE } from './page-id.js';
 
@@ -201,40 +201,8 @@ export function BomsPage(): ReactElement {
   );
   const applied = Object.values(list.filters).filter(Boolean).length;
   const skeleton = list.skeleton;
-  // RS-ITM-023：导出列与列表列逐列对齐；CSV 只导出当前页已加载的行。
-  const exportColumns = useMemo<readonly ExportColumn<BomSummary>[]>(
-    () => [
-      { key: 'docNo', label: t('boms.columns.docNo'), value: (row) => row.docNo },
-      { key: 'version', label: t('boms.fields.version'), value: (row) => row.version },
-      {
-        key: 'product',
-        label: t('boms.fields.product'),
-        value: (row) => `${row.product.code} ${row.product.name}`,
-      },
-      {
-        key: 'effectiveFrom',
-        label: t('boms.fields.effectiveFrom'),
-        value: (row) => row.effectiveFrom,
-      },
-      {
-        key: 'effectiveTo',
-        label: t('boms.fields.effectiveTo'),
-        value: (row) => row.effectiveTo ?? '',
-      },
-      {
-        key: 'dailyOutput',
-        label: t('boms.fields.dailyOutput'),
-        value: (row) => row.dailyOutput ?? '',
-      },
-      {
-        key: 'groupCode',
-        label: t('boms.fields.group'),
-        value: (row) => row.groupCode ?? '',
-      },
-      { key: 'status', label: t('erp.fields.status'), value: (row) => row.status },
-    ],
-    [t],
-  );
+  // RS-ITM-023：导出列与列表列逐列对齐；CSV 只导出当前页已加载的行。列定义与详情共用（./export.ts）。
+  const exportColumns = useMemo(() => bomExportColumns(t), [t]);
   return (
     <ListPage
       title={t('boms.title')}
@@ -245,6 +213,7 @@ export function BomsPage(): ReactElement {
           {view.can ? (
             <ListImportExport
               kind='boms'
+              filename={BOMS_EXPORT_FILENAME}
               columns={exportColumns}
               rows={list.rows}
               canImport={importAccess.can}

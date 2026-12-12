@@ -300,6 +300,7 @@ test('R-019 波2 验收4: 默认位互斥、同 docNo 版本唯一、无生效�
     version: 'A',
     productId,
     effectiveFrom: '2026-01-01',
+    effectiveTo: '2026-05-31',
     isDefault: true,
     lines: line,
   });
@@ -307,6 +308,7 @@ test('R-019 波2 验收4: 默认位互斥、同 docNo 版本唯一、无生效�
     version: 'B',
     productId,
     effectiveFrom: '2026-06-01',
+    effectiveTo: '2026-12-31',
     isDefault: true,
     lines: line,
   });
@@ -334,7 +336,7 @@ test('R-019 波2 验收4: 默认位互斥、同 docNo 版本唯一、无生效�
   await expect(mutations.create({
     version: 'B',
     productId,
-    effectiveFrom: '2026-07-01',
+    effectiveFrom: '2027-01-01',
     lines: line,
   }, 'root')).rejects.toMatchObject({ code: 'version-taken' });
   const unchanged = await jsonOf(
@@ -608,13 +610,15 @@ test('RS-ITM-019：损耗率 0 与 1 通过，-0.01 与 1.01 在路由层被拒'
     version: unique('V'),
     productId,
     effectiveFrom: '2026-01-01',
+    effectiveTo: '2026-06-30',
     lines: [{ itemId, qty: 1, lossRate: 0 }],
   });
   expect((zero.lines as Row[])[0]?.lossRate).toBe(0);
   const one = await createBom(admin, {
     version: unique('V'),
     productId,
-    effectiveFrom: '2026-01-01',
+    effectiveFrom: '2026-07-01',
+    effectiveTo: '2026-12-31',
     lines: [{ itemId, qty: 1, lossRate: 1 }],
   });
   expect((one.lines as Row[])[0]?.lossRate).toBe(1);

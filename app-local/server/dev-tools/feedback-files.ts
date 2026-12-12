@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import { parseChecklist } from './acceptance.js';
+import { parseChecklist, type AcceptanceChecklistRow } from './acceptance.js';
 import {
   type FeedbackState,
   emptyFeedbackState,
@@ -52,7 +52,13 @@ export class InvalidAttachment extends Error {
 function findRepoRoot(start: string): string | undefined {
   let current = path.resolve(start);
   for (;;) {
-    if (existsSync(path.join(current, REGISTRY_RELATIVE))) return current;
+    // 反馈页只读验收清单；只带清单、或只带登记表的检出都算仓库根。
+    if (
+      existsSync(path.join(current, REGISTRY_RELATIVE)) ||
+      existsSync(path.join(current, CHECKLIST_RELATIVE))
+    ) {
+      return current;
+    }
     const parent = path.dirname(current);
     if (parent === current) return undefined;
     current = parent;
@@ -93,12 +99,24 @@ export async function readRegistry() {
   }
 }
 
-/** 页面行读验收清单，沿用与 readRegistry 相同的找根与错误处理；只借 parseChecklist 解析，不改它的生成逻辑。 */
-export async function readChecklist() {
-  const file = path.join(resolveFeedbackRepoRoot(), CHECKLIST_RELATIVE);
+/**
+ * 页面行读验收清单，沿用与 readRegistry 相同的找根；只借 parseChecklist 解析，不改它的生成逻辑。
+ * 数据源缺失（脱敏镜像不带 HANDOFF/、检出里没有 acceptance-checklist.json）不是故障：回空清单，
+ * 让页面显示空态；文件存在但解析失败仍然报不可用，坏数据不能静默当成空。
+ */
+export async function readChecklist(): Promise<readonly AcceptanceChecklistRow[]> {
+  let root: string;
+  try {
+    root = resolveFeedbackRepoRoot();
+  } catch (error) {
+    if (error instanceof FeedbackUnavailable) return [];
+    throw error;
+  }
+  const file = path.join(root, CHECKLIST_RELATIVE);
   try {
     return parseChecklist(await readFile(file, 'utf8'));
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw new FeedbackUnavailable(
       error instanceof Error ? error.message : '读取验收清单失败',
     );
@@ -106,8 +124,15 @@ export async function readChecklist() {
 }
 
 async function readState(): Promise<FeedbackState> {
+  let file: string;
   try {
-    return parseStateFile(await readFile(stateFilePath(), 'utf8'));
+    file = stateFilePath();
+  } catch (error) {
+    if (error instanceof FeedbackUnavailable) return emptyFeedbackState();
+    throw error;
+  }
+  try {
+    return parseStateFile(await readFile(file, 'utf8'));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return emptyFeedbackState();

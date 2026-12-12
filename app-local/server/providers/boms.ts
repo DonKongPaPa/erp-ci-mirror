@@ -39,6 +39,8 @@ export type BomRuleCode =
   | 'line-duplicated'
   | 'cycle'
   | 'not-effective'
+  // R019-05：同一成品的在用版本生效区间不得重叠。
+  | 'effective-overlap'
   | 'bom-inactive'
   | 'item-not-found'
   | 'file-not-found'
@@ -119,6 +121,37 @@ function isoDate(value: string | Date): string {
 
 function isoTime(value: string | Date): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+/** 纯日期的次日；只在已校验过的 YYYY-MM-DD 上调用。 */
+function nextDay(value: string): string {
+  const parsed = new Date(`${value}T00:00:00Z`);
+  parsed.setUTCDate(parsed.getUTCDate() + 1);
+  return parsed.toISOString().slice(0, 10);
+}
+
+/** 区间两端都含当天；结束日为空表示此后一直生效。 */
+function intervalsOverlap(
+  row: { readonly effectiveFrom: string | Date; readonly effectiveTo: string | Date | null },
+  from: string,
+  to: string | null,
+): boolean {
+  const rowFrom = isoDate(row.effectiveFrom);
+  const rowTo = row.effectiveTo === null ? NO_END : isoDate(row.effectiveTo);
+  return rowFrom <= (to ?? NO_END) && from <= rowTo;
+}
+
+/** 冲突版本的生效区间，交给路由翻成中英文；格式见 routes/boms.ts 的 effectiveOverlapDetail。 */
+function overlapDetail(row: BomHeader): string {
+  return JSON.stringify({
+    version: row.version,
+    from: isoDate(row.effectiveFrom),
+    to: row.effectiveTo === null ? null : isoDate(row.effectiveTo),
+  });
+}
+
+function openEndedCopyDetail(version: string): string {
+  return JSON.stringify({ open: true, version });
 }
 
 /** 工序区的空串与缺省都按 null 落库；读回时也按 null 出键。 */
@@ -335,6 +368,12 @@ export interface UpdateBomInput {
   readonly operations?: readonly BomOperationInput[];
 }
 
+/** R019-05：源版本没有结束日期时，复制请求必须自己给一段不重叠的生效区间。 */
+export interface CopyBomInput {
+  readonly effectiveFrom?: string;
+  readonly effectiveTo?: string | null;
+}
+
 /** 展开的递归实现只读这张窄接口，版本选取也只有这一处。 */
 export interface BomStore {
   header(id: string): Promise<BomHeader | undefined>;
@@ -364,7 +403,12 @@ export interface BomsMutations {
   ): Promise<BomView>;
   void(id: string, op?: OperationContext, reason?: string): Promise<BomView>;
   /** RS-ITM-023：复制生成一张新 BOM；重发单号、换新版本名，行与损耗率一起复制。 */
-  copy(id: string, actorId: string, op?: OperationContext): Promise<BomView>;
+  copy(
+    id: string,
+    actorId: string,
+    input?: CopyBomInput,
+    op?: OperationContext,
+  ): Promise<BomView>;
   /** 导入工具用：在调用方的事务里建 / 改，只回新 id / 不回读详情。 */
   createInTransaction(
     tx: DatabaseConnection,
@@ -677,6 +721,7 @@ export class DatabaseBomsMutations implements BomsMutations {
         ? null
         : date(input.effectiveTo, 'effectiveTo');
       if (to !== null && to < from) return fail('invalid-input', 'effectiveTo');
+      await this.requireNoEffectiveOverlap(tx, input.productId, from, to);
       const version = text(input.version, 'version', MAX_VERSION_LENGTH);
       const dailyOutput = input.dailyOutput === undefined || input.dailyOutput === null
         ? null
@@ -763,11 +808,13 @@ export class DatabaseBomsMutations implements BomsMutations {
       await this.lock(tx);
       const current = await this.reader.header(id);
       if (current === undefined) return fail('bom-not-found');
+      const currentFrom = isoDate(current.effectiveFrom);
+      const currentTo = current.effectiveTo === null ? null : isoDate(current.effectiveTo);
       const from = input.effectiveFrom === undefined
-        ? isoDate(current.effectiveFrom)
+        ? currentFrom
         : date(input.effectiveFrom, 'effectiveFrom');
       const to = input.effectiveTo === undefined
-        ? (current.effectiveTo === null ? null : isoDate(current.effectiveTo))
+        ? currentTo
         : (input.effectiveTo === null ? null : date(input.effectiveTo, 'effectiveTo'));
       if (to !== null && to < from) return fail('invalid-input', 'effectiveTo');
       const status = input.status ?? current.status;
@@ -777,6 +824,12 @@ export class DatabaseBomsMutations implements BomsMutations {
       // 成品不可改：PATCH 的 schema 也不收 productId。
       const productId = current.productId;
       await this.requireProduct(tx, productId);
+      // 只有区间变了、或从停用改回在用才校验；存量重叠的版本仍可改备注等无关字段。
+      const rangeChanged = from !== currentFrom || to !== currentTo;
+      const reactivated = status === 'active' && current.status !== 'active';
+      if (status === 'active' && (rangeChanged || reactivated)) {
+        await this.requireNoEffectiveOverlap(tx, productId, from, to, id);
+      }
       const version = input.version === undefined
         ? current.version
         : text(input.version, 'version', MAX_VERSION_LENGTH);
@@ -865,19 +918,41 @@ export class DatabaseBomsMutations implements BomsMutations {
   }
 
   /**
-   * RS-ITM-023：复制一张 BOM。单号由发号器重发、版本名换成 `<原版本>-copy[N]`；
-   * 成品、生效区间、日产量、分组、备注与明细（含损耗率）照抄；默认位、工序区与附件不复制，
-   * 避免抢走原版的默认位、或把无关的工序与文件带进新版本。
+   * RS-ITM-023 / R019-05：复制一张 BOM。单号由发号器重发、版本名换成 `<原版本>-copy[N]`；
+   * 成品、日产量、分组、备注与明细（含损耗率）照抄，生效区间不照抄：
+   * 请求带了区间就按请求建；没带时源版本有结束日取其次日、结束日为空；
+   * 源版本此后一直生效又没带区间时，提示先给原版本设置结束日期。
+   * 默认位、工序区与附件不复制，避免抢走原版的默认位、或把无关的工序与文件带进新版本。
    */
   public async copy(
     id: string,
     actorId: string,
+    input?: CopyBomInput,
     op?: OperationContext,
   ): Promise<BomView> {
     const newId = await this.inTransaction(undefined, async (tx) => {
       await this.lock(tx);
       const current = await this.reader.header(id);
       if (current === undefined) return fail('bom-not-found');
+      const currentTo = current.effectiveTo === null ? null : isoDate(current.effectiveTo);
+      const requestedFrom = input?.effectiveFrom;
+      const requestedTo = input?.effectiveTo;
+      let from: string;
+      let to: string | null;
+      if (requestedFrom !== undefined || requestedTo !== undefined) {
+        // 请求带了区间就按请求建，区间半套或结束日缺省是无效入参。
+        if (requestedFrom === undefined) return fail('invalid-input', 'effectiveFrom');
+        if (requestedTo === undefined) return fail('invalid-input', 'effectiveTo');
+        from = date(requestedFrom, 'effectiveFrom');
+        to = requestedTo === null ? null : date(requestedTo, 'effectiveTo');
+        if (to !== null && to < from) return fail('invalid-input', 'effectiveTo');
+      } else if (currentTo === null || currentTo >= NO_END) {
+        // 源版本此后一直生效又没带区间：没有可推导的起点。
+        return fail('effective-overlap', openEndedCopyDetail(current.version));
+      } else {
+        from = nextDay(currentTo);
+        to = null;
+      }
       const lines = (await this.reader.lines(id)).map((line) => ({
         itemId: line.itemId,
         qty: Number(line.qty),
@@ -889,11 +964,11 @@ export class DatabaseBomsMutations implements BomsMutations {
         version: await this.nextCopyVersion(tx, current.productId, current.version),
         productId: current.productId,
         isDefault: false,
-        effectiveFrom: isoDate(current.effectiveFrom),
-        effectiveTo: current.effectiveTo === null ? null : isoDate(current.effectiveTo),
+        effectiveFrom: from,
+        effectiveTo: to,
         dailyOutput: current.dailyOutput === null ? null : Number(current.dailyOutput),
         groupCode: current.groupCode,
-        remark: current.remark,
+        ...(current.remark === '' ? {} : { remark: current.remark }),
         lines,
       }, actorId, op);
     });
@@ -940,6 +1015,31 @@ export class DatabaseBomsMutations implements BomsMutations {
     if (row === undefined || row.itemType !== 'product' || row.status !== 'active') {
       return fail('product-invalid');
     }
+  }
+
+  /**
+   * R019-05：同一成品、状态在用的版本区间两两不重叠；更新时排除自身。
+   * 停用的版本不参与比较。存量重叠不在这里清理，只有再次保存撞上才拒绝。
+   */
+  private async requireNoEffectiveOverlap(
+    tx: DatabaseConnection,
+    productId: string,
+    from: string,
+    to: string | null,
+    excludeId?: string,
+  ): Promise<void> {
+    const rows = await tx.repository<BomHeader>('boms')
+      .findMany({ filter: { productId, status: 'active' } });
+    const conflict = rows
+      .filter((row) => row.id !== excludeId && intervalsOverlap(row, from, to))
+      .sort((left, right) => {
+        const leftFrom = isoDate(left.effectiveFrom);
+        const rightFrom = isoDate(right.effectiveFrom);
+        if (leftFrom !== rightFrom) return leftFrom < rightFrom ? -1 : 1;
+        if (left.version !== right.version) return left.version < right.version ? -1 : 1;
+        return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+      })[0];
+    if (conflict !== undefined) return fail('effective-overlap', overlapDetail(conflict));
   }
 
   private async validateLines(

@@ -19,12 +19,15 @@ export function ListImportExport<T>({
   rows,
   canImport,
   disabled,
+  filename,
 }: {
   readonly kind: string;
   readonly columns: readonly ExportColumn<T>[];
   readonly rows: readonly T[];
   readonly canImport: boolean;
   readonly disabled?: boolean;
+  /** 片段另有约定时覆盖默认的 `<kind>.csv`；默认值保持不变。 */
+  readonly filename?: string;
 }): ReactElement {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -47,7 +50,7 @@ export function ListImportExport<T>({
         variant='outline'
         disabled={disabled || rows.length === 0}
         onClick={() => {
-          downloadCsv(`${kind}.csv`, toCsv(columns, rows));
+          downloadCsv(filename ?? `${kind}.csv`, toCsv(columns, rows));
         }}
       >
         {t('erp.listExport')}

@@ -7,6 +7,7 @@ import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, Outlet, useNavigate, useParams } from 'react-router';
 
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
+import { downloadCsv, toCsv } from '#components/erp/list-import-export-csv';
 import {
   DocumentHeaderFields,
   DocumentPage,
@@ -28,6 +29,7 @@ import {
 } from './client.js';
 import { ExplodeDialog } from './explode-dialog.js';
 import { BomStatusBadge } from './fields.js';
+import { BOMS_EXPORT_FILENAME, bomExportColumns } from './export.js';
 import { moneyText, qtyText } from './format.js';
 import { BOMS_LIST_KEYS, BOMS_RESOURCE } from './page-id.js';
 
@@ -350,6 +352,20 @@ export default function BomDetailPage(): ReactElement {
               onClick={() => void runCopy()}
             >
               {t('boms.actions.copy')}
+            </Button>
+          ) : null}
+          {/* RS-ITM-023：与列表同一个导出动作（纯前端 CSV）与同一份列、同一个文件名，只导当前这一张。 */}
+          {view.can ? (
+            <Button
+              type='button'
+              variant='outline'
+              disabled={!bom}
+              onClick={() => {
+                if (bom)
+                  downloadCsv(BOMS_EXPORT_FILENAME, toCsv(bomExportColumns(t), [bom]));
+              }}
+            >
+              {t('erp.listExport')}
             </Button>
           ) : null}
           {update.can && bom ? (

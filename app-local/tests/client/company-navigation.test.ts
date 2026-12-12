@@ -79,6 +79,8 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       'mesOperationPrices',
       // R-023 复刻补齐：工作时间页签排在生产设置页之后。
       'mesWorkTimes',
+      // RS-MFG-015：内部生产单是工单的上游，排在工单之前。
+      'internalProductionOrders',
       // 侧栏按路由登记次序排列：两个只读看板在工单与报工之前，委外与两张单据收在最后。
       'workOrders',
       'workReports',
@@ -267,6 +269,8 @@ describe('R-085 加片：侧栏只放公司事务', () => {
       'processDocChanges',
       'mesOperationPrices',
       'mesWorkTimes',
+      // RS-MFG-015：内部生产单是工单的上游，排在工单之前。
+      'internalProductionOrders',
       'workOrders',
       'workReports',
       'productionBoard',

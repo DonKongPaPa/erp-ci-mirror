@@ -42,6 +42,7 @@ import {
   type FeedbackPreference,
   type FeedbackSnapshot,
   locateElement,
+  normalizeFeedbackSnapshot,
   readPreference,
   userTextLength,
 } from './model.js';
@@ -119,7 +120,7 @@ export default function FeedbackPanel(): ReactElement | null {
   const loadRegistry = useCallback((): void => {
     void api
       .request<{ data: FeedbackSnapshot }>({ path: '/dev/feedback' })
-      .then((body) => setChecklist(body.data.checklist))
+      .then((body) => setChecklist(normalizeFeedbackSnapshot(body.data).checklist))
       .catch(() => undefined);
   }, [api]);
 

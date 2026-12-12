@@ -5,17 +5,22 @@ import { describe, expect, it } from 'vitest';
 import RequirementsBoardPage from '../../client/extensions/dev-requirements-board/index.js';
 import type { TendencySnapshot } from '../../client/extensions/dev-requirements-board/model.js';
 import FeedbackPage from '../../client/extensions/dev-feedback/index.js';
-import type { FeedbackSnapshot } from '../../client/extensions/dev-feedback/model.js';
 import {
   FOLLOW_UPS_FIXTURE,
   POOL_FIXTURE,
 } from '../fixtures/requirements-board.js';
+import {
+  FIXTURE_CHECKLIST,
+  FIXTURE_STATE,
+} from '../fixtures/feedback.js';
 import { buildRequirementsBoard } from '../../server/dev-tools/requirements-board.js';
+import { buildSnapshot } from '../../server/dev-tools/feedback.js';
 import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
 
 /**
  * 验收第 4、6 条的渲染部分：看板「倾向」页签十行、证据链接、按下纠正后刷新；
- * 功能登记页签复用「未反馈」分组并多一列可排序的功能分。界面实测由主会话派界面检查员。
+ * 功能登记页签（验收清单）复用「未反馈」分组。功能分两列在 PR #838 按用户口径
+ * （排版凌乱、去掉源文件与功能分）已不上屏，所以这里不再断言分数排序。
  */
 
 const tendencies: TendencySnapshot = {
@@ -144,81 +149,53 @@ describe('看板「倾向」页签', () => {
   });
 });
 
-const scoreRegistry = [
-  {
-    id: 'a',
-    module: '同一模块',
-    page: 'a',
-    feature: 'A',
-    source: 'a.tsx',
-    status: 'unfeedbacked',
-    betaAt: '',
-  },
-  {
-    id: 'b',
-    module: '同一模块',
-    page: 'b',
-    feature: 'B',
-    source: 'b.tsx',
-    status: 'unfeedbacked',
-    betaAt: '',
-  },
-  {
-    id: 'c',
-    module: '同一模块',
-    page: 'c',
-    feature: 'C',
-    source: 'c.tsx',
-    status: 'unfeedbacked',
-    betaAt: '',
-  },
-];
-const scoreSnapshot: FeedbackSnapshot = {
-  generatedAt: '2026-11-28T08:00:00+08:00',
-  items: [],
-  registry: scoreRegistry,
-  seen: {},
-  counts: { new: 0, accepted: 0, fixed: 0, wontfix: 0, duplicate: 0 },
-  scores: { a: 100, b: 70, c: 85 },
-};
+const checklistSnapshot = buildSnapshot(
+  FIXTURE_CHECKLIST,
+  FIXTURE_STATE,
+  '2026-11-28T08:00:00+08:00',
+);
 
-describe('功能登记页签的功能分', () => {
-  it('未反馈单独成组，功能分可按分数排序', async () => {
+describe('功能登记页签（验收清单）', () => {
+  it('未反馈单独成组，有反馈与看过的行不落在这一组', async () => {
     await renderAuthenticatedClient(<FeedbackPage />, {
       route: '/dev/feedback',
       afterResponse: (request, response) =>
         request.method === 'GET' &&
         new URL(request.url).pathname.endsWith('/dev/feedback')
-          ? json(scoreSnapshot)
+          ? json(checklistSnapshot)
           : response,
     });
     await userEvent.setup().click(
-      await screen.findByTestId('tab-registry', {}, { timeout: 15_000 }),
+      await screen.findByTestId('tab-checklist', {}, { timeout: 15_000 }),
     );
-    await screen.findByTestId(
-      'registry-group-unfeedbacked',
+    const unfeedbacked = await screen.findByTestId(
+      'checklist-group-unfeedbacked',
       {},
       { timeout: 15_000 },
     );
-    const table = screen.getByTestId('registry-table-同一模块');
-    expect(within(table).getByTestId('registry-score-b')).toHaveTextContent(
-      '70',
+    expect(
+      within(unfeedbacked).getByTestId('checklist-card-RS-STK-001'),
+    ).toBeInTheDocument();
+    expect(
+      within(unfeedbacked).queryByTestId('checklist-card-RS-CUS-001'),
+    ).not.toBeInTheDocument();
+    expect(
+      within(unfeedbacked).queryByTestId('checklist-card-RS-SAL-001'),
+    ).not.toBeInTheDocument();
+
+    const feedbacked = await screen.findByTestId(
+      'checklist-group-feedbacked',
+      {},
+      { timeout: 15_000 },
     );
-    const order = () =>
-      [...table.querySelectorAll('tbody tr')].map(
-        (row) => (row as HTMLElement).dataset.testid ?? '',
-      );
-    expect(order()).toEqual([
-      'registry-row-a',
-      'registry-row-b',
-      'registry-row-c',
-    ]);
-    const user = userEvent.setup();
-    await user.click(screen.getByTestId('sort-by-score'));
-    expect(order()).toEqual([
-      'registry-row-a',
-      'registry-row-c',
-      'registry-row-b',
-    ]);
+    expect(
+      within(feedbacked).getByTestId('checklist-card-RS-CUS-001'),
+    ).toBeInTheDocument();
+    const seen = await screen.findByTestId('checklist-group-seen', {}, {
+      timeout: 15_000,
+    });
+    expect(
+      within(seen).getByTestId('checklist-card-RS-SAL-001'),
+    ).toBeInTheDocument();
   });
 });

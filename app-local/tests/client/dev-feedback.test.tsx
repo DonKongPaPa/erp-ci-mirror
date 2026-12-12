@@ -442,6 +442,35 @@ describe('验收清单视图用夹具渲染', () => {
   });
 });
 
+describe('数据源缺失时的空态', () => {
+  it('响应缺 checklist 与 items 时显示空态，不抛错', async () => {
+    await renderAuthenticatedClient(<FeedbackPage />, {
+      route: '/dev/feedback',
+      afterResponse: (request, response) =>
+        request.method === 'GET' &&
+        new URL(request.url).pathname.endsWith('/dev/feedback')
+          ? json({
+              generatedAt: '2026-12-13T00:00:00+08:00',
+              seen: {},
+              counts: {
+                new: 0,
+                accepted: 0,
+                fixed: 0,
+                wontfix: 0,
+                duplicate: 0,
+              },
+            })
+          : response,
+    });
+    fireEvent.click(
+      await screen.findByTestId('tab-checklist', {}, { timeout: 15_000 }),
+    );
+    expect(
+      await screen.findByText('Nothing here yet.', {}, { timeout: 15_000 }),
+    ).toBeInTheDocument();
+  });
+});
+
 /** 头像菜单里的「提交反馈」就是派发这个事件；面板宿主收到后才弹出表单。 */
 function clickFeedbackMenuEntry(): void {
   act(() => {

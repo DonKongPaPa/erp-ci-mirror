@@ -26,6 +26,18 @@ const realNodeModules = path.join(repoRoot, 'app-local', 'node_modules');
 const realMapping = JSON.parse(
   readFileSync(path.join(repoRoot, 'scripts', 'ci', 'test-modules.json'), 'utf8'),
 );
+const realRegistry = JSON.parse(
+  readFileSync(
+    path.join(repoRoot, 'scripts', 'ci', 'source-test-registry.json'),
+    'utf8',
+  ),
+);
+// 镜像导出时有意排除的登记测试（为什么不在镜像里、主仓库里怎么守，见
+// source-test-registry.json 的 mirrorAbsentTests 与 ci-mirror.test.ts）。
+// 镜像里只有这些登记测试会缺文件；别的登记测试缺文件仍判红，不许悄悄跳过。
+const mirrorAbsent = new Set<string>(
+  Object.keys(realRegistry.mirrorAbsentTests ?? {}),
+);
 
 let temporary: string | undefined;
 afterEach(() => {
@@ -133,7 +145,10 @@ const REGISTRY = {
   ],
 };
 
-function makeRepo(mapping: unknown = MAPPING): { root: string; base: string } {
+function makeRepo(
+  mapping: unknown = MAPPING,
+  registry: unknown = REGISTRY,
+): { root: string; base: string } {
   const root = mkdtempSync(path.join(tmpdir(), 'r084-select-'));
   temporary = root;
   git(root, ['init', '-q', '-b', 'main']);
@@ -154,7 +169,7 @@ function makeRepo(mapping: unknown = MAPPING): { root: string; base: string } {
     ].join('\n'),
   );
   write(root, 'scripts/ci/test-modules.json', `${JSON.stringify(mapping, null, 2)}\n`);
-  write(root, 'scripts/ci/source-test-registry.json', `${JSON.stringify(REGISTRY, null, 2)}\n`);
+  write(root, 'scripts/ci/source-test-registry.json', `${JSON.stringify(registry, null, 2)}\n`);
   write(
     root,
     'app-local/tests/baseline.test.ts',
@@ -557,12 +572,74 @@ describe('R-084 快速档选测试', () => {
         ).toBeGreaterThan(0);
       }
       for (const test of entry.tests) {
+        const present = existsSync(path.join(repoRoot, 'app-local', test));
+        // 只在文件确实不存在、且登记为「镜像有意不导出」时跳过（完整检出里 present 为真，
+        // 照常断言）；主仓库里这些文件的存在由 ci-mirror.test.ts 守。
+        if (!present && mirrorAbsent.has(test)) continue;
         expect(
-          existsSync(path.join(repoRoot, 'app-local', test)),
+          present,
           `${entry.id} 登记的测试不存在：${test}`,
         ).toBe(true);
       }
     }
+  });
+
+  it('S2：demoCoverage 登记让档案类 provider 改动选中演示数据覆盖，名单外不选', () => {
+    // #956：BOM 生效区间校验上线后，演示数据建 BOM-03 被拒、主线红；快速闸门当时
+    // 没选到 demo-coverage —— 这些 provider 只经 HTTP 端点被演示数据覆盖测试走到，
+    // 文件名词元与 demo-coverage 不重合，只能靠显式登记。
+    const demoEntry = realRegistry.entries.find(
+      (entry: { id: string }) => entry.id === 'demoCoverage',
+    );
+    expect(demoEntry, '登记表必须保留 demoCoverage 条目').toBeDefined();
+    const demoSources: string[] = demoEntry?.sources ?? [];
+    expect(demoSources, 'demoCoverage 覆盖六个档案类 provider').toHaveLength(6);
+    for (const source of demoSources) {
+      expect(
+        source.startsWith('app-local/server/providers/'),
+        `源文件必须在档案类 provider 目录下：${source}`,
+      ).toBe(true);
+      expect(existsSync(path.join(repoRoot, source)), `源文件不存在：${source}`).toBe(
+        true,
+      );
+    }
+    expect(demoEntry?.tests).toEqual(['tests/project/demo-coverage.test.ts']);
+
+    const { root } = makeRepo(realMapping, {
+      version: 1,
+      entries: demoEntry === undefined ? [] : [demoEntry],
+    });
+    const coverage = testFile(root, 'project/demo-coverage.test.ts');
+    // 名单外 provider 的诱饵测试：映射模式必须有派生结果，才走正常选测路径。
+    const decoy = testFile(root, 'server/employees-api.test.ts');
+    let base = commitAll(root);
+
+    for (const changed of [
+      'app-local/server/providers/boms.ts',
+      'app-local/server/providers/partners.ts',
+    ]) {
+      write(root, changed, 'export const replayMarker = 1;\n');
+      const result = runSelector(root, ['--base', base]);
+      expect(result.status, `${result.output}`).toBe(0);
+      expect(
+        result.selection.tests,
+        `${changed} 必须选中 demo-coverage：${result.output}`,
+      ).toContain(coverage);
+      expect(
+        result.selection.sources[coverage],
+        `${changed} 的 demo-coverage 必须来自登记：${result.output}`,
+      ).toContain('registry:demoCoverage');
+      base = commitAll(root);
+    }
+
+    write(root, 'app-local/server/providers/employees.ts', 'export const replayMarker = 2;\n');
+    const outside = runSelector(root, ['--base', base]);
+    expect(outside.status, `${outside.output}`).toBe(0);
+    expect(outside.selection.tests, `${outside.output}`).toContain(decoy);
+    expect(
+      outside.selection.tests,
+      `名单外的 provider 不许选中 demo-coverage：${outside.output}`,
+    ).not.toContain(coverage);
   });
 
   // D-117：2026-12-04 一天 5 条 main 红，都是跨域改动在映射模式下按词元选不到测试。
@@ -645,8 +722,11 @@ describe('R-084 快速档选测试', () => {
   it('D-117：固定组登记的测试文件都真实存在', () => {
     for (const group of ['ordersPages', 'clientLib', 'orderServer']) {
       for (const test of realMapping.fixedGroups[group] as string[]) {
+        const present = existsSync(path.join(repoRoot, 'app-local', test));
+        // 同 S2：仅「文件不存在且登记为镜像有意不导出」时跳过；主仓库由 ci-mirror.test.ts 守。
+        if (!present && mirrorAbsent.has(test)) continue;
         expect(
-          existsSync(path.join(repoRoot, 'app-local', test)),
+          present,
           `${group} 登记的测试不存在：${test}`,
         ).toBe(true);
       }

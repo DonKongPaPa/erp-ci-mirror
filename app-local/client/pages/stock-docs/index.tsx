@@ -54,7 +54,7 @@ const sourceTypeOptions = [
 
 /**
  * 入库单、出库单的列表（`/inbound-orders`、`/outbound-orders`，R-020）：搜索（单号或备注），
- * 展开的筛选里是状态与创建时间（端点没有按类型筛的参数）。默认是全部状态。
+ * 展开的筛选里是状态、类型（出入库原因）与创建时间。默认是全部状态。
  * 读要 inventory.stockView；编辑要 stockWrite，作废要 stockVoid。
  * 行末固定「查看 / 修改（仅草稿）/ 作废（仅草稿）」（RS-INV-011）：已过账、已作废的只剩查看，
  * 任何状态都不提供删除。
@@ -81,7 +81,7 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
   const list = useEntityList<StockDocSummary>({
     path: 'stock-docs',
     fixed: { docType: def.kind },
-    filterKeys: ['status', 'from', 'to', 'warehouseId', 'itemId', 'sourceType', 'sourceId'],
+    filterKeys: ['status', 'reason', 'from', 'to', 'warehouseId', 'itemId', 'sourceType', 'sourceId'],
     enabled: view.can,
     pending: view.isPending,
   });
@@ -381,6 +381,16 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
                 value={list.filters.status ?? ''}
                 options={statusOptions}
                 onChange={(value) => list.setFilter('status', value)}
+              />
+              {/* RS-INV-009 / 016：类型（出入库原因）与新建单据用同一份字典，按方向各四种。 */}
+              <SelectFilter
+                label={t('stockDocs.fields.reason')}
+                value={list.filters.reason ?? ''}
+                options={def.reasons.map((reason) => ({
+                  value: reason,
+                  label: t(`stockDocs.reasons.${reason}`),
+                }))}
+                onChange={(value) => list.setFilter('reason', value)}
               />
               <SelectFilter
                 label={t('stockDocs.filters.warehouse')}

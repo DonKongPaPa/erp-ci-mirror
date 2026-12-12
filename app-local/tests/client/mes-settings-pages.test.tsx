@@ -18,6 +18,7 @@ import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { APP_TIME_ZONE } from '../../client/config/app.js';
 import enUS from '../../client/locales/en-US.js';
 import MesDefectItemsEditPage from '../../client/pages/mes/defect-items/edit.js';
 import MesDefectItemsNewPage from '../../client/pages/mes/defect-items/new.js';
@@ -44,6 +45,16 @@ const T = 15_000;
 const WAIT = { timeout: T };
 const L = enUS.mesSettings;
 const AT = '2026-11-28T10:30:00.000Z';
+/**
+ * 新建时间的期望文本：与实现同一组 Intl 选项、同一固定时区独立算出。
+ * 不拿 formatDateTime 的返回值当期望，也不跟测试机器的本地时区走。
+ */
+const formattedAt = (locale: string): string =>
+  new Intl.DateTimeFormat(locale, {
+    timeZone: APP_TIME_ZONE,
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(AT));
 
 const admin: AuthorizationSnapshot = { unrestricted: true, permissions: [] };
 const grant = (actions: readonly string[]): AuthorizationSnapshot => ({
@@ -542,6 +553,33 @@ describe('MES settings specifics', () => {
     expect(
       screen.getAllByRole('columnheader', { name: L.fields.createdAt }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it('RS-MFG-007：不良品项列表显示新建时间，与其它设置页同一列与格式', async () => {
+    await renderAt('/mes/defect-items', reader);
+    expect(
+      await screen.findByRole('columnheader', { name: L.fields.createdAt }, WAIT),
+    ).toBeVisible();
+    // 与全站其它列表一致：固定时区的本地时间（带年份），不是服务端原串。
+    expect(await screen.findByText(formattedAt('en-US'), {}, WAIT)).toBeVisible();
+  });
+
+  it('RS-MFG-007：不良品项的窄屏卡片带新建时间，不挤坏布局', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    try {
+      await renderAt('/mes/defect-items', reader);
+      await screen.findByText(DEFECT.name, {}, WAIT);
+      const list = screen.getByRole('list');
+      expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+      expect(list).toHaveTextContent(L.fields.createdAt);
+      expect(list).toHaveTextContent(formattedAt('en-US'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('工艺流程列表显示工序数量', async () => {

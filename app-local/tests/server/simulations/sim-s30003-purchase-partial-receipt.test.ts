@@ -114,6 +114,20 @@ async function logRows(connection: Conn): Promise<Row[]> {
   return (await connection.query.selectFrom('operationLogs').selectAll().execute()) as unknown as Row[];
 }
 
+/** changeSummary 在库里是 text(JSON)，读端点才解析成对象；按原样解析后取 stockDocId 的改后值。 */
+function stockDocNoOf(entry: Row): string {
+  if (typeof entry.changeSummary !== 'string') return '';
+  try {
+    const parsed = JSON.parse(entry.changeSummary) as { changed?: Row[] };
+    return String(
+      parsed.changed?.find((change) => change.field === 'stockDocId')?.after ??
+        '',
+    );
+  } catch {
+    return '';
+  }
+}
+
 function expectLog(rows: Row[], docId: string, action: string): Row {
   const row = rows.find((entry) => String(entry.docId) === docId && entry.action === action);
   expect(
@@ -147,10 +161,11 @@ test('第1步 采购员按订单生成入库草稿，采购行带出，动作留
     (entry) => !before.some((row) => String(row.id) === String(entry.id)),
   );
   expectLog(added, f.orderId, 'submit');
-  // 生成草稿的 create 留痕挂在来源订单上，改后值里带出库存单据 id 与操作人。
+  expect(String(created.docNo ?? ''), '草稿要带单号').not.toBe('');
+  // 84aea6fd 起 changeSummary 记可读单号（field=stockDocId 的 after），不再记草稿的 UUID。
   const receiptLogs = added.filter((entry) =>
     String(entry.docId) === f.orderId && entry.action === 'create' &&
-    String(entry.changeSummary ?? '').includes(String(created.id)));
+    stockDocNoOf(entry) === String(created.docNo));
   expect(receiptLogs, '入库草稿生成应有一条可追到单据号的留痕').toHaveLength(1);
   expect(String(receiptLogs[0]!.actorId)).toBe(f.purchaserId);
   expect(String(receiptLogs[0]!.actorName ?? '')).not.toBe('');

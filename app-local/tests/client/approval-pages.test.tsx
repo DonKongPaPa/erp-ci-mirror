@@ -256,9 +256,9 @@ describe('R-017 审批页面', () => {
     const link = await screen.findByTestId('approval-link', {}, WAIT);
     expect(within(link).getByText('请款审批')).toBeVisible();
     expect(link).toHaveTextContent('QK-20261202-0001');
-    // 类型名复用导航词条，金额沿用请款单的金额词条，不另写一套文案。
+    // 类型名复用导航词条，金额走全站货币格式化（两位小数、带 ¥ 前缀），不另写一套文案。
     expect(
-      await screen.findByText(`${zhCN.navigation.financeRequests} · 420.00`, {}, WAIT),
+      await screen.findByText(`${zhCN.navigation.financeRequests} · ¥420.00`, {}, WAIT),
     ).toBeVisible();
     expect(await screen.findByText('样例申请人', {}, WAIT)).toBeVisible();
 
@@ -391,7 +391,7 @@ describe('R-017 审批页面', () => {
 
     // 先等到行真的出现（getByText 默认全串匹配，事项单元格是「类型 · 金额」整串）。
     expect(
-      await screen.findByText('Purchase requests · 420.00', {}, WAIT),
+      await screen.findByText('Purchase requests · ¥420.00', {}, WAIT),
     ).toBeInTheDocument();
     const headers = screen
       .getAllByRole('columnheader')
@@ -403,8 +403,8 @@ describe('R-017 审批页面', () => {
     expect(applicantIndex, '申请人表头存在').toBeGreaterThanOrEqual(0);
     expect(itemIndex).toBeLessThan(nodeIndex);
     expect(applicantIndex).toBeLessThan(nodeIndex);
-    // 金额沿用请款单自己的金额词条（不带币符）；没有金额的行不编 0。
-    expect(screen.getByText('Purchase requests · 420.00')).toBeInTheDocument();
+    // 金额走全站货币格式化（¥ 前缀）；没有金额的行不编 0。
+    expect(screen.getByText('Purchase requests · ¥420.00')).toBeInTheDocument();
     expect(screen.getByText('样例申请人')).toBeInTheDocument();
     expect(screen.queryByText('0.00')).not.toBeInTheDocument();
   });
@@ -429,7 +429,7 @@ describe('R-017 审批页面', () => {
 
       const card = await screen.findByTestId('task-card', {}, WAIT);
       expect(within(card).getByText('QG-20261130-0001')).toBeInTheDocument();
-      expect(within(card).getByText('Purchase requests · 420.00')).toBeInTheDocument();
+      expect(within(card).getByText('Purchase requests · ¥420.00')).toBeInTheDocument();
       expect(
         within(card).getByText(
           `${enUS.approvals.node.manager} · 样例申请人`,
@@ -701,8 +701,8 @@ describe('R-017 审批页面', () => {
     expect(within(panel).getByText('KG')).toBeInTheDocument();
     expect(within(panel).queryByText(enUS.approvals.detail.liveLinesHint)).not.toBeInTheDocument();
     expect(within(panel).getByText('10')).toBeInTheDocument();
-    expect(within(panel).getByText('6.00')).toBeInTheDocument();
-    expect(within(panel).getByText('60.00')).toBeInTheDocument();
+    expect(within(panel).getByText('¥6.00')).toBeInTheDocument();
+    expect(within(panel).getByText('¥60.00')).toBeInTheDocument();
     // 明细不走原单行端点，避免再依赖 purchaseRequests.view。
     expect(api.mock.calls.map(([call]) => call.path)).not.toContain(
       'purchase-requests/pr-1/lines',

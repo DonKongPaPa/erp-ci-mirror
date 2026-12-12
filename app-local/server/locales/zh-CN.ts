@@ -526,6 +526,9 @@ const zhCN: AppServerResource = {
       lineDuplicated: '同一物料在一张 BOM 里只能有一行。',
       cycle: '子 BOM 指回自己或形成了环。',
       notEffective: '这一天没有生效的 BOM 版本。',
+      // R019-05：同一成品的在用版本生效区间不得重叠。
+      effectiveOverlap: '生效日期与版本 {{version}}（{{from}} 至 {{to}}）重叠：同一成品同一天只能有一版生效。',
+      effectiveOverlapOpen: '生效日期与版本 {{version}} 此后一直生效：先给原版本设置结束日期，再复制。同一成品同一天只能有一版生效。',
       bomInactive: '引用的子 BOM 已停用，请换一张。',
       itemNotFound: '这个物料不存在或已停用。',
       fileNotFound: '这个附件不存在。',

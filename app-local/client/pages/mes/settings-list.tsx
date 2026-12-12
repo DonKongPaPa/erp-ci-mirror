@@ -1,7 +1,7 @@
 import { labelOrDash } from '../../lib/display-values.js';
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   useCallback,
@@ -36,6 +36,8 @@ import { downloadCsv } from '#components/erp/list-import-export-csv';
 import { Button } from '#components/ui/button';
 import { Checkbox } from '#components/ui/checkbox';
 
+import { formatDateTime } from '../stock/format.js';
+
 import {
   MesSettingsClient,
   type OperationImportResult,
@@ -68,6 +70,7 @@ export function MesSettingsList({
   readonly kind: MesCrudKind;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
   const location = useLocation();
@@ -295,17 +298,27 @@ export function MesSettingsList({
       },
     ];
     // RS-MFG-001/002/005：三张设置表都回新建人与新建时间；行里只画姓名与时间。
+    // RS-MFG-007：不良品项服务端只回时间、不回新建人，所以两类列分开拼。
+    // 新建时间与全站其它列表一致：固定时区的本地时间（带年份），不是服务端原串。
+    const createdAtColumn: ColumnDef<SettingsRow> = {
+      id: 'createdAt',
+      header: t('mesSettings.fields.createdAt'),
+      cell: ({ row }) =>
+        row.original.createdAt ? (
+          <span className='tabular-nums'>
+            {formatDateTime(row.original.createdAt, locale)}
+          </span>
+        ) : (
+          DASH
+        ),
+    };
     const creatorColumns: ColumnDef<SettingsRow>[] = [
       {
         id: 'createdBy',
         header: t('mesSettings.fields.createdBy'),
         cell: ({ row }) => row.original.createdBy?.name ?? DASH,
       },
-      {
-        id: 'createdAt',
-        header: t('mesSettings.fields.createdAt'),
-        cell: ({ row }) => row.original.createdAt ?? DASH,
-      },
+      createdAtColumn,
     ];
     if (kind === 'workCenters')
       base.push(
@@ -367,6 +380,7 @@ export function MesSettingsList({
         },
         ...creatorColumns,
       );
+    if (kind === 'defectItems') base.push(createdAtColumn);
     base.push({
       id: 'active',
       header: t('erp.fields.status'),
@@ -402,7 +416,7 @@ export function MesSettingsList({
         ]
       : [];
     return [...selectable, ...base];
-  }, [t, kind, location.search, maintain.can, bulkKind, busyId, workCenterName]);
+  }, [t, locale, kind, location.search, maintain.can, bulkKind, busyId, workCenterName]);
 
   const copy = t(`mesSettings.${kind}.search`);
   const skeleton = list.skeleton;

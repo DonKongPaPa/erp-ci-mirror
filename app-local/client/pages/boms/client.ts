@@ -137,6 +137,12 @@ export interface UpdateBomInput {
   readonly operations?: readonly BomOperationInput[];
 }
 
+/** R019-05：源版本此后一直生效时，复制请求必须显式给一段不重叠的生效区间。 */
+export interface BomCopyInput {
+  readonly effectiveFrom?: string;
+  readonly effectiveTo?: string | null;
+}
+
 /** RS-ITM-022：旧系统一阶到四阶，外加全部；后端本来就接受 1–32 与 all。 */
 export type BomExplodeLevel = '1' | '2' | '3' | '4' | 'all';
 
@@ -229,10 +235,11 @@ export class BomsClient {
   }
 
   /** RS-ITM-023：复制生成新版本；新单号与新版本名由服务端发，页面只带源单 id。 */
-  copy(id: string): Promise<Bom> {
+  copy(id: string, input?: BomCopyInput): Promise<Bom> {
     return this.api.request<Bom>({
       path: `boms/${encodeURIComponent(id)}/copy`,
       method: 'POST',
+      json: input ?? {},
     });
   }
 
