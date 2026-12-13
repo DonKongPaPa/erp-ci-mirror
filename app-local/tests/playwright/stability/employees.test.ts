@@ -137,6 +137,23 @@ const placement = (rect: { x: number; y: number; width: number }) => ({
   y: Math.round(rect.y * 10) / 10,
 });
 
+/**
+ * 表头行在表格容器里「看得见」的那一段。员工列表的表是内容定宽的（R-011：宽表在自己的容器里
+ * 横向滚动），数据行铺出来后表格宽度由内容与渲染字体决定；超出容器右侧的那部分是滚动区外的
+ * 内容，用户看不见。所以守可见左边缘、可见右边缘、y 与高度：真的把表头横移 12px，左边缘变、
+ * 用例红；把表格挤窄到容器以内，可见右边缘变、用例红。
+ */
+const visibleSpan = (
+  rect: { x: number; y: number; width: number; height: number },
+  viewport: { x: number; width: number },
+) => ({
+  left: Math.round(Math.max(rect.x, viewport.x) * 10) / 10,
+  right:
+    Math.round(Math.min(rect.x + rect.width, viewport.x + viewport.width) * 10) / 10,
+  height: Math.round(rect.height * 10) / 10,
+  y: Math.round(rect.y * 10) / 10,
+});
+
 /** 行操作收进菜单后：先开这一行的菜单，再点菜单项。 */
 async function runRowAction(page: Page, name: string, action: string): Promise<void> {
   await page.getByRole('button', { name: `Actions for ${name}` }).click();
@@ -269,18 +286,22 @@ test.describe('R-011 员工管理页的四条清单流程', () => {
     const list = page.locator('[data-testid="employee-list"]');
     await expect(list, '列表区没出现').toBeVisible({ timeout: 15_000 });
     // DataTable 的加载态是表内一行加载指示，没有逐行的骨架行可量；所以守着
-    // 「首屏占位被数据行替换时，表头与视口里别的内容停在同一位置」。
+    // 「首屏占位被数据行替换时，表头与视口里别的内容停在同一位置」。表头只量可见范围（见
+    // visibleSpan）：表格按内容与字体定宽，2026-12-13 的镜像全量里 CI 的回退字体（Arial 口径）
+    // 让表格 min-content 到 1002、比容器 990 多 12px，产品字体下是 981.5；多出的这段在滚动区外，
+    // 不改变用户看见的位置。
     const loading = list.locator('table [data-slot="loading"]');
     await expect(loading, '加载占位没出现').toBeVisible({ timeout: 15_000 });
     const heading = page.getByRole('heading', { name: 'Employees' }).first();
     const search = page.getByRole('searchbox', { name: 'Search' });
     const container = list.locator('table').locator('xpath=..');
     const headerRow = list.locator('thead tr');
+    const containerBefore = await box(container, '表格容器');
     const before = {
       heading: rounded(await box(heading, '页面标题')),
       search: rounded(await box(search, '搜索框')),
-      table: placement(await box(container, '表格容器')),
-      header: rounded(await box(headerRow, '表头行')),
+      table: placement(containerBefore),
+      header: visibleSpan(await box(headerRow, '表头行'), containerBefore),
     };
 
     release();
@@ -297,12 +318,13 @@ test.describe('R-011 员工管理页的四条清单流程', () => {
       rounded(await box(search, '替换后的搜索框')),
       '首屏替换把搜索框顶走了',
     ).toEqual(before.search);
+    const containerAfter = await box(container, '替换后的表格容器');
     expect(
-      placement(await box(container, '替换后的表格容器')),
+      placement(containerAfter),
       '首屏替换把表格容器顶走了',
     ).toEqual(before.table);
     expect(
-      rounded(await box(headerRow, '替换后的表头行')),
+      visibleSpan(await box(headerRow, '替换后的表头行'), containerAfter),
       '首屏替换把表头行顶走了',
     ).toEqual(before.header);
   });
