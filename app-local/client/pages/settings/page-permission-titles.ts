@@ -7,6 +7,9 @@ import type { PagePermissionTitles } from './page-permissions.js';
 export const pagePermissionTitles: PagePermissionTitles = {
   // The template detail drawer shares the list page grant.
   notificationTemplate: 'settings.notificationTemplates',
+  // R019-07：标签模板的新建、编辑对话框继承列表页的页面授权。
+  labelTemplateNew: 'labelTemplates.form.newTitle',
+  labelTemplateEdit: 'labelTemplates.form.editTitle',
   // The AI Agent plugin's child routes inherit their parent's page grant and declare no navigation of their own.
   'runtimes-connect': 'settings.aiRuntimesConnect',
   'skills-new': 'settings.aiSkillsNew',

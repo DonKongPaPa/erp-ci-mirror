@@ -32,6 +32,10 @@ import {
 import { DOC_PRINT_RESOURCES } from '../doc-print-resources.js';
 import { DOC_FILE_COLLECTIONS } from '../doc-files-resources.js';
 import {
+  LABEL_TEMPLATE_COLLECTIONS,
+  labelTemplates as labelTemplatesResource,
+} from '../label-template-resources.js';
+import {
   expenses as expenseRecordsResource,
   FINANCE_COLLECTIONS,
   invoiceReceipts as invoiceReceiptsResource,
@@ -213,6 +217,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       ...PRODUCT_UNIT_COLLECTIONS,
       // R-020 复刻波 3：领料单与退料单四张表。
       ...PRODUCTION_MATERIAL_COLLECTIONS,
+      // R019-07：标签模板一张表；只开放读动作，维护沿用 bizDict.manage。
+      ...LABEL_TEMPLATE_COLLECTIONS,
       // R-078：报表定义表只读（四个入口动作各挂同一条窄读）。
       ...REPORT_COLLECTIONS,
       // R-071 第 3 条：客户联系记录表，动作只有 read / create。
@@ -307,6 +313,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     // R-086 第 8 条：销售目标与流程各三个动作只声明，不做 ui.place（页面走页面授权）。
     authz.compositeResources.define(salesFlowStagesResource);
     authz.compositeResources.define(salesTargetsResource);
+    // R019-07：标签模板只声明 view，不做 ui.place；维护沿用 bizDict.manage。
+    authz.compositeResources.define(labelTemplatesResource);
     const departmentService = this.app.container.resolve(
       departmentServiceToken,
     );

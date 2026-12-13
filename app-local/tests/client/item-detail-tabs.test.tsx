@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -156,6 +156,13 @@ beforeEach(() => {
     'GET items/i1/relations': () => RELATIONS,
     'GET units': () => page(),
     'GET item-categories': () => page(),
+    'GET label-templates': () => ({
+      items: [{
+        id: 't1', name: 'Sample label template', widthMm: 100, heightMm: 50,
+        fields: ['itemCode', 'itemName'], fontSize: 'medium', isDefault: true,
+        createdAt: '2026-12-13T00:00:00.000Z', updatedAt: '2026-12-13T00:00:00.000Z',
+      }],
+    }),
   };
 });
 
@@ -181,15 +188,19 @@ describe('R-019 复刻补齐 第 2 条：物品详情页签', () => {
     expect(gets('items/i1/relations')).toHaveLength(1);
   });
 
-  it('打印标签页签只给说明，不调任何端点', async () => {
+  it('打印标签页签打开弹窗并拉模板（R019-07 真实入口）', async () => {
     const user = userEvent.setup();
     await renderAt('/items/i1', admin);
     expect((await screen.findAllByText(ITEM.name, {}, WAIT)).length).toBeGreaterThan(0);
-    const before = api.mock.calls.length;
     await user.click(await screen.findByRole('tab', { name: L.tabs.printLabel }, WAIT));
     await user.click(await screen.findByRole('button', { name: L.printLabel.button }, WAIT));
-    expect(await screen.findByText(L.printLabel.unavailable, {}, WAIT)).toBeVisible();
-    expect(api.mock.calls.length).toBe(before);
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(dialog).toBeVisible();
+    // 预览按默认模板渲染物料编号，证明模板与预览都到了。
+    expect(await within(dialog).findByText(ITEM.code, {}, WAIT)).toBeVisible();
+    expect(gets('label-templates')).toHaveLength(1);
+    expect(within(dialog).getByRole('button', { name: enUS.labelPrint.previewAndPrint }))
+      .toBeVisible();
   });
 
   it('只有 items.view 时，出入库流水显示无权查看且不发摘要请求', async () => {

@@ -101,6 +101,7 @@ describe('default Foundation integration', () => {
           // #848：精度设置与打印模板两个新页，在通知规则与下载中心之间。
           ['precisionSettings', '/settings/precision'],
           ['docPrintTemplates', '/settings/doc-print-templates'],
+          ['labelTemplates', '/settings/label-templates'],
           ['downloadCenter', '/settings/download-center'],
           ['notificationManagement', '/settings/notifications/logs'],
           ['operationLogs', '/settings/operation-logs'],

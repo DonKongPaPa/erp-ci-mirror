@@ -331,7 +331,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Items'],
         summary: 'List materials and products',
         description:
-          'Requires items.view. Paginated 20 per page, at most 100; q matches code, name, spec and legacyCode. Filter by status, itemType and categoryCode. Sorted by code ascending.',
+          'Requires items.view. Paginated 20 per page, at most 100; q matches code, name, spec and legacyCode. Filter by status, itemType and categoryCode. `hidden` is false (default, only visible items), true (only hidden items) or all. Sorted by code ascending.',
         operationId: 'listItems',
         responses: {
           '200': objectResponse(ItemListSchema, 'One page of items'),
@@ -373,7 +373,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Items'],
         summary: 'Narrow item picker for searchable selects',
         description:
-          'Requires items.view. Returns only active items as id, code, name, spec, unit and the five order-line attributes (brand, manufacturer model, English name, barcode, category code). q matches code and name; prices and other columns never enter the response.',
+          'Requires items.view. Returns only active, not hidden items as id, code, name, spec, unit and the five order-line attributes (brand, manufacturer model, English name, barcode, category code). q matches code and name; prices and other columns never enter the response.',
         operationId: 'listItemOptions',
         responses: {
           '200': objectResponse(ItemOptionsSchema, 'One page of narrow items'),
@@ -515,7 +515,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       '/items/:id',
       describeRoute({
         tags: ['Items'],
-        summary: 'Read one item, including inactive ones',
+        summary: 'Read one item, including inactive and hidden ones',
         operationId: 'readItem',
         responses: {
           '200': objectResponse(ItemSchema, 'The item'),

@@ -11,6 +11,7 @@ import {
   Download,
   Hash,
   Printer,
+  Tags,
 } from 'lucide-react';
 import {
   defineAppRoutes,
@@ -322,6 +323,39 @@ const systemSettingsRoutes: AppClientRouteContribution = defineAppRoutes([
     },
     breadcrumb: { title: 'docPrintTemplates.title' },
     componentLoader: () => import('./doc-print-templates/index.js'),
+  },
+  {
+    // R019-07：物品标签模板维护页；页面授权只给 root（与打印模板页同一批人），
+    // 新建与编辑是盖在列表上的路由对话框，继承列表页的页面授权。
+    parent: 'settingsSystem',
+    name: 'labelTemplates',
+    path: '/label-templates',
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: 'labelTemplates' },
+      action: 'access',
+    },
+    navigation: {
+      title: 'labelTemplates.title',
+      description: 'labelTemplates.description',
+      icon: Tags,
+    },
+    breadcrumb: { title: 'labelTemplates.title' },
+    componentLoader: () => import('./label-templates/index.js'),
+    children: [
+      {
+        name: 'labelTemplateNew',
+        path: 'new',
+        presentation: { kind: 'dialog', title: 'labelTemplates.form.newTitle' },
+        componentLoader: () => import('./label-templates/new.js'),
+      },
+      {
+        name: 'labelTemplateEdit',
+        path: ':templateId/edit',
+        presentation: { kind: 'dialog', title: 'labelTemplates.form.editTitle' },
+        componentLoader: () => import('./label-templates/edit.js'),
+      },
+    ],
   },
   {
     // RS-SET-030：下载中心，只读现成的报表导出留痕端点。

@@ -183,14 +183,22 @@ export function SelectFilter({
   value,
   options,
   onChange,
+  allowAll = true,
 }: {
   readonly label: string;
   readonly value: string;
   readonly options: readonly FilterOption[];
   readonly onChange: (value: string) => void;
+  /**
+   * 默认带一个「全部」（空值）。三态筛选本身已有「全部」时传 `false`，
+   * 避免下拉里出现两个「全部」、且空值语义与默认值不一致。
+   */
+  readonly allowAll?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
-  const items = [{ value: ALL, label: t('erp.list.all') }, ...options];
+  const items = allowAll
+    ? [{ value: ALL, label: t('erp.list.all') }, ...options]
+    : [...options];
   return (
     <div className='flex w-48 flex-col gap-1.5'>
       <span className='text-sm font-medium'>{label}</span>
@@ -198,7 +206,7 @@ export function SelectFilter({
         items={items}
         value={value || ALL}
         onValueChange={(next) =>
-          onChange(String(next) === ALL ? '' : String(next))
+          onChange(allowAll && String(next) === ALL ? '' : String(next))
         }
       >
         <SelectTrigger className='w-full' aria-label={label}>

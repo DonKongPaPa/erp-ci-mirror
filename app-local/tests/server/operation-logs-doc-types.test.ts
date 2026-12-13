@@ -100,6 +100,8 @@ const ADDED = [
   'quotationParams', 'quotationFormulas',
   // R-071 条目 10 / R-015：供应商报价有读取登记（docType supplierQuotations，读走 supplierQuotations.view）。
   'supplierQuotations',
+  // R019-07：标签模板的写端点记 labelTemplate，读详情按 labelTemplates.view。
+  'labelTemplate',
 ];
 
 interface ColumnInfo {

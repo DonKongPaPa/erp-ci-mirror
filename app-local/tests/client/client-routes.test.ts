@@ -32,6 +32,8 @@ describe('app client routes', () => {
     );
     // 路由不写 /main：basename 已经负责这一层，再写就是 /main/main/…。
     expect(byPath.get('/doc-print/:docType/:docNo')).toBe('docPrintView');
+    // R019-07：标签打印视图同样不写部署的 base path。
+    expect(byPath.get('/label-print/:itemId')).toBe('labelPrintView');
     expect(byPath.get('/main/doc-print/:docType/:docNo')).toBe(
       'docPrintLegacyRedirect',
     );
@@ -443,6 +445,8 @@ describe('app client routes', () => {
       { name: 'docPrintView', authorizedAs: null },
       // 旧的双前缀打印地址只做重定向，同样不登记页面授权。
       { name: 'docPrintLegacyRedirect', authorizedAs: null },
+      // R019-07：标签打印视图不登记页面授权，进入时按 items.view 与 labelTemplates.view 自检。
+      { name: 'labelPrintView', authorizedAs: null },
       // The AI Agent plugin's pages, in the order the application registers them. Each child route inherits its
       // parent page's grant, so `runtimes-connect`, `skills-new` and `skills-detail` share it.
       { name: 'models', authorizedAs: 'settings:agents.services' },
@@ -492,6 +496,10 @@ describe('app client routes', () => {
       { name: 'notificationRules', authorizedAs: 'notificationRules' },
       { name: 'precisionSettings', authorizedAs: 'precisionSettings' },
       { name: 'docPrintTemplates', authorizedAs: 'docPrintTemplates' },
+      // R019-07：标签模板维护页与两个对话框共用同一个页面授权 id。
+      { name: 'labelTemplates', authorizedAs: 'labelTemplates' },
+      { name: 'labelTemplateNew', authorizedAs: 'labelTemplates' },
+      { name: 'labelTemplateEdit', authorizedAs: 'labelTemplates' },
       { name: 'downloadCenter', authorizedAs: 'composite:reports' },
       { name: 'notificationLogs', authorizedAs: 'notification.logs' },
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },
@@ -534,6 +542,9 @@ describe('app client routes', () => {
       '/settings/notification-rules',
       '/settings/precision',
       '/settings/doc-print-templates',
+      '/settings/label-templates',
+      '/settings/label-templates/new',
+      '/settings/label-templates/:templateId/edit',
       '/settings/download-center',
       '/settings/notifications/logs',
       '/settings/notifications/templates',
@@ -782,6 +793,8 @@ describe('app client routes', () => {
       { name: 'docPrintView', authorizedAs: null },
       // 旧的双前缀打印地址只做重定向，同样不登记页面授权。
       { name: 'docPrintLegacyRedirect', authorizedAs: null },
+      // R019-07：标签打印视图不登记页面授权，进入时按 items.view 与 labelTemplates.view 自检。
+      { name: 'labelPrintView', authorizedAs: null },
       { name: 'models', authorizedAs: 'settings:agents.services' },
       { name: 'agents', authorizedAs: 'agents' },
       { name: 'runtimes', authorizedAs: 'runtimes' },
@@ -829,6 +842,10 @@ describe('app client routes', () => {
       { name: 'notificationRules', authorizedAs: 'notificationRules' },
       { name: 'precisionSettings', authorizedAs: 'precisionSettings' },
       { name: 'docPrintTemplates', authorizedAs: 'docPrintTemplates' },
+      // R019-07：标签模板维护页与两个对话框共用同一个页面授权 id。
+      { name: 'labelTemplates', authorizedAs: 'labelTemplates' },
+      { name: 'labelTemplateNew', authorizedAs: 'labelTemplates' },
+      { name: 'labelTemplateEdit', authorizedAs: 'labelTemplates' },
       { name: 'downloadCenter', authorizedAs: 'composite:reports' },
       { name: 'notificationLogs', authorizedAs: 'notification.logs' },
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },

@@ -39,7 +39,9 @@ const BUSINESS_TABLES = [
   'fqcMessages', 'fqcRoutingRules', 'fqcScreeningReviews', 'fqcScreenings',
   'fqcTickets', 'incomeRecordLines', 'incomeRecords', 'inspectionLines',
   'inspectionOrders', 'invoiceReceiptRecordLines', 'invoiceReceiptRecords',
-  'itemCategories', 'items', 'jobGrades', 'lifecycleEffectRuns',
+  'itemCategories', 'items', 'jobGrades',
+  // R019-07：迁移 202612130004_create_label_templates 新建的标签模板表。
+  'labelTemplates', 'lifecycleEffectRuns',
   'lifecycleTransitions', 'materialShortageLines', 'materialShortageProducts',
   'materialShortageQueries', 'mutationReceipts', 'operationLogs', 'operationPrices',
   'operations', 'orderReviewLines', 'orderReviews', 'outsourcingMaterialLines',

@@ -28,6 +28,7 @@ const ITEM_FILTER_KEYS = [
   'categoryCode',
   'stockStatus',
   'displayStatus',
+  'hidden',
 ] as const;
 
 /** 换标签就是换一组数据：搜索、页码、「含已停用」和物料清单的两个筛选都清掉，只留标签。 */
@@ -38,6 +39,7 @@ const TAB_RESET_KEYS = [
   'includeInactive',
   'itemType',
   'categoryCode',
+  'hidden',
 ] as const;
 
 /**

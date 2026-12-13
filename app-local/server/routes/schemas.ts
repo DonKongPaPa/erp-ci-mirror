@@ -991,6 +991,8 @@ export const ItemListQuery = z.object({
   // R-086 第三批复刻：负库存单独一档。
   stockStatus: z.enum(['belowMin', 'aboveMax', 'normal', 'negative']).optional(),
   displayStatus: itemStatus.optional(),
+  // R019-06：默认只看未隐藏；带 `hidden=true` 只看已隐藏，`all` 两者都回。
+  hidden: z.enum(['false', 'true', 'all']).optional().default('false'),
 });
 export type ItemListQueryInput = z.infer<typeof ItemListQuery>;
 
@@ -1066,6 +1068,8 @@ export const ItemSchema = z.object({
   categoryCode: z.string().nullable(),
   unitCode: unitCodeValue,
   status: itemStatus,
+  // R019-06：列表与选择器默认排除；详情照常回。
+  hidden: z.boolean(),
   legacyCode: z.string().nullable(),
   note: z.string().nullable(),
   createdById: z.string(),
@@ -1242,6 +1246,8 @@ export const UpdateItemBody = z
     spec: itemNullableText(128),
     categoryCode: itemNullableText(32),
     status: itemStatus.optional(),
+    // R019-06：改状态同一个端点收这个开关；true / false 都收。
+    hidden: z.boolean().optional(),
     legacyCode: itemNullableText(64),
     note: itemNullableText(2000),
     ...itemExtUpdate,

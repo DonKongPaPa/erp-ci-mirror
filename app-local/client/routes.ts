@@ -2103,6 +2103,16 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     path: '/main/doc-print/:docType/:docNo',
   },
   {
+    // R019-07：物品标签的浏览器打印视图。不进侧栏，也不登记页面授权——进入时按
+    // items.view 与 labelTemplates.view 自检；没有就显示 403，且不发取数请求。
+    // 模板、份数与数量都在地址栏上，刷新能回到同一份打印。
+    auth: 'required',
+    authz: 'skip',
+    componentLoader: () => import('./pages/label-print/index.js'),
+    name: 'labelPrintView',
+    path: '/label-print/:itemId',
+  },
+  {
     auth: 'guest',
     authz: 'skip',
     componentLoader: () => import('./pages/auth/login.js'),

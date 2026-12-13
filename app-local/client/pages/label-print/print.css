@@ -1,0 +1,76 @@
+/* R019-07：物品标签。屏幕预览与打印共用同一份 DOM；纸张 A4 纵向、页边距 8 毫米。 */
+@page {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
+.label-print-page {
+  box-sizing: border-box;
+  width: 194mm;
+  min-height: 281mm;
+  background: #fff;
+  color: #000;
+}
+
+/* 一页一组；最后一页不再强制换页，避免打印出空白页。 */
+.label-print-page + .label-print-page {
+  break-before: page;
+  page-break-before: always;
+}
+
+.label-print-grid {
+  display: grid;
+  align-content: start;
+  justify-content: start;
+}
+
+.label-print-label {
+  box-sizing: border-box;
+  border: 1px dashed #999;
+  padding: 2mm;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5mm;
+  color: #000;
+}
+
+.label-print-label[data-font='small'] {
+  font-size: 8pt;
+}
+
+.label-print-label[data-font='medium'] {
+  font-size: 10pt;
+}
+
+.label-print-label[data-font='large'] {
+  font-size: 12pt;
+}
+
+.label-print-line {
+  display: flex;
+  gap: 1mm;
+  min-width: 0;
+}
+
+.label-print-line-label {
+  flex: 0 0 auto;
+  color: #444;
+}
+
+.label-print-line-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+@media print {
+  [data-print-hide] {
+    display: none !important;
+  }
+
+  .label-print-label {
+    border: none;
+  }
+}

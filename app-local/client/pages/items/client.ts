@@ -15,6 +15,8 @@ export interface Item {
   readonly categoryCode: string | null;
   readonly unitCode: string;
   readonly status: ItemStatus;
+  /** R019-06：隐藏 = 列表与选择器里默认不出现；与停用（status）互相独立。 */
+  readonly hidden: boolean;
   readonly legacyCode: string | null;
   readonly englishName: string | null;
   readonly stockMin: number | null;
@@ -104,6 +106,8 @@ export interface UpdateItemInput {
   readonly categoryCode?: string | null;
   readonly unitCode?: string;
   readonly status?: ItemStatus;
+  /** R019-06：隐藏开关，与停用同一个 PATCH。 */
+  readonly hidden?: boolean;
   readonly legacyCode?: string | null;
   readonly englishName?: string | null;
   readonly stockMin?: number | null;
@@ -159,6 +163,8 @@ export interface ItemListQuery {
   readonly categoryCode?: string;
   readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal' | 'negative';
   readonly displayStatus?: 'active' | 'inactive';
+  /** R019-06：不传等价于 `false`（只看未隐藏）；地址栏里只在选了后两个值时出现。 */
+  readonly hidden?: 'false' | 'true' | 'all';
   readonly page?: number;
   readonly pageSize?: number;
 }

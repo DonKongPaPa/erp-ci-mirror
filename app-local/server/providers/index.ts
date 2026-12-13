@@ -38,6 +38,7 @@ import ProcessDocumentNotificationsProvider from './process-document-notificatio
 import IqcProvider from './iqc.js';
 import HomeStatsProvider from './home-stats.js';
 import KnowledgeAccessProvider from './knowledge-access.js';
+import LabelTemplatesProvider from './label-templates.js';
 import LifecycleProvider from './lifecycles.js';
 import MesSettingsProvider from './mes-settings.js';
 import ProductionOrdersProvider from './production-orders.js';
@@ -95,6 +96,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   DocFileCleanupProvider,
   // R-076：打印数据与痕迹的只读/追加服务；无调用方时也能被容器解析。
   DocPrintProvider,
+  // R019-07：标签模板的读写服务；无调用方时也能被容器解析。
+  LabelTemplatesProvider,
   // R-026：七天提醒，进程内每天一次的扫单任务。
   FeedbackReminderProvider,
   // R-008 S3：未挂单文件清理，进程内每天一次的扫描任务。

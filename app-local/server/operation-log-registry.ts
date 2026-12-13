@@ -64,6 +64,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['DELETE', '/api/customers/:id/addresses/:addressId'],
   ['DELETE', '/api/customers/:id/contacts/:contactId'],
   ['DELETE', '/api/departments/:id/members/:userId'],
+  ['DELETE', '/api/label-templates/:id'],
   ['DELETE', '/api/mail/accounts/:accountId'],
   ['DELETE', '/api/mail/accounts/:accountId/messages/:messageId'],
   ['DELETE', '/api/mail/accounts/:accountId/signatures/:signatureId'],
@@ -108,6 +109,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['PATCH', '/api/item-categories/:id'],
   ['PATCH', '/api/items/:id'],
   ['PATCH', '/api/job-grades/:id'],
+  ['PATCH', '/api/label-templates/:id'],
   ['PATCH', '/api/knowledge/docs/:docId'],
   ['PATCH', '/api/mail/accounts/:accountId'],
   ['PATCH', '/api/mail/accounts/:accountId/identities/:identityId'],
@@ -306,6 +308,8 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/knowledge/proposals/:proposalId/withdraw'],
   ['POST', '/api/knowledge/proposals/upload'],
   ['POST', '/api/knowledge/tickets/:ticketId/redeem'],
+  ['POST', '/api/label-templates'],
+  ['POST', '/api/label-templates/:id/default'],
   ['POST', '/api/mail/accounts/:accountId/messages/:messageId/modifyLabels'],
   ['POST', '/api/mail/accounts/:accountId/messages/:messageId/move'],
   ['POST', '/api/mail/accounts/:accountId/messages/:messageId/resolveDraftConflict'],
@@ -1214,6 +1218,17 @@ const R117_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['POST /api/stock-docs/:id/oqc-waive', wiredRow('stockDocs', 'oqc-waive', ['oqcInspectionId'], [])],
 ]);
 
+/**
+ * R019-07 一片一张表：标签模板四个写端点。模板没有联系人、价格或人员信息，
+ * 白名单只列六个模板列，敏感字段为空。
+ */
+const LABEL_TEMPLATE_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['DELETE /api/label-templates/:id', wiredRow('labelTemplate', 'delete', ['name'], [])],
+  ['PATCH /api/label-templates/:id', wiredRow('labelTemplate', 'update', ['name', 'widthMm', 'heightMm', 'fields', 'fontSize', 'isDefault'], [])],
+  ['POST /api/label-templates', wiredRow('labelTemplate', 'create', ['name', 'widthMm', 'heightMm', 'fields', 'fontSize', 'isDefault'], [])],
+  ['POST /api/label-templates/:id/default', wiredRow('labelTemplate', 'setDefault', ['isDefault'], [])],
+]);
+
 const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   FINANCE_WIRED,
   STOCK_WIRED,
@@ -1241,6 +1256,7 @@ const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   PURCHASE_WITHDRAW_WIRED,
   R117_WIRED,
   MAIN_20261204_SETTINGS_WIRED,
+  LABEL_TEMPLATE_WIRED,
 ];
 
 /** 各批次表的行数，顺序同 WIRED_BATCHES；守门测试用它查同一个端点被两批接入。 */

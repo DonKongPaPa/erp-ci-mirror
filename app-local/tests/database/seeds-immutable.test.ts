@@ -137,6 +137,9 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // 2026-12-13：仓管选往来单位补 suppliers.options / customers.options 窄读的新种子，排在 202612130001 之后；随本片入库后不可改。
   '202612130002_seed_partner_options_grants.ts':
     'c1d0b96cd5f12e7aa83e06b80be9e309e202f7a8b61876f326d02602fc6dd178',
+  // R019-07：标签模板读授权的新种子，排在 202612130002 之后；随本片入库后不可改。
+  '202612130003_seed_label_template_grants.ts':
+    '5719e32728203cefe449673486b50c24b9fc429627decf7cfa55a2b45f0de302',
 };
 
 const RULE =

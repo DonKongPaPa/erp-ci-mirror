@@ -81,6 +81,8 @@ export interface ItemRecord {
   readonly categoryCode: string | null;
   readonly unitCode: string;
   readonly status: string;
+  /** R019-06：隐藏 = 列表与选择器里默认不出现；停用仍只由 status 表达。 */
+  readonly hidden: boolean;
   readonly legacyCode: string | null;
   readonly note: string | null;
   readonly createdById: string;
@@ -147,6 +149,8 @@ export interface ItemQuery extends DictionaryQuery {
   readonly stockStatus?: 'belowMin' | 'aboveMax' | 'normal' | 'negative';
   /** 既有 status 参数的别名，两种写法并存。 */
   readonly displayStatus?: string;
+  /** R019-06：不传等价于 `false`（只看未隐藏）；`all` 两者都回。 */
+  readonly hidden?: 'false' | 'true' | 'all';
 }
 
 type StockStatus = 'belowMin' | 'aboveMax' | 'normal' | 'negative';
@@ -230,6 +234,8 @@ export interface UpdateItemInput {
   readonly categoryCode?: string | null;
   readonly unitCode?: string;
   readonly status?: string;
+  /** R019-06：只改可见性的开关；已停用行也允许单独改它。 */
+  readonly hidden?: boolean;
   readonly legacyCode?: string | null;
   readonly note?: string | null;
   readonly englishName?: string | null;
@@ -381,6 +387,7 @@ function viewItem(row: ItemRecord): ItemRecord {
     categoryCode: row.categoryCode ?? null,
     unitCode: row.unitCode,
     status: row.status,
+    hidden: Boolean(row.hidden),
     legacyCode: row.legacyCode ?? null,
     note: row.note ?? null,
     createdById: row.createdById,
@@ -645,9 +652,12 @@ export class DatabaseItemsReader implements ItemsReader {
       categoryCodes = await this.subtreeCodes(query.categoryCode);
     }
     const effectiveStatus = query.displayStatus ?? query.status;
+    // R019-06：不传或 `false` 只看未隐藏，`true` 只看已隐藏，`all` 两者都回。
+    const hiddenFilter = query.hidden ?? 'false';
     const selected = rows.filter(
       (row) =>
         (effectiveStatus === undefined || row.status === effectiveStatus) &&
+        (hiddenFilter === 'all' || Boolean(row.hidden) === (hiddenFilter === 'true')) &&
         (query.itemType === undefined || row.itemType === query.itemType) &&
         (query.categoryCode === undefined ||
           (categoryCodes === undefined
@@ -675,6 +685,8 @@ export class DatabaseItemsReader implements ItemsReader {
     const selected = rows.filter(
       (row) =>
         row.status === 'active' &&
+        // R019-06：选择器不出现隐藏物料；要选它先取消隐藏。
+        !row.hidden &&
         (term === undefined ||
           row.code.toLowerCase().includes(term) ||
           row.name.toLowerCase().includes(term)),
@@ -918,7 +930,7 @@ export interface OperationContext {
 }
 
 const ITEM_WHITELIST: readonly string[] = [
-  'code', 'name', 'spec', 'itemType', 'categoryCode', 'unitCode', 'status',
+  'code', 'name', 'spec', 'itemType', 'categoryCode', 'unitCode', 'status', 'hidden',
   'legacyCode', 'note', 'englishName', 'stockMin', 'stockMax', 'barcode',
   'brand', 'manufacturerModel', 'auxUnitCode', 'unitRatio', 'purchaseLeadDays',
   'description', 'imageFileIds', 'fileIds',
@@ -1085,7 +1097,15 @@ export class DatabaseItemsMutations implements ItemsMutations {
     return await this.inTransaction(transaction, async (tx) => {
       await this.lockStructure(tx);
       const current = await this.requireItem(tx, id);
-      if (current.status === 'inactive' && input.status !== 'active') {
+      // R019-06：隐藏只是可见性开关，已停用行也允许单独改它；其它字段仍按不变量 5。
+      const onlyVisibility =
+        Object.keys(input).length > 0 &&
+        Object.keys(input).every((key) => key === 'hidden');
+      if (
+        current.status === 'inactive' &&
+        input.status !== 'active' &&
+        !onlyVisibility
+      ) {
         return fail('item-inactive');
       }
       const basicUnit = input.unitCode === undefined
@@ -1145,6 +1165,7 @@ export class DatabaseItemsMutations implements ItemsMutations {
               : { categoryCode: categoryCode(input.categoryCode) ?? null }),
             ...(input.unitCode === undefined ? {} : { unitCode: basicUnit }),
             ...(nextStatus === undefined ? {} : { status: nextStatus }),
+            ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
             ...(input.legacyCode === undefined
               ? {}
               : { legacyCode: nullableText(input.legacyCode) }),

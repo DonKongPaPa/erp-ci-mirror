@@ -127,6 +127,17 @@ export const OPERATION_LOG_DOC_TYPES: Readonly<Record<string, OperationLogDocTyp
     priceResource: 'items',
     priceActions: ['viewPurchasePrice', 'viewSalesPrice'],
   },
+  // R019-07：标签模板的写端点记 labelTemplate；读详情按 labelTemplates.view。
+  labelTemplate: {
+    docType: 'labelTemplate',
+    resource: 'labelTemplates',
+    action: 'view',
+    collection: 'labelTemplates',
+    table: 'label_templates',
+    useRecordAccess: false,
+    notFoundReason: 'LABEL_TEMPLATE_NOT_FOUND',
+    priceActions: [],
+  },
 
   // 以下各行按各单据自己的详情端点填写：资源 / 动作来自端点的 authorize，
   // 集合 / 表 / 404 规则码来自端点的 reader 与规则表；没有单独价格动作的一律裁金额。

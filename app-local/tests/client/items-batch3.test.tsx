@@ -109,6 +109,8 @@ async function renderAt(route: string): Promise<void> {
           };
         }
         if (call.path === 'items' && call.method === 'POST') return { ...item, ...call.json };
+        if (call.path === 'items/i1' && call.method === 'PATCH')
+          return { ...item, ...call.json };
         if (call.path.startsWith('items/') && call.path.endsWith('/copy') && call.method === 'POST')
           return { ...item, id: 'i2', code: 'M2611270002' };
         if (call.path === 'units' && call.method === 'GET') return page(unit);
@@ -143,22 +145,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('RS-ITM-006：行末有复制 / 查看库存 / 供应商报价 / 设为服务类，后三项以外的旧入口不出现', async () => {
+it('RS-ITM-006：行末有复制 / 查看库存 / 供应商报价 / 设为服务类 / 设为隐藏，其余旧入口不出现', async () => {
   const user = userEvent.setup();
   await renderAt('/items');
   await screen.findByText('M2611270001', {}, WAIT);
   await user.click(await screen.findByRole('button', { name: 'Actions for Sample item' }, WAIT));
   const menu = await screen.findByRole('menu', {}, WAIT);
-  for (const name of ['Copy', 'View stock', 'Supplier quotations (quotation list not available yet)', 'Set as service item']) {
+  for (const name of ['Copy', 'View stock', 'Supplier quotations (quotation list not available yet)', 'Set as service item', 'Set hidden', 'Print label']) {
     expect(within(menu).getByRole('menuitem', { name })).toBeVisible();
   }
-  for (const name of ['Set hidden', 'Assign sub-account', 'Print label']) {
+  for (const name of ['Assign sub-account']) {
     expect(within(menu).queryByRole('menuitem', { name })).toBeNull();
   }
   expect(within(menu).getByRole('menuitem', { name: /Supplier quotations/u }))
     .toHaveAttribute('aria-disabled', 'true');
+  // 2026-12-13 用户答 R019-06「做（默认）」：设为隐藏可用，点了发 PATCH。
+  await user.click(within(menu).getByRole('menuitem', { name: 'Set hidden' }));
+  await waitFor(() => {
+    expect(calls.some((call) => call.path === 'items/i1' && call.method === 'PATCH' && (call.json as Record<string, unknown> | undefined)?.hidden === true)).toBe(true);
+  }, WAIT);
 
-  await user.click(within(menu).getByRole('menuitem', { name: 'Copy' }));
+  await user.click(await screen.findByRole('button', { name: 'Actions for Sample item' }, WAIT));
+  const again = await screen.findByRole('menu', {}, WAIT);
+  await user.click(within(again).getByRole('menuitem', { name: 'Copy' }));
   await waitFor(() => {
     expect(calls.some((call) => call.path === 'items/i1/copy' && call.method === 'POST')).toBe(true);
   }, WAIT);

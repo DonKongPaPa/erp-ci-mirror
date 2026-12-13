@@ -1415,6 +1415,8 @@ test('R-013: booting the authorization resources provider twice registers once',
     // R-020 复刻波 3：领料单与退料单四张表。
     'productionIssueDocs', 'productionIssueLines',
     'materialReturnDocs', 'materialReturnLines',
+    // R019-07：标签模板一张表，只开放读动作。
+    'labelTemplates',
     // R-078：报表定义表（四个入口动作各挂同一条窄读）。
     'reportDefinitions',
     // R-071 第 3 条：客户联系记录表，动作只有 read / create。

@@ -108,6 +108,16 @@ const answer = (call: ApiCall): unknown => {
   if (call.path === 'units' || call.path === 'item-categories') {
     return { items: [], total: 0, page: 1, pageSize: 20 };
   }
+  // R019-07：打印标签弹窗拉模板；这里给一张编造的模板。
+  if (call.path === 'label-templates' && call.method === 'GET') {
+    return {
+      items: [{
+        id: 't1', name: 'Sample 100 × 50', widthMm: 100, heightMm: 50,
+        fields: ['itemCode', 'itemName'], fontSize: 'medium', isDefault: true,
+        createdAt: '2026-12-13T00:00:00.000Z', updatedAt: '2026-12-13T00:00:00.000Z',
+      }],
+    };
+  }
   return new Response(null, { status: 404 });
 };
 
@@ -231,37 +241,30 @@ describe('RS-ITM-026 标签打印的反向断言', () => {
   }
   const nodes = flatten(routes);
 
-  it('①没有标签模板页（先钉住真实业务页证明解析在工作）', () => {
+  it('①有标签模板页与打印视图（先钉住真实业务页证明解析在工作）', () => {
     expect(nodes.map((node) => node.path)).toContain('/items');
     expect(nodes.map((node) => node.path)).toContain('/boms');
-    const hits = nodes.filter(
-      (node) =>
-        /(label|labeltemplate)/iu.test(node.name) ||
-        /(label|label-template)/iu.test(node.path),
-    );
-    expect(hits).toEqual([]);
+    const paths = nodes.map((node) => node.path);
+    expect(paths).toContain('/label-print/:itemId');
+    expect(paths).toContain('/settings/label-templates');
+    const names = nodes.map((node) => node.name);
+    expect(names).toContain('labelPrintView');
+    expect(names).toContain('labelTemplates');
   });
 
-  it('②打印标签只是占位入口：给出未开通说明，不发任何端点请求', async () => {
+  it('②打印标签是真实入口：打开弹窗并拉模板，不是占位说明', async () => {
     const user = userEvent.setup();
     await openDetail(admin);
-    // 夹具只记录走 app-testing 的请求；这里连全局 fetch 一起盯，防止占位按钮
-    // 被改成 fetch('/api/...') 这种绕过夹具的真入口后断言仍然绿。
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    try {
-      const beforeApi = calls.length;
-      const beforeFetch = fetchSpy.mock.calls.length;
-
-      await user.click(await screen.findByRole('tab', { name: L.tabs.printLabel }, WAIT));
-      await user.click(
-        await screen.findByRole('button', { name: L.printLabel.button }, WAIT),
-      );
-      expect(await screen.findByText(L.printLabel.unavailable, {}, WAIT)).toBeVisible();
-      expect(calls.length).toBe(beforeApi);
-      expect(fetchSpy.mock.calls.length).toBe(beforeFetch);
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    await user.click(await screen.findByRole('tab', { name: L.tabs.printLabel }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: L.printLabel.button }, WAIT),
+    );
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(within(dialog).getByText(enUS.labelPrint.title)).toBeVisible();
+    expect(calls.some((call) =>
+      call.path === 'label-templates' && call.method === 'GET')).toBe(true);
+    expect(within(dialog).getByRole('button', { name: enUS.labelPrint.previewAndPrint }))
+      .toBeVisible();
   });
 
   it('③没有引入本机打印服务依赖', () => {

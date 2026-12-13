@@ -22,11 +22,13 @@ import {
 import type { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
+import { StatusBadge } from '#components/status-badge';
 
 import { ItemsClient, type Item } from './client.js';
 import { categoryName, unitName, useItemDictionaries } from './dictionaries.js';
 import { EntityTable } from './entity-table.js';
 import { itemTypeLabel } from './model.js';
+import { LabelPrintDialog } from './label-print-dialog.js';
 import { ITEMS_RESOURCE, type ListAccess } from './page-id.js';
 import { useStatusChange } from './status-change.js';
 
@@ -117,15 +119,25 @@ export function ItemList({
     },
     [client, list.reload],
   );
+  // R019-06：隐藏只是可见性开关；刷新后服务端默认筛选把这一行收走。
+  const setVisibility = useCallback(
+    (item: Item, hidden: boolean): void => {
+      void client.update(item.id, { hidden }).then(list.reload);
+    },
+    [client, list.reload],
+  );
   // 带着筛选进来（地址栏里有类型或分类）时展开行先打开，让人看得见当前值。
   const [expanded, setExpanded] = useState(() =>
     Boolean(
       list.filters.itemType ||
         list.filters.categoryCode ||
         list.filters.stockStatus ||
-        list.filters.displayStatus,
+        list.filters.displayStatus ||
+        list.filters.hidden,
     ),
   );
+  // R019-07：行末「打印标签」只读物料，能查看的人都能用；弹窗按选中行打开。
+  const [printItem, setPrintItem] = useState<Item | null>(null);
 
   const columns = useMemo<ColumnDef<Item>[]>(() => {
     const actions: ColumnDef<Item> = {
@@ -139,60 +151,79 @@ export function ItemList({
           <RowActions
             label={t('erp.fields.actionsFor', { name: item.name })}
             actions={[
-              ...(item.status === 'active'
+              ...(canManage
                 ? [
+                    ...(item.status === 'active'
+                      ? [
+                          {
+                            key: 'edit',
+                            label: t('erp.actions.edit'),
+                            render: <Link to={editLink(item, location.search)} />,
+                          },
+                        ]
+                      : []),
+                    // RS-ITM-006：复制生成新编码的物品；停用物品也能复制。
                     {
-                      key: 'edit',
-                      label: t('erp.actions.edit'),
-                      render: <Link to={editLink(item, location.search)} />,
+                      key: 'copy',
+                      label: t('items.actions.copy'),
+                      onClick: () => {
+                        void client.copy(item.id).then(list.reload);
+                      },
                     },
+                    {
+                      key: 'viewStock',
+                      label: t('items.actions.viewStock'),
+                      render: (
+                        <Link to={`/stock?itemId=${encodeURIComponent(item.id)}`} />
+                      ),
+                    },
+                    {
+                      key: 'supplierQuote',
+                      label: t('items.actions.supplierQuoteUnavailable'),
+                      disabled: true,
+                    },
+                    ...(item.itemType === 'service'
+                      ? []
+                      : [
+                          {
+                            key: 'setService',
+                            label: t('items.actions.setService'),
+                            onClick: () => setService(item),
+                          },
+                        ]),
+                    // R019-06：隐藏 = 列表与选择器里默认不出现；与停用互相独立。
+                    {
+                      key: item.hidden ? 'unhide' : 'hide',
+                      label: item.hidden
+                        ? t('items.actions.unhide')
+                        : t('items.actions.hide'),
+                      onClick: () => setVisibility(item, !item.hidden),
+                    },
+                    ...(item.status === 'active'
+                      ? [
+                          {
+                            key: 'deactivate',
+                            label: t('erp.actions.deactivate'),
+                            destructive: true,
+                            onClick: () => ask(item),
+                          },
+                        ]
+                      : [
+                          {
+                            key: 'activate',
+                            label: t('erp.actions.activate'),
+                            onClick: () => activate(item),
+                          },
+                        ]),
                   ]
                 : []),
-              // RS-ITM-006：复制生成新编码的物品；停用物品也能复制。
+              // R019-07：打印只读物料，按 items.view 显隐（不借 items.manage）；
+              // 排在「设为隐藏 / 取消隐藏」之后。
               {
-                key: 'copy',
-                label: t('items.actions.copy'),
-                onClick: () => {
-                  void client.copy(item.id).then(list.reload);
-                },
+                key: 'printLabel',
+                label: t('items.printLabel.button'),
+                onClick: () => setPrintItem(item),
               },
-              {
-                key: 'viewStock',
-                label: t('items.actions.viewStock'),
-                render: (
-                  <Link to={`/stock?itemId=${encodeURIComponent(item.id)}`} />
-                ),
-              },
-              {
-                key: 'supplierQuote',
-                label: t('items.actions.supplierQuoteUnavailable'),
-                disabled: true,
-              },
-              ...(item.itemType === 'service'
-                ? []
-                : [
-                    {
-                      key: 'setService',
-                      label: t('items.actions.setService'),
-                      onClick: () => setService(item),
-                    },
-                  ]),
-              ...(item.status === 'active'
-                ? [
-                    {
-                      key: 'deactivate',
-                      label: t('erp.actions.deactivate'),
-                      destructive: true,
-                      onClick: () => ask(item),
-                    },
-                  ]
-                : [
-                    {
-                      key: 'activate',
-                      label: t('erp.actions.activate'),
-                      onClick: () => activate(item),
-                    },
-                  ]),
             ]}
           />
         );
@@ -213,7 +244,16 @@ export function ItemList({
       {
         id: 'name',
         header: t('erp.fields.name'),
-        cell: ({ row }) => row.original.name,
+        cell: ({ row }) => (
+          <span className='flex min-w-0 items-center gap-2'>
+            <span className='truncate'>{row.original.name}</span>
+            {row.original.hidden ? (
+              <StatusBadge size='sm' tone='warning' className='min-w-0 shrink'>
+                <span className='truncate'>{t('items.status.hidden')}</span>
+              </StatusBadge>
+            ) : null}
+          </span>
+        ),
       },
       {
         id: 'spec',
@@ -337,14 +377,15 @@ export function ItemList({
           <ActiveBadge active={row.original.status === 'active'} />
         ),
       },
-      // 没有写权限的人整列操作都不画。
-      ...(canManage ? [actions] : []),
+      // 能查看的人至少有「打印标签」；写操作只在 canManage 时出现。
+      ...(canView || canManage ? [actions] : []),
     ];
   }, [
     t,
     locale,
     location.search,
     canManage,
+    canView,
     dictionaries.data,
     ask,
     activate,
@@ -353,6 +394,7 @@ export function ItemList({
     stockView.can,
     client,
     setService,
+    setVisibility,
     list.reload,
   ]);
 
@@ -404,6 +446,7 @@ export function ItemList({
     list.filters.categoryCode,
     list.filters.stockStatus,
     list.filters.displayStatus,
+    list.filters.hidden,
   ].filter(Boolean).length;
   const stockOptions: readonly FilterOption[] = [
     { value: 'belowMin', label: t('items.filters.stockStatusValue.belowMin') },
@@ -415,6 +458,12 @@ export function ItemList({
   const displayOptions: readonly FilterOption[] = [
     { value: 'active', label: t('items.filters.displayStatusValue.active') },
     { value: 'inactive', label: t('items.filters.displayStatusValue.inactive') },
+  ];
+  // R019-06：三态各自有明确取值，默认「未隐藏」不进地址栏；不用 SelectFilter 自带的「全部」空值。
+  const hiddenOptions: readonly FilterOption[] = [
+    { value: 'false', label: t('items.filters.hiddenValue.visible') },
+    { value: 'true', label: t('items.filters.hiddenValue.hidden') },
+    { value: 'all', label: t('items.filters.hiddenValue.all') },
   ];
 
   return (
@@ -474,11 +523,29 @@ export function ItemList({
                 options={displayOptions}
                 onChange={(value) => list.setFilter('displayStatus', value)}
               />
+              <SelectFilter
+                label={t('items.filters.hidden')}
+                value={list.filters.hidden || 'false'}
+                options={hiddenOptions}
+                allowAll={false}
+                onChange={(value) =>
+                  list.setFilter('hidden', value === 'false' ? '' : value)
+                }
+              />
             </FilterRow>
           ) : undefined
         }
       />
       {dialog}
+      {printItem === null ? null : (
+        <LabelPrintDialog
+          item={printItem}
+          open
+          onOpenChange={(open) => {
+            if (!open) setPrintItem(null);
+          }}
+        />
+      )}
     </>
   );
 }

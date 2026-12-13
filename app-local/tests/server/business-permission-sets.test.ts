@@ -20,6 +20,12 @@ import partnerOptionsSeed, {
   PARTNER_OPTIONS_TARGETS,
   persistPartnerOptionsGrants,
 } from '../../database/main/seeds/202612130002_seed_partner_options_grants.js';
+import labelTemplateGrantsSeed, {
+  LABEL_TEMPLATE_ROLES,
+  labelTemplatePermissionSets,
+  labelTemplateViewGrant,
+  persistLabelTemplateGrants,
+} from '../../database/main/seeds/202612130003_seed_label_template_grants.js';
 import type { QueryAdapter } from '@nocobase/db';
 
 import businessPermissionSetsSeed, {
@@ -1018,6 +1024,10 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202612130002_seed_partner_options_grants': {
     warehouse: [...PARTNER_OPTIONS_GRANTS],
   },
+  // R019-07：标签模板读授权只给持 items.view 的业务角色，每个角色一条。
+  '202612130003_seed_label_template_grants': Object.fromEntries(
+    LABEL_TEMPLATE_ROLES.map((role) => [role, [labelTemplateViewGrant]]),
+  ),
 };
 
 /** 基础种子里已有的角色取 expectedRoles；craft 由 022 建、planning 由 003 建、production 由 031 建。 */
@@ -3944,4 +3954,95 @@ test('R-096 第二批: the customer finance ledger grant is seeded only for sale
   stored.delete('sales');
   expect(await persistCustomerFinanceLedgerGrant(query)).toEqual({ granted: [], skipped: ['sales'] });
   expect(writes).toHaveLength(1);
+});
+
+/** R019-07：模板读授权只给持 items.view 的业务角色，不建角色、不给维护动作。 */
+test('R019-07: the label template seed declares only labelTemplates.view on items readers', () => {
+  expect(labelTemplateGrantsSeed.name).toBe('202612130003_seed_label_template_grants');
+  expect(typeof labelTemplateGrantsSeed.run).toBe('function');
+  expect(LABEL_TEMPLATE_ROLES).toEqual([
+    'sales', 'purchase', 'warehouse', 'production', 'planning',
+    'dept_manager', 'craft', 'quality_manager', 'quality_inspector',
+  ]);
+  expect(labelTemplateViewGrant).toEqual({
+    resource: { type: 'composite', id: 'labelTemplates' },
+    actions: [{ action: 'view' }],
+  });
+  expect(labelTemplatePermissionSets.map((set) => set.key))
+    .toEqual([...LABEL_TEMPLATE_ROLES]);
+  for (const set of labelTemplatePermissionSets) {
+    expect(set.grants).toEqual([labelTemplateViewGrant]);
+  }
+});
+
+/** R019-07：幂等只看本条授权；别的种子写的授权原样留着，重跑不写，不建角色。 */
+test('R019-07: the label template seed fills only its own grant and re-runs write nothing', async () => {
+  const stored = new Map<string, string>();
+  const writes: string[] = [];
+  const otherGrant: PermissionGrant = {
+    resource: { type: 'composite', id: 'items' },
+    actions: [{ action: 'view' }],
+  };
+  stored.set('sales', JSON.stringify([otherGrant]));
+  stored.set('purchase', JSON.stringify([otherGrant, labelTemplateViewGrant]));
+  stored.set('warehouse', JSON.stringify([otherGrant]));
+  const query = {
+    selectFrom: () => ({
+      select: () => ({
+        where: (_column: string, _op: string, key: string) => ({
+          executeTakeFirst: async () => {
+            const value = stored.get(key);
+            return value === undefined ? undefined : { key, grants: value };
+          },
+        }),
+      }),
+    }),
+    updateTable: () => ({
+      set: (value: { grants: string }) => ({
+        where: (_column: string, _op: string, key: string) => ({
+          execute: async () => {
+            writes.push(key);
+            stored.set(key, value.grants);
+          },
+        }),
+      }),
+    }),
+  } as unknown as QueryAdapter;
+
+  expect(await persistLabelTemplateGrants(query)).toEqual({
+    granted: ['sales', 'warehouse'],
+    skipped: LABEL_TEMPLATE_ROLES.filter(
+      (role) => role !== 'sales' && role !== 'warehouse',
+    ),
+  });
+  // 别的授权留在前面、不重排；新的一条追加在后面。
+  expect(JSON.parse(stored.get('sales') ?? '[]')).toEqual([
+    otherGrant,
+    labelTemplateViewGrant,
+  ]);
+  expect(writes).toEqual(['sales', 'warehouse']);
+
+  expect(await persistLabelTemplateGrants(query)).toEqual({
+    granted: [],
+    skipped: [...LABEL_TEMPLATE_ROLES],
+  });
+  expect(writes, '重跑不写').toHaveLength(2);
+
+  // 角色不存在就跳过，不建角色。
+  const absent = new Map<string, string>();
+  expect(await persistLabelTemplateGrants({
+    selectFrom: () => ({
+      select: () => ({
+        where: (_column: string, _op: string, key: string) => ({
+          executeTakeFirst: async () => {
+            const value = absent.get(key);
+            return value === undefined ? undefined : { key, grants: value };
+          },
+        }),
+      }),
+    }),
+  } as unknown as QueryAdapter)).toEqual({
+    granted: [],
+    skipped: [...LABEL_TEMPLATE_ROLES],
+  });
 });

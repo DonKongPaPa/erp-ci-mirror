@@ -7,6 +7,7 @@ import { apiRoutes as bizDictRoutes } from './biz-dict.js';
 import { apiRoutes as codeAvailabilityRoutes } from './code-availability.js';
 import { apiRoutes as docFileRoutes } from './doc-files.js';
 import { apiRoutes as docPrintRoutes } from './doc-print.js';
+import { apiRoutes as labelTemplateRoutes } from './label-templates.js';
 import { apiRoutes as financeRoutes } from './finance.js';
 import { apiRoutes as homeRoutes } from './home.js';
 import { apiRoutes as reconciliationRoutes } from './reconciliation.js';
@@ -86,6 +87,8 @@ const routes: readonly AppRouteContribution<Application>[] = [
   // R-094 第一片：委外单六条端点；/:id/complete 与 /:id/void 是子段。
   outsourcingRoutes,
   docPrintRoutes,
+  // R019-07：标签模板六条端点；路径独立，不与 items / doc-print 冲突。
+  labelTemplateRoutes,
   purchaseOrderRoutes,
   // R-021 波 1 加片：请购单自己的路由，静态段在 /purchase-requests/:id 之前由 Hono 区分。
   purchaseRequestRoutes,

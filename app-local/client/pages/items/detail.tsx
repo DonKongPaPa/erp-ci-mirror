@@ -20,6 +20,7 @@ import {
 import { RecordRoute } from '#components/erp/form-route';
 import { errorText } from '#components/erp/messages';
 import { useRecord } from '#components/erp/record';
+import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
 
@@ -42,6 +43,7 @@ import {
   unitLabel,
   useItemDictionaries,
 } from './dictionaries.js';
+import { LabelPrintDialog } from './label-print-dialog.js';
 import { itemTypeLabel } from './model.js';
 import { ITEMS_RESOURCE } from './page-id.js';
 import { ProcessDocumentsPanel } from './process-documents-panel.js';
@@ -241,6 +243,12 @@ function ItemDrawer({
         <>
           <TypeBadge>{itemTypeLabel(item.itemType, t)}</TypeBadge>
           <ActiveBadge active={active} />
+          {/* R019-06：隐藏是可见性状态，与停用并列显示。 */}
+          {item.hidden ? (
+            <StatusBadge size='sm' tone='warning'>
+              {t('items.status.hidden')}
+            </StatusBadge>
+          ) : null}
         </>
       }
       description={t('items.codeLabel', { code: item.code })}
@@ -439,7 +447,7 @@ function ItemDrawer({
           canMaintain={canMaintainProcessDocs}
         />
       ) : tab === 'print' ? (
-        <PrintLabelTab />
+        <PrintLabelTab item={item} />
       ) : (
         <RelationsTab
           tab={tab}
@@ -682,20 +690,17 @@ function SupplierQuotationsTab(): ReactElement {
   );
 }
 
-/** 标签打印本轮只留入口：按钮不调任何端点，点击给出「未开通」说明。 */
-function PrintLabelTab(): ReactElement {
+/** R019-07：打开打印弹窗；模板、份数与数量都在弹窗里选。 */
+function PrintLabelTab({ item }: { readonly item: Item }): ReactElement {
   const { t } = useTranslation();
-  const [notice, setNotice] = useState(false);
+  const [open, setOpen] = useState(false);
   return (
     <DetailSection title={t('items.tabs.printLabel')}>
-      <Button type='button' variant='outline' onClick={() => setNotice(true)}>
+      <p className='text-sm text-muted-foreground'>{t('items.printLabel.intro')}</p>
+      <Button type='button' variant='outline' onClick={() => setOpen(true)}>
         {t('items.printLabel.button')}
       </Button>
-      {notice ? (
-        <p role='status' className='text-sm text-muted-foreground'>
-          {t('items.printLabel.unavailable')}
-        </p>
-      ) : null}
+      <LabelPrintDialog item={item} open={open} onOpenChange={setOpen} />
     </DetailSection>
   );
 }
