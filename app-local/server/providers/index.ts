@@ -1,4 +1,5 @@
 import ApiKeysPolicyProvider from './api-keys-policy.js';
+import SchedulerDrainProvider from './scheduler-drain.js';
 import AppSettingsProvider from './app-settings.js';
 import ApproverResolutionProvider from './approver-resolution.js';
 import ApprovalNotificationsProvider from './approval-notifications.js';
@@ -201,6 +202,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   // （见 `server/embedded.ts` 的开发环境入口），所以自然排在这一项后面。
   StaffBaselineProvider,
   ApiKeysPolicyProvider,
+  // R034-01：登记在最后，反序关闭时最先 drain 调度器，数据库连接池还活着。
+  SchedulerDrainProvider,
 ];
 
 export default serviceProviders;

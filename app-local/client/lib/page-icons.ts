@@ -21,6 +21,7 @@ import {
   Clock,
   CalendarClock,
   Coins,
+  Timer,
   Contact,
   Cpu,
   Factory,
@@ -161,5 +162,7 @@ export const PAGE_ICONS: Readonly<Record<string, LucideIcon>> = {
   approvalTasks: ListChecks,
   documentCorrections: FilePenLine,
   operationLogs: ScrollText,
+  // R034-01：定时任务页用 Timer，不与班次（Clock）或工作时间（CalendarClock）重复。
+  schedulerSchedules: Timer,
   settingsHome: Settings,
 };

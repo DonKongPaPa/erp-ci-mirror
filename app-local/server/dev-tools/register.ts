@@ -9,6 +9,7 @@ import { apiRoutes as devConfirmationsRoutes } from '../routes/dev-confirmations
 import { apiRoutes as devAcceptanceRoutes } from '../routes/dev-acceptance.js';
 import { apiRoutes as devFeedbackRoutes } from '../routes/dev-feedback.js';
 import { apiRoutes as devTendenciesRoutes } from '../routes/dev-tendencies.js';
+import { apiRoutes as devWorkbenchRoutes } from '../routes/dev-workbench.js';
 
 /**
  * 开发工具的登记入口（R-073）。
@@ -35,4 +36,5 @@ export function registerDevTools(
   app.addRoutes(devAcceptanceRoutes);
   app.addRoutes(devFeedbackRoutes);
   app.addRoutes(devTendenciesRoutes);
+  app.addRoutes(devWorkbenchRoutes);
 }

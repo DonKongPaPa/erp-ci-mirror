@@ -925,7 +925,7 @@ describe('R-019 物料页', () => {
     ).toBeEnabled();
   });
 
-  it('a viewer without manage sees no create button and no row menu, and the drawer has no write buttons', async () => {
+  it('a viewer without manage sees no create button and a row menu with only print label, and the drawer has no write buttons', async () => {
     let current = '/items';
     answer = withDictionaries((call) => {
       if (call.path === 'items') return page(item());
@@ -942,9 +942,23 @@ describe('R-019 物料页', () => {
     expect(
       screen.queryByRole('button', { name: enUS.items.form.newTitle }),
     ).not.toBeInTheDocument();
+    // 能查看的人至少有「打印标签」（R019-07：打印按 items.view 显隐）；写入口只在有维护授权时出现。
+    await userEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Actions for Sample brass sheet' },
+        WAIT,
+      ),
+    );
     expect(
-      screen.queryByRole('button', { name: 'Actions for Sample brass sheet' }),
-    ).not.toBeInTheDocument();
+      await screen.findByRole(
+        'menuitem',
+        { name: enUS.items.printLabel.button },
+        WAIT,
+      ),
+    ).toBeVisible();
+    // 先等到「打印标签」这个稳态，再断言菜单里只有它一项：改、复制、设为隐藏、停用一个都不出现。
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
     first.unmount();
     current = '/items/i1';
 

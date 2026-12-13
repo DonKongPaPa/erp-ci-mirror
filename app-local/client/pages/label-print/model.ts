@@ -50,6 +50,18 @@ export const labelFontAttributes: Readonly<Record<LabelFontSize, string>> = {
   large: 'large',
 };
 
+/** 屏幕预览的毫米 → CSS 像素（96dpi）；打印不用这个换算。 */
+export const MM_TO_PX = 96 / 25.4;
+
+/**
+ * 窄视口下把整张纸缩到容器宽度：只缩屏幕预览，打印由 @media print 恢复 1。
+ * 容器宽度量不到（0 / 非有限数）时不缩，避免首帧把纸缩没。
+ */
+export function previewScale(availableWidthPx: number, paperWidthMm: number): number {
+  if (!Number.isFinite(availableWidthPx) || availableWidthPx <= 0) return 1;
+  return Math.min(1, availableWidthPx / (paperWidthMm * MM_TO_PX));
+}
+
 export const COPIES_MIN = 1;
 export const COPIES_MAX = 200;
 

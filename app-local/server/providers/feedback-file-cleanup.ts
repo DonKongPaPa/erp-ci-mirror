@@ -1,23 +1,23 @@
 import type { Application } from '@nocobase/app-server/application';
-import { jobExecutorServiceToken } from '@nocobase/app-server/jobs';
 import { loggingToken } from '@nocobase/app-server/logging';
 import { driveManagerToken } from '@nocobase/app-server/drive';
+import { schedulerServiceToken } from '@nocobase/app-plugin-scheduler/server/tokens';
 import { databaseManagerToken } from '@nocobase/db';
-import type { ScheduleExecutor } from '@nocobase/jobs';
 import { ServiceProvider } from '@nocobase/service-provider';
 
 import type { FeedbackFilesConfig } from '../config/feedback-files.js';
 import {
-  FEEDBACK_FILE_CLEANUP_ANCHOR,
-  FEEDBACK_FILE_CLEANUP_INTERVAL_MS,
   FEEDBACK_FILE_CLEANUP_JOB,
-  FEEDBACK_FILE_CLEANUP_JOB_NAME,
   scanFeedbackFileCleanup,
   type CleanupObjectStore,
 } from '../feedback-file-cleanup.js';
 
 /** 关进程时等在途扫描的上限；盘挂住会无限拖住关闭。 */
 export const CLEANUP_SHUTDOWN_IDLE_TIMEOUT_MS = 60 * 1000;
+
+/** 每天锚点的时分（北京时间 02:00 = 原锚点的 18:00Z）。 */
+export const FEEDBACK_FILE_CLEANUP_CRON = '0 2 * * *';
+export const FEEDBACK_FILE_CLEANUP_TIMEZONE = 'Asia/Shanghai';
 
 type DriveLike = {
   use(name: string): {
@@ -27,15 +27,12 @@ type DriveLike = {
 };
 
 /**
- * R-008 S3：未挂单文件清理的定时任务，进程内、单实例，每天一次。
- *
- * 机制照 R-026 七天提醒：provider 注入 jobExecutorServiceToken，addJob({ every,
- * startDate }) 再 setup()，没有 tz 的写法。`ScheduleExecutor.shutdown()` 不等
- * 已经在跑的 handler，所以这里自己等在途扫描结束再让连接池销毁。
+ * R-008 S3：未挂单文件清理的定时任务，进程内、单实例。排程声明给调度插件，
+ * 每天北京时间 02:00 扫一次。调度插件的 drain 会等在途目标，但应用的
+ * 服务提供者先于插件提供者关闭，所以这里仍自己等在途扫描结束再让连接池销毁。
  */
 export default class FeedbackFileCleanupProvider extends ServiceProvider<Application> {
   readonly name = FEEDBACK_FILE_CLEANUP_JOB;
-  private scan?: ScheduleExecutor;
   private runningJobs = 0;
   private readonly idleWaiters: Array<() => void> = [];
   protected idleTimeoutMs = CLEANUP_SHUTDOWN_IDLE_TIMEOUT_MS;
@@ -45,7 +42,7 @@ export default class FeedbackFileCleanupProvider extends ServiceProvider<Applica
     const container = this.app.container;
     if (
       !container.has(databaseManagerToken) ||
-      !container.has(jobExecutorServiceToken) ||
+      !container.has(schedulerServiceToken) ||
       !container.has(driveManagerToken)
     )
       return;
@@ -71,17 +68,12 @@ export default class FeedbackFileCleanupProvider extends ServiceProvider<Applica
       },
     };
 
-    this.scan = container
-      .resolve(jobExecutorServiceToken)
-      .getScheduleExecutor(FEEDBACK_FILE_CLEANUP_JOB);
-    await this.scan.addJob({
-      name: FEEDBACK_FILE_CLEANUP_JOB_NAME,
-      options: {
-        every: FEEDBACK_FILE_CLEANUP_INTERVAL_MS,
-        startDate: FEEDBACK_FILE_CLEANUP_ANCHOR,
-      },
-      payload: {},
-      execute: async () => {
+    const scheduler = container.resolve(schedulerServiceToken);
+    scheduler.registerTarget({
+      type: FEEDBACK_FILE_CLEANUP_JOB,
+      title: '反馈附件清理',
+      validate: () => ({ valid: true }),
+      start: async () => {
         this.runningJobs += 1;
         try {
           await scanFeedbackFileCleanup({
@@ -102,9 +94,19 @@ export default class FeedbackFileCleanupProvider extends ServiceProvider<Applica
             for (const resolve of this.idleWaiters.splice(0)) resolve();
           }
         }
+        return { state: 'completed', outcome: 'succeeded' };
       },
     });
-    await this.scan.setup();
+    scheduler.defineSchedule({
+      key: FEEDBACK_FILE_CLEANUP_JOB,
+      title: '反馈附件清理',
+      description: '每天清理未挂单与已丢弃的反馈附件，保留天数与批次大小读现有配置。',
+      schedule: {
+        cron: FEEDBACK_FILE_CLEANUP_CRON,
+        timezone: FEEDBACK_FILE_CLEANUP_TIMEZONE,
+      },
+      target: { type: FEEDBACK_FILE_CLEANUP_JOB, config: {} },
+    });
   }
 
   private whenJobsIdle(): Promise<void> {
@@ -131,7 +133,6 @@ export default class FeedbackFileCleanupProvider extends ServiceProvider<Applica
   }
 
   override async shutdown(): Promise<void> {
-    await this.scan?.shutdown();
     await this.whenJobsIdle();
   }
 }

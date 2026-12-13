@@ -305,6 +305,7 @@ const zhCN: AppResource = {
       sizeInvalid: '宽和高必须在 10 到 300 毫米之间。',
       fieldsInvalid: '至少选择一项字段。',
       fontInvalid: '字号不在可选范围内。',
+      notFound: '标签模板不存在或已删除。',
       defaultCannotDelete: '默认模板不能删除；先把另一张设为默认。',
     },
   },
@@ -865,6 +866,8 @@ const zhCN: AppResource = {
     changes: '变动记录',
     active: '在职',
     left: '离职',
+    loginEnabled: '可登录',
+    loginDisabled: '不登录',
     none: '无',
     hireTitle: '入职新员工',
     hireDescription: '一次建好账号与档案；邮箱与口令都可以不填。',
@@ -890,6 +893,7 @@ const zhCN: AppResource = {
       position: '岗位',
       grade: '职级',
       status: '在职状态',
+      login: '登录',
       hiredOn: '入职日期',
     },
     form: {
@@ -903,6 +907,9 @@ const zhCN: AppResource = {
       title: '名称',
       leftOn: '离职日期',
       note: '备注（可选）',
+      loginEnabled: '登录系统',
+      loginDisabledHint:
+        '不登录的人仍可排班、记考勤、被选为报工人或领用人。',
       submit: '入职',
       save: '保存',
       confirm: '确认',
@@ -3925,9 +3932,9 @@ const zhCN: AppResource = {
       handlerNotSelf: '新建单据的经办人只能是当前登录人。',
     },
   },
-  // R-037 / R-082 / R-083 / R-087 / R-101：头像菜单的账户切换、需求池看板、待确认事项、测试反馈与列表打样，
-  // 都是开发环境专用。R-073：只在开发构建里并入 —— 生产构建把 `import.meta.env.DEV` 换成常量假，
-  // 这个展开连同它引入的词条表一起被摇掉；check-dist.sh 再断言一次。
+  // R-037 / R-082 / R-083 / R-087 / R-101 / R-044：头像菜单的账户切换、需求池看板、待确认事项、测试反馈、
+  // 列表打样与调度工作台，都是开发环境专用。R-073：只在开发构建里并入 —— 生产构建把
+  // `import.meta.env.DEV` 换成常量假，这个展开连同它引入的词条表一起被摇掉；check-dist.sh 再断言一次。
   ...(import.meta.env.DEV
     ? {
         devTools: {
@@ -3937,6 +3944,9 @@ const zhCN: AppResource = {
           ...acceptance,
           ...feedback,
           ...designSamples,
+          workbench: {
+            menuEntry: '调度工作台',
+          },
         },
       }
     : {}),
@@ -4318,6 +4328,40 @@ const zhCN: AppResource = {
       accepted: '已接收',
       failed: '失败',
       unknown: '未知',
+    },
+  },
+  schedulerSchedules: {
+    title: '定时任务',
+    description: '调度插件里声明的周期任务，以及它们最近几次运行。只读。',
+    task: '任务',
+    rule: '调度规则',
+    nextRun: '下次运行',
+    lastRun: '上次运行',
+    lastResult: '上次结果',
+    runCount: '运行次数',
+    state: '状态',
+    stateLabel: { active: '运行中', paused: '已暂停' },
+    startedAt: '开始时间',
+    finishedAt: '结束时间',
+    result: '结果',
+    reason: '说明',
+    recentTitle: '最近运行记录',
+    recentDescription: '当前页任务最近的几次运行，按开始时间从新到旧。',
+    empty: '还没有定时任务。',
+    recentEmpty: '还没有运行记录。',
+    neverRun: '尚未运行',
+    notAvailable: '—',
+    readOnlyHint: '这一页只读，不能启停、修改调度规则或手动触发。',
+    status: {
+      pending: '等待中',
+      running: '运行中',
+      waiting: '等待结果',
+      succeeded: '成功',
+      failed: '失败',
+      skipped: '已跳过',
+      cancelled: '已取消',
+      timed_out: '超时',
+      triggered: '已触发，结果未知',
     },
   },
   /**

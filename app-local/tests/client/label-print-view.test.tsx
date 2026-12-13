@@ -19,7 +19,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import LabelPrintViewPage from '../../client/pages/label-print/index.js';
-import { labelLayout, labelPages } from '../../client/pages/label-print/model.js';
+import {
+  labelLayout,
+  labelPages,
+  previewScale,
+} from '../../client/pages/label-print/model.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
 /**
@@ -121,6 +125,10 @@ it('A4 排布参数：按毫米宽高算列 × 行，分页不丢张', () => {
   const pages = labelPages(12, 5);
   expect(pages).toHaveLength(3);
   expect(pages.flat()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  // 375 的内容区约 346px，194mm≈733px：缩到容器宽度；宽屏不放大。
+  expect(previewScale(346, 194)).toBeLessThan(1);
+  expect(previewScale(1181, 194)).toBe(1);
+  expect(previewScale(0, 194)).toBe(1);
 });
 
 it('有查看权限：渲染 12 张 100×50 的标签、分成 3 页并自动调起打印', async () => {
@@ -144,6 +152,22 @@ it('有查看权限：渲染 12 张 100×50 的标签、分成 3 页并自动调
   // 只打文字：页面上没有画条码 / 二维码的图形元素。
   expect(document.querySelector('canvas')).toBeNull();
   expect(document.querySelector('svg')).toBeNull();
+});
+
+it('纸面装在自己的横向滚动容器里，窄视口不裁标签', async () => {
+  await renderAt(
+    '/label-print/i1?templateId=t1&copies=2',
+    snapshot(permission('items', ['view']), permission('labelTemplates', ['view'])),
+  );
+  const scroll = await screen.findByTestId('label-print-scroll', {}, WAIT);
+  expect(scroll).toHaveClass('overflow-x-auto');
+  // 窄视口里缩放层也在滚动容器内，纸面按容器宽度缩，标签不被裁。
+  expect(within(scroll).getByTestId('label-print-scale')).toHaveClass('label-print-scale');
+  const pages = screen.getAllByTestId('label-print-page');
+  expect(pages).toHaveLength(1);
+  expect(scroll).toContainElement(pages[0]!);
+  // 纸面宽度来自 CSS 的 194mm；标签不被外层裁掉，靠这个容器横向滚动。
+  expect(pages[0]).toHaveClass('label-print-page');
 });
 
 it('没有查看权限时显示 403，且不发任何取数请求', async () => {

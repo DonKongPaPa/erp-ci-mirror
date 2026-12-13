@@ -316,6 +316,7 @@ const enUS = {
       sizeInvalid: 'Width and height must be between 10 and 300 mm.',
       fieldsInvalid: 'Choose at least one field.',
       fontInvalid: 'Choose a valid font size.',
+      notFound: 'The label template does not exist or was deleted.',
       defaultCannotDelete: 'The default template cannot be deleted; set another template as default first.',
     },
   },
@@ -909,6 +910,8 @@ const enUS = {
     changes: 'Change history',
     active: 'Active',
     left: 'Former',
+    loginEnabled: 'Can log in',
+    loginDisabled: 'No login',
     none: 'None',
     hireTitle: 'Hire an employee',
     hireDescription:
@@ -936,6 +939,7 @@ const enUS = {
       position: 'Position',
       grade: 'Grade',
       status: 'Status',
+      login: 'Login',
       hiredOn: 'Hired on',
     },
     form: {
@@ -949,6 +953,9 @@ const enUS = {
       title: 'Title',
       leftOn: 'Left on',
       note: 'Note (optional)',
+      loginEnabled: 'Sign-in access',
+      loginDisabledHint:
+        'People who do not sign in can still be scheduled, have attendance recorded, and be selected as reporters or recipients.',
       submit: 'Hire',
       save: 'Save',
       confirm: 'Confirm',
@@ -4133,8 +4140,8 @@ const enUS = {
       handlerNotSelf: 'A new order can only record the signed-in user as its handler.',
     },
   },
-  // R-037 / R-082 / R-083 / R-087 / R-101: the development-only account switch, requirements board,
-  // confirmations, test feedback and the list search/density sample.
+  // R-037 / R-082 / R-083 / R-087 / R-101 / R-044: the development-only account switch, requirements board,
+  // confirmations, test feedback, the list search/density sample and the dispatch workbench.
   // R-073: merged only by a development build — `import.meta.env.DEV` is a constant false in a production
   // build, so the spread and the modules it imports are dropped together, and check-dist.sh asserts the
   // locale bundle carries none of it.
@@ -4147,6 +4154,9 @@ const enUS = {
           ...acceptance,
           ...feedback,
           ...designSamples,
+          workbench: {
+            menuEntry: 'Dispatch workbench',
+          },
         },
       }
     : {}),
@@ -4533,6 +4543,43 @@ const enUS = {
       accepted: 'Accepted',
       failed: 'Failed',
       unknown: 'Unknown',
+    },
+  },
+  schedulerSchedules: {
+    title: 'Scheduled tasks',
+    description:
+      'Recurring tasks declared with the scheduler plugin, and their latest runs. Read-only.',
+    task: 'Task',
+    rule: 'Schedule',
+    nextRun: 'Next run',
+    lastRun: 'Last run',
+    lastResult: 'Last result',
+    runCount: 'Runs',
+    state: 'State',
+    stateLabel: { active: 'Active', paused: 'Paused' },
+    startedAt: 'Started',
+    finishedAt: 'Finished',
+    result: 'Result',
+    reason: 'Details',
+    recentTitle: 'Recent runs',
+    recentDescription:
+      'The latest runs of the tasks on this page, newest first.',
+    empty: 'No scheduled tasks yet.',
+    recentEmpty: 'No runs yet.',
+    neverRun: 'Not run yet',
+    notAvailable: '—',
+    readOnlyHint:
+      'This page is read-only; it cannot enable, disable, change the schedule or trigger a run.',
+    status: {
+      pending: 'Pending',
+      running: 'Running',
+      waiting: 'Waiting for result',
+      succeeded: 'Succeeded',
+      failed: 'Failed',
+      skipped: 'Skipped',
+      cancelled: 'Cancelled',
+      timed_out: 'Timed out',
+      triggered: 'Triggered, result unknown',
     },
   },
   ticketNotifications: {

@@ -16,6 +16,7 @@ import {
   LABEL_PAPER,
   labelLayout,
   labelPages,
+  previewScale,
   validCopies,
 } from './model.js';
 
@@ -60,6 +61,22 @@ export default function LabelPrintViewPage(): ReactElement {
     value: { kind: 'loading' },
   });
   const printedKeyRef = useRef('');
+  const previewRef = useRef<HTMLDivElement>(null);
+  // 窄视口把整张纸缩到容器宽度；ResizeObserver 的首次回调也是异步的，
+  // 不在 effect 里同步改 state。打印由 print.css 恢复 1。
+  const [scale, setScale] = useState(1);
+  // 纸面只在 ready 时挂载：effect 跟着挂载发生，才能量到容器宽度。
+  const previewReady = state.key === key && state.value.kind === 'ready';
+  useEffect(() => {
+    if (!previewReady) return;
+    const element = previewRef.current;
+    if (element === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      setScale(previewScale(element.clientWidth, LABEL_PAPER.widthMm));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [previewReady]);
 
   useEffect(() => {
     if (itemsView.isPending || templatesView.isPending) return;
@@ -179,26 +196,43 @@ export default function LabelPrintViewPage(): ReactElement {
         </span>
         <span className='text-muted-foreground'>{t('labelPrint.note')}</span>
       </div>
-      {pages.map((indices) => (
-        <section
-          key={indices[0]}
-          className='label-print-page'
-          data-testid='label-print-page'
+      {/*
+        屏幕上的纸面是 194mm（约 733px），375 与侧栏占位后的 150% 视口放不下。
+        放在自己的横向滚动容器里：页面本身不横滚，标签可以滚到而不是被外层裁掉；
+        打印时容器不滚动，纸面原样交给 @page。
+      */}
+      <div
+        ref={previewRef}
+        data-testid='label-print-scroll'
+        className='max-w-full overflow-x-auto print:overflow-visible'
+      >
+        <div
+          className='label-print-scale'
+          data-testid='label-print-scale'
+          style={{ zoom: scale }}
         >
-          <div
-            className='label-print-grid'
-            style={{
-              gridTemplateColumns: `repeat(${layout.columns}, ${template.widthMm}mm)`,
-              gridAutoRows: `${template.heightMm}mm`,
-              gap: `${LABEL_PAPER.gapMm}mm`,
-            }}
-          >
-            {indices.map((copy) => (
-              <LabelSheet key={copy} template={template} lines={lines} />
-            ))}
-          </div>
-        </section>
-      ))}
+          {pages.map((indices) => (
+            <section
+              key={indices[0]}
+              className='label-print-page'
+              data-testid='label-print-page'
+            >
+              <div
+                className='label-print-grid'
+                style={{
+                  gridTemplateColumns: `repeat(${layout.columns}, ${template.widthMm}mm)`,
+                  gridAutoRows: `${template.heightMm}mm`,
+                  gap: `${LABEL_PAPER.gapMm}mm`,
+                }}
+              >
+                {indices.map((copy) => (
+                  <LabelSheet key={copy} template={template} lines={lines} />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

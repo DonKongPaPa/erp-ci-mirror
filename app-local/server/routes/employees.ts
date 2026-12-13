@@ -396,7 +396,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Employees'],
         summary: 'Hire an employee: create the account and the profile in one transaction',
         description:
-          'Requires employees.manage plus the users create and assign-role actions; departments.manage as well when primaryDepartmentId is supplied. Email and password are optional.',
+          'Requires employees.manage plus the users create and assign-role actions; departments.manage as well when primaryDepartmentId is supplied. Email and password are optional. loginEnabled defaults to true; false creates the account already disabled, so the employee cannot sign in.',
         operationId: 'hireEmployee',
         responses: {
           '201': dataResponse(EmployeeDetailSchema),

@@ -46,6 +46,7 @@ DEV_TOOLS_DIST_MODULES=(
   dist/server/routes/dev-acceptance
   dist/server/routes/dev-feedback
   dist/server/routes/dev-tendencies
+  dist/server/routes/dev-workbench
   dist/server/providers/dev-account-switcher
   dist/server/config/dev-tools
 )

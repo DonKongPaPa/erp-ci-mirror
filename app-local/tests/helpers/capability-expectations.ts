@@ -265,8 +265,8 @@ export const capabilityExpectations: readonly CapabilityExpectation[] = [
   {
     title: '定时任务管理界面',
     plugin: 'app-plugin-scheduler',
-    decidedBy: { kind: 'notByRoute' },
-    expected: '待确认',
+    decidedBy: { kind: 'page', names: ['schedulerSchedules'] },
+    expected: '已提供',
   },
   {
     title: '业务文档生成入口',

@@ -180,6 +180,35 @@ describe('R019-07 打印标签弹窗', () => {
     ).toHaveLength(0);
   });
 
+  it('模板下拉显示模板名称而不是 id，多模板时能按名称切', async () => {
+    const second = {
+      ...TEMPLATE,
+      id: 't2',
+      name: 'Backup 60 × 40',
+      isDefault: false,
+    };
+    handlers = {
+      ...handlers,
+      'GET label-templates': () => ({ items: [TEMPLATE, second] }),
+    };
+    const { user, dialog } = await openDialog(admin);
+    const trigger = await within(dialog).findByRole(
+      'combobox',
+      { name: LP.selectTemplate },
+      WAIT,
+    );
+    // 默认模板选中时，触发器上要能读到名称；不是 UUID。
+    expect(trigger).toHaveTextContent(TEMPLATE.name);
+    expect(trigger).not.toHaveTextContent(TEMPLATE.id);
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole('option', { name: second.name }, WAIT));
+    await waitFor(
+      () => expect(trigger).toHaveTextContent(second.name),
+      WAIT,
+    );
+  });
+
   it('一张模板都没有时给出建模板引导', async () => {
     handlers = { ...handlers, 'GET label-templates': () => ({ items: [] }) };
     const { dialog } = await openDialog(admin);

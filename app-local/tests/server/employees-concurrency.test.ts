@@ -6,6 +6,7 @@ import {
   signIn,
   type TestSession,
 } from '@nocobase/app-plugin-authentication/testing';
+import { userManagementServiceToken } from '@nocobase/app-plugin-users/server';
 import { expect } from 'vitest';
 
 import { createAppTest } from '../helpers/test-app.js';
@@ -162,6 +163,69 @@ test('R-011 验收1: account and profile commit or fail together', async ({
   expect(await connection.repository<Row>('user').count()).toBe(before.users);
   expect(await connection.repository<Row>('employees').count()).toBe(before.profiles);
   expect(await connection.repository<Row>('user').findMany({ filter: { username: name.toLowerCase() } })).toEqual([]);
+});
+
+test('R-011 加片验收4: 档案建失败时不登录的账号也不留下', async ({
+  testApp,
+  app,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const mutations = app.container.resolve(employeeMutationsToken);
+  const users = app.container.resolve(userManagementServiceToken);
+  const disableCalls: string[] = [];
+  // 记录停用真的在事务里发生过：老代码把 loginEnabled 当未知键剥掉，一次停用都不会有，
+  // 只断言回滚的话这条测试对老代码也绿（真空）。
+  const originalWithConnection = users.withConnection.bind(users);
+  users.withConnection = ((tx: never) => {
+    const bound = originalWithConnection(tx);
+    return new Proxy(bound, {
+      get(target, property, receiver) {
+        if (property === 'disable') {
+          return async (userId: string, ...rest: unknown[]) => {
+            disableCalls.push(userId);
+            const disable = Reflect.get(target, 'disable') as (
+              ...args: unknown[]
+            ) => Promise<unknown>;
+            return await Reflect.apply(disable, target, [userId, ...rest]);
+          };
+        }
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  }) as typeof users.withConnection;
+
+  const name = unique('FailNoLogin');
+  const before = {
+    users: await connection.repository<Row>('user').count(),
+    profiles: await connection.repository<Row>('employees').count(),
+  };
+  mutations.setFailpointForTest('after-account');
+  try {
+    const response = await admin.fetch('/employees', {
+      ...json(name),
+      body: JSON.stringify({
+        name,
+        username: name,
+        hiredOn: '2026-01-05',
+        password: PASSWORD,
+        loginEnabled: false,
+      }),
+    });
+    expect(response.status).toBe(500);
+  } finally {
+    mutations.setFailpointForTest(undefined);
+    users.withConnection = originalWithConnection;
+  }
+  expect(disableCalls, '入职时账号确实被停用过').toHaveLength(1);
+  expect(await connection.repository<Row>('user').count()).toBe(before.users);
+  expect(await connection.repository<Row>('employees').count()).toBe(before.profiles);
+  expect(
+    await connection.repository<Row>('user').findMany({
+      filter: { username: name.toLowerCase() },
+    }),
+  ).toEqual([]);
 });
 
 test('R-011 验收3: the employee number sequence stops at E999999', async ({

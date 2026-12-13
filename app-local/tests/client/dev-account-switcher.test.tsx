@@ -130,6 +130,37 @@ describe('account switcher in the avatar menu', () => {
     ).toBeVisible();
     expect(screen.queryByText('Switch account')).toBeNull();
     expect(screen.queryByText('Development only')).toBeNull();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Dispatch workbench' }),
+    ).toBeNull();
+  });
+
+  it('shows the workbench entry to an administrator and opens it in a new tab', async () => {
+    await renderAuthenticatedClient(
+      <PublicConfigOverride values={SWITCH_ON}>
+        <AppThemeProvider>
+          <UserMenu />
+        </AppThemeProvider>
+      </PublicConfigOverride>,
+      {
+        plugins: [developmentExtensions()],
+        env: { NODE_ENV: 'development' },
+        config: { devTools: { accountSwitcher: { enabled: true } } },
+      },
+    );
+    await openAccountMenu();
+    const entry = await screen.findByRole(
+      'menuitem',
+      { name: 'Dispatch workbench' },
+      { timeout: 15_000 },
+    );
+    expect(entry.querySelector('svg')).not.toBeNull();
+    expect(entry).toHaveAttribute('target', '_blank');
+    expect(entry).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(entry).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/api\/dev\/workbench$/u),
+    );
   });
 
   it('lists the demo accounts with their roles and marks the current one after a switch', async () => {
@@ -197,6 +228,14 @@ describe('account switcher in the avatar menu', () => {
       });
       expect(within(other).queryByLabelText('Current account')).toBeNull();
     }
+    // R-044 验收 9：普通业务角色登录时头像菜单里没有「调度工作台」这个入口。
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByRole('menuitem', { name: 'Dispatch workbench' }),
+        ).toBeNull(),
+      { timeout: 15_000 },
+    );
   });
 });
 

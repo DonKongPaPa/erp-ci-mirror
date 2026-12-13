@@ -1,18 +1,15 @@
 import type { Application } from '@nocobase/app-server/application';
-import { jobExecutorServiceToken } from '@nocobase/app-server/jobs';
 import { loggingToken } from '@nocobase/app-server/logging';
 import {
   notificationServiceToken,
   type NotificationService,
 } from '@nocobase/app-plugin-notification';
+import { schedulerServiceToken } from '@nocobase/app-plugin-scheduler/server/tokens';
 import { databaseManagerToken } from '@nocobase/db';
-import type { ScheduleExecutor } from '@nocobase/jobs';
 import { ServiceProvider } from '@nocobase/service-provider';
 
 import {
-  FEEDBACK_REMINDER_INTERVAL_MS,
   FEEDBACK_REMINDER_JOB,
-  FEEDBACK_REMINDER_JOB_NAME,
   scanFeedbackReminders,
   type ReminderNotifier,
 } from '../feedback-reminder.js';
@@ -30,6 +27,12 @@ export const FEEDBACK_REMINDER_CHANNEL = 'inbox';
  * 绝不能用 `Date.now() + 间隔` —— 每次启动值都不同，频繁重启会把扫描一直往后推。
  */
 export const FEEDBACK_REMINDER_ANCHOR = new Date('2026-01-01T18:00:00.000Z');
+/**
+ * 声明的调度规则：每天锚点的时分（北京时间 02:00 = 锚点的 18:00Z），
+ * 声明式写法固定钟点，重启不会把下一次运行时间往后推。
+ */
+export const FEEDBACK_REMINDER_CRON = '0 2 * * *';
+export const FEEDBACK_REMINDER_TIMEZONE = 'Asia/Shanghai';
 /** 关进程时等在途扫描的上限；通知服务挂住会无限拖住关闭。 */
 export const SHUTDOWN_IDLE_TIMEOUT_MS = 60 * 1000;
 
@@ -61,14 +64,13 @@ function toNotifier(notifications: NotificationService): ReminderNotifier {
 }
 
 /**
- * R-026 七天提醒的定时任务：进程内、单实例，每天一次，机制照
- * `server/providers/submission.ts` 的收据清理。`ScheduleExecutor.shutdown()`
- * 不等已经在跑的 handler，所以这里也自己等在途扫描结束再让连接池销毁，
- * 但等待有上限，超时记日志放行。
+ * R-026 七天提醒的定时任务：进程内、单实例。排程声明给调度插件，
+ * 每天北京时间 02:00 扫一次。调度插件的 drain 会等在途目标，但应用的
+ * 服务提供者先于插件提供者关闭，所以这里仍自己等在途扫描结束再让连接池
+ * 销毁，等待有上限，超时记日志放行。
  */
 export default class FeedbackReminderProvider extends ServiceProvider<Application> {
   readonly name = 'app.feedback-reminder';
-  private scan?: ScheduleExecutor;
   private runningJobs = 0;
   private readonly idleWaiters: Array<() => void> = [];
   protected idleTimeoutMs = SHUTDOWN_IDLE_TIMEOUT_MS;
@@ -78,7 +80,7 @@ export default class FeedbackReminderProvider extends ServiceProvider<Applicatio
     const container = this.app.container;
     if (
       !container.has(databaseManagerToken) ||
-      !container.has(jobExecutorServiceToken) ||
+      !container.has(schedulerServiceToken) ||
       !container.has(notificationServiceToken)
     )
       return;
@@ -91,17 +93,12 @@ export default class FeedbackReminderProvider extends ServiceProvider<Applicatio
     }
     const database = container.resolve(databaseManagerToken);
     const notifications = container.resolve(notificationServiceToken);
-    this.scan = container
-      .resolve(jobExecutorServiceToken)
-      .getScheduleExecutor(FEEDBACK_REMINDER_JOB);
-    await this.scan.addJob({
-      name: FEEDBACK_REMINDER_JOB_NAME,
-      options: {
-        every: FEEDBACK_REMINDER_INTERVAL_MS,
-        startDate: FEEDBACK_REMINDER_ANCHOR,
-      },
-      payload: {},
-      execute: async () => {
+    const scheduler = container.resolve(schedulerServiceToken);
+    scheduler.registerTarget({
+      type: FEEDBACK_REMINDER_JOB,
+      title: '反馈七天提醒',
+      validate: () => ({ valid: true }),
+      start: async () => {
         this.runningJobs += 1;
         try {
           await scanFeedbackReminders({
@@ -116,9 +113,19 @@ export default class FeedbackReminderProvider extends ServiceProvider<Applicatio
             for (const resolve of this.idleWaiters.splice(0)) resolve();
           }
         }
+        return { state: 'completed', outcome: 'succeeded' };
       },
     });
-    await this.scan.setup();
+    scheduler.defineSchedule({
+      key: FEEDBACK_REMINDER_JOB,
+      title: '反馈七天提醒',
+      description: '每天扫描超过七天未处理的反馈单，给处理人发一条站内提醒。',
+      schedule: {
+        cron: FEEDBACK_REMINDER_CRON,
+        timezone: FEEDBACK_REMINDER_TIMEZONE,
+      },
+      target: { type: FEEDBACK_REMINDER_JOB, config: {} },
+    });
   }
 
   private whenJobsIdle(): Promise<void> {
@@ -145,7 +152,6 @@ export default class FeedbackReminderProvider extends ServiceProvider<Applicatio
   }
 
   override async shutdown(): Promise<void> {
-    await this.scan?.shutdown();
     await this.whenJobsIdle();
   }
 }

@@ -63,6 +63,7 @@ function employeeRow(overrides: Record<string, unknown> = {}): Record<string, un
     positionName: 'Technician',
     gradeName: 'P3',
     status: 'active',
+    loginEnabled: true,
     hiredOn: '2026-11-01',
     secondaryDepartmentNames: ['Quality'],
     reportsToName: 'Grace Hopper',
@@ -192,7 +193,7 @@ async function openDetails(): Promise<HTMLElement> {
 }
 
 describe('R-011 员工列表', () => {
-  it('列出八列，没有邮箱一栏，默认只看在职', async () => {
+  it('列出九列，没有邮箱一栏，默认只看在职', async () => {
     await renderAt();
     const noEmail = await screen.findByText('E000001');
     expect(noEmail).toBeInTheDocument();
@@ -206,6 +207,7 @@ describe('R-011 员工列表', () => {
       enUS.employees.columns.position,
       enUS.employees.columns.grade,
       enUS.employees.columns.status,
+      enUS.employees.columns.login,
       enUS.employees.columns.hiredOn,
     ])
       expect(within(table).getByText(header)).toBeInTheDocument();
@@ -353,6 +355,129 @@ describe('R-011 员工列表', () => {
       ([call]) => call.method !== 'GET',
     );
     expect(writes).toEqual([]);
+  });
+});
+
+describe('R-011 加片：不登录系统的员工', () => {
+  it('列表的「登录」列显示可登录与不登录', async () => {
+    answerList([
+      employeeRow(),
+      employeeRow({
+        userId: 'u-2',
+        employeeNo: 'E000002',
+        name: 'Bo Chen',
+        username: 'boc',
+        loginEnabled: false,
+      }),
+    ]);
+    await renderAt();
+    const table = await screen.findByTestId('employee-list');
+    expect(await within(table).findByText(enUS.employees.columns.login)).toBeVisible();
+    expect(within(table).getByText(enUS.employees.loginEnabled)).toBeVisible();
+    expect(within(table).getByText(enUS.employees.loginDisabled)).toBeVisible();
+  });
+
+  it('新建员工表单的「登录系统」开关默认开，关掉时给出说明', async () => {
+    await renderAt();
+    await screen.findByRole('button', { name: enUS.employees.hire });
+    await userEvent.click(screen.getByRole('button', { name: enUS.employees.hire }));
+    const dialog = await screen.findByRole('dialog', { name: enUS.employees.hireTitle });
+    const toggle = await within(dialog).findByRole(
+      'switch',
+      { name: enUS.employees.form.loginEnabled },
+      WAIT,
+    );
+    expect(toggle).toBeChecked();
+    expect(
+      within(dialog).queryByText(enUS.employees.form.loginDisabledHint),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+
+    expect(toggle).not.toBeChecked();
+    expect(
+      await within(dialog).findByText(enUS.employees.form.loginDisabledHint),
+    ).toBeVisible();
+  });
+
+  it('默认带登录的入职请求不带 loginEnabled；关掉开关只发 loginEnabled: false', async () => {
+    const posts: ApiCall[] = [];
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'employees' && call.method === 'POST') {
+        posts.push(call);
+        return { data: employeeRow() };
+      }
+      if (call.path === 'employees' && call.method === 'GET')
+        return { data: [employeeRow()], meta: { total: 1 } };
+      if (call.path === 'positions') return { data: [] };
+      if (call.path === 'job-grades') return { data: [] };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt();
+    await screen.findByRole('button', { name: enUS.employees.hire });
+
+    const fillHire = async (nameText: string) => {
+      const dialog = await screen.findByRole('dialog', { name: enUS.employees.hireTitle });
+      await userEvent.type(
+        within(dialog).getByRole('textbox', { name: enUS.employees.form.name }),
+        nameText,
+      );
+      fireEvent.change(within(dialog).getByLabelText(enUS.employees.form.hiredOn), {
+        target: { value: '2026-12-13' },
+      });
+      return dialog;
+    };
+
+    await userEvent.click(screen.getByRole('button', { name: enUS.employees.hire }));
+    await fillHire('Default Login');
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: enUS.employees.hireTitle })).getByRole(
+        'button',
+        { name: enUS.employees.form.submit },
+      ),
+    );
+    await waitFor(() => expect(posts).toHaveLength(1), WAIT);
+    expect(posts[0]?.json).not.toHaveProperty('loginEnabled');
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByRole('dialog', { name: enUS.employees.hireTitle }),
+        ).not.toBeInTheDocument(),
+      WAIT,
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: enUS.employees.hire }));
+    const second = await fillHire('No Login');
+    await userEvent.click(
+      within(second).getByRole('switch', { name: enUS.employees.form.loginEnabled }),
+    );
+    await userEvent.click(
+      within(second).getByRole('button', { name: enUS.employees.form.submit }),
+    );
+    await waitFor(() => expect(posts).toHaveLength(2), WAIT);
+    expect(posts[1]?.json).toEqual(
+      expect.objectContaining({ name: 'No Login', loginEnabled: false }),
+    );
+  });
+
+  it('详情显示登录状态', async () => {
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'employees' && call.method === 'GET')
+        return { data: [employeeRow({ loginEnabled: false })], meta: { total: 1 } };
+      if (call.path === 'employees/u-1' && call.method === 'GET')
+        return { data: employeeRow({ loginEnabled: false }) };
+      if (call.path === 'employees/u-1/changes') return { data: [] };
+      if (call.path === 'positions') return { data: [] };
+      if (call.path === 'job-grades') return { data: [] };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt();
+    await screen.findByText('E000001');
+    const dialog = await openDetails();
+    expect(await within(dialog).findByText(enUS.employees.columns.login)).toBeVisible();
+    expect(within(dialog).getByText(enUS.employees.loginDisabled)).toBeVisible();
   });
 });
 
@@ -703,7 +828,7 @@ describe('R-011 稳定性', () => {
     const list = await screen.findByTestId('employee-list');
     // 真的等到加载指示出现，再对表头下结论；对着空容器断言等于没测。
     await waitFor(() => expect(list.querySelector('[data-slot="loading"]')).not.toBeNull());
-    expect(within(list).getAllByRole('columnheader')).toHaveLength(9);
+    expect(within(list).getAllByRole('columnheader')).toHaveLength(10);
 
     await act(async () => gate.resolve({ data: [employeeRow()], meta: { total: 1 } }));
 
@@ -760,6 +885,7 @@ describe('R-011 稳定性', () => {
       enUS.employees.columns.position,
       enUS.employees.columns.grade,
       enUS.employees.columns.status,
+      enUS.employees.columns.login,
       enUS.employees.columns.hiredOn,
       enUS.employees.actions,
     ]);
@@ -768,7 +894,7 @@ describe('R-011 稳定性', () => {
     expect(cells).toHaveLength(headers.length);
     const expected = [
       'E000001', 'Ada Lin', 'adal', 'Assembly', 'Technician', 'P3',
-      enUS.employees.active, '2026-11-01',
+      enUS.employees.active, enUS.employees.loginEnabled, '2026-11-01',
     ];
     expect(cells.slice(0, -1).map((node) => node.textContent)).toEqual(expected);
     cells.slice(0, -1).forEach((cell, index) => {

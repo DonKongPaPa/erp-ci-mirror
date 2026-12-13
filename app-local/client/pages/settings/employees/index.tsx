@@ -50,7 +50,7 @@ interface EmployeeListResult {
 /**
  * R-011 员工管理页：列表独占全宽，岗位与职级字典搬到独立子页。邮箱不进页面。
  * 宽表用标准 DataTable——它的 Table 自带 overflow-x-auto，列在自己的容器里横向滚动，
- * 不再把八列挤进窄容器里逐列省略号（前端规范第 12、16、17、35 条）。
+ * 不再把九列挤进窄容器里逐列省略号（前端规范第 12、16、17、35 条）。
  */
 export default function EmployeesPage(): ReactElement {
   const activeScopeId = useId();
@@ -101,7 +101,11 @@ export default function EmployeesPage(): ReactElement {
             ? t('employees.active')
             : raw === 'employees.left'
               ? t('employees.left')
-              : (raw ?? '—');
+              : raw === 'employees.loginEnabled'
+                ? t('employees.loginEnabled')
+                : raw === 'employees.loginDisabled'
+                  ? t('employees.loginDisabled')
+                  : (raw ?? '—');
         return <span className={EMPLOYEE_CELL_CLASS} title={value}>{value}</span>;
       },
     }));

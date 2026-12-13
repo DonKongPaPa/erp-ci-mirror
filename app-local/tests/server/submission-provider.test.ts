@@ -9,29 +9,28 @@ import {
   repositoryIdempotencyToken,
   type RepositoryIdempotencyConfig,
 } from '@nocobase/app-server/router';
-import { jobExecutorServiceToken } from '@nocobase/app-server/jobs';
+import { schedulerServiceToken } from '@nocobase/app-plugin-scheduler/server/tokens';
 import { databaseManagerToken, type DatabaseManager } from '@nocobase/db';
-import {
-  ScheduleReceiptCode,
-  type JobExecutorService,
-  type ScheduleExecutionContext,
-  type ScheduleExecutor,
-  type ScheduleJobOption,
-} from '@nocobase/jobs';
 import { ServiceContainer } from '@nocobase/service-provider';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import SubmissionProvider from '../../server/providers/submission.js';
+import SubmissionProvider, {
+  MUTATION_RECEIPTS_JOB,
+} from '../../server/providers/submission.js';
+import {
+  executionContext,
+  fakeScheduler,
+} from '../helpers/fake-scheduler.js';
 
 /**
  * `server/providers/submission.ts` 的单元测试；每条测试上方写明它守的是哪一条行为。
  *
- * 收尾契约（见 `whenJobsIdle` 上的注释）：`ScheduleExecutor.shutdown()` 只关调度、
- * 不等已经开跑的 handler，所以 provider 必须自己等在途的 prune 结束，数据库连接池
+ * 收尾契约（见 `whenJobsIdle` 上的注释）：调度插件负责关调度，但应用的服务提供者
+ * 先于插件提供者关闭，所以 provider 必须自己等在途的 prune 结束，数据库连接池
  * 才能被销毁。`whenJobsIdle` 是私有方法，只能从 `shutdown()` 这条公开路径观察。
  *
- * `pruneMutationReceipts` 换成可控假件；执行器是实现了完整接口的假件，handler 由测试
- * 手动驱动，于是「有任务在途」和「装配被扣住」都是真前置条件，不是靠猜的时序。
+ * `pruneMutationReceipts` 换成可控假件；调度服务是记下声明的假件，处理函数由测试
+ * 从「声明后的入口」手动驱动，于是「有任务在途」和「装配被扣住」都是真前置条件。
  * 令牌本身保持共享引用（展开实际导出不换身份），产品代码与本测试解析到同一个 token。
  */
 
@@ -47,82 +46,14 @@ type PrincipalContext = Parameters<
   RepositoryIdempotencyConfig['principal']
 >[0];
 
-interface CapturedJob {
-  readonly name: string;
-  readonly options: ScheduleJobOption;
-  execute(context: ScheduleExecutionContext): Promise<void>;
-}
-
-/** 排程执行器的假件：记录 provider 实际用到的动作，handler 由测试手动触发。 */
-function fakeScheduleExecutor() {
-  const jobs = new Map<string, CapturedJob>();
-  const events: string[] = [];
-  const calls = { addJob: 0, setup: 0, shutdown: 0 };
-  const setup = vi.fn(async () => {
-    events.push('setup');
-    calls.setup += 1;
-  });
-  const shutdown = vi.fn(async () => {
-    events.push('shutdown');
-    calls.shutdown += 1;
-  });
-  const api: ScheduleExecutor = {
-    async addJob(job) {
-      events.push('addJob');
-      calls.addJob += 1;
-      jobs.set(job.name, {
-        name: job.name,
-        options: job.options,
-        execute: job.execute,
-      });
-      return {
-        jobName: job.name,
-        code: ScheduleReceiptCode.Upserted,
-        message: 'Job upserted',
-      };
-    },
-    async removeJob(name) {
-      jobs.delete(name);
-      return {
-        jobName: name,
-        code: ScheduleReceiptCode.Removed,
-        message: 'Job removed',
-      };
-    },
-    async countJob() {
-      return jobs.size;
-    },
-    async listJob() {
-      return [];
-    },
-    async getJob(name) {
-      const job = jobs.get(name);
-      return job
-        ? {
-            jobName: job.name,
-            options: job.options,
-            payload: undefined,
-          }
-        : undefined;
-    },
-    subscribe: () => () => {},
-    setup,
-    shutdown,
-  };
-  return { api, jobs, events, calls, setup, shutdown };
-}
-
 function buildProvider(
-  options: { database?: boolean; jobs?: boolean; auth?: Auth } = {},
+  options: { database?: boolean; scheduler?: boolean; auth?: Auth } = {},
 ): {
   container: ServiceContainer;
   provider: SubmissionProvider;
-  executor: ReturnType<typeof fakeScheduleExecutor>;
+  scheduler: ReturnType<typeof fakeScheduler>;
   connection: { readonly label: string };
   connectionOf: ReturnType<typeof vi.fn<() => unknown>>;
-  getScheduleExecutor: ReturnType<
-    typeof vi.fn<(scope: string) => ScheduleExecutor>
-  >;
 } {
   const container = new ServiceContainer();
   const connection = { label: 'app-connection' };
@@ -133,13 +64,9 @@ function buildProvider(
       { connection: connectionOf } as unknown as DatabaseManager,
     );
   }
-  const executor = fakeScheduleExecutor();
-  const getScheduleExecutor = vi.fn(() => executor.api);
-  if (options.jobs !== false) {
-    container.instance(
-      jobExecutorServiceToken,
-      { getScheduleExecutor } as unknown as JobExecutorService,
-    );
+  const scheduler = fakeScheduler();
+  if (options.scheduler !== false) {
+    container.instance(schedulerServiceToken, scheduler.service);
   }
   if (options.auth !== undefined)
     container.instance(authenticationToken, options.auth);
@@ -150,11 +77,17 @@ function buildProvider(
   return {
     container,
     provider,
-    executor,
+    scheduler,
     connection,
     connectionOf,
-    getScheduleExecutor,
   };
+}
+
+/** 声明后的入口：真实调度器到点调用的就是这个函数。 */
+function start(scheduler: ReturnType<typeof fakeScheduler>) {
+  const target = scheduler.targets.get(MUTATION_RECEIPTS_JOB);
+  if (!target) throw new Error('变更回执清理没有登记处理函数');
+  return target.start({}, executionContext());
 }
 
 /** 幂等主体的调用环境：只造 principal 实际读的东西（auth 变量与原始头）。 */
@@ -163,14 +96,6 @@ const contextOf = (auth: unknown, headers: Headers = new Headers()) =>
     get: (key: string) => (key === 'auth' ? auth : undefined),
     req: { raw: { headers } },
   }) as unknown as PrincipalContext;
-
-/** prune handler 的触发参数：closure 里不读它，给齐字段即可。 */
-const executionContext = (): ScheduleExecutionContext => ({
-  jobId: 'test-firing',
-  scheduledAt: new Date(0),
-  runAt: new Date(0),
-  signal: new AbortController().signal,
-});
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -207,49 +132,23 @@ beforeEach(() => {
 });
 
 describe('shutdown()：等在途清理结束（whenJobsIdle）', () => {
-  it('没有在途任务时 shutdown 立即结束，并且恰好关一次执行器', async () => {
-    // 守的行为：空闲时 whenJobsIdle 直接 resolve；执行器的 shutdown 恰好调一次，不挂住关机。
-    const { provider, executor } = buildProvider();
+  it('没有在途任务时 shutdown 立即结束', async () => {
+    // 守的行为：空闲时 whenJobsIdle 直接 resolve，不挂住关机。
+    const { provider } = buildProvider();
     await provider.boot();
 
     await expect(provider.shutdown()).resolves.toBeUndefined();
-    expect(executor.calls.shutdown).toBe(1);
     expect(prune).not.toHaveBeenCalled();
   });
 
-  it('boot 没跑过（cleanup 缺席）时 shutdown 直接结束', async () => {
-    // 守的行为：boot 早退后收尾不能炸 —— this.cleanup?.shutdown() 的可选链是契约。
-    const { provider } = buildProvider();
-
-    await expect(provider.shutdown()).resolves.toBeUndefined();
-  });
-
-  it('boot 真的等到 setup 完成才返回', async () => {
-    // 守的行为：setup 必须被 await —— 装配没完成 boot 不能返回。
-    // 前置条件：setup 停在我们攥着的门后，boot 确实卡在里面。把 await 改成不等待，本条必红。
-    const { provider, executor } = buildProvider();
-    const held = gate();
-    executor.setup.mockImplementation(() => held.opened);
-
-    const booting = provider.boot();
-    await vi.waitFor(() => expect(executor.setup).toHaveBeenCalledTimes(1));
-    expect(
-      await outcomeOf(booting, 50),
-      'setup 还开着，boot 不许返回',
-    ).toBe('pending');
-
-    held.open();
-    await expect(booting).resolves.toBeUndefined();
-  });
-
   it('在途 prune 没跑完，shutdown 必须等它', async () => {
-    // 守的行为：whenJobsIdle 的核心契约 —— 执行器的 shutdown 不等已在跑的 handler，
-    // provider 必须补上这个等待；否则连接池会在清理仍握着连接时被销毁。
-    const { provider, executor } = buildProvider();
+    // 守的行为：whenJobsIdle 的核心契约 —— 调度插件的 drain 排在应用提供者之后，
+    // provider 必须自己补上这个等待；否则连接池会在清理仍握着连接时被销毁。
+    const { provider, scheduler } = buildProvider();
     const held = gate();
     prune.mockImplementation(() => held.opened.then(() => 0));
     await provider.boot();
-    const running = executor.jobs.get('prune')!.execute(executionContext());
+    const running = start(scheduler);
     await vi.waitFor(() => expect(prune).toHaveBeenCalledTimes(1));
 
     const shuttingDown = provider.shutdown();
@@ -259,46 +158,48 @@ describe('shutdown()：等在途清理结束（whenJobsIdle）', () => {
     ).toBe('pending');
 
     held.open();
-    await expect(running).resolves.toBeUndefined();
+    await expect(running).resolves.toEqual({
+      state: 'completed',
+      outcome: 'succeeded',
+    });
     expect(await outcomeOf(shuttingDown, 2000)).toBe('fulfilled');
   });
 
   it('两个在途 prune：先结束一个不够，要等最后一个', async () => {
     // 守的行为：runningJobs 是计数不是布尔 —— 全部在途清理结束才放行；先结束的那个
     // 不许提前把等待者放出来。
-    const { provider, executor } = buildProvider();
+    const { provider, scheduler } = buildProvider();
     const first = gate();
     const second = gate();
     prune
       .mockImplementationOnce(() => first.opened.then(() => 0))
       .mockImplementationOnce(() => second.opened.then(() => 0));
     await provider.boot();
-    const job = executor.jobs.get('prune')!;
-    const runningFirst = job.execute(executionContext());
-    const runningSecond = job.execute(executionContext());
+    const runningFirst = start(scheduler);
+    const runningSecond = start(scheduler);
     await vi.waitFor(() => expect(prune).toHaveBeenCalledTimes(2));
 
     const shuttingDown = provider.shutdown();
     expect(await outcomeOf(shuttingDown, 50)).toBe('pending');
     first.open();
-    await expect(runningFirst).resolves.toBeUndefined();
+    await expect(runningFirst).resolves.toBeDefined();
     expect(
       await outcomeOf(shuttingDown, 50),
       '还有一个在途，不许提前放行',
     ).toBe('pending');
 
     second.open();
-    await expect(runningSecond).resolves.toBeUndefined();
+    await expect(runningSecond).resolves.toBeDefined();
     expect(await outcomeOf(shuttingDown, 2000)).toBe('fulfilled');
   });
 
   it('空闲唤醒所有等待者，而不只是队列里的第一个', async () => {
     // 守的行为：runningJobs 归零时把所有 idleWaiters 都唤醒 —— 多个调用方同时收尾都能返回。
-    const { provider, executor } = buildProvider();
+    const { provider, scheduler } = buildProvider();
     const held = gate();
     prune.mockImplementation(() => held.opened.then(() => 0));
     await provider.boot();
-    const running = executor.jobs.get('prune')!.execute(executionContext());
+    const running = start(scheduler);
     await vi.waitFor(() => expect(prune).toHaveBeenCalledTimes(1));
 
     const first = provider.shutdown();
@@ -307,21 +208,21 @@ describe('shutdown()：等在途清理结束（whenJobsIdle）', () => {
     expect(await outcomeOf(second, 50)).toBe('pending');
 
     held.open();
-    await expect(running).resolves.toBeUndefined();
+    await expect(running).resolves.toBeDefined();
     expect(await outcomeOf(first, 2000)).toBe('fulfilled');
     expect(await outcomeOf(second, 2000)).toBe('fulfilled');
   });
 
   it('prune 抛错也要放行 shutdown（减法与唤醒在 finally 里）', async () => {
     // 守的行为：清理失败不吊死关机 —— 计数减法与放行必须在 finally 里，失败路径同样放行。
-    const { provider, executor } = buildProvider();
+    const { provider, scheduler } = buildProvider();
     const held = gate();
     prune.mockImplementation(async () => {
       await held.opened;
       throw new Error('prune failed');
     });
     await provider.boot();
-    const running = executor.jobs.get('prune')!.execute(executionContext());
+    const running = start(scheduler);
     await vi.waitFor(() => expect(prune).toHaveBeenCalledTimes(1));
 
     const shuttingDown = provider.shutdown();
@@ -331,82 +232,62 @@ describe('shutdown()：等在途清理结束（whenJobsIdle）', () => {
     await expect(running).rejects.toThrow('prune failed');
     expect(await outcomeOf(shuttingDown, 2000)).toBe('fulfilled');
   });
-
-  it('先关 schedule，再等待它已经接受的任务', async () => {
-    // 守的行为：shutdown 先关调度再等在途任务 —— 开关在等待之前，关掉后不会再有新的 firing。
-    const { provider, executor } = buildProvider();
-    const held = gate();
-    prune.mockImplementation(() => held.opened.then(() => 0));
-    await provider.boot();
-    expect(executor.events).toEqual(['addJob', 'setup']);
-    const running = executor.jobs.get('prune')!.execute(executionContext());
-    await vi.waitFor(() => expect(prune).toHaveBeenCalledTimes(1));
-
-    const shuttingDown = provider.shutdown();
-    expect(
-      await outcomeOf(shuttingDown, 50),
-      '任务还在跑，shutdown 不能返回',
-    ).toBe('pending');
-    expect(executor.events, '先关调度，再等待').toEqual([
-      'addJob',
-      'setup',
-      'shutdown',
-    ]);
-
-    held.open();
-    await running;
-    await expect(shuttingDown).resolves.toBeUndefined();
-  });
 });
 
-describe('boot()：收据清理任务的排程', () => {
+describe('boot()：收据清理任务的声明', () => {
   it('容器缺数据库时 boot 静默跳过', async () => {
-    // 守的行为：早退守卫的一半 —— 没有数据库的环境（部分测试装置）不排任务、不取执行器。
-    const { provider, executor, getScheduleExecutor, connectionOf } =
-      buildProvider({ database: false });
+    // 守的行为：早退守卫的一半 —— 没有数据库的环境（部分测试装置）不声明任务。
+    const { provider, scheduler, connectionOf } = buildProvider({
+      database: false,
+    });
 
     await expect(provider.boot()).resolves.toBeUndefined();
-    expect(getScheduleExecutor).not.toHaveBeenCalled();
-    expect(executor.calls.addJob).toBe(0);
-    expect(executor.calls.setup).toBe(0);
+    expect(scheduler.definitions).toEqual([]);
+    expect(scheduler.targets.size).toBe(0);
     expect(connectionOf).not.toHaveBeenCalled();
     await expect(provider.shutdown()).resolves.toBeUndefined();
   });
 
-  it('容器缺任务服务时 boot 静默跳过', async () => {
-    // 守的行为：早退守卫的另一半 —— 没有任务服务时不碰数据库、不排任务。
-    const { provider, executor, connectionOf } = buildProvider({ jobs: false });
+  it('容器缺调度服务时 boot 静默跳过', async () => {
+    // 守的行为：早退守卫的另一半 —— 没有调度服务时不碰数据库、不声明任务。
+    const { provider, scheduler, connectionOf } = buildProvider({
+      scheduler: false,
+    });
 
     await expect(provider.boot()).resolves.toBeUndefined();
     expect(connectionOf).not.toHaveBeenCalled();
-    expect(executor.calls.addJob).toBe(0);
-    expect(executor.calls.setup).toBe(0);
+    expect(scheduler.definitions).toEqual([]);
+    expect(scheduler.targets.size).toBe(0);
     await expect(provider.shutdown()).resolves.toBeUndefined();
   });
 
-  it('在 app.mutation-receipts 作用域排每小时一次的 prune 任务并 setup', async () => {
-    // 守的行为：收据清理每小时跑一次；作用域与任务名固定；setup 被调一次
-    // （setup 是否被 await，由上面那条「boot 真的等到 setup」守）。
-    const { provider, executor, getScheduleExecutor } = buildProvider();
+  it('向调度插件声明 app.mutation-receipts：每小时整点，Asia/Shanghai', async () => {
+    // 守的行为：收据清理每小时跑一次；key、标题、cron 与时区固定。
+    const { provider, scheduler } = buildProvider();
 
     await provider.boot();
-    expect(getScheduleExecutor).toHaveBeenCalledWith('app.mutation-receipts');
-    const job = executor.jobs.get('prune');
-    expect(job, 'prune 任务要被排进执行器').toBeDefined();
-    expect(job?.options).toEqual({ every: 60 * 60 * 1000 });
-    expect(executor.calls.setup).toBe(1);
-    expect(executor.events).toEqual(['addJob', 'setup']);
+    expect(scheduler.definitions).toEqual([
+      {
+        key: 'app.mutation-receipts',
+        title: '变更回执清理',
+        description: expect.any(String),
+        schedule: { cron: '0 * * * *', timezone: 'Asia/Shanghai' },
+        target: { type: 'app.mutation-receipts', config: {} },
+      },
+    ]);
+    expect(scheduler.targets.has('app.mutation-receipts')).toBe(true);
   });
 
-  it('prune 的 handler 调 pruneMutationReceipts，连接来自 database.connection()', async () => {
+  it('handler 调 pruneMutationReceipts，连接来自 database.connection()', async () => {
     // 守的行为：清理跑在应用数据库的那条连接上 —— 接线正确，不是别的库。
-    const { provider, executor, connectionOf, connection } = buildProvider();
+    const { provider, scheduler, connectionOf, connection } = buildProvider();
     prune.mockResolvedValue(0);
     await provider.boot();
 
-    await expect(
-      executor.jobs.get('prune')!.execute(executionContext()),
-    ).resolves.toBeUndefined();
+    await expect(start(scheduler)).resolves.toEqual({
+      state: 'completed',
+      outcome: 'succeeded',
+    });
     expect(prune).toHaveBeenCalledWith(connection);
     expect(connectionOf).toHaveBeenCalledTimes(1);
   });

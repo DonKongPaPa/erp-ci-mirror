@@ -3,6 +3,7 @@ const settings = {
     'View registered notification templates and synthetic content previews.',
   notificationTemplates: 'Notification templates',
   notificationManagement: 'Notification management',
+  schedulerSchedules: 'Scheduled tasks',
   listChanged: 'The list has changed. Please retry.',
   setup: {
     title: 'Feature prerequisites',

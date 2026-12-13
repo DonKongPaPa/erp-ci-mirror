@@ -202,7 +202,14 @@ function OpenLabelPrintDialog({
             <div className='flex flex-col gap-4'>
               <div className='flex flex-col gap-1.5'>
                 <Label htmlFor={selectId}>{t('labelPrint.selectTemplate')}</Label>
-                <Select value={templateId} onValueChange={(value) => setTemplateId(value ?? '')}>
+                <Select
+                  items={state.templates.map((row) => ({
+                    value: row.id,
+                    label: row.name,
+                  }))}
+                  value={templateId}
+                  onValueChange={(value) => setTemplateId(value ?? '')}
+                >
                   <SelectTrigger id={selectId} className='w-full' aria-label={t('labelPrint.selectTemplate')}>
                     <SelectValue />
                   </SelectTrigger>

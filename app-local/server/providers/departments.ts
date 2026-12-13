@@ -669,11 +669,25 @@ export function resolveSuccessorOf(
  * 读取时也不取邮箱列。
  */
 
-/** 三列账号视图；邮箱不在其中。 */
+/**
+ * 三列账号视图；邮箱不在其中。`disabledAt` 是账号自身的状态，仅供服务端判断
+ * 「能不能登录」（R-011 加片的员工列表「登录」列）；各端点逐列拼装，不会把它回出去。
+ */
 export interface PersonAccount {
   readonly id: string;
   readonly name: string | null;
   readonly username: string | null;
+  readonly disabledAt: Date | null;
+}
+
+/**
+ * `user.disabledAt` 在驱动的类型表里是未知形状（Postgres 驱动按时间戳读回 Date）。
+ * 只认 Date、字符串与数字，其余（含 NULL）当没有停用时间。
+ */
+function disabledAtOf(value: unknown): Date | null {
+  if (value instanceof Date) return value;
+  if (typeof value === 'string' || typeof value === 'number') return new Date(value);
+  return null;
 }
 
 export interface PeopleQuery {
@@ -695,11 +709,11 @@ export interface PeopleQueryResult {
 export interface PeopleQueryService {
   /**
    * 只按姓名、用户名不分大小写匹配，不按邮箱；停用与删除的账户不出现。
-   * 只取三列，按姓名再按 id 排序，供端点分页。
+   * 只取姓名、用户名与账号状态，按姓名再按 id 排序，供端点分页。
    */
   search(query: PeopleQuery): Promise<PeopleQueryResult>;
   /**
-   * 按一批标识取三列；不按账号状态过滤 —— 成员列表要给已停用的人显示姓名。
+   * 按一批标识取姓名、用户名与账号状态；不按账号状态过滤 —— 成员列表要给已停用的人显示姓名。
    * 空批次不发查询、返回空。
    */
   byIds(ids: readonly string[]): Promise<readonly PersonAccount[]>;
@@ -736,7 +750,7 @@ export class DatabasePeopleQueryService implements PeopleQueryService {
 
     const [rows, totalRow] = await Promise.all([
       build()
-        .select(['id', 'name', 'username'])
+        .select(['id', 'name', 'username', 'disabledAt'])
         .orderBy('name', 'asc')
         .orderBy('id', 'asc')
         .limit(query.pageSize)
@@ -752,6 +766,7 @@ export class DatabasePeopleQueryService implements PeopleQueryService {
         id: String(row.id),
         name: typeof row.name === 'string' ? row.name : null,
         username: typeof row.username === 'string' ? row.username : null,
+        disabledAt: disabledAtOf(row.disabledAt),
       })),
       total: Number(totalRow?.total ?? 0),
     };
@@ -767,12 +782,13 @@ export class DatabasePeopleQueryService implements PeopleQueryService {
       .connection()
       .query.selectFrom('user')
       .where('id', 'in', [...ids])
-      .select(['id', 'name', 'username'])
+      .select(['id', 'name', 'username', 'disabledAt'])
       .execute();
     return rows.map((row) => ({
       id: String(row.id),
       name: typeof row.name === 'string' ? row.name : null,
       username: typeof row.username === 'string' ? row.username : null,
+      disabledAt: disabledAtOf(row.disabledAt),
     }));
   }
 }

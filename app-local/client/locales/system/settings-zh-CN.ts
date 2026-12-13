@@ -2,6 +2,7 @@ const settings = {
   notificationManagementDescription: '查看已登记的通知模板和合成内容预览。',
   notificationTemplates: '通知模板',
   notificationManagement: '通知管理',
+  schedulerSchedules: '定时任务',
   listChanged: '列表已变化，请重试。',
   setup: {
     title: '功能前置配置',

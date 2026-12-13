@@ -68,7 +68,7 @@ export interface JobGradeRecord {
   readonly updatedAt: string | Date;
 }
 
-/** 列表的一行：八列加一个用于进详情的标识；没有邮箱、离职日期、上级、兼职部门。 */
+/** 列表的一行：九列加一个用于进详情的标识；没有邮箱、离职日期、上级、兼职部门。 */
 export interface EmployeeListRow {
   readonly userId: string;
   readonly employeeNo: string;
@@ -78,6 +78,8 @@ export interface EmployeeListRow {
   readonly positionName: string | null;
   readonly gradeName: string | null;
   readonly status: 'active' | 'left';
+  /** 只读：账号没有停用就是 true（不登录的员工 = 档案在职 + 账号停用）。 */
+  readonly loginEnabled: boolean;
   readonly hiredOn: string | Date;
 }
 
@@ -229,16 +231,19 @@ export class DatabaseEmployeeReader implements EmployeeReader, EmployeeService {
     }
     if (query.q !== undefined && query.q !== '') {
       const term = query.q.toLowerCase();
-      const matched = await this.people.search({
-        q: query.q,
-        page: 1,
-        pageSize: 10_000,
+      // 员工列表是「不登录的人」唯一的入口（调部门、办离职都从这里走）：姓名与用户名
+      // 在档案筛选后的这批人里匹配，不排除账号停用。不能走 people.search —— 它排除
+      // 停用账号，那正是这里要保留的人。邮箱不参与匹配（R-028）；账号行缺失时只按工号。
+      const people = await this.people.byIds(rows.map((row) => row.userId));
+      const byId = new Map(people.map((person) => [person.id, person] as const));
+      rows = rows.filter((row) => {
+        const person = byId.get(row.userId);
+        const matchesName =
+          person !== undefined &&
+          ((person.name !== null && person.name.toLowerCase().includes(term)) ||
+            (person.username !== null && person.username.toLowerCase().includes(term)));
+        return matchesName || row.employeeNo.toLowerCase().includes(term);
       });
-      const byName = new Set(matched.rows.map((row) => row.id));
-      rows = rows.filter(
-        (row) =>
-          byName.has(row.userId) || row.employeeNo.toLowerCase().includes(term),
-      );
     }
     const views = [...(await this.toRows(rows))];
     views.sort(compareNames);
@@ -599,6 +604,8 @@ export class DatabaseEmployeeReader implements EmployeeReader, EmployeeService {
         gradeName:
           profile.gradeId === null ? null : (gradeNames.get(profile.gradeId) ?? null),
         status: profile.status,
+        // 账号没有停用就是可登录；账号行缺失（不该出现）按不可登录处理。
+        loginEnabled: person !== undefined && person.disabledAt === null,
         hiredOn: profile.hiredOn,
       };
     });

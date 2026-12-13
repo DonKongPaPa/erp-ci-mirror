@@ -122,8 +122,8 @@ export function AppSidebar({
   const content = (
     <>
       {header}
-      {/* The primitive hides the icon mode's overflow; a long menu still scrolls there. */}
-      <SidebarContent className='app-navigation group-data-[collapsible=icon]:overflow-y-auto'>
+      {/* The navigation scrolls in its own column (navigation-menu.tsx), above the footer; this box only clips it. */}
+      <SidebarContent className='app-navigation overflow-hidden'>
         {children}
       </SidebarContent>
       {footer}

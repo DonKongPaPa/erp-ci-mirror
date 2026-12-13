@@ -224,6 +224,47 @@ describe('R019-07 标签模板维护页', () => {
     });
   });
 
+  it('字号控件显示中文档位，不是英文枚举值', async () => {
+    await renderAt('/settings/label-templates/new', admin);
+    const font = await screen.findByRole(
+      'combobox',
+      { name: L.form.fontSize },
+      WAIT,
+    );
+    // 触发器文本里还带一个展开箭头字符；只断言翻译后的档位在、英文枚举不在。
+    expect(font.textContent).toContain(L.fontSizeValue.medium);
+    expect(font.textContent).not.toContain('medium');
+  });
+
+  it('同名 422：红框显示服务端原因词条，不是模板名', async () => {
+    const duplicated = '界面检查标签';
+    handlers = {
+      ...handlers,
+      'POST label-templates': () => new Response(
+        JSON.stringify({
+          error: {
+            code: 422,
+            status: 'FAILED_PRECONDITION',
+            reason: 'LABEL_TEMPLATE_NAME_TAKEN',
+            message: duplicated,
+            metadata: { reason: duplicated },
+          },
+        }),
+        { status: 422 },
+      ),
+    };
+    const user = userEvent.setup();
+    await renderAt('/settings/label-templates/new', admin);
+    await user.type(
+      await screen.findByRole('textbox', { name: L.form.name }, WAIT),
+      duplicated,
+    );
+    await user.click(screen.getByRole('button', { name: enUS.erp.actions.create }));
+    const alert = await screen.findByRole('alert', {}, WAIT);
+    expect(alert).toHaveTextContent(L.errors.nameTaken);
+    expect(alert).not.toHaveTextContent(duplicated);
+  });
+
   it('编辑：改名称后 PATCH 同一条', async () => {
     let patched: ApiCall | undefined;
     handlers = {

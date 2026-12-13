@@ -568,6 +568,8 @@ export const HireEmployeeBody = z.object({
   username: z.string().trim().min(1).max(64).optional(),
   email: z.string().trim().email().max(254).optional(),
   password: z.string().min(1).max(256).optional(),
+  // 默认 true；false = 这个员工不登录系统（账号建成立即停用）。
+  loginEnabled: z.boolean().optional(),
   hiredOn: employeeDate,
   positionId: optionalReference,
   gradeId: optionalReference,
@@ -630,6 +632,8 @@ export const EmployeeListRowSchema = z.object({
   positionName: z.string().nullable(),
   gradeName: z.string().nullable(),
   status: z.enum(['active', 'left']),
+  // 只读：账号没有停用就是 true。
+  loginEnabled: z.boolean(),
   hiredOn: z.string(),
 });
 

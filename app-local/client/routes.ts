@@ -3,6 +3,7 @@ import { createAppClientConfig } from '@nocobase/app-client';
 import { readAppClientRuntimeConfig } from '@nocobase/app-client/runtime';
 import { includeNotificationTemplateRoutes } from './pages/settings/notification-routes.js';
 import notificationLogRoutes from './pages/settings/notification-log-routes.js';
+import schedulerScheduleRoutes from './pages/settings/scheduler-schedules-routes.js';
 import operationLogRoutes from './pages/settings/operation-log-routes.js';
 import { ITEMS_PAGE_ID } from './pages/items/page-id.js';
 import { BOMS_PAGE_ID } from './pages/boms/page-id.js';
@@ -2195,6 +2196,7 @@ export function createApplicationRoutes(
       systemSettingsRoutes,
       databaseExplorerRoutes,
       notificationLogRoutes,
+      schedulerScheduleRoutes,
       operationLogRoutes,
       importRoutes,
     ],

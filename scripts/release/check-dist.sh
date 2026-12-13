@@ -142,12 +142,12 @@ printf '%s\n' "$PLATFORM_OUT"
 # devTools），写宽了只能靠排除来放行，那是给自己留口子。
 #
 #   路径   dist/ 下不许有：文件名含 dev-account-switcher、dev-requirements-board、dev-confirmations、
-#          dev-acceptance、dev-feedback、dev-tendencies 或 dev-design-samples、路径含 /dev-tools/、名为 dev-tools.<扩展名>；
+#          dev-acceptance、dev-feedback、dev-tendencies、dev-design-samples 或 dev-workbench、路径含 /dev-tools/、名为 dev-tools.<扩展名>；
 #   服务端 dist/server 全文不许出现：switch-account、dev-account-switcher、dev/requirements-board、
 #          requirements-board、dev/confirmations、dev-confirmations、dev/acceptance、dev-acceptance、
-#          dev/feedback、dev-feedback、dev/tendencies、dev-tendencies、十一个演示账户的用户名；
+#          dev/feedback、dev-feedback、dev/tendencies、dev-tendencies、dev/workbench、dev-workbench、十一个演示账户的用户名；
 #   客户端 dist/client 全文不许出现：dev-account-switcher、dev-design-samples、需求池看板、待确认事项、
-#          待验收事项、测试反馈、功能登记表、倾向画像、列表搜索与密度打样、这条不对、建议次序与切换器、看板、
+#          待验收事项、测试反馈、功能登记表、倾向画像、列表搜索与密度打样、调度工作台、这条不对、建议次序与切换器、看板、
 #          待确认事项、待验收事项与测试反馈的词条文案。
 DEV_TOOLS_PATH_FIND=(
   -name '*dev-account-switcher*'
@@ -157,6 +157,7 @@ DEV_TOOLS_PATH_FIND=(
   -o -name '*dev-feedback*'
   -o -name '*dev-tendencies*'
   -o -name '*dev-design-samples*'
+  -o -name '*dev-workbench*'
   -o -path '*/dev-tools/*'
   -o -name 'dev-tools.*'
 )
@@ -174,6 +175,8 @@ DEV_TOOLS_SERVER_MARKERS=(
   dev-feedback
   dev/tendencies
   dev-tendencies
+  dev/workbench
+  dev-workbench
   demo.quality_manager
   demo.quality_inspector
   demo.dept_manager
@@ -208,6 +211,8 @@ DEV_TOOLS_CLIENT_MARKERS=(
   dev-design-samples
   列表搜索与密度打样
   'List search and density sample'
+  调度工作台
+  'Dispatch workbench'
 )
 
 # 把 directory 下含某个标记的文件记进 offenders；grep 自己出错（退出码大于 1）同样让自检失败，不放行。

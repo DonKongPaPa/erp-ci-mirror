@@ -128,6 +128,11 @@ export interface HireInput {
   readonly username?: string;
   readonly email?: string;
   readonly password?: string;
+  /**
+   * 不登录的员工：默认 true。为 false 时账号照常建、建好立即停用（与离职停用同一个方法），
+   * 口令仍是随机生成或调用方给的那个，只是登录会被拒。
+   */
+  readonly loginEnabled?: boolean;
   readonly hiredOn: string;
   readonly positionId?: string | null;
   readonly gradeId?: string | null;
@@ -243,6 +248,17 @@ export class DatabaseEmployeeMutations {
       } catch (error) {
         this.rethrowUserError(error);
         throw error;
+      }
+      // 标了「不登录」：账号建成立即停用，与离职停用是同一个方法。放在档案之前，
+      // 之后任何一步失败都由同一个事务回滚，不会留下「建好但没停用」的账号。
+      // 新账号没有会话，disable 的实时断连是空操作。
+      if (input.loginEnabled === false) {
+        try {
+          await this.users.withConnection(tx).disable(created.id, actorIdOf(actor));
+        } catch (error) {
+          this.rethrowUserError(error);
+          throw error;
+        }
       }
       if (this.failpoint === 'after-account') {
         throw new Error('R011 test failpoint: account created, profile not yet');

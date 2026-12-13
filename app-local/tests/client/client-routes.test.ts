@@ -505,6 +505,8 @@ describe('app client routes', () => {
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },
       // A template's own address keeps the list page's grant.
       { name: 'notificationTemplate', authorizedAs: 'notification.templates' },
+      // R034-01：定时任务页的页面授权 id 与插件路由的权限资源相同。
+      { name: 'schedulerSchedules', authorizedAs: 'scheduler.schedules' },
       // R-079：全局操作记录查询页直接用业务资源 operationLogs.query，没有页面授权种子。
       { name: 'operationLogs', authorizedAs: 'composite:operationLogs' },
       // R-068：导入工具只在系统设置露出，页面授权 `imports` 默认只有 root。
@@ -549,6 +551,7 @@ describe('app client routes', () => {
       '/settings/notifications/logs',
       '/settings/notifications/templates',
       '/settings/notifications/templates/:templateId',
+      '/settings/notifications/schedules',
       '/settings/operation-logs',
       '/settings/imports',
       '/settings/database-explorer',
@@ -851,6 +854,8 @@ describe('app client routes', () => {
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },
       // A template's own address keeps the list page's grant.
       { name: 'notificationTemplate', authorizedAs: 'notification.templates' },
+      // R034-01：定时任务页的页面授权 id 与插件路由的权限资源相同。
+      { name: 'schedulerSchedules', authorizedAs: 'scheduler.schedules' },
       // R-079：全局操作记录查询页直接用业务资源 operationLogs.query，没有页面授权种子。
       { name: 'operationLogs', authorizedAs: 'composite:operationLogs' },
       // R-068：导入工具只在系统设置露出，页面授权 `imports` 默认只有 root。

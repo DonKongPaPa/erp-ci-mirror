@@ -10,10 +10,12 @@ export interface EmployeeRow {
   readonly positionName: string | null;
   readonly gradeName: string | null;
   readonly status: 'active' | 'left';
+  /** 只读：账号没有停用就是 true。 */
+  readonly loginEnabled: boolean;
   readonly hiredOn: string;
 }
 
-/** 详情在列表八列之外多三列，同样不回邮箱。 */
+/** 详情在列表九列之外多三列，同样不回邮箱。 */
 export interface EmployeeDetail extends EmployeeRow {
   readonly secondaryDepartmentNames: readonly string[];
   readonly reportsToName: string | null;
@@ -59,6 +61,8 @@ export interface HireInput {
   readonly hiredOn: string;
   readonly username?: string;
   readonly password?: string;
+  /** 只有「不登录」才带 false；默认不带，服务端按 true 处理。 */
+  readonly loginEnabled?: false;
   readonly positionId?: string | null;
   readonly gradeId?: string | null;
   readonly reportsToUserId?: string | null;

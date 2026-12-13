@@ -84,6 +84,10 @@ export function LabelTemplateFields({
       <FormField name='fontSize' label={t('labelTemplates.form.fontSize')}>
         {(id) => (
           <Select
+            items={ALL_LABEL_FONTS.map((font) => ({
+              value: font,
+              label: t(`labelTemplates.fontSizeValue.${font}`),
+            }))}
             value={form.values.fontSize}
             onValueChange={(value) => form.set('fontSize', value as LabelFontSize)}
           >

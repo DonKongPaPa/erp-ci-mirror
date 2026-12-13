@@ -135,8 +135,7 @@ export function NavigationMenu({
   // 图标态与手机抽屉保留原有行为；紧凑态只作用于展开的桌面菜单。
   const compact =
     !isMobile && state !== 'collapsed' && isCompactNavigation(active);
-  const deeper =
-    compact && needsDeeperCollapse({ ...active, contentHeight });
+  const deeper = compact && needsDeeperCollapse({ ...active, contentHeight });
   const { expandedKey, setExpanded, reset } = useCompactNavigation({
     compact,
     collapsedAll: deeper,
@@ -149,12 +148,18 @@ export function NavigationMenu({
     const container = navRef.current?.parentElement ?? null;
     const read = () => {
       const next = readNavigationMeasurement(items, container);
+      // The nav itself is the scroller, so its scrollHeight is what can overflow; the content box only
+      // clips it and reports no overflow of its own. Keep the content box's reading for tests that measure it.
+      const contentHeight = Math.max(
+        next.contentHeight ?? 0,
+        navRef.current?.scrollHeight ?? 0,
+      );
       setFloorState((previous) => ({
         key: floorKey,
         height:
           previous.key === floorKey
-            ? Math.max(previous.height, next.contentHeight ?? 0)
-            : (next.contentHeight ?? 0),
+            ? Math.max(previous.height, contentHeight)
+            : contentHeight,
       }));
       setMeasured((previous) =>
         previous &&
@@ -204,7 +209,11 @@ export function NavigationMenu({
   }
   return (
     <NavigationBadgesContext value={badges}>
-      <nav ref={navRef} aria-label={label}>
+      <nav
+        ref={navRef}
+        aria-label={label}
+        className='min-h-0 flex-1 overflow-x-hidden overflow-y-auto'
+      >
         {compact ? (
           <div className='px-2 pb-1'>
             <Button

@@ -1,23 +1,23 @@
 import type { Application } from '@nocobase/app-server/application';
-import { jobExecutorServiceToken } from '@nocobase/app-server/jobs';
 import { loggingToken } from '@nocobase/app-server/logging';
 import { driveManagerToken } from '@nocobase/app-server/drive';
+import { schedulerServiceToken } from '@nocobase/app-plugin-scheduler/server/tokens';
 import { databaseManagerToken } from '@nocobase/db';
-import type { ScheduleExecutor } from '@nocobase/jobs';
 import { ServiceProvider } from '@nocobase/service-provider';
 
 import type { DocFilesCleanupConfig } from '../config/doc-files.js';
 import {
-  DOC_FILE_CLEANUP_ANCHOR,
-  DOC_FILE_CLEANUP_INTERVAL_MS,
   DOC_FILE_CLEANUP_JOB,
-  DOC_FILE_CLEANUP_JOB_NAME,
   scanDocFileCleanup,
   type DocFileCleanupObjectStore,
 } from '../doc-file-cleanup.js';
 
 /** 关进程时等在途扫描的上限；盘挂住会无限拖住关闭。 */
 export const DOC_FILE_CLEANUP_SHUTDOWN_TIMEOUT_MS = 60 * 1000;
+
+/** 每天锚点的时分（北京时间 02:30 = 原锚点的 18:30Z）。 */
+export const DOC_FILE_CLEANUP_CRON = '30 2 * * *';
+export const DOC_FILE_CLEANUP_TIMEZONE = 'Asia/Shanghai';
 
 type DriveLike = {
   use(name: string): {
@@ -27,12 +27,12 @@ type DriveLike = {
 };
 
 /**
- * R-008 追加：`doc_files` 未绑定文件清理的定时任务，进程内、单实例、每天一次。
- * 机制与反馈附件清理一致：addJob({ every, startDate })，关闭时等在途扫描结束。
+ * R-008 追加：`doc_files` 未绑定文件清理的定时任务，进程内、单实例。排程
+ * 声明给调度插件，每天北京时间 02:30 扫一次。调度插件的 drain 会等在途
+ * 目标，但应用的服务提供者先于插件提供者关闭，所以这里仍自己等在途扫描结束。
  */
 export default class DocFileCleanupProvider extends ServiceProvider<Application> {
   readonly name: string = DOC_FILE_CLEANUP_JOB;
-  private scan?: ScheduleExecutor;
   private runningJobs = 0;
   private readonly idleWaiters: Array<() => void> = [];
   protected idleTimeoutMs = DOC_FILE_CLEANUP_SHUTDOWN_TIMEOUT_MS;
@@ -42,7 +42,7 @@ export default class DocFileCleanupProvider extends ServiceProvider<Application>
     const container = this.app.container;
     if (
       !container.has(databaseManagerToken) ||
-      !container.has(jobExecutorServiceToken) ||
+      !container.has(schedulerServiceToken) ||
       !container.has(driveManagerToken)
     )
       return;
@@ -67,17 +67,12 @@ export default class DocFileCleanupProvider extends ServiceProvider<Application>
       },
     };
 
-    this.scan = container
-      .resolve(jobExecutorServiceToken)
-      .getScheduleExecutor(DOC_FILE_CLEANUP_JOB);
-    await this.scan.addJob({
-      name: DOC_FILE_CLEANUP_JOB_NAME,
-      options: {
-        every: DOC_FILE_CLEANUP_INTERVAL_MS,
-        startDate: DOC_FILE_CLEANUP_ANCHOR,
-      },
-      payload: {},
-      execute: async () => {
+    const scheduler = container.resolve(schedulerServiceToken);
+    scheduler.registerTarget({
+      type: DOC_FILE_CLEANUP_JOB,
+      title: '单据附件清理',
+      validate: () => ({ valid: true }),
+      start: async () => {
         this.runningJobs += 1;
         try {
           await scanDocFileCleanup({
@@ -97,9 +92,19 @@ export default class DocFileCleanupProvider extends ServiceProvider<Application>
             for (const resolve of this.idleWaiters.splice(0)) resolve();
           }
         }
+        return { state: 'completed', outcome: 'succeeded' };
       },
     });
-    await this.scan.setup();
+    scheduler.defineSchedule({
+      key: DOC_FILE_CLEANUP_JOB,
+      title: '单据附件清理',
+      description: '每天清理未绑定的单据附件，保留天数与批次大小读现有配置。',
+      schedule: {
+        cron: DOC_FILE_CLEANUP_CRON,
+        timezone: DOC_FILE_CLEANUP_TIMEZONE,
+      },
+      target: { type: DOC_FILE_CLEANUP_JOB, config: {} },
+    });
   }
 
   private whenJobsIdle(): Promise<void> {
@@ -124,7 +129,6 @@ export default class DocFileCleanupProvider extends ServiceProvider<Application>
   }
 
   override async shutdown(): Promise<void> {
-    await this.scan?.shutdown();
     await this.whenJobsIdle();
   }
 }

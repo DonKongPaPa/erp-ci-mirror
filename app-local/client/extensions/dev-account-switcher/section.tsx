@@ -4,11 +4,13 @@ import {
   useToaster,
 } from '@nocobase/app-client';
 import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import {
   Check,
   ClipboardList,
   CornerUpLeft,
+  LayoutDashboard,
   MessageSquareWarning,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -62,12 +64,16 @@ export function DevAccountSwitcher(): ReactElement | null {
 
 function EnabledDevAccountSwitcher(): ReactElement {
   const api = useApiClient();
+  const { runtime } = useClientApplication();
   const { session } = useAuthentication();
+  // R-044 验收 9：工作台端点只认管理员，普通业务角色连入口都不出现。
+  const admin = useCan('unrestricted');
   const { t } = useTranslation();
   const toaster = useToaster();
   const [accounts, setAccounts] = useState<readonly DemoAccount[]>([]);
   const [returnTo, setReturnTo] = useState<ReturnTo | null>(null);
   const [switching, setSwitching] = useState(false);
+  const workbenchUrl = `${runtime.basename.replace(/\/$/u, '')}/api/dev/workbench`;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -204,6 +210,23 @@ function EnabledDevAccountSwitcher(): ReactElement {
         <SlidersHorizontal className='size-4' />
         {t('devTools.designSamples.menuEntry')}
       </DropdownMenuItem>
+      {admin.can ? (
+        <DropdownMenuItem
+          className='gap-2'
+          closeOnClick
+          render={
+            <a
+              href={workbenchUrl}
+              target='_blank'
+              rel='noopener noreferrer'
+              aria-label={t('devTools.workbench.menuEntry')}
+            />
+          }
+        >
+          <LayoutDashboard className='size-4' />
+          {t('devTools.workbench.menuEntry')}
+        </DropdownMenuItem>
+      ) : null}
       {accounts.map((account) => (
         <DropdownMenuItem
           key={account.id}

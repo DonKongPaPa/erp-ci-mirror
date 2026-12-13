@@ -249,9 +249,15 @@ it('creates a department tree, adds a member and makes them primary', async () =
       SLOW,
     ),
   );
-  expect(
-    await within(members).findByText('Primary', undefined, SLOW),
-  ).toBeVisible();
+  // 设为主部门后详情整块按 updatedAt 重挂：在等待里重新取成员区，不用点菜单前拿到的旧区域
+  // （旧区域里的标记在慢机器上会先被找到、随即被换掉 —— 镜像全量运行 49108330559 因此红过一次）。
+  await waitFor(
+    () => {
+      const region = screen.getByRole('region', { name: 'Members' });
+      expect(within(region).getByText('Primary')).toBeVisible();
+    },
+    SLOW,
+  );
 });
 
 it('uses the shared number field for the department sort order', async () => {

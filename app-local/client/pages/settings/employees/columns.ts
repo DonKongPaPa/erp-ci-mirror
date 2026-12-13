@@ -1,7 +1,7 @@
 import type { EmployeeRow } from './client.js';
 
 /**
- * 列表逐列的形状。服务端只回这八列（外加 `userId` 作详情标识），没有邮箱；
+ * 列表逐列的形状。服务端只回这九列（外加 `userId` 作详情标识），没有邮箱；
  * 这里不按用户名或工号再去查用户表补字段（主会话 2026-11-26 的裁决）。
  */
 export interface EmployeeColumn {
@@ -26,6 +26,11 @@ export const EMPLOYEE_COLUMNS: readonly EmployeeColumn[] = [
     id: 'status',
     headerKey: 'employees.columns.status',
     value: (row) => (row.status === 'active' ? 'employees.active' : 'employees.left'),
+  },
+  {
+    id: 'login',
+    headerKey: 'employees.columns.login',
+    value: (row) => (row.loginEnabled ? 'employees.loginEnabled' : 'employees.loginDisabled'),
   },
   { id: 'hiredOn', headerKey: 'employees.columns.hiredOn', value: (row) => row.hiredOn },
 ];

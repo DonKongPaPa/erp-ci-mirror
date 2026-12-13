@@ -448,7 +448,7 @@ it('hides the notification module and the application API keys card when their p
     ],
   ]);
 
-  // 记录页与模板页都没有授权时，整个「通知管理」模块都不出现（只剩数据库浏览器）。
+  // 记录页与模板页都没有授权时，「定时任务」仍撑着模块，入口指向它。
   const templates = find(routes, 'notificationTemplates');
   expect(
     catalog(routes, new Set([routeKey(logs), routeKey(templates)])),
@@ -489,12 +489,24 @@ it('hides the notification module and the application API keys card when their p
           ['docPrintTemplates', '/settings/doc-print-templates'],
           ['labelTemplates', '/settings/label-templates'],
           ['downloadCenter', '/settings/download-center'],
+        ['notificationManagement', '/settings/notifications/schedules'],
         ['operationLogs', '/settings/operation-logs'],
         ['imports', '/settings/imports'],
         ['databaseExplorer', '/settings/database-explorer'],
       ],
     ],
   ]);
+
+  // 三个视图都没有授权时，整个「通知管理」模块都不出现。
+  const schedules = find(routes, 'schedulerSchedules');
+  expect(
+    catalog(
+      routes,
+      new Set([routeKey(logs), routeKey(templates), routeKey(schedules)]),
+    )
+      .flatMap(([, modules]) => modules)
+      .map(([name]) => name),
+  ).not.toContain('notificationManagement');
 
   const applicationKeys = find(routes, 'applicationApiKeysManagement');
   expect(applicationKeys.authz).toEqual({

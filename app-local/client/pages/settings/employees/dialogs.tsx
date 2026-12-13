@@ -24,6 +24,7 @@ import {
 import { Input } from '#components/ui/input';
 import { Label } from '#components/ui/label';
 import { Skeleton } from '#components/ui/skeleton';
+import { Switch } from '#components/ui/switch';
 
 import { useDesktopAutofocus } from '../../../hooks/use-desktop-autofocus.js';
 
@@ -150,11 +151,14 @@ export function HireDialog({
   const usernameId = useId();
   const hiredId = useId();
   const passwordId = useId();
+  const loginId = useId();
+  const loginHintId = useId();
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [hiredOn, setHiredOn] = useState('');
   const [password, setPassword] = useState('');
   const [departmentId, setDepartmentId] = useState('');
+  const [loginEnabled, setLoginEnabled] = useState(true);
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
 
@@ -167,6 +171,8 @@ export function HireDialog({
         hiredOn,
         ...(username.trim() ? { username: username.trim() } : {}),
         ...(password ? { password } : {}),
+        // 默认不带这个键：服务端按可登录处理，请求与加片前逐字段相同。
+        ...(loginEnabled ? {} : { loginEnabled: false as const }),
         ...(reference(departmentId) !== undefined
           ? { primaryDepartmentId: departmentId }
           : {}),
@@ -199,6 +205,22 @@ export function HireDialog({
           <Field label={t('employees.form.password')} htmlFor={passwordId}>
             <Input id={passwordId} type='password' value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
+          <div className='flex flex-col gap-1.5'>
+            <div className='flex items-center gap-2'>
+              <Switch
+                id={loginId}
+                checked={loginEnabled}
+                onCheckedChange={(checked) => setLoginEnabled(checked === true)}
+                aria-describedby={loginEnabled ? undefined : loginHintId}
+              />
+              <Label htmlFor={loginId}>{t('employees.form.loginEnabled')}</Label>
+            </div>
+            {loginEnabled ? null : (
+              <p id={loginHintId} className='text-sm text-muted-foreground'>
+                {t('employees.form.loginDisabledHint')}
+              </p>
+            )}
+          </div>
           <Field label={t('employees.form.primaryDepartment')} htmlFor='employees-hire-department'>
             <span id='employees-hire-department'>
               <DepartmentPicker value={departmentId} onChange={setDepartmentId} />
@@ -558,6 +580,12 @@ export function DetailDialog({
                   label: t('employees.columns.status'),
                   value: t(
                     detail.status === 'active' ? 'employees.active' : 'employees.left',
+                  ),
+                },
+                {
+                  label: t('employees.columns.login'),
+                  value: t(
+                    detail.loginEnabled ? 'employees.loginEnabled' : 'employees.loginDisabled',
                   ),
                 },
                 {

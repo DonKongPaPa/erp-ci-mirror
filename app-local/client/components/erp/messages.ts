@@ -140,6 +140,14 @@ const RULE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   // RS-SAL-038：同一年份同一员工的月度目标已存在；服务端与新建前置核对共用这一码。
   SALES_TARGET_PERIOD_DUPLICATED: 'salesTargets.errors.duplicated',
   SALES_TARGET_SCOPE_FORBIDDEN: 'salesTargets.errors.scopeForbidden',
+  // R019-07：标签模板的六个规则码。服务端的 message 是英文规则串或重名的值，
+  // 不能直接上屏，必须按码取应用词条。
+  LABEL_TEMPLATE_NAME_TAKEN: 'labelTemplates.errors.nameTaken',
+  LABEL_TEMPLATE_SIZE_INVALID: 'labelTemplates.errors.sizeInvalid',
+  LABEL_TEMPLATE_FIELDS_INVALID: 'labelTemplates.errors.fieldsInvalid',
+  LABEL_TEMPLATE_FONT_INVALID: 'labelTemplates.errors.fontInvalid',
+  LABEL_TEMPLATE_NOT_FOUND: 'labelTemplates.errors.notFound',
+  LABEL_TEMPLATE_DEFAULT_CANNOT_DELETE: 'labelTemplates.errors.defaultCannotDelete',
 };
 
 /**

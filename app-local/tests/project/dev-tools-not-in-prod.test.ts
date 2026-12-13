@@ -53,6 +53,7 @@ const isDevToolServerSource = (file: string): boolean =>
     'server/routes/dev-acceptance.ts',
     'server/routes/dev-feedback.ts',
     'server/routes/dev-tendencies.ts',
+    'server/routes/dev-workbench.ts',
     'server/providers/dev-account-switcher.ts',
     'server/config/dev-tools.ts',
   ].includes(file);
@@ -67,7 +68,7 @@ const isDevToolClientSource = (file: string): boolean =>
 
 /** 服务端开发工具模块的引入路径（源码里写的是 `.js`）。 */
 const DEV_TOOL_SERVER_MODULE =
-  /\/dev-tools\/|\/dev-account-switcher\.js$|\/dev-requirements-board\.js$|\/dev-confirmations\.js$|\/dev-acceptance\.js$|\/dev-feedback\.js$|\/dev-tendencies\.js$|\/config\/dev-tools\.js$/u;
+  /\/dev-tools\/|\/dev-account-switcher\.js$|\/dev-requirements-board\.js$|\/dev-confirmations\.js$|\/dev-acceptance\.js$|\/dev-feedback\.js$|\/dev-tendencies\.js$|\/dev-workbench\.js$|\/config\/dev-tools\.js$/u;
 
 /** 切换器的代码模块；它的词条表不在此列，语言包那一条另有测试。 */
 const SWITCHER_CODE_MODULE =
@@ -109,6 +110,8 @@ const SERVER_ARTIFACT_MARKERS = [
   'dev-feedback',
   'dev/tendencies',
   'dev-tendencies',
+  'dev/workbench',
+  'dev-workbench',
   'demo.quality_manager',
   'demo.quality_inspector',
   'demo.dept_manager',
@@ -402,9 +405,9 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
       );
       expect(
         source,
-        `client/locales/${locale}.ts 并入 devTools 词条时没有用 import.meta.env.DEV 挡：生产构建的语言包会带上「切换账户」「需求池看板」「待确认事项」「测试反馈」「列表搜索与密度打样」这些文案。`,
+        `client/locales/${locale}.ts 并入 devTools 词条时没有用 import.meta.env.DEV 挡：生产构建的语言包会带上「切换账户」「需求池看板」「待确认事项」「测试反馈」「列表搜索与密度打样」「调度工作台」这些文案。`,
       ).toMatch(
-        /\.\.\.\(\s*import\.meta\.env\.DEV\s*\?\s*\{\s*devTools:\s*\{\s*\.\.\.devTools,\s*\.\.\.requirementsBoard,\s*\.\.\.confirmations,\s*\.\.\.acceptance,\s*\.\.\.feedback,\s*\.\.\.designSamples\s*,?\s*\}\s*,?\s*\}\s*:\s*\{\}\s*\),/u,
+        /\.\.\.\(\s*import\.meta\.env\.DEV\s*\?\s*\{\s*devTools:\s*\{\s*\.\.\.devTools,\s*\.\.\.requirementsBoard,\s*\.\.\.confirmations,\s*\.\.\.acceptance,\s*\.\.\.feedback,\s*\.\.\.designSamples,\s*workbench:\s*\{\s*menuEntry:/u,
       );
     }
     for (const file of clientSources.filter(
@@ -459,6 +462,55 @@ describe('R-073 部署产物里没有开发与演示功能（源码守门）', (
           expect.stringMatching(/dev-design-samples\/locales\//u),
         ]),
       );
+    }
+  });
+
+  it('the workbench entry is named in the artifact exclusion lists and its copy is development-only', () => {
+    // 服务端：build-dist.sh 逐个指名剔除，check-dist.sh 对路径与全文断言零命中。
+    const checkDist = readFileSync(
+      path.join(appRoot, '..', 'scripts', 'release', 'check-dist.sh'),
+      'utf8',
+    );
+    expect(
+      checkDist,
+      'check-dist.sh 的路径排除清单里没有 dev-workbench：端点模块进了产物也不会被发现。',
+    ).toContain("'*dev-workbench*'");
+    expect(
+      checkDist,
+      'check-dist.sh 的服务端标记里没有 dev/workbench。',
+    ).toContain('dev/workbench');
+    expect(
+      checkDist,
+      'check-dist.sh 的服务端标记里没有 dev-workbench。',
+    ).toContain('dev-workbench');
+    expect(
+      checkDist,
+      'check-dist.sh 的客户端标记里没有「调度工作台」：开发词条进了生产语言包也不会被发现。',
+    ).toContain('调度工作台');
+    expect(
+      checkDist,
+      'check-dist.sh 的客户端标记里没有 Dispatch workbench。',
+    ).toContain('Dispatch workbench');
+    const buildDist = readFileSync(
+      path.join(appRoot, '..', 'scripts', 'release', 'build-dist.sh'),
+      'utf8',
+    );
+    expect(
+      buildDist,
+      'build-dist.sh 的剔除清单里没有 dev-workbench 的路由模块。',
+    ).toContain('dist/server/routes/dev-workbench');
+
+    // 客户端：头像菜单入口的词条只由两份主语言包在开发构建里并入。
+    for (const locale of ['en-US', 'zh-CN']) {
+      const source = read(`client/locales/${locale}.ts`);
+      expect(
+        source,
+        `client/locales/${locale}.ts 没有调度工作台的词条。`,
+      ).toContain('workbench: {');
+      expect(
+        source,
+        `client/locales/${locale}.ts 的调度工作台词条没有 menuEntry。`,
+      ).toContain('menuEntry');
     }
   });
 
