@@ -277,6 +277,48 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
     }, WAIT);
   });
 
+  it('restores the salesperson name from the URL without enumerating people', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: 22.6, allTotal: 22.6, count: 1 };
+      if (call.method === 'GET' && call.path === 'person-options')
+        return {
+          items: [{
+            userId: 'u1',
+            name: 'Sample Handler',
+            departmentId: null,
+            departmentName: null,
+          }],
+          total: 1,
+          page: 1,
+          pageSize: 20,
+        };
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders?handlerUserId=u1', manager);
+    await screen.findByText('XS-20261201-0001', {}, WAIT);
+    const picker = await screen.findByRole(
+      'combobox',
+      { name: copy.salesOrders.filters.handler },
+      WAIT,
+    );
+    await waitFor(() => expect(picker).toHaveTextContent('Sample Handler'), WAIT);
+    expect(picker).not.toHaveTextContent('u1');
+    // 回显用显式 userId 取一次；不带 q、也不带 userId 的枚举一条都不能有。
+    const personCalls = calls('GET').filter(
+      (call) => call.path === 'person-options',
+    );
+    expect(personCalls.length).toBeGreaterThan(0);
+    expect(
+      personCalls.every((call) => String(call.query?.userId ?? '') !== ''),
+    ).toBe(true);
+    expect(personCalls.every((call) => String(call.query?.q ?? '') === '')).toBe(
+      true,
+    );
+  });
+
   it('手机卡片：单号 + 状态 + 客户与优惠后金额，其余列不上卡', async () => {
     viewport(375);
     answer = (call) => {

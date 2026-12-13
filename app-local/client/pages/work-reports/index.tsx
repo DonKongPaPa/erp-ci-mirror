@@ -21,6 +21,7 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
+import { usePersonOption } from '#components/erp/options';
 import { PersonSelect } from '#components/erp/person-select';
 import { personSelectLabels } from '#components/erp/select-labels';
 import { RecordLink } from '#components/record-link';
@@ -62,6 +63,11 @@ export default function WorkReportsPage(): ReactElement {
   const [expanded, setExpanded] = useState(false);
   const [orders, setOrders] = useState<readonly WorkOrderRow[]>([]);
   const [shifts, setShifts] = useState<readonly ShiftRow[]>([]);
+  // D-149：刷新后地址栏只剩标识，按标识取一次姓名回显，不再枚举名单。
+  const employee = usePersonOption(
+    list.filters.employeeUserId ?? '',
+    view.can,
+  );
 
   useEffect(() => {
     if (view.isPending || !view.can) return;
@@ -248,6 +254,7 @@ export default function WorkReportsPage(): ReactElement {
                 <PersonSelect
                   value={list.filters.employeeUserId ?? ''}
                   onChange={(value) => list.setFilter('employeeUserId', value)}
+                  selected={employee ?? null}
                   labels={personSelectLabels(t, t('workReports.filters.employee'))}
                 />
               </label>

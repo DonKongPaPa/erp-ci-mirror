@@ -4,6 +4,7 @@ import { useCallback, useMemo, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { OperationLogList } from '#components/erp/operation-log-panel';
+import { usePersonOption } from '#components/erp/options';
 import { PersonSelect } from '#components/erp/person-select';
 import { personSelectLabels } from '#components/erp/select-labels';
 import { PageContainer } from '#components/page-container';
@@ -205,6 +206,8 @@ export default function OperationLogsPage(): ReactElement {
   const docType = params.get('docType') ?? '';
   const action = params.get('action') ?? '';
   const applied = [actorId, from, to, docType, action].filter(Boolean).length;
+  // D-149：刷新后地址栏只剩标识，按标识取一次姓名回显，不再枚举名单。
+  const actor = usePersonOption(actorId, optionsView.can);
 
   const setFilter = useCallback(
     (key: string, value: string) => {
@@ -288,6 +291,7 @@ export default function OperationLogsPage(): ReactElement {
               value={actorId}
               onChange={(value) => setFilter('actorId', value)}
               enabled={optionsView.can}
+              selected={actor ?? null}
               labels={personSelectLabels(t, t('operationLog.fields.actor'))}
             />
           </div>

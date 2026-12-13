@@ -15,6 +15,8 @@ export interface SettingsRow {
   readonly docNo?: string;
   readonly name: string;
   readonly managerUserId?: string | null;
+  /** R028-02 尾巴 B（D-148）：工作中心读端点带回负责人姓名，编辑表单据此回显；没配时为 null。 */
+  readonly managerName?: string | null;
   readonly workerCount?: number | null;
   readonly defaultWorkCenterId?: string | null;
   readonly sortOrder?: number;

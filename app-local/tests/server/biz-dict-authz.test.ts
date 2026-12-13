@@ -503,6 +503,62 @@ test('账号停用的在职员工仍能被选人端点按姓名搜到（只看�
   ]);
 });
 
+test('筛选回显：userId 不要求 q，只回四列，仍守范围与授权', async ({
+  app,
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const buyer = (await makeUser(admin, testApp, 'r028echo', ['purchase'])).session;
+  const person = await makeUser(admin, testApp, 'r028echoed', ['staff']);
+  await linkEmployee(admin, person.userId);
+
+  const echo = await buyer.fetch(
+    `/person-options?userId=${person.userId}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(echo.status, `带 userId 不应要求 q：${await echo.clone().text()}`).toBe(200);
+  const body = await jsonOf(echo);
+  const rows = (body.items ?? []) as Row[];
+  expect(rows.map((row) => String(row.userId))).toEqual([person.userId]);
+  expect(Object.keys(rows[0]!).sort()).toEqual([
+    'departmentId', 'departmentName', 'name', 'userId',
+  ]);
+  expect(JSON.stringify(body).includes('@')).toBe(false);
+
+  // 上限 20 个：21 个直接 400，不截断、不放行。
+  const tooMany = Array.from({ length: 21 }, () => randomUUID()).join(',');
+  const capped = await buyer.fetch(`/person-options?userId=${tooMany}`, get());
+  expect(capped.status).toBe(400);
+
+  // 范围照旧：范围外的标识取不到姓名，范围里的能取到。
+  const f = await scopeFixture(admin, testApp);
+  const viewer = await makeUser(admin, testApp, `vecho${f.suffix}`, ['staff']);
+  await addMembers(admin, f.deptA, [viewer.userId]);
+  await grantOptionsScope(app, viewer.userId, 'org.myDepartments');
+  const outOfScope = await viewer.session.fetch(
+    `/person-options?userId=${f.memberB.userId}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(outOfScope.status).toBe(200);
+  expect(((await jsonOf(outOfScope)).items as Row[])).toHaveLength(0);
+  const inScope = await viewer.session.fetch(
+    `/person-options?userId=${f.memberA.userId}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(inScope.status).toBe(200);
+  expect(
+    ((await jsonOf(inScope)).items as Row[]).map((row) => String(row.userId)),
+  ).toEqual([f.memberA.userId]);
+
+  // 没有 bizOptions.view：仍是 403，先授权后读内容。
+  const staff = (await makeUser(admin, testApp, 'r028echostaff', ['staff'])).session;
+  const denied = await staff.fetch(
+    `/person-options?userId=${person.userId}`,
+    get(),
+  );
+  expect(denied.status).toBe(403);
+});
+
 test('管理员（unrestricted）按姓名搜索仍回全体在职', async ({ testApp }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const person = await makeUser(admin, testApp, 'r028root', ['staff']);

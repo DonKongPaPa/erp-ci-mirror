@@ -176,6 +176,25 @@ describe('PersonSelect', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('caps the popup min-width to the available width instead of the fixed anchor floor', async () => {
+    const calls: ApiCall[] = [];
+    await renderWithApp(<Host />, { fetch: personApi(calls) });
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Picker' }));
+    // 等浮层真的挂上，再读它带的宽度类（jsdom 没有布局，只能钉住类名）。
+    await screen.findByPlaceholderText('Search', {}, WAIT);
+    const popup = document.querySelector('[data-slot="combobox-content"]');
+    expect(popup).not.toBeNull();
+    const classes = popup?.className ?? '';
+    // 375 宽时固定的「锚点 + 间距」下限会盖过 max-width，面板右缘超出视口。
+    expect(classes).not.toContain(
+      'min-w-[calc(var(--anchor-width)+--spacing(7))]',
+    );
+    expect(classes).toContain(
+      'min-w-[min(calc(var(--anchor-width)+--spacing(7)),var(--available-width))]',
+    );
+    expect(classes).toContain('max-w-(--available-width)');
+  });
+
   it('shows an error message instead of a blank screen when loading fails', async () => {
     const calls: ApiCall[] = [];
     await renderWithApp(<Host />, { fetch: personApi(calls, true) });

@@ -309,6 +309,24 @@ export function usePersonOptions(
   return { ...page, loading: page.loading || debouncing };
 }
 
+/**
+ * 按标识取一人的摘要，给筛选控件回显用（R028-02 尾巴 C / D-149）。
+ *
+ * 地址栏只留标识，刷新后控件要显示那个人的姓名。走 `person-options` 的显式
+ * `userId` 入参 —— 不是不带 q 的枚举，一次一个标识；`enabled` 为假或标识为空时
+ * 不发请求。取不到（停用、离职、范围外、没有授权）时返回 undefined，控件留在占位。
+ */
+export function usePersonOption(
+  userId: string,
+  enabled: boolean,
+): PersonOption | undefined {
+  const page = useOptionPage<PersonOption>(
+    `person-options?userId=${encodeURIComponent(userId)}`,
+    enabled && userId !== '',
+  );
+  return page.items?.[0];
+}
+
 export function personChoices(
   people: readonly PersonOption[] | undefined,
 ): OptionChoice[] {

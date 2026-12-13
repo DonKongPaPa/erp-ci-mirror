@@ -155,6 +155,17 @@ export function MesSettingsForm({
                             id={id}
                             value={form.values.managerUserId}
                             onChange={(value) => set('managerUserId', value)}
+                            // D-148：负责人姓名来自读端点的 managerName，不为此发选人请求。
+                            selected={
+                              editing &&
+                              record.managerUserId &&
+                              record.managerName
+                                ? {
+                                    userId: record.managerUserId,
+                                    name: record.managerName,
+                                  }
+                                : null
+                            }
                             labels={personSelectLabels(t, t('mesSettings.fields.manager'))}
                           />
                         )}

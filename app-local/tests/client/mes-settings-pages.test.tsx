@@ -741,6 +741,26 @@ describe('MES operations phone cards', () => {
 });
 
 describe('MES 设置的档案下拉与显示状态开关', () => {
+  it('编辑工作中心时负责人显示姓名，且没有发出不带 q 的选人请求', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'work-centers')
+        return PAGE({ ...WORK_CENTER, managerName: 'Sample Manager' });
+      return notFound();
+    };
+    await renderAt('/mes/work-centers/wc1/edit', admin);
+    const manager = await screen.findByRole(
+      'combobox',
+      { name: L.fields.manager },
+      WAIT,
+    );
+    await waitFor(() => expect(manager).toHaveTextContent('Sample Manager'), WAIT);
+    expect(manager).not.toHaveTextContent('u1');
+    // 回显只来自读端点的 managerName：一条选人请求都不该发，更不该发不带 q 的枚举。
+    expect(
+      calls().filter((call) => call.path === 'person-options'),
+    ).toHaveLength(0);
+  });
+
   it('班组长下拉选中后提交的是人员标识', async () => {
     const user = userEvent.setup();
     await renderAt('/mes/work-centers/new', admin);

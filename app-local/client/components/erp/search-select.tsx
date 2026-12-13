@@ -167,7 +167,11 @@ export function SearchSelect({
               {selected?.label ?? placeholder}
             </span>
           </ComboboxTrigger>
-          <ComboboxContent>
+          {/*
+            375 宽时 Combobox 基类固定的「锚点 + 间距」下限会盖过 max-width，面板右缘
+            超出视口（R028-02 尾巴 A）。把下限也交给可用宽度：min 里取较小者，
+            窄屏时不超过视口宽度减去两侧间距；桌面仍按锚点宽度加余量。 */}
+          <ComboboxContent className='min-w-[min(calc(var(--anchor-width)+--spacing(7)),var(--available-width))]'>
             <ComboboxInput
               aria-label={searchLabel}
               placeholder={searchLabel}

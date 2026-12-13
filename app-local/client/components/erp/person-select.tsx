@@ -270,7 +270,8 @@ export function PersonMultiSelect({
             {summary === '' ? placeholder : summary}
           </span>
         </ComboboxTrigger>
-        <ComboboxContent>
+        {/* 与 SearchSelect 同一处修复：面板下限不超过可用宽度（R028-02 尾巴 A）。 */}
+        <ComboboxContent className='min-w-[min(calc(var(--anchor-width)+--spacing(7)),var(--available-width))]'>
           <ComboboxInput
             aria-label={searchLabel}
             placeholder={searchLabel}

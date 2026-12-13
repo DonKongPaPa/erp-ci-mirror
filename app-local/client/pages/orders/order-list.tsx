@@ -37,7 +37,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
-import { dictChoices, useDictEntries, useOptionPage } from '#components/erp/options';
+import { dictChoices, useDictEntries, useOptionPage, usePersonOption } from '#components/erp/options';
 import { PersonSelectFilter } from '#components/erp/person-select';
 import { LegacySourceBadge } from '#components/erp/legacy-docs';
 import { PartnerFilter } from '#components/erp/partner-filter';
@@ -194,6 +194,11 @@ export function OrderListPage({
   const items = useOptionPage<{
     readonly id: string; readonly code?: string; readonly name?: string;
   }>('items', sales && view.can);
+  // D-149：刷新后地址栏只剩标识，按标识取一次姓名回显，不再枚举名单。
+  const handler = usePersonOption(
+    list.filters.handlerUserId ?? '',
+    sales && view.can,
+  );
   const settlements = useDictEntries('settlement', sales && dictView.can);
   // RS-SAL-004：销售方筛选取同一本业务字典。
   const salesParties = useDictEntries('sales_party', sales && dictView.can);
@@ -841,6 +846,7 @@ export function OrderListPage({
                     label={t('salesOrders.filters.handler')}
                     value={list.filters.handlerUserId ?? ''}
                     enabled={view.can}
+                    selected={handler ?? null}
                     onChange={(value) => list.setFilter('handlerUserId', value)}
                   />
                   <SelectFilter

@@ -250,11 +250,18 @@ beforeEach(() => {
         data: [CANDIDATE],
         meta: { page: 1, pageSize: 100, total: 1 },
       };
-    if (path === 'person-options' && call.method === 'GET')
-      return {
-        items: [{ userId: CANDIDATE.userId, name: CANDIDATE.name, departmentId: null, departmentName: null }],
-        total: 1, page: 1, pageSize: 100,
-      };
+    if (path === 'person-options' && call.method === 'GET') {
+      const userId = String(call.query?.userId ?? '');
+      const rows = [{
+        userId: CANDIDATE.userId,
+        name: CANDIDATE.name,
+        departmentId: null,
+        departmentName: null,
+      }];
+      const items =
+        userId === '' ? rows : rows.filter((row) => row.userId === userId);
+      return { items, total: items.length, page: 1, pageSize: 100 };
+    }
     if (path === 'work-reports' && call.method === 'GET')
       return PAGE(report(), report({ id: 'r2', status: 'posted', goodRate: 1 }));
     if (path === 'work-reports/r1' && call.method === 'GET') return detailRow;
@@ -498,6 +505,34 @@ describe('R-023 W3-4 报工页', () => {
           writes('POST').some((call) => call.path === 'work-reports/r1/post'),
         ).toBe(true),
       WAIT,
+    );
+  });
+
+  it('筛选参数刷新后按标识回显员工姓名，不发不带入参的枚举请求', async () => {
+    const user = userEvent.setup();
+    await renderAt(`/work-reports?employeeUserId=${CANDIDATE.userId}`);
+    await screen.findByRole('heading', { name: L.title }, WAIT);
+    await user.click(
+      // 有一个筛选生效时按钮上多一个计数徽标，可访问名变成「Filters 1」。
+      await screen.findByRole('button', { name: /Filters/u }, WAIT),
+    );
+    const picker = await screen.findByRole(
+      'combobox',
+      { name: L.filters.employee },
+      WAIT,
+    );
+    await waitFor(() => expect(picker).toHaveTextContent(CANDIDATE.name), WAIT);
+    expect(picker).not.toHaveTextContent(CANDIDATE.userId);
+    // 回显用显式 userId 取一次；不带 q、也不带 userId 的枚举一条都不能有。
+    const personCalls = api.mock.calls
+      .map(([call]) => call)
+      .filter((call) => call.path === 'person-options');
+    expect(personCalls.length).toBeGreaterThan(0);
+    expect(
+      personCalls.every((call) => String(call.query?.userId ?? '') !== ''),
+    ).toBe(true);
+    expect(personCalls.every((call) => String(call.query?.q ?? '') === '')).toBe(
+      true,
     );
   });
 });

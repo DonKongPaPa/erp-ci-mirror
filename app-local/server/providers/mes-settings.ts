@@ -23,6 +23,10 @@ import {
 } from '../helpers/record-operation.js';
 
 import { codeServiceToken, type CodeService } from './codes.js';
+import {
+  peopleQueryServiceToken,
+  type PeopleQueryService,
+} from './departments.js';
 
 /**
  * R-023 W3-1 基础设置的读服务与写服务。
@@ -425,6 +429,7 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
   public constructor(
     private readonly database: DatabaseManager,
     private readonly codes: CodeService,
+    private readonly people: PeopleQueryService,
   ) {}
 
   private async knex(tx: DatabaseConnection): Promise<Knex> {
@@ -533,6 +538,36 @@ export class DatabaseMesSettingsService implements MesSettingsReader {
         ...item,
         stepCount: counts.get(String(item.id)) ?? 0,
       }));
+    }
+    if (kind === 'workCenters') {
+      // R028-02 尾巴 B（D-148）：选人端点收窄后编辑页不能再枚举名单，
+      // 负责人姓名随读端点带回。姓名走共用的账号读服务，不另开查询；
+      // 没配负责人也回 managerName: null，键集不随数据变化。
+      const managerIds = [
+        ...new Set(
+          enriched
+            .map((item) => item.managerUserId)
+            .filter((id): id is string => typeof id === 'string' && id !== ''),
+        ),
+      ];
+      const managers =
+        managerIds.length === 0 ? [] : await this.people.byIds(managerIds);
+      const managerNames = new Map(
+        managers.map((person) => [person.id, person.name] as const),
+      );
+      enriched = enriched.map((item) => {
+        const managerUserId =
+          typeof item.managerUserId === 'string' && item.managerUserId !== ''
+            ? item.managerUserId
+            : null;
+        return {
+          ...item,
+          managerName:
+            managerUserId === null
+              ? null
+              : (managerNames.get(managerUserId) ?? null),
+        };
+      });
     }
     return enriched;
   }
@@ -1304,7 +1339,8 @@ export default class MesSettingsProvider extends ServiceProvider<Application> {
     this.app.container.singleton(mesSettingsToken, () => {
       const database = this.app.container.resolve(databaseManagerToken);
       const codes = this.app.container.resolve(codeServiceToken);
-      return new DatabaseMesSettingsService(database, codes);
+      const people = this.app.container.resolve(peopleQueryServiceToken);
+      return new DatabaseMesSettingsService(database, codes, people);
     });
   }
 }

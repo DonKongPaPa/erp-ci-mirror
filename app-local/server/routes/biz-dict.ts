@@ -270,8 +270,25 @@ export const PersonOptionsQuery = z.object({
   /**
    * 必填，去空白后至少一个字。空值与「只有空白」由 handler 统一回
    * `PERSON_OPTIONS_Q_REQUIRED`（先授权后读内容，schema 不能替它挡）。
+   * 带了 `userId` 时不再要求 q（R028-02 尾巴 C / D-149：筛选回显按标识取姓名）。
    */
   q: z.string().max(64).optional(),
+  /**
+   * R028-02 尾巴 C：按标识取一页摘要，逗号分隔、最多 20 个。
+   * 只用于筛选控件回显已保存的标识；仍要 `bizOptions.view`、仍走同一组数据范围与四列。
+   */
+  userId: z
+    .string()
+    .min(1)
+    .max(64 * 20 + 20)
+    .refine(
+      (value) => {
+        const ids = value.split(',');
+        return ids.length <= 20 && ids.every((id) => id !== '' && id.length <= 64);
+      },
+      { message: 'userId accepts at most 20 comma-separated ids' },
+    )
+    .optional(),
   departmentId: z.string().min(1).max(64).optional(),
   page,
   pageSize: optionPageSize,
@@ -571,7 +588,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Business options'],
         summary: 'Narrow person picker for document assignees',
         description:
-          'Requires bizOptions.view. Returns only active employees as userId, name, departmentId and departmentName. q matches names only; email, phone and employee numbers are never read or returned.',
+          'Requires bizOptions.view. Returns only active employees as userId, name, departmentId and departmentName. q matches names only; userId is an optional comma-separated list of at most 20 ids for restoring a saved filter, and q is then optional. Email, phone and employee numbers are never read or returned.',
         operationId: 'listPersonOptions',
         responses: {
           '200': objectResponse(paged(PersonOptionSchema), 'One page of people'),
@@ -589,9 +606,17 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         // 先授权后读内容：这一行在任何取数之前。
         const decision = await authorizeBizOptions(context);
-        const term = requirePersonSearchTerm(context.req.valid('query').q);
-        const { departmentId, page: currentPage, pageSize: size } =
-          context.req.valid('query');
+        const query = context.req.valid('query');
+        const requested =
+          query.userId === undefined
+            ? undefined
+            : [...new Set(query.userId.split(','))];
+        // D-149：带 userId 的回显请求不要求 q；不带时原有规则不变。
+        const term =
+          requested === undefined
+            ? requirePersonSearchTerm(query.q)
+            : (query.q?.trim() ?? '');
+        const { departmentId, page: currentPage, pageSize: size } = query;
 
         // 范围读判定结果里成员表的读；读法照 ticket-scope 的 resolveTicketScope。
         const scope = resolveTicketScope(
@@ -613,6 +638,14 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           );
           allowed = new Set(memberSets.flat());
         }
+        if (requested !== undefined) {
+          // 按标识取姓名仍受同一组范围约束，不因为多一个入参就放宽。
+          const wanted = new Set(requested);
+          allowed =
+            allowed === undefined
+              ? wanted
+              : new Set([...allowed].filter((id) => wanted.has(id)));
+        }
         if (departmentId !== undefined) {
           // departmentId 只能在范围之内再过滤，不能借它看到范围外的人。
           const inDepartment = new Set(
@@ -627,7 +660,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           allowed === undefined ? undefined : [...allowed],
         );
         const needle = term.toLowerCase();
-        rows = rows.filter((row) => (row.name ?? '').toLowerCase().includes(needle));
+        if (needle !== '') {
+          rows = rows.filter((row) =>
+            (row.name ?? '').toLowerCase().includes(needle),
+          );
+        }
         rows = [...rows].sort(byName);
         const total = rows.length;
         return context.json({

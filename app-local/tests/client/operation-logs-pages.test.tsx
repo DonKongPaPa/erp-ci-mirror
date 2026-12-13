@@ -76,17 +76,19 @@ const api = vi.fn((call: ApiCall) => {
   }
   if (call.path === 'person-options') {
     const q = String(call.query?.q ?? '').toLowerCase();
-    const items =
-      q !== '' && 'sample operator'.includes(q)
-        ? [
-            {
-              userId: 'u1',
-              name: 'Sample Operator',
-              departmentId: null,
-              departmentName: null,
-            },
-          ]
-        : [];
+    const userId = String(call.query?.userId ?? '');
+    const matches =
+      (q !== '' && 'sample operator'.includes(q)) || userId === 'u1';
+    const items = matches
+      ? [
+          {
+            userId: 'u1',
+            name: 'Sample Operator',
+            departmentId: null,
+            departmentName: null,
+          },
+        ]
+      : [];
     return { items, total: items.length };
   }
   return new Response(null, { status: 404 });
@@ -120,12 +122,15 @@ async function renderPanel() {
   );
 }
 
-async function renderGlobal(locale: 'en-US' | 'zh-CN' = 'en-US') {
+async function renderGlobal(
+  locale: 'en-US' | 'zh-CN' = 'en-US',
+  route = '/settings/operation-logs',
+) {
   permissions = base;
   return renderWithApp(<OperationLogsPage />, {
     ...options,
     locale,
-    route: '/settings/operation-logs',
+    route,
     fetch: answerApi(api),
     services: (app) => {
       app.container.instance(authenticationClientToken, { getSession });
@@ -276,6 +281,31 @@ describe('global operation log query page (R-079)', () => {
       WAIT,
     );
     expect(screen.queryByText(/@/u)).toBeNull();
+  });
+
+  it('restores the actor name from the id in the URL without enumerating people', async () => {
+    await renderGlobal(
+      'en-US',
+      '/settings/operation-logs?actorId=u1',
+    );
+    expect(await screen.findByText('PO-g1', {}, WAIT)).toBeVisible();
+    const picker = await screen.findByRole('combobox', {
+      name: enUS.operationLog.fields.actor,
+    }, WAIT);
+    await waitFor(
+      () => expect(picker).toHaveTextContent('Sample Operator'),
+      WAIT,
+    );
+    expect(picker).not.toHaveTextContent('u1');
+    // 回显用显式 userId 取一次；不带 q、也不带 userId 的枚举一条都不能有。
+    const personCalls = callsOf('person-options');
+    expect(personCalls.length).toBeGreaterThan(0);
+    expect(
+      personCalls.every((call) => String(call.query?.userId ?? '') !== ''),
+    ).toBe(true);
+    expect(personCalls.every((call) => String(call.query?.q ?? '') === '')).toBe(
+      true,
+    );
   });
 
   it('filters by document type from a select whose labels are human names and whose values are codes', async () => {

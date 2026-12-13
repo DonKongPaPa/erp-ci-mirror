@@ -320,6 +320,52 @@ test('RS-MFG-001/002/005: 列表行回新建人摘要，工艺流程回工序数
   expect(routeRow.createdAt).toBeDefined();
 });
 
+test('R028 尾巴 B: 工作中心读端点只多回一个 managerName，响应不含邮箱', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const managerName = '工作中心负责人甲';
+  const username = unique('wcmgr');
+  const email = `${username.toLowerCase()}@example.test`;
+  const created = await admin.fetch('/users', write({
+    name: managerName,
+    username,
+    email,
+    password: PASSWORD,
+    roleScopes: { app: ['production'] },
+  }));
+  expect(created.status, `建负责人失败：${await created.clone().text()}`).toBe(201);
+  const managerUserId = String(((await jsonOf(created)).data as Row).id);
+
+  const withManager = await jsonOf(await admin.fetch('/work-centers', write({
+    code: unique('WC'),
+    name: '带负责人的工作中心',
+    managerUserId,
+    workerCount: 3,
+  })));
+  // 对照行：没有负责人时 managerName 也是 null，键集不随数据变化。
+  const withoutManager = await createWorkCenter(admin);
+
+  const body = await jsonOf(await admin.fetch('/work-centers?active=all', get()));
+  const row = (body.items as Row[]).find((one) => one.id === withManager.id)!;
+  expect(row.managerUserId).toBe(managerUserId);
+  expect(row.managerName).toBe(managerName);
+  // 读端点原来的键一个不少，只多 managerName 这一个。
+  expect(Object.keys(row).sort()).toEqual([
+    'active', 'code', 'createdAt', 'createdBy', 'id', 'managerName',
+    'managerUserId', 'name', 'updatedAt', 'workerCount',
+  ].sort());
+  expect(row).not.toHaveProperty('managerEmail');
+  const plain = (body.items as Row[]).find((one) => one.id === withoutManager.id)!;
+  expect(plain.managerUserId).toBeNull();
+  expect(plain.managerName).toBeNull();
+  expect(Object.keys(plain).sort()).toEqual(Object.keys(row).sort());
+  // 整份响应不带邮箱，姓名之外也不出现账号的用户名。
+  const text = JSON.stringify(body);
+  expect(text.includes(email)).toBe(false);
+  expect(text.includes(username)).toBe(false);
+});
+
 test('RS-MFG-009: 工价列表回物料与工序摘要，价格仍按 priceView 裁', async ({
   testApp,
 }) => {
