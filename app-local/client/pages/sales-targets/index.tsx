@@ -18,7 +18,6 @@ import { ListPage, NewButton } from '#components/erp/list-page';
 import {
   departmentChoices,
   useDepartmentOptions,
-  usePersonOptions,
 } from '#components/erp/options';
 import { RowActions } from '#components/row-actions';
 import { Alert, AlertDescription } from '#components/ui/alert';
@@ -64,7 +63,6 @@ export default function SalesTargetsPage(): ReactElement {
     resource: { type: 'composite', id: 'bizOptions' },
     action: 'view',
   });
-  const people = usePersonOptions(bizOptions.can);
   const departments = useDepartmentOptions(bizOptions.can);
   const list = useSalesTargets(view.can && !view.isPending);
   const [params, setParams] = useSearchParams();
@@ -83,10 +81,21 @@ export default function SalesTargetsPage(): ReactElement {
     price.can && params.get('metric') !== 'qty' ? 'amount' : 'qty';
   const departmentId = params.get('departmentId') ?? '';
   const userId = params.get('userId') ?? '';
-  const personById = useMemo(
-    () => new Map((people.items ?? []).map((person) => [person.userId, person])),
-    [people.items],
-  );
+  // 部门随目标的员工引用一起回来（R028-02 后不再靠人员选项枚举全体名单）。
+  const personById = useMemo(() => {
+    const map = new Map<
+      string,
+      { readonly departmentId: string | null; readonly departmentName: string | null }
+    >();
+    for (const row of items) {
+      if (row.user === null) continue;
+      map.set(row.userId, {
+        departmentId: row.user.departmentId,
+        departmentName: row.user.departmentName,
+      });
+    }
+    return map;
+  }, [items]);
   const filteredByDepartment =
     departmentId === ''
       ? items

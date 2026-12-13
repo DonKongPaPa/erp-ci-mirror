@@ -179,6 +179,32 @@ beforeEach(() => {
 });
 
 describe('R-020 调拨单页面', () => {
+  it('经办人下拉先输入再搜索：输入前不发请求，请求带 q', async () => {
+    const user = userEvent.setup();
+    await renderAt('/transfers/new', warehouse);
+    const combo = await screen.findByRole('combobox', { name: L.fields.handler }, WAIT);
+    await user.click(combo);
+    expect(calls('GET', 'person-options')).toHaveLength(0);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sample',
+    );
+    await waitFor(
+      () => expect(calls('GET', 'person-options').at(-1)?.query?.q).toBe('Sample'),
+      WAIT,
+    );
+    await user.click(
+      await screen.findByRole('option', { name: 'Sample Handler · Sample Dept' }, WAIT),
+    );
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole('combobox', { name: L.fields.handler }),
+        ).toHaveTextContent('Sample Handler · Sample Dept'),
+      WAIT,
+    );
+  });
+
   it('列表的物品摘要列显示编码、名称、规格与条码', async () => {
     handlers = {
       ...handlers,

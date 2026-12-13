@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -119,6 +119,32 @@ beforeEach(() => {
     'GET items/options': () => pageOf([]),
     'GET inspections/ins-oqc': () => ({ ...oqc, lines: [line], files: [] }),
   };
+});
+
+describe('R028-02 检验员下拉', () => {
+  it('先输入再搜索：输入前不发请求，请求带 q', async () => {
+    const user = userEvent.setup();
+    await renderAt('/inspections/new?scene=free');
+    const combo = await screen.findByRole(
+      'combobox',
+      { name: enUS.inspections.fields.inspector },
+      WAIT,
+    );
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      api.mock.calls
+        .map(([call]) => call as ApiCall)
+        .filter((call) => call.path === 'person-options');
+    await user.click(combo);
+    expect(personCalls()).toHaveLength(0);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Insp',
+    );
+    await waitFor(
+      () => expect(personCalls().at(-1)?.query?.q).toBe('Insp'),
+      WAIT,
+    );
+  });
 });
 
 describe('R-117 新建检验单的场景下拉', () => {

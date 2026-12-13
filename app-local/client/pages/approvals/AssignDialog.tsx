@@ -73,6 +73,7 @@ export function AssignDialog({
                 loadingLabel: t('approvals.assign.loadingLabel'),
                 errorLabel: t('approvals.assign.errorLabel'),
                 retryLabel: t('approvals.assign.retryLabel'),
+                searchPrompt: t('approvals.assign.searchLabel'),
                 clearLabel: t('approvals.assign.clearLabel'),
               }}
             />

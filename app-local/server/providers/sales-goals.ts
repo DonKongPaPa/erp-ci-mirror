@@ -10,7 +10,9 @@ import {
 import type { Knex } from 'knex';
 
 import {
+  departmentServiceToken,
   peopleQueryServiceToken,
+  type DepartmentService,
   type PeopleQueryService,
 } from './departments.js';
 
@@ -20,7 +22,7 @@ import {
  * 三张表（迁移 202612010053_sales_goals）：salesFlowStages / salesTargets /
  * salesTargetProgress。进度由既有销售收入与订单汇总，不另录。
  * 原则：先授权后读内容在路由层完成；这里只做规则与窄投影。
- * - 员工引用只回 { userId, name }，不回邮箱手机号；
+ * - 员工引用只回 { userId, name, departmentId, departmentName }，不回邮箱手机号；
  * - 读响应不回 createdById；
  * - 金额是否出现在响应由路由按 salesOrders.viewPrice 决定，这里只提供投影开关。
  * - 不提供删除：阶段停用走 status。
@@ -62,9 +64,15 @@ export interface FlowStageView {
   readonly updatedAt: string;
 }
 
+/**
+ * 员工引用。R028-02 起带部门标识与名称：员工目标页按部门筛选与显示，
+ * 不能再靠人员选项端点枚举全体名单；部门信息与 PersonRef 的姓名同源、同暴露面。
+ */
 export interface PersonRef {
   readonly userId: string;
   readonly name: string | null;
+  readonly departmentId: string | null;
+  readonly departmentName: string | null;
 }
 
 export interface TargetView {
@@ -208,10 +216,16 @@ export interface SalesGoalService {
 export class SalesGoalServiceImpl implements SalesGoalService {
   private readonly database: DatabaseManager;
   private readonly people: PeopleQueryService;
+  private readonly departments: DepartmentService;
 
-  public constructor(database: DatabaseManager, people: PeopleQueryService) {
+  public constructor(
+    database: DatabaseManager,
+    people: PeopleQueryService,
+    departments: DepartmentService,
+  ) {
     this.database = database;
     this.people = people;
+    this.departments = departments;
   }
 
   private async knex(): Promise<Knex> {
@@ -220,23 +234,48 @@ export class SalesGoalServiceImpl implements SalesGoalService {
 
   /**
    * 姓名走共用的账号读服务，只取 id / name / username 三列（R-028：邮箱根本不进查询）。
-   * 没有账号的行回 null，不回邮箱手机号。
+   * 部门取主部门与名称；没有账号的行不出现（personRef 回 null），不回邮箱手机号。
    */
-  private async personNames(ids: readonly string[]): Promise<Map<string, string | null>> {
-    const result = new Map<string, string | null>();
+  private async personRefs(ids: readonly string[]): Promise<Map<string, PersonRef>> {
+    const result = new Map<string, PersonRef>();
     if (ids.length === 0) return result;
     const people = await this.people.byIds(ids);
-    for (const person of people) result.set(person.id, person.name ?? null);
-    for (const id of ids) if (!result.has(id)) result.set(id, null);
+    const primary = await Promise.all(
+      ids.map(async (id) => ({
+        userId: id,
+        departmentId: await this.departments.primaryDepartmentOf(id),
+      })),
+    );
+    const titles = await this.departments.titlesByIds(
+      [
+        ...new Set(
+          primary
+            .map((entry) => entry.departmentId)
+            .filter((id): id is string => id !== null),
+        ),
+      ],
+    );
+    const byUser = new Map(
+      primary.map((entry) => [entry.userId, entry.departmentId] as const),
+    );
+    for (const person of people) {
+      const departmentId = byUser.get(person.id) ?? null;
+      result.set(person.id, {
+        userId: person.id,
+        name: person.name ?? null,
+        departmentId,
+        departmentName:
+          departmentId === null ? null : (titles[departmentId] ?? null),
+      });
+    }
     return result;
   }
 
   private personRef(
     userId: string,
-    names: Map<string, string | null>,
+    refs: Map<string, PersonRef>,
   ): PersonRef | null {
-    if (!names.has(userId)) return null;
-    return { userId, name: names.get(userId) ?? null };
+    return refs.get(userId) ?? null;
   }
 
   private stageView(row: StageRow): FlowStageView {
@@ -335,7 +374,7 @@ export class SalesGoalServiceImpl implements SalesGoalService {
 
   private targetView(
     row: TargetRow,
-    names: Map<string, string | null>,
+    refs: Map<string, PersonRef>,
     withPrice: boolean,
   ): TargetView {
     const base = {
@@ -344,7 +383,7 @@ export class SalesGoalServiceImpl implements SalesGoalService {
       period: row.period as TargetPeriod,
       periodKey: row.period_key,
       targetQty: num(row.target_qty),
-      user: this.personRef(row.user_id, names),
+      user: this.personRef(row.user_id, refs),
       createdAt: iso(row.created_at),
       updatedAt: iso(row.updated_at),
     };
@@ -381,9 +420,9 @@ export class SalesGoalServiceImpl implements SalesGoalService {
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize);
     const typed = rows as readonly TargetRow[];
-    const names = await this.personNames(typed.map((row) => row.user_id));
+    const refs = await this.personRefs(typed.map((row) => row.user_id));
     return {
-      items: typed.map((row) => this.targetView(row, names, withPrice)),
+      items: typed.map((row) => this.targetView(row, refs, withPrice)),
       total: Number(counted?.count ?? 0),
     };
   }
@@ -447,8 +486,8 @@ export class SalesGoalServiceImpl implements SalesGoalService {
       created_at: now,
       updated_at: now,
     });
-    const names = await this.personNames([userId]);
-    return this.targetView(row, names, true);
+    const refs = await this.personRefs([userId]);
+    return this.targetView(row, refs, true);
   }
 
   public async updateTarget(
@@ -478,10 +517,10 @@ export class SalesGoalServiceImpl implements SalesGoalService {
     await knex('sales_targets')
       .where('id', id)
       .update({ target_amount: targetAmount, target_qty: targetQty, updated_at: updatedAt });
-    const names = await this.personNames([found.user_id]);
+    const refs = await this.personRefs([found.user_id]);
     return this.targetView(
       { ...found, target_amount: targetAmount, target_qty: targetQty, updated_at: updatedAt },
-      names,
+      refs,
       withPrice,
     );
   }
@@ -512,7 +551,7 @@ export class SalesGoalServiceImpl implements SalesGoalService {
     if (query.userId !== undefined) void base.where('t.user_id', query.userId);
     const rows = await base.orderBy('t.period_key', 'desc');
     const typed = rows as readonly ProgressRow[];
-    const names = await this.personNames(typed.map((row) => row.user_id));
+    const refs = await this.personRefs(typed.map((row) => row.user_id));
     return typed.map((row) => {
       const targetAmount = num(row.target_amount);
       const actualAmount = num(row.actual_amount);
@@ -522,7 +561,7 @@ export class SalesGoalServiceImpl implements SalesGoalService {
       return {
         targetId: row.id,
         userId: row.user_id,
-        user: this.personRef(row.user_id, names),
+        user: this.personRef(row.user_id, refs),
         period: row.period as TargetPeriod,
         periodKey: row.period_key,
         actualQty: num(row.actual_qty),
@@ -546,7 +585,8 @@ export default class SalesGoalsProvider extends ServiceProvider<Application> {
     this.app.container.singleton(salesGoalServiceToken, () => {
       const database = this.app.container.resolve(databaseManagerToken);
       const people = this.app.container.resolve(peopleQueryServiceToken);
-      return new SalesGoalServiceImpl(database, people);
+      const departments = this.app.container.resolve(departmentServiceToken);
+      return new SalesGoalServiceImpl(database, people, departments);
     });
   }
 }

@@ -25,15 +25,13 @@ import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
+import { PersonSelectField } from '#components/erp/page-fields';
 import {
   departmentChoices,
   dictChoices,
-  personChoices,
   useDepartmentOptions,
   useDictEntries,
-  usePersonOptions,
   type DictEntry,
-  type PersonOption,
 } from '#components/erp/options';
 import { FeedbackForm } from '#components/feedback-form';
 import { PageContainer } from '#components/page-container';
@@ -118,7 +116,6 @@ export default function RequestFormPage({
   const record = usePurchaseRequest(id, editing && view.can);
   const items = useReferencePage<Item>('items', itemsView.can);
   const departments = useDepartmentOptions(optionsView.can);
-  const people = usePersonOptions(optionsView.can);
   const projects = useDictEntries('project', dictView.can);
   const request = record.data;
 
@@ -195,9 +192,9 @@ export default function RequestFormPage({
       editing={editing}
       initial={request ? requestFormOf(request) : emptyRequestForm()}
       request={request}
+      personOptionsEnabled={optionsView.can}
       items={items.items}
       departments={departments.items}
-      people={people.items}
       projects={projects.items}
       onNotEditable={record.reload}
     />
@@ -228,9 +225,9 @@ interface RequestFormProps {
   readonly editing: boolean;
   readonly initial: RequestFormValues;
   readonly request: PurchaseRequest | undefined;
+  readonly personOptionsEnabled: boolean;
   readonly items: readonly Item[] | undefined;
   readonly departments: readonly { id: string; name: string }[] | undefined;
-  readonly people: readonly PersonOption[] | undefined;
   readonly projects: readonly DictEntry[] | undefined;
   readonly onNotEditable: () => void;
 }
@@ -240,9 +237,9 @@ function RequestForm({
   editing,
   initial,
   request,
+  personOptionsEnabled,
   items,
   departments,
-  people,
   projects,
   onNotEditable,
 }: RequestFormProps): ReactElement {
@@ -409,15 +406,19 @@ function RequestForm({
                 placeholder={t('purchaseRequests.form.choose')}
                 disabled={busy}
               />
-              <SelectField
+              <PersonSelectField
                 id={`${formId}-requesterUserId`}
                 label={t('purchaseRequests.fields.requester')}
                 required
                 error={errors.requesterUserId}
                 value={values.requesterUserId}
                 onChange={(value) => set('requesterUserId', value)}
-                options={personChoices(people)}
-                placeholder={t('purchaseRequests.form.choose')}
+                selected={
+                  request?.requester === null || request?.requester === undefined
+                    ? null
+                    : { userId: request.requester.userId, name: request.requester.name }
+                }
+                enabled={personOptionsEnabled}
                 disabled={busy}
               />
               <SelectField

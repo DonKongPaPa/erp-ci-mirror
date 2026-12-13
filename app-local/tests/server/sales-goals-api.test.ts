@@ -122,7 +122,7 @@ test('RS-SAL-036 流程阶段：建、改、停用、最多 15 阶段与重复�
   expect(await overflow.text()).toContain('SALES_FLOW_STAGE_LIMIT');
 }, TIMEOUT);
 
-test('RS-SAL-037/038 员工目标：按员工/期间建目标、重复期间被拒、筛选生效、人员只回标识与姓名', async ({
+test('RS-SAL-037/038 员工目标：按员工/期间建目标、重复期间被拒、筛选生效、人员只回标识、姓名与部门', async ({
   testApp,
   connection,
 }) => {
@@ -142,7 +142,13 @@ test('RS-SAL-037/038 员工目标：按员工/期间建目标、重复期间被�
     targetAmount: 80000, targetQty: 20,
   });
   expect(rowA.user).toMatchObject({ userId: personA.id });
-  expect(Object.keys(rowA.user as Record<string, unknown>).sort()).toEqual(['name', 'userId']);
+  // R028-02：员工目标页按部门筛选与显示，员工引用带部门标识与名称；仍不含邮箱手机号。
+  expect(Object.keys(rowA.user as Record<string, unknown>).sort()).toEqual([
+    'departmentId',
+    'departmentName',
+    'name',
+    'userId',
+  ]);
   expect(keysOf(rowA)).not.toContain('createdById');
   expect(JSON.stringify(rowA)).not.toMatch(/email|phone|@example/u);
 

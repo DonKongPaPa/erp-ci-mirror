@@ -74,18 +74,21 @@ const api = vi.fn((call: ApiCall) => {
       return new Response(null, { status: forcedStatus });
     return call.query?.page === '2' ? secondPage : firstPage;
   }
-  if (call.path === 'person-options')
-    return {
-      items: [
-        {
-          userId: 'u1',
-          name: 'Sample Operator',
-          departmentId: null,
-          departmentName: null,
-        },
-      ],
-      total: 1,
-    };
+  if (call.path === 'person-options') {
+    const q = String(call.query?.q ?? '').toLowerCase();
+    const items =
+      q !== '' && 'sample operator'.includes(q)
+        ? [
+            {
+              userId: 'u1',
+              name: 'Sample Operator',
+              departmentId: null,
+              departmentName: null,
+            },
+          ]
+        : [];
+    return { items, total: items.length };
+  }
   return new Response(null, { status: 404 });
 });
 const getSession = vi.fn(async () => ({ data: null }));
@@ -248,13 +251,20 @@ describe('global operation log query page (R-079)', () => {
   it('filters by the chosen actor with only id and name in the picker', async () => {
     const user = userEvent.setup();
     await renderGlobal();
+    // 先等到列表落定，确保权限已加载、选人控件是可用的。
+    await screen.findByText('PO-g1', {}, WAIT);
     await user.click(
       await screen.findByRole('combobox', {
         name: enUS.operationLog.fields.actor,
       }, WAIT),
     );
+    // 服务端搜索：先输入姓名，再选。
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sample',
+    );
     await user.click(
-      await screen.findByRole('option', { name: 'u1 Sample Operator' }, WAIT),
+      await screen.findByRole('option', { name: 'Sample Operator' }, WAIT),
     );
     await waitFor(
       () =>

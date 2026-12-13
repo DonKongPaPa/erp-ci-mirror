@@ -750,6 +750,10 @@ describe('MES 设置的档案下拉与显示状态开关', () => {
     );
     await user.type(screen.getByRole('textbox', { name: L.fields.name }), 'Team center');
     await user.click(await screen.findByRole('combobox', { name: L.fields.manager }, WAIT));
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sample',
+    );
     await user.click(await screen.findByRole('option', { name: 'Sample Manager' }, WAIT));
     await user.click(await screen.findByRole('button', { name: 'Create' }, WAIT));
     await waitFor(() => {

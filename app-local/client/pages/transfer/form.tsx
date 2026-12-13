@@ -24,11 +24,7 @@ import { LinesTable } from '#components/erp/document';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
-import {
-  personChoices,
-  usePersonOptions,
-  type PersonOption,
-} from '#components/erp/options';
+import { PersonSelectField } from '#components/erp/page-fields';
 import { FeedbackForm } from '#components/feedback-form';
 import { NumberField } from '#components/erp/number-field';
 import { PageContainer } from '#components/page-container';
@@ -97,7 +93,6 @@ export default function TransferFormPage({
   const record = useTransfer(id, editing && view.can);
   const items = useReferencePage<Item>('items', itemsView.can);
   const warehouses = useReferencePage<WarehouseOption>('warehouses', warehouseView.can);
-  const people = usePersonOptions(optionsView.can);
   const transfer = record.data;
 
   const owner = useResolvedPath(editing ? '../..' : '..').pathname;
@@ -169,7 +164,7 @@ export default function TransferFormPage({
       initial={transfer ? transferFormOf(transfer) : emptyTransferForm(today())}
       items={items.items}
       warehouses={warehouses.items}
-      people={people.items}
+      personOptionsEnabled={optionsView.can}
       onNotEditable={record.reload}
     />
   );
@@ -201,7 +196,7 @@ interface TransferFormProps {
   readonly initial: TransferFormValues;
   readonly items: readonly Item[] | undefined;
   readonly warehouses: readonly WarehouseOption[] | undefined;
-  readonly people: readonly PersonOption[] | undefined;
+  readonly personOptionsEnabled: boolean;
   readonly onNotEditable: () => void;
 }
 
@@ -212,7 +207,7 @@ function TransferForm({
   initial,
   items,
   warehouses,
-  people,
+  personOptionsEnabled,
   onNotEditable,
 }: TransferFormProps): ReactElement {
   const { t } = useTranslation();
@@ -445,14 +440,18 @@ function TransferForm({
                   onChange={(value) => set('docDate', value)}
                 />
               </PageField>
-              <SelectField
+              <PersonSelectField
                 id={`${formId}-handlerUserId`}
                 label={t('transfer.fields.handler')}
                 error={errors.handlerUserId}
                 value={values.handlerUserId}
                 onChange={(value) => set('handlerUserId', value)}
-                options={personChoices(people)}
-                placeholder={t('transfer.form.choose')}
+                selected={
+                  record?.handler === null || record?.handler === undefined
+                    ? null
+                    : { userId: record.handler.userId, name: record.handler.name }
+                }
+                enabled={personOptionsEnabled}
                 disabled={busy}
               />
               <PageField

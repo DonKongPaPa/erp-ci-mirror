@@ -19,6 +19,8 @@ import { Textarea } from '#components/ui/textarea';
 
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { FormSelect } from '#components/erp/form-select';
+import { PersonSelect } from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { useDesktopAutofocus } from '../../hooks/use-desktop-autofocus.js';
 import type { CustomerDictionaries } from './dictionaries.js';
 import { customerOptions, replicaOptions } from './dictionaries.js';
@@ -65,7 +67,7 @@ export function CustomerFields({
   const dropAddress = (key: string): void => {
     form.set('addresses', values.addresses.filter((entry) => entry.key !== key));
   };
-  const { groups, people } = customerOptions(
+  const { groups } = customerOptions(
     options,
     values.group,
     (key) => t(key),
@@ -269,13 +271,13 @@ export function CustomerFields({
             name='salespersonUserId'
             label={t('customers.fields.salesperson')}
           >
-            {(id, invalid) => (
-              <FormSelect
+            {(id) => (
+              <PersonSelect
                 id={id}
-                invalid={invalid}
                 value={values.salespersonUserId}
-                options={people}
                 onChange={(next) => form.set('salespersonUserId', next)}
+                selected={customer?.salesperson ?? null}
+                labels={personSelectLabels(t, t('customers.fields.salesperson'))}
               />
             )}
           </FormField>

@@ -4,7 +4,8 @@ import { useCallback, useMemo, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { OperationLogList } from '#components/erp/operation-log-panel';
-import { usePersonOptions } from '#components/erp/options';
+import { PersonSelect } from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { Button } from '#components/ui/button';
@@ -191,8 +192,6 @@ export default function OperationLogsPage(): ReactElement {
     resource: { type: 'composite', id: 'bizOptions' },
     action: 'view',
   });
-  // 窄读端点只回标识、姓名与部门标识/名称；这里只画标识与姓名两列。
-  const people = usePersonOptions(optionsView.can);
   const table = useTableUrlState({
     sortColumns: [],
     defaultPageSize: 20,
@@ -235,14 +234,6 @@ export default function OperationLogsPage(): ReactElement {
     );
   }, [setParams]);
 
-  const actorChoices = useMemo(
-    () =>
-      (people.items ?? []).map((person) => ({
-        value: person.userId,
-        label: `${person.userId} ${person.name}`,
-      })),
-    [people.items],
-  );
   const docTypeChoices = useMemo(
     () =>
       DOC_TYPE_CODES.map((code) => ({
@@ -292,28 +283,13 @@ export default function OperationLogsPage(): ReactElement {
             <Label htmlFor='operation-log-actor'>
               {t('operationLog.fields.actor')}
             </Label>
-            <Select
-              value={actorId || ALL}
-              onValueChange={(value) => setFilter('actorId', value ?? '')}
-            >
-              <SelectTrigger
-                id='operation-log-actor'
-                className='w-full'
-                aria-label={t('operationLog.fields.actor')}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className={SELECT_CONTENT_CLASS}>
-                <SelectItem value={ALL}>
-                  {t('operationLog.allActors')}
-                </SelectItem>
-                {actorChoices.map((choice) => (
-                  <SelectItem key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <PersonSelect
+              id='operation-log-actor'
+              value={actorId}
+              onChange={(value) => setFilter('actorId', value)}
+              enabled={optionsView.can}
+              labels={personSelectLabels(t, t('operationLog.fields.actor'))}
+            />
           </div>
           <div className='flex min-w-40 flex-1 flex-col gap-2'>
             <Label htmlFor='operation-log-doc-type'>

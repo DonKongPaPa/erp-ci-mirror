@@ -239,6 +239,20 @@ function viewport(width: number): void {
   }));
 }
 
+async function choosePerson(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  term: string,
+  option: string,
+): Promise<void> {
+  await user.click(await screen.findByRole('combobox', { name }, WAIT));
+  await user.type(
+    await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+    term,
+  );
+  await user.click(await screen.findByRole('option', { name: option }, WAIT));
+}
+
 async function choose(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
@@ -403,7 +417,7 @@ describe('R-021 请购单页面', () => {
     const view = await renderAt('/purchase-requests/new', writer);
 
     await choose(user, L.fields.department, DEPARTMENT.name);
-    await choose(user, L.fields.requester, PERSON.name);
+    await choosePerson(user, L.fields.requester, 'Sample', 'Sample Requester · Sample Planning Dept');
     await choose(user, L.fields.project, PROJECT.name);
     const dateField = await screen.findByLabelText(/Request date/u, {}, WAIT);
     fireEvent.change(dateField, { target: { value: '2026-11-27' } });
@@ -532,7 +546,7 @@ describe('R-021 请购单页面', () => {
 
     await renderAt('/purchase-requests/new', writer);
     await choose(user, L.fields.department, DEPARTMENT.name);
-    await choose(user, L.fields.requester, PERSON.name);
+    await choosePerson(user, L.fields.requester, 'Sample', 'Sample Requester · Sample Planning Dept');
     await user.click(await screen.findByRole('button', { name: L.actions.addLine }, WAIT));
     await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM_A.code} ${ITEM_A.name}`);
     await user.type(
@@ -577,7 +591,7 @@ describe('R-021 请购单页面', () => {
     };
     await renderAt('/purchase-requests/new', writer);
     await choose(user, L.fields.department, DEPARTMENT.name);
-    await choose(user, L.fields.requester, PERSON.name);
+    await choosePerson(user, L.fields.requester, 'Sample', 'Sample Requester · Sample Planning Dept');
     const dateField = await screen.findByLabelText(/Request date/u, {}, WAIT);
     fireEvent.change(dateField, { target: { value: '2026-11-27' } });
     await user.click(await screen.findByRole('button', { name: L.actions.addLine }, WAIT));

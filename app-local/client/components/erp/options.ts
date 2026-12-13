@@ -257,8 +257,56 @@ export interface PersonOption {
   readonly departmentName: string | null;
 }
 
-export function usePersonOptions(enabled: boolean): OptionPage<PersonOption> {
-  return useOptionPage<PersonOption>('person-options', enabled, PERSON_PAGE_SIZE);
+/** 选人下拉的显示文字：姓名，带部门名称时用「姓名 · 部门」。 */
+export function personOptionLabel(person: PersonOption): string {
+  const name = person.name === '' ? person.userId : person.name;
+  return person.departmentName === null || person.departmentName === ''
+    ? name
+    : `${name} · ${person.departmentName}`;
+}
+
+/** 打字到发请求之间的等待；与设计约定的 250–300 毫秒一致。 */
+export const PERSON_SEARCH_DEBOUNCE_MS = 275;
+
+/**
+ * R028-02：人员选项改成服务端搜索。
+ *
+ * `term` 是用户正在输入的原文；去空白后为空时不发请求（返回空列表），
+ * 防抖 250–300 毫秒后带 q 取一页。缓存沿用 `useOptionPage` 的按关键字缓存
+ * （同一 ApiClient、同一 q，60 秒内复用）。不再有不带 q 的请求。
+ */
+export function usePersonOptions(
+  enabled: boolean,
+  term: string,
+): OptionPage<PersonOption> {
+  // 初值取当前输入：挂载时已经有关键字（例如按登录人姓名回填）就立即搜，
+  // 其余情况由下面的定时器在防抖后写入；清空输入时派生值直接为空，
+  // 不靠 effect 里同步 setState（那会触发级联渲染，lint 也不允许）。
+  const [debounced, setDebounced] = useState(term.trim());
+  useEffect(() => {
+    const next = term.trim();
+    if (next === '') return;
+    const timer = setTimeout(() => setDebounced(next), PERSON_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [term]);
+  const query = term.trim() === '' ? '' : debounced;
+  const page = useOptionPage<PersonOption>(
+    'person-options',
+    enabled && query !== '',
+    PERSON_PAGE_SIZE,
+    query,
+  );
+  // 防抖窗口里也算「正在搜」：页面据此等结果，不要先按空结果渲染一次。
+  const debouncing = enabled && term.trim() !== '' && query !== term.trim();
+  if (!enabled || query === '') {
+    return {
+      items: [],
+      error: undefined,
+      loading: debouncing,
+      reload: page.reload,
+    };
+  }
+  return { ...page, loading: page.loading || debouncing };
 }
 
 export function personChoices(
@@ -267,7 +315,7 @@ export function personChoices(
   return uniqueChoices(
     (people ?? []).map((person) => ({
       value: person.userId,
-      label: person.name,
+      label: personOptionLabel(person),
     })),
   );
 }

@@ -13,9 +13,11 @@ import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import {
-  dictChoices, partnerChoiceFrom, personChoiceFrom, personChoices,
-  useDictEntries, usePersonOptions, withKnownChoices, type DictEntry,
+  dictChoices, partnerChoiceFrom,
+  useDictEntries, withKnownChoices, type DictEntry,
 } from '#components/erp/options';
+import { PersonSelect } from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { useRecord } from '#components/erp/record';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
 import { FeedbackForm } from '#components/feedback-form';
@@ -64,7 +66,6 @@ export function ReconFormPage({ kind, editing }: {
   const record = useRecord<ReconRecord>(`${kind.api}/${encodeURIComponent(id)}`, editing && view.can);
   const projects = useDictEntries('project', dictView.can);
   const invoiceTypes = useDictEntries('invoice_type', dictView.can);
-  const people = usePersonOptions(optionsView.can);
   const [partners, setPartners] = useState<readonly PartnerRef[]>([]);
 
   useEffect(() => {
@@ -112,7 +113,6 @@ export function ReconFormPage({ kind, editing }: {
       partners={partners}
       projects={projects.items}
       invoiceTypes={invoiceTypes.items}
-      people={people.items}
       canConfirm={confirm.can}
       optionsView={optionsView.can}
     />
@@ -127,13 +127,12 @@ interface ReconFormViewProps {
   readonly partners: readonly PartnerRef[] | undefined;
   readonly projects: readonly DictEntry[] | undefined;
   readonly invoiceTypes: readonly DictEntry[] | undefined;
-  readonly people: readonly import('#components/erp/options').PersonOption[] | undefined;
   readonly canConfirm: boolean;
   readonly optionsView: boolean;
 }
 
 function ReconFormView({
-  kind, client, initial, record, partners, projects, invoiceTypes, people, canConfirm, optionsView,
+  kind, client, initial, record, partners, projects, invoiceTypes, canConfirm, optionsView,
 }: ReconFormViewProps): ReactElement {
   const { t } = useTranslation();
   const toaster = useToaster();
@@ -205,9 +204,6 @@ function ReconFormView({
   );
   const projectChoices = dictChoices(projects);
   const typeChoices = dictChoices(invoiceTypes);
-  const personOptions = withKnownChoices(personChoices(people), [
-    personChoiceFrom(record?.handler),
-  ]);
 
   return (
     <RouteChildPage>
@@ -285,10 +281,14 @@ function ReconFormView({
                 </Select>
               </ReconField>
               <ReconField id={`${formId}-handlerUserId`} label={t('reconciliation.handler')} error={errors.handlerUserId}>
-                <Select items={personOptions} value={values.handlerUserId || null} onValueChange={(next) => set('handlerUserId', next ?? '')}>
-                  <SelectTrigger id={`${formId}-handlerUserId`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
-                  <SelectContent>{personOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-                </Select>
+                <PersonSelect
+                  id={`${formId}-handlerUserId`}
+                  value={values.handlerUserId}
+                  onChange={(value) => set('handlerUserId', value)}
+                  selected={record?.handler ?? null}
+                  enabled={optionsView}
+                  labels={personSelectLabels(t, t('reconciliation.handler'))}
+                />
               </ReconField>
               <ReconField id={`${formId}-remark`} label={t('erp.fields.note')} className='sm:col-span-2'>
                 <Textarea id={`${formId}-remark`} rows={2} value={values.remark} onChange={(event) => set('remark', event.target.value)} />

@@ -1118,7 +1118,7 @@ describe('R-072 人员选项与草稿编辑', () => {
     ],
   };
 
-  it('asks person-options for the endpoint page size and names a saved handler when options are empty', async () => {
+  it('echoes a saved handler from the record and only searches person-options after typing', async () => {
     let personSize: string | undefined;
     answer = (call) => {
       if (call.path === 'person-options') {
@@ -1136,10 +1136,18 @@ describe('R-072 人员选项与草稿编辑', () => {
 
     await renderAt('/outbound-orders/d1/edit', waveKeeper);
     await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT);
-    expect(personSize).toBe('20');
     const handler = screen.getByRole('combobox', { name: 'Handler' });
     expect(handler.textContent).toContain('Sam Admin');
     expect(handler.textContent).not.toContain('u-admin');
+    // 回显不靠选项端点：输入之前一条 person-options 请求都没有。
+    expect(personSize).toBeUndefined();
+    const user = userEvent.setup();
+    await user.click(handler);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sam',
+    );
+    await waitFor(() => expect(personSize).toBe('20'), WAIT);
   });
 
   it('saves an edited draft without echoing a handler the option endpoint did not return', async () => {
@@ -1709,6 +1717,10 @@ describe('R-071 条目 3：出库单物流与销售员、明细辅助单位', ()
       WAIT,
     );
     await user.click(screen.getByRole('combobox', { name: 'Salesperson' }));
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sam',
+    );
     await user.click(
       await screen.findByRole('option', { name: 'Sam Sales' }, WAIT),
     );

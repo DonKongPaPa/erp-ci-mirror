@@ -525,7 +525,12 @@ describe('finance option lookups and rule messages', () => {
     const user = userEvent.setup();
     await renderAt('/expenses/new', finance());
     await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
-    await screen.findByRole('combobox', { name: 'Handler' }, WAIT);
+    const handler = await screen.findByRole('combobox', { name: 'Handler' }, WAIT);
+    await user.click(handler);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sam',
+    );
     await waitFor(() => expect(personSizes).toContain('20'), WAIT);
     expect(personSizes).not.toContain('100');
     expect(supplierSizes).toContain('100');
@@ -858,6 +863,10 @@ describe('复刻补齐：财务列表的资金账户/经办人/项目/币种', (
     expect(await screen.findByText('Replica note', {}, WAIT)).toBeVisible();
 
     await user.click(await screen.findByRole('combobox', { name: 'Initiator' }, WAIT));
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sam',
+    );
     await user.click(await screen.findByRole('option', { name: 'Sam Finance' }, WAIT));
     await waitFor(
       () => expect(requestUrls.some((url) => url.includes('initiatorUserId=u1'))).toBe(true),

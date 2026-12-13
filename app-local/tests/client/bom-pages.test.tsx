@@ -224,6 +224,35 @@ beforeEach(() => {
 });
 
 describe('R-019 波 2 BOM 页面', () => {
+  it('工序负责人下拉先输入再搜索，并从单据行回显已选的姓名', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET person-options': (call) => {
+        const q = String(call.query?.q ?? '').toLowerCase();
+        const items = q === ''
+          ? []
+          : [{ userId: 'u-1', name: 'Zhang San', departmentId: null, departmentName: null }];
+        return { items, total: items.length, page: 1, pageSize: 20 };
+      },
+    };
+    await renderAt('/boms/b1/edit', admin);
+    const combo = await screen.findByRole('combobox', { name: 'Owner 1' }, WAIT);
+    // 回显来自单据行的 owner 摘要，不靠选项端点。
+    expect(combo).toHaveTextContent('Zhang San');
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      api.mock.calls
+        .map(([call]) => call as ApiCall)
+        .filter((call) => call.path === 'person-options');
+    expect(personCalls()).toHaveLength(0);
+    await user.click(combo);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Zhang',
+    );
+    await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('Zhang'), WAIT);
+  });
+
   it('RS-ITM-023：列表有导入入口与导出，导入跳到系统设置并预选 BOM', async () => {
     const user = userEvent.setup();
     await renderAt('/boms', admin);

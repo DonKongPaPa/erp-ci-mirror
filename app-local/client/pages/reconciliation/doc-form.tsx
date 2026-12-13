@@ -14,9 +14,11 @@ import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import {
-  dictChoices, partnerChoiceFrom, personChoiceFrom, personChoices,
-  useDictEntries, usePersonOptions, withKnownChoices, type DictEntry,
+  dictChoices, partnerChoiceFrom,
+  useDictEntries, withKnownChoices, type DictEntry,
 } from '#components/erp/options';
+import { PersonSelect } from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { useRecord } from '#components/erp/record';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
 import { FeedbackForm } from '#components/feedback-form';
@@ -108,7 +110,6 @@ export function DocFormPage({ kind, editing }: {
   const types = useDictEntries(kind.typeDict, dictView.can);
   const funds = useDictEntries('fund_account', dictView.can);
   const projects = useDictEntries('project', dictView.can);
-  const people = usePersonOptions(optionsView.can);
   const [partners, setPartners] = useState<readonly PartnerRef[]>([]);
   const [pickingOrder, setPickingOrder] = useState(false);
   const [pickingRecon, setPickingRecon] = useState(false);
@@ -158,7 +159,7 @@ export function DocFormPage({ kind, editing }: {
       types={types.items}
       funds={funds.items}
       projects={projects.items}
-      people={people.items}
+      personOptionsEnabled={optionsView.can}
       partners={partners}
       canConfirm={confirm.can}
       pickingOrder={pickingOrder}
@@ -177,7 +178,7 @@ interface DocFormProps {
   readonly types: readonly DictEntry[] | undefined;
   readonly funds: readonly DictEntry[] | undefined;
   readonly projects: readonly DictEntry[] | undefined;
-  readonly people: readonly import('#components/erp/options').PersonOption[] | undefined;
+  readonly personOptionsEnabled: boolean;
   readonly partners: readonly PartnerRef[] | undefined;
   readonly canConfirm: boolean;
   readonly pickingOrder: boolean;
@@ -187,7 +188,7 @@ interface DocFormProps {
 }
 
 function DocForm({
-  kind, client, initial, record, types, funds, projects, people, partners,
+  kind, client, initial, record, types, funds, projects, personOptionsEnabled, partners,
   canConfirm, pickingOrder, setPickingOrder, pickingRecon, setPickingRecon,
 }: DocFormProps): ReactElement {
   const { t } = useTranslation();
@@ -323,9 +324,6 @@ function DocForm({
   const typeChoices = dictChoices(types);
   const fundChoices = dictChoices(funds);
   const projectChoices = dictChoices(projects);
-  const personOptions = withKnownChoices(personChoices(people), [
-    personChoiceFrom(record?.handler),
-  ]);
   const partnerChoices = withKnownChoices(
     (partners ?? []).map((one) => ({ value: one.id, label: `${one.code} ${one.name}` })),
     [partnerChoiceFrom(record?.customer), partnerChoiceFrom(pickedPartner)],
@@ -473,10 +471,14 @@ function DocForm({
                 </Select>
               </ReconField>
               <ReconField id={`${formId}-handlerUserId`} label={t('reconciliation.handler')}>
-                <Select items={personOptions} value={values.handlerUserId || null} onValueChange={(next) => set('handlerUserId', next ?? '')}>
-                  <SelectTrigger id={`${formId}-handlerUserId`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
-                  <SelectContent>{personOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-                </Select>
+                <PersonSelect
+                  id={`${formId}-handlerUserId`}
+                  value={values.handlerUserId}
+                  onChange={(value) => set('handlerUserId', value)}
+                  selected={record?.handler ?? null}
+                  enabled={personOptionsEnabled}
+                  labels={personSelectLabels(t, t('reconciliation.handler'))}
+                />
               </ReconField>
               <ReconField id={`${formId}-remark`} label={t('erp.fields.note')} className='sm:col-span-2'>
                 <Textarea id={`${formId}-remark`} rows={2} value={values.remark} onChange={(event) => set('remark', event.target.value)} />

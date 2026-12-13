@@ -20,7 +20,14 @@ import {
   SelectValue,
 } from '#components/ui/select';
 
+import { useTranslation } from '@nocobase/i18n/client';
+
 import { fieldErrorId } from './field-error-id.js';
+import {
+  PersonSelect,
+  type SelectedPerson,
+} from './person-select.js';
+import { personSelectLabels } from './select-labels.js';
 
 /**
  * Error text that is actually associated with its control.
@@ -230,6 +237,59 @@ export function SelectField({
           ))}
         </SelectContent>
       </Select>
+    </PageField>
+  );
+}
+
+/**
+ * 表单里的人员搜索字段（R028-02）：与 `SelectField` 同版式，控件本身先输入再搜索。
+ * 已选的人由调用方从单据行里带进来（`selected`），不为此发不带 q 的请求。
+ */
+export function PersonSelectField({
+  id,
+  label,
+  error,
+  hint,
+  value,
+  onChange,
+  selected,
+  disabled,
+  required,
+  enabled = true,
+  className = 'min-w-0',
+}: {
+  readonly id: string;
+  readonly label: string;
+  readonly error?: string;
+  readonly hint?: ReactNode;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly selected?: SelectedPerson | null;
+  readonly disabled?: boolean;
+  readonly required?: boolean;
+  readonly enabled?: boolean;
+  readonly className?: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <PageField
+      id={id}
+      label={label}
+      required={required}
+      error={error}
+      hint={hint}
+      className={className}
+    >
+      <PersonSelect
+        id={id}
+        value={value}
+        onChange={onChange}
+        selected={selected}
+        disabled={disabled}
+        required={required}
+        enabled={enabled}
+        labels={personSelectLabels(t, label)}
+      />
     </PageField>
   );
 }

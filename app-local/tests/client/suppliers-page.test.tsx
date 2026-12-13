@@ -253,6 +253,38 @@ describe('R-096 第四片 供应商页', () => {
     expect(listGets()).toHaveLength(0);
   });
 
+  it('采购员下拉先输入再搜索：输入前不发请求，请求带 q', async () => {
+    answer = (call) => {
+      if (call.path === 'person-options') {
+        const q = String(call.query?.q ?? '').toLowerCase();
+        const items = q === ''
+          ? []
+          : [{ userId: 'u-buyer', name: 'Sam Buyer', departmentId: null, departmentName: null }];
+        return { items, total: items.length, page: 1, pageSize: 20 };
+      }
+      return notFound();
+    };
+    const grants: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [...purchase.permissions, ...grant('bizOptions', ['view']).permissions],
+    };
+    await renderAt('/suppliers/new', grants);
+    const dialog = await liveDialog('Name');
+    const combo = await within(dialog).findByRole('combobox', { name: 'Buyer' });
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      api.mock.calls
+        .map(([call]) => call as { path: string; query?: Record<string, unknown> })
+        .filter((call) => call.path === 'person-options');
+    await userEvent.click(combo);
+    expect(personCalls()).toHaveLength(0);
+    await userEvent.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sam',
+    );
+    await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('Sam'), WAIT);
+    await userEvent.click(await screen.findByRole('option', { name: 'Sam Buyer' }, WAIT));
+  });
+
   it('adds and removes contact rows in the form', async () => {
     await renderAt('/suppliers/new', purchase);
     const dialog = await liveDialog('Name');

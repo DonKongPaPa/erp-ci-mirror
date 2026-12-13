@@ -31,11 +31,7 @@ import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
-import {
-  personChoices,
-  usePersonOptions,
-  type PersonOption,
-} from '#components/erp/options';
+import { PersonSelectField } from '#components/erp/page-fields';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { PendingButton } from '#components/pending-button';
@@ -131,7 +127,6 @@ export default function InspectionFormPage({
     action: 'view',
   });
   const allowed = editing ? update.can : create.can;
-  const people = usePersonOptions(optionsView.can);
   const record = useInspection(id, editing && view.can);
   const inspection = record.data;
   // R-021 条目 11：详情页「检验」按钮带 `?purchaseOrderId=` 进来。
@@ -237,7 +232,7 @@ export default function InspectionFormPage({
             : emptyInspectionForm(prefillScene)
       }
       inspection={inspection}
-      people={people.items}
+      personOptionsEnabled={optionsView.can}
       onNotEditable={record.reload}
     />
   );
@@ -265,7 +260,7 @@ interface InspectionFormProps {
   readonly editing: boolean;
   readonly initial: InspectionFormValues;
   readonly inspection: InspectionOrder | undefined;
-  readonly people: readonly PersonOption[] | undefined;
+  readonly personOptionsEnabled: boolean;
   readonly onNotEditable: () => void;
 }
 
@@ -274,7 +269,7 @@ function InspectionForm({
   editing,
   initial,
   inspection,
-  people,
+  personOptionsEnabled,
   onNotEditable,
 }: InspectionFormProps): ReactElement {
   const { t } = useTranslation();
@@ -454,7 +449,6 @@ function InspectionForm({
     value: code,
     label: t(`inspections.inspectionType.${code}`),
   }));
-  const personOpts = personChoices(people ?? []);
 
   const columns = useMemo<ColumnDef<LineDraft>[]>(
     () => [
@@ -827,15 +821,15 @@ function InspectionForm({
                   </div>
                 </PageField>
               ) : null}
-              {personOpts.length > 0 ? (
-                <SelectField
+              {personOptionsEnabled ? (
+                <PersonSelectField
                   id={`${formId}-inspectorUserId`}
                   label={t('inspections.fields.inspector')}
                   error={errors.inspectorUserId}
                   value={values.inspectorUserId}
                   onChange={(value) => set('inspectorUserId', value)}
-                  options={personOpts}
-                  placeholder={t('inspections.form.choose')}
+                  selected={inspection?.inspector ?? null}
+                  enabled
                   disabled={busy}
                 />
               ) : null}

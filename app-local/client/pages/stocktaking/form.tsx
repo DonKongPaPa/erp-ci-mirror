@@ -29,11 +29,7 @@ import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import type { EntityPage } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
-import {
-  personChoices,
-  usePersonOptions,
-  type PersonOption,
-} from '#components/erp/options';
+import { PersonSelectField } from '#components/erp/page-fields';
 import { FeedbackForm } from '#components/feedback-form';
 import { LinesTable } from '#components/erp/document';
 import { NumberField } from '#components/erp/number-field';
@@ -152,7 +148,6 @@ export default function StocktakingFormPage({
   const record = useStocktaking(id, editing && view.can);
   const items = useReferencePage<Item>('items', itemsView.can);
   const warehouses = useReferencePage<WarehouseOption>('warehouses', warehouseView.can);
-  const people = usePersonOptions(optionsView.can);
   const stock = record.data;
 
   const owner = useResolvedPath(editing ? '../..' : '..').pathname;
@@ -227,7 +222,7 @@ export default function StocktakingFormPage({
       initial={stock ? stocktakingFormOf(stock) : emptyStocktakingForm()}
       items={items.items}
       warehouses={warehouses.items}
-      people={people.items}
+      personOptionsEnabled={optionsView.can}
       canReadStock={stockView.can}
       onNotEditable={record.reload}
     />
@@ -261,7 +256,7 @@ interface StockFormProps {
   readonly initial: StocktakingFormValues;
   readonly items: readonly Item[] | undefined;
   readonly warehouses: readonly WarehouseOption[] | undefined;
-  readonly people: readonly PersonOption[] | undefined;
+  readonly personOptionsEnabled: boolean;
   readonly canReadStock: boolean;
   readonly onNotEditable: () => void;
 }
@@ -274,7 +269,7 @@ function StockForm({
   initial,
   items,
   warehouses,
-  people,
+  personOptionsEnabled,
   canReadStock,
   onNotEditable,
 }: StockFormProps): ReactElement {
@@ -625,14 +620,18 @@ function StockForm({
                 placeholder={t('stocktaking.form.choose')}
                 disabled={busy || editing}
               />
-              <SelectField
+              <PersonSelectField
                 id={`${formId}-handlerUserId`}
                 label={t('stocktaking.fields.handler')}
                 error={errors.handlerUserId}
                 value={values.handlerUserId}
                 onChange={(value) => set('handlerUserId', value)}
-                options={personChoices(people)}
-                placeholder={t('stocktaking.form.choose')}
+                selected={
+                  record?.handler === null || record?.handler === undefined
+                    ? null
+                    : { userId: record.handler.userId, name: record.handler.name }
+                }
+                enabled={personOptionsEnabled}
                 disabled={busy}
               />
               <PageField

@@ -1271,3 +1271,93 @@ describe('审批详情页头与单据版式', () => {
     expect(within(content).getAllByText('—').length).toBeGreaterThan(0);
   });
 });
+
+/** R028-02：指派弹窗里的人员下拉也是「先输入、再搜索」，不再一打开就拉名单。 */
+describe('R028-02 审批指派的人员搜索', () => {
+  it('prompts before typing, searches with q and submits the chosen person', async () => {
+    answer = (call) => {
+      if (call.path === 'approvals/a1') {
+        return { data: detail({ available: ['assign'] }) };
+      }
+      if (call.path === 'person-options') {
+        return {
+          items: [
+            { userId: 'u-9', name: '审批丁', departmentId: null, departmentName: null },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 20,
+        };
+      }
+      if (call.path === 'approvals/a1/assign') return { data: {} };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/approvals/a1', {
+      unrestricted: false,
+      permissions: [
+        { resource: { type: 'composite', id: 'approval' }, actions: ['assign'] },
+      ],
+    });
+
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'), WAIT);
+    await userEvent.click(
+      await within(panel).findByRole(
+        'button',
+        { name: enUS.approvals.actions.assign },
+        WAIT,
+      ),
+    );
+
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    // 打开下拉不算输入：只显示提示，一条人员请求都不发。浮层挂在 body 上，不在对话框节点里。
+    await userEvent.click(
+      within(dialog).getByRole('combobox', {
+        name: enUS.approvals.assign.personLabel,
+      }),
+    );
+    expect(
+      await screen.findByText(enUS.approvals.assign.searchLabel, {}, WAIT),
+    ).toBeVisible();
+    expect(callsTo('person-options')).toHaveLength(0);
+
+    await userEvent.type(
+      await screen.findByPlaceholderText(
+        enUS.approvals.assign.searchLabel,
+        {},
+        WAIT,
+      ),
+      '审批丁',
+    );
+    await userEvent.click(
+      await screen.findByRole('option', { name: '审批丁' }, WAIT),
+    );
+    const personCalls = callsTo('person-options');
+    expect(personCalls.length).toBeGreaterThan(0);
+    expect(
+      personCalls.every((call) => String(call.query?.q ?? '') !== ''),
+    ).toBe(true);
+
+    await userEvent.type(
+      within(dialog).getByRole('textbox', {
+        name: enUS.approvals.assign.reasonLabel,
+      }),
+      '临时接管',
+    );
+    const confirm = await within(dialog).findByTestId(
+      'approval-assign-confirm',
+      {},
+      WAIT,
+    );
+    await waitFor(() => expect(confirm).toBeEnabled(), WAIT);
+    await userEvent.click(confirm);
+    await waitFor(
+      () => expect(callsTo('approvals/a1/assign')).toHaveLength(1),
+      WAIT,
+    );
+    expect(callsTo('approvals/a1/assign')[0]!.json).toEqual({
+      toUserId: 'u-9',
+      reason: '临时接管',
+    });
+  });
+});

@@ -8,6 +8,7 @@ import {
   type ApiCall,
 } from '@nocobase/app-testing/client';
 import { act, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState, type ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 
@@ -146,6 +147,9 @@ describe('option loading', () => {
     await act(async () => {
       screen.getByRole('button', { name: 'Enable' }).click();
     });
+    // 启用后仍要等输入：打开下拉不算搜索词。
+    await userEvent.click(screen.getByRole('combobox', { name: 'Picker' }));
+    await userEvent.type(await screen.findByPlaceholderText('Search', {}, WAIT), '张');
     await waitFor(() => expect(paths).toContain('person-options'), WAIT);
   });
 });

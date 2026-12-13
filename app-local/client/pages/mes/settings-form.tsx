@@ -9,7 +9,7 @@ import type { EntityPage } from '#components/erp/list-state';
 import { FormDialog, FormField, FormGrid } from '#components/erp/form-dialog';
 import { FormRoute, RecordRoute } from '#components/erp/form-route';
 import { PersonSelect } from '#components/erp/person-select';
-import { archiveSelectLabels as selectLabels } from '#components/erp/select-labels';
+import { archiveSelectLabels as selectLabels, personSelectLabels } from '#components/erp/select-labels';
 import { WorkCenterSelect } from '#components/erp/work-center-select';
 import { useListData } from '#hooks/use-list-data';
 import { Input } from '#components/ui/input';
@@ -155,7 +155,7 @@ export function MesSettingsForm({
                             id={id}
                             value={form.values.managerUserId}
                             onChange={(value) => set('managerUserId', value)}
-                            labels={selectLabels(t, t('mesSettings.fields.manager'))}
+                            labels={personSelectLabels(t, t('mesSettings.fields.manager'))}
                           />
                         )}
                       </FormField>

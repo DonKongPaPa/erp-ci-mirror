@@ -4,9 +4,7 @@ import { useListData } from '#hooks/use-list-data';
 import type { FormOption } from '#components/erp/form-select';
 
 import type { Entry } from '../biz-dict/client.js';
-import type { PersonOption } from '../customers/dictionaries.js';
 
-const PEOPLE_PATH = 'person-options?page=1&pageSize=20';
 const GROUP_PATH = 'biz-dict/entries?dictType=supplier_group&pageSize=100';
 // P0：供应商联系人小表的社媒类型与决策角色，与客户侧用同一套字典类型。
 const SOCIAL_MEDIA_PATH = 'biz-dict/entries?dictType=social_media_type&pageSize=100';
@@ -18,7 +16,6 @@ const DECISION_ROLE_PATH = 'biz-dict/entries?dictType=decision_role&pageSize=100
  */
 export function useSupplierDictionaries(enabled: boolean, pending: boolean) {
   const active = enabled && !pending;
-  const people = useListData<EntityPage<PersonOption>>(PEOPLE_PATH, { active, retry: 1 });
   const groups = useListData<EntityPage<Entry>>(GROUP_PATH, { active, retry: 1 });
   const socialMediaTypes = useListData<EntityPage<Entry>>(SOCIAL_MEDIA_PATH, {
     active,
@@ -28,9 +25,8 @@ export function useSupplierDictionaries(enabled: boolean, pending: boolean) {
     active,
     retry: 1,
   });
-  const reads = [people, groups, socialMediaTypes, decisionRoles];
+  const reads = [groups, socialMediaTypes, decisionRoles];
   return {
-    people: people.data?.items ?? [],
     groups: groups.data?.items ?? [],
     // 只列在用项；读不到时退化成空列表，不挡表单打开。
     socialMediaTypes: (socialMediaTypes.data?.items ?? [])
@@ -47,7 +43,6 @@ export function useSupplierDictionaries(enabled: boolean, pending: boolean) {
 }
 
 export interface SupplierDictionaries {
-  readonly people: readonly PersonOption[];
   readonly groups: readonly Entry[];
   readonly socialMediaTypes: readonly Entry[];
   readonly decisionRoles: readonly Entry[];
@@ -62,7 +57,7 @@ export function supplierOptions(
   dictionaries: SupplierDictionaries,
   currentGroup: string,
   t: (key: string) => string,
-): { groups: readonly FormOption[]; people: readonly FormOption[] } {
+): { groups: readonly FormOption[] } {
   const none: FormOption = { value: NONE, label: t('suppliers.form.noSelection') };
   return {
     groups: [
@@ -72,13 +67,6 @@ export function supplierOptions(
           (entry) => entry.status === 'active' || entry.code === currentGroup,
         )
         .map((entry) => ({ value: entry.code, label: entry.name })),
-    ],
-    people: [
-      none,
-      ...dictionaries.people.map((person) => ({
-        value: person.userId,
-        label: person.name ?? person.userId,
-      })),
     ],
   };
 }

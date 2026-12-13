@@ -173,6 +173,20 @@ const calls = (method: string, path: string): ApiCall[] =>
     .map(([call]) => call)
     .filter((call) => call.method === method && call.path === path);
 
+async function choosePerson(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  term: string,
+  option: string,
+): Promise<void> {
+  await user.click(await screen.findByRole('combobox', { name }, WAIT));
+  await user.type(
+    await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+    term,
+  );
+  await user.click(await screen.findByRole('option', { name: option }, WAIT));
+}
+
 async function choose(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
@@ -298,7 +312,7 @@ describe('R-066 请款单与报销单页面', () => {
     await renderAt('/finance-requests/new', writer);
     await choose(user, L.fields.docType, L.docTypes.payment_request);
     await choose(user, L.fields.expenseType, TYPE.name);
-    await choose(user, L.fields.handler, PERSON.name);
+    await choosePerson(user, L.fields.handler, 'Sample', PERSON.name);
     await choose(user, L.fields.project, PROJECT.name);
     const amount = await screen.findByRole('textbox', { name: L.fields.amount }, WAIT);
     await user.type(amount, '50.25');

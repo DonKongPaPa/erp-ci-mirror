@@ -427,11 +427,38 @@ describe('R-020 盘点单页面', () => {
     const finishButton = await screen.findByRole('button', { name: L.actions.finish }, WAIT);
     expect(screen.queryByRole('button', { name: L.actions.cancel })).not.toBeInTheDocument();
     await user.click(finishButton);
-    await choose(user, L.fields.supervisor, SUPERVISOR.name);
+    await user.click(await screen.findByRole('combobox', { name: L.fields.supervisor }, WAIT));
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Supervisor',
+    );
+    await user.click(
+      await screen.findByRole('option', { name: 'Sample Supervisor · Sample Dept' }, WAIT),
+    );
     await user.click(
       screen.getAllByRole('button', { name: L.actions.finish }).at(-1)!,
     );
     await waitFor(() => expect(storedFinish).toEqual({ supervisorUserId: SUPERVISOR.userId }), WAIT);
+  });
+
+  it('新建盘点单的经办人下拉先输入再搜索，请求带 q', async () => {
+    const user = userEvent.setup();
+    await renderAt('/stocktakings/new', warehouse);
+    const combo = await screen.findByRole('combobox', { name: L.fields.handler }, WAIT);
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      api.mock.calls
+        .map(([call]) => call as { path: string; query?: Record<string, unknown> })
+        .filter((call) => call.path === 'person-options');
+    await user.click(combo);
+    expect(personCalls()).toHaveLength(0);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sample',
+    );
+    await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('Sample'), WAIT);
+    await user.click(
+      await screen.findByRole('option', { name: 'Sample Handler · Sample Dept' }, WAIT),
+    );
   });
 
   it('RS-INV-021：暂存单有暂存/结束盘点/取消三个动作；取消走既有 void 后状态变 Void', async () => {

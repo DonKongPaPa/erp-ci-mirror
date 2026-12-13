@@ -28,6 +28,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { errorText } from '#components/erp/messages';
 import { dictChoices, useDictEntries, useOptionPage } from '#components/erp/options';
+import { PersonSelectFilter } from '#components/erp/person-select';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
@@ -83,9 +84,6 @@ export default function QuotationListPage(): ReactElement {
   );
   const projects = useDictEntries('project', dictView.can);
   const settlements = useDictEntries('settlement', dictView.can);
-  const people = useOptionPage<{ readonly userId: string; readonly name: string | null }>(
-    'person-options', view.can, 20,
-  );
   const items = useOptionPage<{
     readonly id: string; readonly code?: string; readonly name?: string;
   }>('items', view.can);
@@ -336,13 +334,10 @@ export default function QuotationListPage(): ReactElement {
                 }))}
                 onChange={(value) => list.setFilter('status', value)}
               />
-              <SelectFilter
+              <PersonSelectFilter
                 label={t('quotations.filters.handler')}
                 value={list.filters.handlerUserId ?? ''}
-                options={(people.items ?? []).map((person) => ({
-                  value: person.userId,
-                  label: person.name ?? person.userId,
-                }))}
+                enabled={view.can}
                 onChange={(value) => list.setFilter('handlerUserId', value)}
               />
               <SelectFilter

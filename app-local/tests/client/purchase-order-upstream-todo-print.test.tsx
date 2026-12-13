@@ -231,6 +231,10 @@ describe('RS-PUR-023 ② 待办事项', () => {
     await user.click(await screen.findByRole('button', { name: enUS.salesOrders.todo.add }, WAIT));
     const dialog = await screen.findByTestId('sales-todo-create-dialog', {}, WAIT);
     await user.click(within(dialog).getByRole('combobox', { name: enUS.orderReviews.reviewer }));
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sample',
+    );
     await user.click(await screen.findByRole('option', { name: 'Sample Buyer' }, WAIT));
     for (const factor of ['man', 'machine', 'material', 'method', 'environment'] as const) {
       await user.type(

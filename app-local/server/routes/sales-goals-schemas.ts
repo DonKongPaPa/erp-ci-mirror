@@ -53,6 +53,8 @@ export const UpdateFlowStageBody = z
 export const PersonRefSchema = z.object({
   userId: z.string(),
   name: z.string().nullable(),
+  departmentId: z.string().nullable(),
+  departmentName: z.string().nullable(),
 });
 
 export const TargetViewSchema = z.object({

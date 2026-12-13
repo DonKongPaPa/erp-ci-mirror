@@ -2,10 +2,8 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { useState, type ReactElement } from 'react';
 
 import { FeedbackForm } from '#components/feedback-form';
-import {
-  personChoices,
-  type PersonOption,
-} from '#components/erp/options';
+import { PersonSelect } from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { Button } from '#components/ui/button';
 import {
   Dialog,
@@ -16,23 +14,14 @@ import {
   DialogTitle,
 } from '#components/ui/dialog';
 import { Label } from '#components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '#components/ui/select';
 
 /** 结束盘点：财务填监盘人。只有持 stocktakings.finish 的人才看得到这个对话框。 */
 export function FinishDialog({
-  people,
   busy,
   error,
   onClose,
   onConfirm,
 }: {
-  readonly people: readonly PersonOption[];
   readonly busy: boolean;
   readonly error?: string;
   readonly onClose: () => void;
@@ -40,7 +29,6 @@ export function FinishDialog({
 }): ReactElement {
   const { t } = useTranslation();
   const [supervisor, setSupervisor] = useState('');
-  const opts = personChoices(people);
   return (
     <Dialog
       open
@@ -65,25 +53,13 @@ export function FinishDialog({
             <Label htmlFor='stocktaking-supervisor'>
               {t('stocktaking.fields.supervisor')}
             </Label>
-            <Select
-              value={supervisor || null}
-              onValueChange={(value) => setSupervisor(value ?? '')}
+            <PersonSelect
+              id='stocktaking-supervisor'
+              value={supervisor}
+              onChange={setSupervisor}
               disabled={busy}
-            >
-              <SelectTrigger
-                id='stocktaking-supervisor'
-                aria-label={t('stocktaking.fields.supervisor')}
-              >
-                <SelectValue placeholder={t('stocktaking.form.choose')} />
-              </SelectTrigger>
-              <SelectContent>
-                {opts.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              labels={personSelectLabels(t, t('stocktaking.fields.supervisor'))}
+            />
             {error ? (
               <p role='alert' className='text-sm text-destructive'>
                 {error}

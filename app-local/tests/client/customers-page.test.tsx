@@ -234,6 +234,74 @@ describe('R-096 第三片 客户页', () => {
     await waitFor(() => expect(document.activeElement).toBe(name), WAIT);
   });
 
+  it('销售员下拉先输入再搜索：输入前不发请求，请求带 q', async () => {
+    viewport(1440);
+    answer = (call) => {
+      if (call.path === 'person-options') {
+        const q = String(call.query?.q ?? '').toLowerCase();
+        const items = q === ''
+          ? []
+          : [{ userId: 'u-seller', name: 'Sam Seller', departmentId: null, departmentName: null }];
+        return { items, total: items.length, page: 1, pageSize: 20 };
+      }
+      return notFound();
+    };
+    const grants: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [...sales.permissions, ...grant('bizOptions', ['view']).permissions],
+    };
+    await renderAt('/customers/new', grants);
+    const dialog = await liveDialog('Name');
+    const combo = await within(dialog).findByRole('combobox', {
+      name: 'Salesperson',
+    });
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      api.mock.calls
+        .map(([call]) => call as { path: string; query?: Record<string, unknown> })
+        .filter((call) => call.path === 'person-options');
+    await userEvent.click(combo);
+    expect(personCalls()).toHaveLength(0);
+    await userEvent.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sam',
+    );
+    await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('Sam'), WAIT);
+    await userEvent.click(await screen.findByRole('option', { name: 'Sam Seller' }, WAIT));
+  });
+
+  it('客户列表的销售员筛选先输入再搜索，请求带 q', async () => {
+    answer = (call) => {
+      if (call.path === 'customers') {
+        return { items: [row()], total: 1, page: 1, pageSize: 20 };
+      }
+      if (call.path === 'person-options') {
+        const q = String(call.query?.q ?? '').toLowerCase();
+        const items = q === ''
+          ? []
+          : [{ userId: 'u-seller', name: 'Sam Seller', departmentId: null, departmentName: null }];
+        return { items, total: items.length, page: 1, pageSize: 20 };
+      }
+      return notFound();
+    };
+    await renderAt('/customers', sales);
+    await screen.findByText('Sample Buyer Co.', {}, WAIT);
+    await userEvent.click(
+      await screen.findByRole('button', { name: enUS.erp.list.filters }, WAIT),
+    );
+    const combo = await screen.findByRole('combobox', { name: 'Salesperson' }, WAIT);
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      api.mock.calls
+        .map(([call]) => call as { path: string; query?: Record<string, unknown> })
+        .filter((call) => call.path === 'person-options');
+    await userEvent.click(combo);
+    expect(personCalls()).toHaveLength(0);
+    await userEvent.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sam',
+    );
+    await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('Sam'), WAIT);
+  });
+
   it('手机新建：不自动聚焦，避免键盘挡住正文', async () => {
     viewport(375);
     await renderAt('/customers/new', sales);

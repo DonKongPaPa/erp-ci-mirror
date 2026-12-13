@@ -21,7 +21,8 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
-import { dictChoices, personChoices, useDictEntries, usePersonOptions } from '#components/erp/options';
+import { dictChoices, useDictEntries } from '#components/erp/options';
+import { PersonSelectFilter } from '#components/erp/person-select';
 import { Input } from '#components/ui/input';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { RecordCard, RecordCardSkeleton } from '#components/erp/record-card';
@@ -57,7 +58,6 @@ export function FinanceListPage({
   const types = useDictEntries(kind.typeDict, dictView.can);
   const funds = useDictEntries('fund_account', dictView.can);
   const projects = useDictEntries('project', dictView.can);
-  const people = usePersonOptions(dictView.can);
   const [suppliers, setSuppliers] = useState<readonly SupplierOption[]>([]);
 
   useEffect(() => {
@@ -324,16 +324,16 @@ export function FinanceListPage({
                   onChange={(value) => list.setFilter('fundAccountCode', value)}
                 />
               ) : null}
-              <SelectFilter
+              <PersonSelectFilter
                 label={t('finance.handler')}
                 value={list.filters.handlerUserId ?? ''}
-                options={personChoices(people.items)}
+                enabled={dictView.can}
                 onChange={(value) => list.setFilter('handlerUserId', value)}
               />
-              <SelectFilter
+              <PersonSelectFilter
                 label={t('finance.initiator')}
                 value={list.filters.initiatorUserId ?? ''}
-                options={personChoices(people.items)}
+                enabled={dictView.can}
                 onChange={(value) => list.setFilter('initiatorUserId', value)}
               />
               <SelectFilter

@@ -31,16 +31,15 @@ import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
+import { PersonSelectField } from '#components/erp/page-fields';
 import {
   defaultDictRate,
   dictChoices,
-  personChoices,
   taxRateChoices,
   useDictEntries,
   usePersonOptions,
   type DictEntry,
   type OptionChoice,
-  type PersonOption,
 } from '#components/erp/options';
 import { useRecord } from '#components/erp/record';
 import { partyAutofillOf, partyDetailPath } from '#components/erp/party-detail';
@@ -112,6 +111,12 @@ export default function QuotationFormPage({
     resource: { type: 'composite', id: 'bizOptions' },
     action: 'view',
   });
+  // 新建时判断当前登录人是不是在职员工：只按自己的姓名发一次带 q 的搜索，
+  // 不再为这个默认值拉全量名单。
+  const selfSearch = usePersonOptions(
+    optionsView.can && !editing && (session?.user?.name ?? '').trim() !== '',
+    session?.user?.name ?? '',
+  );
   const request = useRecord<Quotation>(
     quotationId ? `quotations/${encodeURIComponent(quotationId)}` : '',
     editing && view.can,
@@ -129,7 +134,6 @@ export default function QuotationFormPage({
   const settlements = useDictEntries('settlement', dictView.can);
   const projects = useDictEntries('project', dictView.can);
   const taxRates = useDictEntries('tax_rate', dictView.can);
-  const people = usePersonOptions(optionsView.can);
   const defaultTaxRate = defaultDictRate(taxRates.items);
 
   const owner = useResolvedPath(editing ? '../..' : '..').pathname;
@@ -155,7 +159,7 @@ export default function QuotationFormPage({
     : t('quotations.newDescription');
 
   // 新建时要先看人员在不在在职选项里，再决定销售员默认值；否则会把 root 的裸 id 预填进去。
-  if (pending || (!editing && people.loading))
+  if (pending || (!editing && selfSearch.loading))
     return (
       <FormShell title={title} description={description}>
         <p role='status' className='text-sm text-muted-foreground'>
@@ -197,27 +201,33 @@ export default function QuotationFormPage({
         </Alert>
       </FormShell>
     );
+  const selfIsEmployee =
+    session?.user.id !== undefined &&
+    selfSearch.items?.some((person) => person.userId === session.user.id) === true;
+  const initialValues = quotation
+    ? quotationFormOf(quotation)
+    : emptyQuotationForm(selfIsEmployee ? session?.user.id : '');
+  // 新单默认销售员不是单据行上的历史值，标签用会话里的姓名补上，不另发请求。
+  const selectedHandler =
+    quotation?.handler ??
+    (selfIsEmployee
+      ? { userId: String(session?.user.id), name: session?.user.name ?? null }
+      : null);
   return (
     <QuotationForm
-      key={quotation?.updatedAt}
+      // 默认销售员要等会话与「当前人是否在职」的搜索落定；落定后换 key 重挂一次，
+      // 让 initial 真正带进表单（用户还没开始填，重挂不丢输入）。
+      key={`${quotation?.updatedAt ?? 'new'}:${initialValues.handlerUserId}`}
       client={client}
-      initial={
-        quotation
-          ? quotationFormOf(quotation)
-          : emptyQuotationForm(
-              session?.user.id &&
-                people.items?.some((person) => person.userId === session.user.id)
-                ? session.user.id
-                : '',
-            )
-      }
+      initial={initialValues}
       quotation={quotation}
+      selectedHandler={selectedHandler}
+      personOptionsEnabled={optionsView.can}
       items={items.items}
       customers={customers.items}
       warehouses={warehouses.items}
       settlements={settlements.items}
       projects={projects.items}
-      people={people.items}
       defaultTaxRate={defaultTaxRate}
       taxRateChoices={taxRateChoices(taxRates.items)}
       onNotDraft={request.reload}
@@ -249,12 +259,13 @@ interface FormProps {
   readonly initial: QuotationFormValues;
   /** 传了就是编辑。 */
   readonly quotation: Quotation | undefined;
+  readonly selectedHandler: { readonly userId: string; readonly name: string | null } | null;
   readonly items: readonly Item[] | undefined;
   readonly customers: readonly PartnerOption[] | undefined;
   readonly warehouses: readonly WarehouseOption[] | undefined;
   readonly settlements: readonly DictEntry[] | undefined;
   readonly projects: readonly DictEntry[] | undefined;
-  readonly people: readonly PersonOption[] | undefined;
+  readonly personOptionsEnabled: boolean;
   readonly defaultTaxRate: string;
   /** 明细税率的档位：value 是字典 rate、label 是名称。 */
   readonly taxRateChoices: readonly OptionChoice[];
@@ -265,12 +276,13 @@ function QuotationForm({
   client,
   initial,
   quotation,
+  selectedHandler,
   items,
   customers,
   warehouses,
   settlements,
   projects,
-  people,
+  personOptionsEnabled,
   defaultTaxRate,
   taxRateChoices,
   onNotDraft,
@@ -429,7 +441,6 @@ function QuotationForm({
     label: `${one.code} ${one.name}`,
     disabled: one.status !== 'active',
   }));
-  const handlerChoices = personChoices(people);
   const quoteDateError = errors.quoteDate;
   const validUntilError = errors.validUntil;
   const discountError = errors.discountAmount;
@@ -539,14 +550,14 @@ function QuotationForm({
                 placeholder={t('quotations.form.choose')}
                 disabled={busy}
               />
-              <SelectField
+              <PersonSelectField
                 id={`${formId}-handlerUserId`}
                 label={t('quotations.fields.handler')}
                 error={errors.handlerUserId}
                 value={values.handlerUserId}
                 onChange={(handlerUserId) => set('handlerUserId', handlerUserId)}
-                options={handlerChoices}
-                placeholder={t('quotations.form.choose')}
+                selected={selectedHandler}
+                enabled={personOptionsEnabled}
                 disabled={busy}
               />
               <PageField id={`${formId}-customerOrderNo`} label={t('quotations.fields.customerOrderNo')}>

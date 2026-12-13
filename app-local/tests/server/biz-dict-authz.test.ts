@@ -21,6 +21,7 @@ import AuthzUpgradeR072, {
 } from '../../cli/authz/upgrade-r072.js';
 import { bizDictReaderToken } from '../../server/providers/biz-dict.js';
 import { employeeServiceToken } from '../../server/providers/employee-service.js';
+import { resolveTicketScope } from '../../server/ticket-scope.js';
 
 /**
  * R-072 授权与暴露面（真 Postgres）：采购能读字典与两个选项端点、不能写；staff 全拒；
@@ -96,7 +97,7 @@ test('采购：字典与选项端点可读，写字典被拒且先授权后读�
   for (const path of [
     '/biz-dict/types',
     '/biz-dict/entries?dictType=settlement',
-    '/person-options',
+    `/person-options?q=${encodeURIComponent('zzz-no-such-name')}`,
     '/department-options',
   ]) {
     const response = await buyer.fetch(path, get());
@@ -201,6 +202,18 @@ test('人员选项：只有四列，q 不按邮箱匹配，离职员工不在结
   expect(text.includes(mailOnly)).toBe(false);
   expect(text.includes('@')).toBe(false);
 
+  // 验收1：按姓名的片段匹配，不是只认全名；离职员工即使前缀相同也不回。
+  const byFragment = await buyer.fetch(
+    `/person-options?q=${encodeURIComponent(visible.username.slice(0, 8))}`,
+    get(),
+  );
+  expect(byFragment.status).toBe(200);
+  const fragmentIds = ((await jsonOf(byFragment)).items as Row[]).map((item) =>
+    String(item.userId),
+  );
+  expect(fragmentIds).toContain(visible.userId);
+  expect(fragmentIds).not.toContain(gone.userId);
+
   const byEmail = await buyer.fetch(
     `/person-options?q=${encodeURIComponent(mailOnly)}`,
     get(),
@@ -216,8 +229,292 @@ test('人员选项：只有四列，q 不按邮箱匹配，离职员工不在结
   expect(((await jsonOf(byLeftName)).items ?? [])).toHaveLength(0);
 
   // 没有授权字段这一层：过宽的分页也不允许。
-  const tooBig = await buyer.fetch('/person-options?pageSize=21', get());
+  const tooBig = await buyer.fetch('/person-options?q=a&pageSize=21', get());
   expect(tooBig.status).toBe(400);
+});
+
+async function createDepartment(
+  admin: TestSession,
+  title: string,
+  parentId?: string,
+): Promise<string> {
+  const response = await admin.fetch(
+    '/departments',
+    write({ title, code: unique('D'), kind: 'department', ...(parentId === undefined ? {} : { parentId }) }),
+  );
+  expect(response.status, `建部门失败：${await response.clone().text()}`).toBe(201);
+  return String(((await jsonOf(response)).data as Row).id);
+}
+
+async function addMembers(
+  admin: TestSession,
+  departmentId: string,
+  userIds: readonly string[],
+): Promise<void> {
+  const response = await admin.fetch(
+    `/departments/${departmentId}/members`,
+    write({ userIds }),
+  );
+  expect(response.status, `加成员失败：${await response.clone().text()}`).toBe(200);
+}
+
+/** 给用户单独指一个范围的权限集（不落在业务角色上，避免种子里的「全部」并进来）。 */
+async function grantOptionsScope(
+  app: { container: { resolve(token: typeof authorizationToken): AppAuthorization } },
+  userId: string,
+  scopeKey: string,
+): Promise<void> {
+  const authz = app.container.resolve(authorizationToken);
+  const key = `r028-${randomUUID().replaceAll('-', '').slice(0, 10)}`;
+  await authz.permissionSets.create({
+    key,
+    grants: [
+      {
+        resource: { type: 'composite', id: 'bizOptions' },
+        actions: [
+          {
+            action: 'view',
+            policy: { type: 'composite', scopes: { departmentMembers: scopeKey } },
+          },
+        ],
+      },
+    ],
+  });
+  await authz.permissionSets.assign({
+    subject: { type: 'user', id: userId },
+    permissionSet: key,
+  });
+}
+
+test('验收1：q 缺失、空串、只有空白都是 400 PERSON_OPTIONS_Q_REQUIRED', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const buyer = (await makeUser(admin, testApp, 'r028q', ['purchase'])).session;
+  for (const query of [
+    'page=1&pageSize=20',
+    'q=&page=1&pageSize=20',
+    'q=%20%20&page=1&pageSize=20',
+  ]) {
+    const response = await buyer.fetch(`/person-options?${query}`, get());
+    expect(response.status, `${query} 应当 400`).toBe(400);
+    expect((await jsonOf(response)).error?.reason).toBe('PERSON_OPTIONS_Q_REQUIRED');
+  }
+});
+
+/** 建三个部门（A、A 的子部门、B）与四个员工；返回各自 id，供范围测试用。 */
+async function scopeFixture(admin: TestSession, testApp: TestApp) {
+  const suffix = randomUUID().replaceAll('-', '').slice(0, 8);
+  const deptA = await createDepartment(admin, `A-${suffix}`);
+  const deptChild = await createDepartment(admin, `A-child-${suffix}`, deptA);
+  const deptB = await createDepartment(admin, `B-${suffix}`);
+  const memberA = await makeUser(admin, testApp, `na${suffix}`, ['staff']);
+  const memberChild = await makeUser(admin, testApp, `nc${suffix}`, ['staff']);
+  const memberB = await makeUser(admin, testApp, `nb${suffix}`, ['staff']);
+  await linkEmployee(admin, memberA.userId);
+  await linkEmployee(admin, memberChild.userId);
+  await linkEmployee(admin, memberB.userId);
+  await addMembers(admin, deptA, [memberA.userId]);
+  await addMembers(admin, deptChild, [memberChild.userId]);
+  await addMembers(admin, deptB, [memberB.userId]);
+  return { suffix, deptA, deptChild, deptB, memberA, memberChild, memberB };
+}
+
+test('验收3/3a：本部门范围真的放行，只回本部门成员；判定里成员表读不是 false', async ({
+  app,
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await scopeFixture(admin, testApp);
+  const viewer = await makeUser(admin, testApp, `va${f.suffix}`, ['staff']);
+  await addMembers(admin, f.deptA, [viewer.userId]);
+  await grantOptionsScope(app, viewer.userId, 'org.myDepartments');
+
+  // 3a：探针里那条「配了本部门却被框架拒掉」的回归。直接看判定，而不是只看端点。
+  const authz = app.container.resolve(authorizationToken);
+  const decision = await authz
+    .for({ principal: { type: 'user', id: viewer.userId } })
+    .authorize({ resource: { type: 'composite', id: 'bizOptions' }, action: 'view' });
+  expect(decision.effect).not.toBe('deny');
+  const read = decision.conditions?.database?.['departmentMembers']?.read;
+  expect(read, '成员表的读不能是 false').not.toBe(false);
+  const scope = resolveTicketScope(read);
+  expect(scope).toEqual({ kind: 'departments', ids: new Set([f.deptA]) });
+
+  const hit = await viewer.session.fetch(
+    `/person-options?q=${encodeURIComponent(`na${f.suffix}`)}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(hit.status).toBe(200);
+  const ids = ((await jsonOf(hit)).items as Row[]).map((row) => String(row.userId));
+  expect(ids).toContain(f.memberA.userId);
+  // 对照组：范围外的人不在，证明不是「搜人坏了回空」。
+  expect(ids).not.toContain(f.memberChild.userId);
+  expect(ids).not.toContain(f.memberB.userId);
+  const outOfScope = await viewer.session.fetch(
+    `/person-options?q=${encodeURIComponent(`nb${f.suffix}`)}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(outOfScope.status).toBe(200);
+  expect(((await jsonOf(outOfScope)).items as Row[])).toHaveLength(0);
+});
+
+test('验收3：本部门及下级含下级，不含兄弟部门', async ({ app, testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await scopeFixture(admin, testApp);
+  const viewer = await makeUser(admin, testApp, `vb${f.suffix}`, ['staff']);
+  await addMembers(admin, f.deptA, [viewer.userId]);
+  await grantOptionsScope(app, viewer.userId, 'org.myDepartmentsAndBelow');
+
+  const below = await viewer.session.fetch(
+    `/person-options?q=${encodeURIComponent(`nc${f.suffix}`)}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(below.status).toBe(200);
+  const ids = ((await jsonOf(below)).items as Row[]).map((row) => String(row.userId));
+  expect(ids).toContain(f.memberChild.userId);
+  const sibling = await viewer.session.fetch(
+    `/person-options?q=${encodeURIComponent(`nb${f.suffix}`)}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(sibling.status).toBe(200);
+  expect(((await jsonOf(sibling)).items as Row[])).toHaveLength(0);
+});
+
+test('验收3：配「全部」回全体在职，配部门档但调用者没有部门回空数组', async ({
+  app,
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await scopeFixture(admin, testApp);
+  const all = await makeUser(admin, testApp, `vall${f.suffix}`, ['staff']);
+  await grantOptionsScope(app, all.userId, 'allRecords');
+  const allHit = await all.session.fetch(
+    `/person-options?q=${encodeURIComponent(`nb${f.suffix}`)}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(allHit.status).toBe(200);
+  expect(((await jsonOf(allHit)).items as Row[]).map((row) => String(row.userId))).toContain(
+    f.memberB.userId,
+  );
+
+  const noDepartment = await makeUser(admin, testApp, `vnd${f.suffix}`, ['staff']);
+  await grantOptionsScope(app, noDepartment.userId, 'org.myDepartments');
+  const empty = await noDepartment.session.fetch(
+    `/person-options?q=${encodeURIComponent(`na${f.suffix}`)}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(empty.status).toBe(200);
+  expect(((await jsonOf(empty)).items as Row[])).toHaveLength(0);
+});
+
+test('验收3：departmentId 只能在范围之内再过滤，不能借它越界', async ({ app, testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await scopeFixture(admin, testApp);
+  const viewer = await makeUser(admin, testApp, `vd${f.suffix}`, ['staff']);
+  await addMembers(admin, f.deptA, [viewer.userId]);
+  await grantOptionsScope(app, viewer.userId, 'org.myDepartments');
+
+  const inScope = await viewer.session.fetch(
+    `/person-options?q=${encodeURIComponent(`na${f.suffix}`)}&departmentId=${f.deptA}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(inScope.status).toBe(200);
+  expect(((await jsonOf(inScope)).items as Row[]).map((row) => String(row.userId))).toContain(
+    f.memberA.userId,
+  );
+
+  const escapeWithName = await viewer.session.fetch(
+    `/person-options?q=${encodeURIComponent(`nb${f.suffix}`)}&departmentId=${f.deptB}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(escapeWithName.status).toBe(200);
+  expect(((await jsonOf(escapeWithName)).items as Row[])).toHaveLength(0);
+
+  // 部门参数本身在范围外：即使不加关键字命中的名字，也不回人。
+  const escapeByDepartment = await viewer.session.fetch(
+    `/person-options?q=${encodeURIComponent('a')}&departmentId=${f.deptB}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(escapeByDepartment.status).toBe(200);
+  expect(((await jsonOf(escapeByDepartment)).items as Row[])).toHaveLength(0);
+});
+
+test('验收3b：配了本部门的角色仍能从部门选项端点看到全部在用部门', async ({
+  app,
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await scopeFixture(admin, testApp);
+  const viewer = await makeUser(admin, testApp, `vdept${f.suffix}`, ['staff']);
+  await addMembers(admin, f.deptA, [viewer.userId]);
+  await grantOptionsScope(app, viewer.userId, 'org.myDepartments');
+
+  const response = await viewer.session.fetch(
+    `/department-options?q=${encodeURIComponent(`B-${f.suffix}`)}`,
+    get(),
+  );
+  expect(response.status).toBe(200);
+  const ids = ((await jsonOf(response)).items as Row[]).map((row) => String(row.id));
+  expect(ids).toContain(f.deptB);
+});
+
+test('验收4：没有 bizOptions.view 时 403，响应体里没有任何人名', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const staff = (await makeUser(admin, testApp, 'r028deny', ['staff'])).session;
+  const hidden = await makeUser(admin, testApp, 'r028hidden', ['staff']);
+  await linkEmployee(admin, hidden.userId);
+
+  const response = await staff.fetch(
+    `/person-options?q=${encodeURIComponent(hidden.username)}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(response.status).toBe(403);
+  const text = await response.text();
+  expect(text.includes(hidden.username)).toBe(false);
+  expect(text.includes(hidden.userId)).toBe(false);
+});
+
+test('账号停用的在职员工仍能被选人端点按姓名搜到（只看员工档案在不在职）', async ({
+  connection,
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const buyer = (await makeUser(admin, testApp, 'r028disabled', ['purchase'])).session;
+  const hidden = await makeUser(admin, testApp, 'r028noLogin', ['staff']);
+  await linkEmployee(admin, hidden.userId);
+  // R-011 加片：档案在职、账号停用（不登录的员工），领料单要能把他选成领用人。
+  await connection.query
+    .updateTable('user')
+    .set({ disabledAt: new Date() })
+    .where('id', '=', hidden.userId)
+    .execute();
+
+  const response = await buyer.fetch(
+    `/person-options?q=${encodeURIComponent(hidden.username)}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(response.status).toBe(200);
+  const body = await jsonOf(response);
+  const rows = (body.items ?? []) as Row[];
+  expect(rows.map((row) => String(row.userId))).toContain(hidden.userId);
+  expect(rows[0] && Object.keys(rows[0]).sort()).toEqual([
+    'departmentId', 'departmentName', 'name', 'userId',
+  ]);
+});
+
+test('管理员（unrestricted）按姓名搜索仍回全体在职', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const person = await makeUser(admin, testApp, 'r028root', ['staff']);
+  await linkEmployee(admin, person.userId);
+
+  const response = await admin.fetch(
+    `/person-options?q=${encodeURIComponent(person.username)}&page=1&pageSize=20`,
+    get(),
+  );
+  expect(response.status).toBe(200);
+  const ids = ((await jsonOf(response)).items as Row[]).map((row) => String(row.userId));
+  expect(ids).toContain(person.userId);
 });
 
 test('部门选项只回 id 与 name，停用的部门不在结果里', async ({ testApp }) => {

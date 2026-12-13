@@ -536,6 +536,10 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
     );
     expect(combo).toHaveTextContent('Self Buyer');
     await user.click(combo);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Other',
+    );
     await user.click(await screen.findByRole('option', { name: 'Other Buyer' }, WAIT));
     await user.click(
       await screen.findByRole('button', { name: 'Save draft' }, WAIT),
@@ -2069,5 +2073,52 @@ describe('RS-SAL-004 sales party', () => {
       await screen.findByRole('button', { name: 'Supplier' }, WAIT),
     ).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Sales party' })).toBeNull();
+  });
+});
+
+describe('R028-02 销售订单的销售员筛选', () => {
+  it('先输入再搜索：输入前不发人员请求，选中后写进筛选查询串', async () => {
+    const SALES_KIND = KINDS[1]!;
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET person-options': (call) => {
+        const q = String(call.query?.q ?? '').toLowerCase();
+        const items =
+          q !== '' && 'sam seller'.includes(q)
+            ? [{ userId: 'u-seller', name: 'Sam Seller', departmentId: null, departmentName: null }]
+            : [];
+        return { items, total: items.length, page: 1, pageSize: 20 };
+      },
+    };
+    const grants: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [...writer(SALES_KIND).permissions, grant('bizOptions', ['view'])],
+    };
+    await renderAt('/sales-orders', grants);
+    await screen.findByText(SALES_KIND.no.first, {}, WAIT);
+    await user.click(screen.getByRole('button', { name: /Filters/ }));
+    const combo = await screen.findByRole(
+      'combobox',
+      { name: enUS.salesOrders.filters.handler },
+      WAIT,
+    );
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      calls('GET', 'person-options') as unknown as { query?: Record<string, unknown> }[];
+    await user.click(combo);
+    expect(personCalls()).toHaveLength(0);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sam',
+    );
+    await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('Sam'), WAIT);
+    await user.click(await screen.findByRole('option', { name: 'Sam Seller' }, WAIT));
+    await waitFor(
+      () =>
+        expect(calls('GET', SALES_KIND.api).at(-1)?.query?.handlerUserId).toBe(
+          'u-seller',
+        ),
+      WAIT,
+    );
   });
 });

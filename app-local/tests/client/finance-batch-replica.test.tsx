@@ -455,6 +455,12 @@ describe('RS-FIN 复刻补齐（财务批次）', () => {
 
     const choose = async (label: string, option: string | RegExp): Promise<void> => {
       await user.click(await screen.findByRole('combobox', { name: label }, WAIT));
+      if (label === 'Handler') {
+        await user.type(
+          await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+          'Alex',
+        );
+      }
       await user.click(await screen.findByRole('option', { name: option }, WAIT));
     };
 

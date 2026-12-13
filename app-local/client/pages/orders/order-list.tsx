@@ -38,6 +38,7 @@ import {
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
 import { dictChoices, useDictEntries, useOptionPage } from '#components/erp/options';
+import { PersonSelectFilter } from '#components/erp/person-select';
 import { LegacySourceBadge } from '#components/erp/legacy-docs';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { RecordCard, RecordCardSkeleton } from '#components/erp/record-card';
@@ -189,11 +190,6 @@ export function OrderListPage({
         !price.isPending,
       retry: 1,
     },
-  );
-  const people = useOptionPage<{ readonly userId: string; readonly name: string | null }>(
-    'person-options',
-    sales && view.can,
-    20,
   );
   const items = useOptionPage<{
     readonly id: string; readonly code?: string; readonly name?: string;
@@ -841,13 +837,10 @@ export function OrderListPage({
               {/* R-022 复刻补齐第 4 条：销售的六个新筛选；采购侧不画、查询串也不带。 */}
               {sales ? (
                 <>
-                  <SelectFilter
+                  <PersonSelectFilter
                     label={t('salesOrders.filters.handler')}
                     value={list.filters.handlerUserId ?? ''}
-                    options={(people.items ?? []).map((person) => ({
-                      value: person.userId,
-                      label: person.name ?? person.userId,
-                    }))}
+                    enabled={view.can}
                     onChange={(value) => list.setFilter('handlerUserId', value)}
                   />
                   <SelectFilter

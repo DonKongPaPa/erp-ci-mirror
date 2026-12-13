@@ -264,6 +264,26 @@ describe('R-020 退货页面：列表按角色显示不同的列与按钮', () =
 });
 
 describe('R-020 退货页面：新建提交与错误提示', () => {
+  it('经办人下拉先输入再搜索：输入前不发请求，请求带 q', async () => {
+    const user = userEvent.setup();
+    await renderAt('/purchase-returns/new', purchase);
+    const combo = await screen.findByRole('combobox', { name: L.fields.handler }, WAIT);
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      api.mock.calls
+        .map(([call]) => call as { path: string; query?: Record<string, unknown> })
+        .filter((call) => call.path === 'person-options');
+    await user.click(combo);
+    expect(personCalls()).toHaveLength(0);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sample',
+    );
+    await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('Sample'), WAIT);
+    await user.click(
+      await screen.findByRole('option', { name: 'Sample Handler · Sample Dept' }, WAIT),
+    );
+  });
+
   it('从出入库单选择后带出仓库与批次，提交体只含服务端接受的键', async () => {
     const user = userEvent.setup();
     const stored: Raw = {};

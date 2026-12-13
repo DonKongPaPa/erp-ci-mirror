@@ -4,15 +4,6 @@ import { useListData } from '#hooks/use-list-data';
 import type { Entry } from '../biz-dict/client.js';
 import type { FormOption } from '../items/form-parts.js';
 
-/** R-072 人员选项：person-options 只回标识、姓名与部门，没有邮箱、手机号、工号。 */
-export interface PersonOption {
-  readonly userId: string;
-  readonly name: string | null;
-  readonly departmentId: string | null;
-  readonly departmentName: string | null;
-}
-
-const PEOPLE_PATH = 'person-options?page=1&pageSize=20';
 const GROUP_PATH = 'biz-dict/entries?dictType=customer_group&pageSize=100';
 /** RS-CUS-018：交货地址下拉引用 delivery_address 字典（R-072 已建该类型，不预录值）。 */
 const DELIVERY_ADDRESS_PATH = 'biz-dict/entries?dictType=delivery_address&pageSize=100';
@@ -23,13 +14,11 @@ const DELIVERY_ADDRESS_PATH = 'biz-dict/entries?dictType=delivery_address&pageSi
  */
 export function useCustomerDictionaries(enabled: boolean, pending: boolean) {
   const active = enabled && !pending;
-  const people = useListData<EntityPage<PersonOption>>(PEOPLE_PATH, { active, retry: 1 });
   const groups = useListData<EntityPage<Entry>>(GROUP_PATH, { active, retry: 1 });
   const deliveryAddresses = useListData<EntityPage<Entry>>(DELIVERY_ADDRESS_PATH, { active, retry: 1 });
   const replica = useCustomerReplicaDictionaries(enabled, pending);
-  const reads = [people, groups, deliveryAddresses, replica];
+  const reads = [groups, deliveryAddresses, replica];
   return {
-    people: people.data?.items ?? [],
     groups: groups.data?.items ?? [],
     // RS-CUS-018：只列在用项，读不到时退化成空列表，不挡表单打开。
     deliveryAddresses: (deliveryAddresses.data?.items ?? [])
@@ -39,12 +28,11 @@ export function useCustomerDictionaries(enabled: boolean, pending: boolean) {
     reload: () => {
       for (const read of reads) read.reload();
     },
-    loading: people.loading || groups.loading || replica.loading || deliveryAddresses.loading,
+    loading: groups.loading || replica.loading || deliveryAddresses.loading,
   };
 }
 
 export interface CustomerDictionaries {
-  readonly people: readonly PersonOption[];
   readonly groups: readonly Entry[];
   readonly deliveryAddresses: readonly Entry[];
   readonly replica: Record<CustomerReplicaDictType, readonly Entry[]>;
@@ -60,7 +48,7 @@ export function customerOptions(
   dictionaries: CustomerDictionaries,
   currentGroup: string,
   t: (key: string) => string,
-): { groups: readonly FormOption[]; people: readonly FormOption[] } {
+): { groups: readonly FormOption[] } {
   const none: FormOption = { value: NONE, label: t('customers.form.noSelection') };
   return {
     groups: [
@@ -70,13 +58,6 @@ export function customerOptions(
           (entry) => entry.status === 'active' || entry.code === currentGroup,
         )
         .map((entry) => ({ value: entry.code, label: entry.name })),
-    ],
-    people: [
-      none,
-      ...dictionaries.people.map((person) => ({
-        value: person.userId,
-        label: person.name ?? person.userId,
-      })),
     ],
   };
 }

@@ -21,7 +21,6 @@ import {
 } from '#components/erp/document';
 import type { DetailField } from '#components/erp/detail';
 import { errorText } from '#components/erp/messages';
-import { usePersonOptions } from '#components/erp/options';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import { TableCell } from '#components/ui/table';
@@ -60,7 +59,6 @@ export default function StocktakingDetailPage(): ReactElement {
   const update = useCan({ resource: STOCKTAKINGS_RESOURCE, action: 'update' });
   const finish = useCan({ resource: STOCKTAKINGS_RESOURCE, action: 'finish' });
   const voiding = useCan({ resource: STOCKTAKINGS_RESOURCE, action: 'void' });
-  const people = usePersonOptions(view.can);
   const record = useStocktaking(id, view.can);
   const stock = record.data;
   const [profitDocs, setProfitDocs] = useState<readonly GeneratedDocSummary[]>([]);
@@ -418,7 +416,6 @@ export default function StocktakingDetailPage(): ReactElement {
       />
       {finishing ? (
         <FinishDialog
-          people={people.items ?? []}
           busy={busy}
           error={actionError}
           onClose={() => setFinishing(false)}

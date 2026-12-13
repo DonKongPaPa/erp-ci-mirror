@@ -72,6 +72,8 @@ const target = (
   user: {
     userId,
     name: people.find((person) => person.userId === userId)?.name ?? null,
+    departmentId: people.find((person) => person.userId === userId)?.departmentId ?? null,
+    departmentName: people.find((person) => person.userId === userId)?.departmentName ?? null,
   },
   createdAt: '2026-01-02T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
@@ -107,7 +109,12 @@ const answer = (call: ApiCall): unknown => {
     };
   }
   if (call.method === 'GET' && call.path === 'person-options') {
-    return { items: people, total: people.length, page: 1, pageSize: 20 };
+    const q = String(call.query?.q ?? '').toLowerCase();
+    const items =
+      q === ''
+        ? []
+        : people.filter((person) => person.name.toLowerCase().includes(q));
+    return { items, total: items.length, page: 1, pageSize: 20 };
   }
   if (call.method === 'GET' && call.path === 'department-options') {
     return {
@@ -442,8 +449,16 @@ describe('RS-SAL-038 新建业绩目标弹窗', () => {
 
     const picker = await screen.findByRole('combobox', { name: 'Assessees' }, WAIT);
     await user.click(picker);
+    const input = await screen.findByPlaceholderText(
+      enUS.erp.archiveSelect.search,
+      {},
+      WAIT,
+    );
+    await user.type(input, 'Alice');
     await user.click(await screen.findByRole('option', { name: 'Alice · Sales' }, WAIT));
-    await user.click(screen.getByRole('option', { name: 'Bob · East' }));
+    await user.clear(input);
+    await user.type(input, 'Bob');
+    await user.click(await screen.findByRole('option', { name: 'Bob · East' }, WAIT));
     await user.keyboard('{Escape}');
 
     fillAnnual();
@@ -479,6 +494,10 @@ describe('RS-SAL-038 新建业绩目标弹窗', () => {
     await renderAt('/sales-targets/new', grants);
 
     await user.click(await screen.findByRole('combobox', { name: 'Assessees' }, WAIT));
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Alice',
+    );
     await user.click(await screen.findByRole('option', { name: 'Alice · Sales' }, WAIT));
     await user.keyboard('{Escape}');
     fillAnnual();

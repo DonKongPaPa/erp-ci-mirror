@@ -1,5 +1,5 @@
 import { useTranslation } from '@nocobase/i18n/client';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 
 import {
   FormField,
@@ -9,20 +9,12 @@ import {
 } from '#components/erp/form-dialog';
 import { AmountField } from '#components/erp/amount-field';
 import { NumberField } from '#components/erp/number-field';
+import type { PersonOption } from '#components/erp/options';
 import {
-  usePersonOptions,
-  type PersonOption,
-} from '#components/erp/options';
+  PersonMultiSelect,
+} from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { Button } from '#components/ui/button';
-import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxTrigger,
-} from '#components/ui/combobox';
 import {
   Select,
   SelectContent,
@@ -43,93 +35,6 @@ import {
   type TargetFormValues,
 } from './model.js';
 
-/** 考核人员多选：只在有 bizOptions.view 时取名单；只显示姓名与部门，不读邮箱手机号。 */
-function PersonMultiSelect({
-  id,
-  label,
-  value,
-  onChange,
-  enabled,
-}: {
-  readonly id: string;
-  readonly label: string;
-  readonly value: readonly string[];
-  readonly onChange: (next: readonly string[]) => void;
-  readonly enabled: boolean;
-}): ReactElement {
-  const { t } = useTranslation();
-  const { items, error, loading, reload } = usePersonOptions(enabled);
-  const people = items ?? [];
-  const byValue = new Map(
-    people.map((person) => [person.userId, personLabel(people, person.userId)]),
-  );
-  const summary = value.map((userId) => byValue.get(userId) ?? userId).join(', ');
-  return (
-    <div className='flex min-w-0 flex-col gap-1'>
-      <Combobox
-        items={people.map((person) => person.userId)}
-        itemToStringLabel={(userId) => byValue.get(String(userId)) ?? String(userId)}
-        multiple
-        value={[...value]}
-        disabled={!enabled}
-        onValueChange={(next) => {
-          const selected = Array.isArray(next) ? next.map(String) : [];
-          onChange(selected);
-        }}
-      >
-        <ComboboxTrigger
-          id={id}
-          aria-label={label}
-          render={
-            <Button
-              variant='outline'
-              className='w-full justify-start font-normal'
-            />
-          }
-        >
-          <span className='min-w-0 truncate' title={summary}>
-            {summary === '' ? t('salesTargets.form.peoplePlaceholder') : summary}
-          </span>
-        </ComboboxTrigger>
-        <ComboboxContent>
-          <ComboboxInput
-            aria-label={t('salesTargets.form.peopleSearch')}
-            placeholder={t('salesTargets.form.peopleSearch')}
-            showTrigger={false}
-          />
-          <ComboboxList>
-            {(item: string) => (
-              <ComboboxItem key={item} value={item}>
-                {byValue.get(item) ?? item}
-              </ComboboxItem>
-            )}
-          </ComboboxList>
-          <ComboboxEmpty>
-            {loading
-              ? t('salesTargets.form.peopleLoading')
-              : error
-                ? t('salesTargets.form.peopleError')
-                : t('salesTargets.form.peopleEmpty')}
-          </ComboboxEmpty>
-        </ComboboxContent>
-      </Combobox>
-      {error ? (
-        <Button type='button' variant='link' size='sm' onClick={reload}>
-          {t('salesTargets.form.peopleRetry')}
-        </Button>
-      ) : null}
-    </div>
-  );
-}
-
-function personLabel(people: readonly PersonOption[], userId: string): string {
-  const person = people.find((candidate) => candidate.userId === userId);
-  if (person === undefined) return userId;
-  return person.departmentName === null
-    ? person.name
-    : `${person.name} · ${person.departmentName}`;
-}
-
 /** 新建业绩目标的字段；平均分配只改 12 个月，季度与全年由这 12 个值求和显示。 */
 export function TargetFields({
   form,
@@ -149,6 +54,11 @@ export function TargetFields({
 }): ReactElement {
   const { t } = useTranslation();
   const precision = metricPrecision(form.values.metric);
+  // 服务端搜索只带回搜到的人；把选过的行留在本地，用于触发器上的姓名回显。
+  const [picked, setPicked] = useState<readonly PersonOption[]>([]);
+  const selectedPeople = picked.filter((person) =>
+    form.values.userIds.includes(person.userId),
+  );
   return (
     <div className='flex flex-col gap-4'>
       {peopleEnabled || lockedUser !== undefined ? null : (
@@ -167,10 +77,21 @@ export function TargetFields({
             {(id) => (
               <PersonMultiSelect
                 id={id}
-                label={t('salesTargets.form.people')}
                 value={form.values.userIds}
                 onChange={(next) => form.set('userIds', next)}
+                selected={selectedPeople}
+                onPick={(person) =>
+                  setPicked((rows) =>
+                    rows.some((row) => row.userId === person.userId)
+                      ? rows
+                      : [...rows, person],
+                  )
+                }
                 enabled={peopleEnabled}
+                labels={{
+                  ...personSelectLabels(t, t('salesTargets.form.people')),
+                  placeholder: t('salesTargets.form.peoplePlaceholder'),
+                }}
               />
             )}
           </FormField>

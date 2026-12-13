@@ -22,7 +22,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { PersonSelect } from '#components/erp/person-select';
-import { archiveSelectLabels } from '#components/erp/select-labels';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { RecordLink } from '#components/record-link';
 import { StatusBadge } from '#components/status-badge';
 import { DateField } from '#components/erp/date-field';
@@ -248,7 +248,7 @@ export default function WorkReportsPage(): ReactElement {
                 <PersonSelect
                   value={list.filters.employeeUserId ?? ''}
                   onChange={(value) => list.setFilter('employeeUserId', value)}
-                  labels={archiveSelectLabels(t, t('workReports.filters.employee'))}
+                  labels={personSelectLabels(t, t('workReports.filters.employee'))}
                 />
               </label>
               <label className='flex w-48 flex-col gap-1.5'>

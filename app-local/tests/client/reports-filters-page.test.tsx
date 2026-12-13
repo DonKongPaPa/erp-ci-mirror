@@ -170,6 +170,44 @@ describe('report filters by type (R-078 补节)', () => {
     expect(screen.getByRole('option', { name: enUS.reporting.filterOptions.shipped })).toBeInTheDocument();
   });
 
+  it('R028-02: the person filter prompts first, then searches with q and submits the id', async () => {
+    const user = userEvent.setup();
+    await renderPage();
+    await openReport(user);
+
+    // 打开下拉不算输入：只显示提示，一条人员请求都不发。
+    await user.click(
+      await screen.findByRole('combobox', { name: 'salesperson' }, WAIT),
+    );
+    expect(
+      await screen.findByText(enUS.erp.personSelect.searchPrompt, {}, WAIT),
+    ).toBeVisible();
+    expect(calls.filter((call) => call.path.startsWith('person-options'))).toHaveLength(0);
+
+    await user.type(
+      await screen.findByPlaceholderText(enUS.reports.filterSearch, {}, WAIT),
+      '张',
+    );
+    await user.click(await screen.findByRole('option', { name: '张三' }, WAIT));
+    await user.keyboard('{Escape}');
+    // 选对象是出数前提；先选人员再选物料，证明两个筛选一起提交。
+    await choose(user, 'item', 'I001 测试物料');
+    await user.click(
+      await screen.findByRole('button', { name: 'Generate report' }, WAIT),
+    );
+
+    const run = calls.find((call) => call.path.endsWith('/run'));
+    expect(run?.json?.filters).toMatchObject({ salesperson: 'u1', item: 'i1' });
+    const personCalls = calls.filter((call) =>
+      call.path.startsWith('person-options'),
+    );
+    expect(personCalls.length).toBeGreaterThan(0);
+    expect(
+      personCalls.every((call) => String(call.query?.q ?? '') !== ''),
+    ).toBe(true);
+    expect(String(personCalls.at(-1)?.query?.q)).toContain('张');
+  });
+
   it('submits the new filter shape: date, enum array, dict array and archive id', async () => {
     const user = userEvent.setup();
     await renderPage();

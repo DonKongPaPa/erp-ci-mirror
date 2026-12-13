@@ -93,6 +93,39 @@ describe('workbench endpoint enabled in development', () => {
   );
 
   test(
+    '全新克隆的开关组合：没有运行记录目录、没有 gh，端点仍 200，五块骨架都在，缺的写取不到',
+    async ({ testApp }) => {
+      // CI 镜像与任何全新克隆里都没有被忽略的 .local/ 状态、没有本机运行记录目录、没有 gh；
+      // beforeEach 已把运行记录目录指到不存在的路径、把 gh 关掉，复现的就是这套输入。
+      // 老版本在镜像上（白名单没带 workbench.mjs，或脚本找不到仓库根）整页 500。
+      const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+      const response = await admin.fetch('/dev/workbench');
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      for (const section of SECTIONS) {
+        expect(html, `缺少区块 ${section}`).toContain(`data-section="${section}"`);
+      }
+      for (const heading of [
+        '1. 在等你的事',
+        '2. 子代理',
+        '3. 需求看板',
+        '4. 合并请求与流水线',
+        '5. 你提过的反馈',
+      ]) {
+        expect(html, `缺少标题 ${heading}`).toContain(`<h2>${heading}</h2>`);
+      }
+      // 运行记录与远端取不到只影响对应块，页面照常生成。
+      expect(html).toContain('取不到');
+      const text = html
+        .replace(/<style[\s\S]*?<\/style>/giu, ' ')
+        .replace(/<[^>]+>/gu, '');
+      expect(text).not.toContain('undefined');
+      expect(text).not.toContain('[object Object]');
+    },
+    60_000,
+  );
+
+  test(
     '验收 9：应用内链接跟本次请求的来源与应用前缀走，仓库文件链接渲染成纯文本',
     async ({ testApp }) => {
       const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);

@@ -614,6 +614,10 @@ describe('R-023 W3-4 报工子路由在外壳里打开', () => {
     await user.click(await screen.findByRole('button', { name: enUS.erp.list.filters }, WAIT));
     const picker = await screen.findByRole('combobox', { name: L.filters.employee }, WAIT);
     await user.click(picker);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Other',
+    );
     await user.click(await screen.findByRole('option', { name: CANDIDATE.name }, WAIT));
     await waitFor(() => {
       const asked = api.mock.calls

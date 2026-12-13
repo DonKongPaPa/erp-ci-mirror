@@ -36,16 +36,14 @@ import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { ImportFileButton } from '#components/erp/import-file-button';
 import { errorText } from '#components/erp/messages';
+import { PersonSelectField } from '#components/erp/page-fields';
 import {
   defaultDictRate,
   dictChoices,
-  personChoices,
   taxRateChoices,
   useDictEntries,
-  usePersonOptions,
   type DictEntry,
   type OptionChoice,
-  type PersonOption,
 } from '#components/erp/options';
 import { partyAutofillOf, partyDetailPath, partyOptionsPath } from '#components/erp/party-detail';
 import { FeedbackForm } from '#components/feedback-form';
@@ -163,7 +161,6 @@ export function OrderFormPage({
   const salesParties = useDictEntries('sales_party', def.id === 'sales' && dictView.can);
   // 采购侧交付地址的预设：dictType 已建但不预录值，空字典时表单给提示、字段仍可手输。
   const deliveryAddresses = useDictEntries('delivery_address', dictView.can);
-  const people = usePersonOptions(optionsView.can);
   const defaultTaxRate = defaultDictRate(taxRates.items);
   const order = record.data;
 
@@ -259,8 +256,8 @@ export function OrderFormPage({
       projects={projects.items}
       salesParties={salesParties.items}
       deliveryAddresses={deliveryAddresses.items}
-      people={people.items}
       currentUser={session?.user}
+      personOptionsEnabled={optionsView.can}
       defaultTaxRate={defaultTaxRate}
       taxRateChoices={taxRateChoices(taxRates.items)}
       onNotDraft={record.reload}
@@ -343,9 +340,9 @@ interface OrderFormProps {
   readonly salesParties: readonly DictEntry[] | undefined;
   /** 交付地址预设（biz-dict 的 delivery_address，可能为空）。 */
   readonly deliveryAddresses: readonly DictEntry[] | undefined;
-  readonly people: readonly PersonOption[] | undefined;
   /** 当前登录人：采购员默认就是他，不需要用户再选。 */
   readonly currentUser?: { readonly id: string; readonly name?: string | null };
+  readonly personOptionsEnabled: boolean;
   readonly defaultTaxRate: string;
   /** 明细税率的档位：value 是字典 rate、label 是名称。 */
   readonly taxRateChoices: readonly OptionChoice[];
@@ -368,8 +365,8 @@ function OrderForm({
   projects,
   salesParties,
   deliveryAddresses,
-  people,
   currentUser,
+  personOptionsEnabled,
   defaultTaxRate,
   taxRateChoices,
   onNotDraft,
@@ -859,7 +856,6 @@ function OrderForm({
     order?.partner?.status === 'inactive' ? order.partner : undefined;
   const choices = (entries: readonly DictEntry[] | undefined): Choice[] =>
     dictChoices(entries);
-  const handlerChoices = personChoices(people);
 
   // 会增长的字段共用同一个模态选择器外壳；列与右侧摘要都由这里给出。
   const partnerDialogColumns = useMemo<readonly DataSelectColumn<PartnerOption>[]>(
@@ -1069,14 +1065,14 @@ function OrderForm({
               ) : null}
               <>
                 {order !== undefined && canChangeHandler.can ? (
-                  <SelectField
+                  <PersonSelectField
                     id={`${formId}-handlerUserId`}
                     label={t(`${def.l}.handlerLabel`)}
                     error={errors.handlerUserId}
                     value={values.handlerUserId}
                     onChange={(handlerUserId) => set('handlerUserId', handlerUserId)}
-                    options={handlerChoices}
-                    placeholder={t('orderDocs.form.choose')}
+                    selected={order?.handler ?? null}
+                    enabled={personOptionsEnabled}
                     disabled={busy}
                   />
                 ) : (
@@ -1092,7 +1088,6 @@ function OrderForm({
                       >
                         {order?.handler?.name ??
                           currentUser?.name ??
-                          handlerChoices.find((one) => one.value === values.handlerUserId)?.label ??
                           t('orderDocs.form.choose')}
                       </span>
                     </div>

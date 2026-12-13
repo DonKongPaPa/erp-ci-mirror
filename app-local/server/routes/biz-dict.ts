@@ -7,6 +7,7 @@ import {
   type AuthorizationEnv,
 } from '@nocobase/app-plugin-authorization/server';
 import type { Application } from '@nocobase/app-server/application';
+import { loggingToken } from '@nocobase/app-server/logging';
 import { databaseManagerToken } from '@nocobase/db';
 import {
   AuthorizationDeniedError,
@@ -49,6 +50,7 @@ import {
   employeeServiceToken,
   type PersonOption,
 } from '../providers/employee-service.js';
+import { resolveTicketScope } from '../ticket-scope.js';
 type BizDictAction = 'view' | 'manage';
 type BizContext = Context<AuthEnv & AuthorizationEnv>;
 type BizDecision = AuthorizationDecision<CompositeResourceConditions>;
@@ -184,6 +186,23 @@ async function authorizeBizOptions(context: BizContext): Promise<BizDecision> {
   return decision;
 }
 
+/**
+ * R028-02：q 缺失、空串、只有空白都回同一个 400。
+ * 放在授权之后：无授权的人先得到 403，连请求内容都不读。
+ */
+function requirePersonSearchTerm(q: string | undefined): string {
+  const term = q === undefined ? '' : q.trim();
+  if (term === '') {
+    throw new ApiError({
+      status: 'INVALID_ARGUMENT',
+      reason: 'PERSON_OPTIONS_Q_REQUIRED',
+      domain: 'bizDict',
+      message: 'A non-empty name keyword (q) is required.',
+    });
+  }
+  return term;
+}
+
 /** 操作人。`auth.required()` 已挡过未登录，这里是类型收窄的兜底。 */
 function actorOf(context: BizContext): string {
   const session = context.get('auth');
@@ -248,7 +267,11 @@ export const ReorderBody = z.object({
 });
 
 export const PersonOptionsQuery = z.object({
-  q: z.string().min(1).max(64).optional(),
+  /**
+   * 必填，去空白后至少一个字。空值与「只有空白」由 handler 统一回
+   * `PERSON_OPTIONS_Q_REQUIRED`（先授权后读内容，schema 不能替它挡）。
+   */
+  q: z.string().max(64).optional(),
   departmentId: z.string().min(1).max(64).optional(),
   page,
   pageSize: optionPageSize,
@@ -334,6 +357,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const employees = app.container.resolve(employeeServiceToken);
     const departments = app.container.resolve(departmentServiceToken);
     const database = app.container.resolve(databaseManagerToken);
+    const logger = app.container.has(loggingToken)
+      ? app.container.resolve(loggingToken).getLogger('biz-dict')
+      : undefined;
 
     for (const base of [
       '/biz-dict',
@@ -562,21 +588,46 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       apiValidator('query', PersonOptionsQuery),
       async (context) => {
         // 先授权后读内容：这一行在任何取数之前。
-        await authorizeBizOptions(context);
-        const { q, departmentId, page: currentPage, pageSize: size } =
+        const decision = await authorizeBizOptions(context);
+        const term = requirePersonSearchTerm(context.req.valid('query').q);
+        const { departmentId, page: currentPage, pageSize: size } =
           context.req.valid('query');
 
+        // 范围读判定结果里成员表的读；读法照 ticket-scope 的 resolveTicketScope。
+        const scope = resolveTicketScope(
+          decision.conditions?.database?.['departmentMembers']?.read,
+        );
+        if (scope === null) {
+          // 解析不出的形状按窄的做：空结果，并留一条 warn，不猜。
+          logger?.warn(
+            { event: 'person-options-scope', principal: actorOf(context) },
+            'person-options: unreadable department scope, returning no rows',
+          );
+          return context.json({ items: [], total: 0, page: currentPage, pageSize: size });
+        }
+
         let allowed: Set<string> | undefined;
+        if (scope.kind === 'departments') {
+          const memberSets = await Promise.all(
+            [...scope.ids].map((id) => departments.memberIdsOf(id)),
+          );
+          allowed = new Set(memberSets.flat());
+        }
         if (departmentId !== undefined) {
-          allowed = new Set(await departments.memberIdsOf(departmentId));
+          // departmentId 只能在范围之内再过滤，不能借它看到范围外的人。
+          const inDepartment = new Set(
+            await departments.memberIdsOf(departmentId),
+          );
+          allowed =
+            allowed === undefined
+              ? inDepartment
+              : new Set([...allowed].filter((id) => inDepartment.has(id)));
         }
         let rows = await employees.activePersonOptions(
           allowed === undefined ? undefined : [...allowed],
         );
-        if (q !== undefined) {
-          const term = q.toLowerCase();
-          rows = rows.filter((row) => (row.name ?? '').toLowerCase().includes(term));
-        }
+        const needle = term.toLowerCase();
+        rows = rows.filter((row) => (row.name ?? '').toLowerCase().includes(needle));
         rows = [...rows].sort(byName);
         const total = rows.length;
         return context.json({

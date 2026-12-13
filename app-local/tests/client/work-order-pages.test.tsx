@@ -706,3 +706,37 @@ describe('RS-MFG-012：工单导出与打印', () => {
     );
   });
 });
+
+describe('R028-02 工单负责人下拉', () => {
+  it('先输入再搜索：输入前不发人员请求，请求带 q', async () => {
+    answer = (call) =>
+      call.path === 'person-options'
+        ? (() => {
+            const q = String(call.query?.q ?? '');
+            const items =
+              q === ''
+                ? []
+                : [{ userId: 'u-1', name: '张三', departmentId: null, departmentName: null }];
+            return { items, total: items.length, page: 1, pageSize: 20 };
+          })()
+        : notFound();
+    const user = userEvent.setup();
+    await renderAt('/work-orders/new', unrestricted);
+    const combo = await screen.findByRole(
+      'combobox',
+      { name: zhCN.workOrders.fields.owner },
+      WAIT,
+    );
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      api.mock.calls
+        .map(([call]) => call as ApiCall)
+        .filter((call) => call.path === 'person-options');
+    await user.click(combo);
+    expect(personCalls()).toHaveLength(0);
+    await user.type(
+      await screen.findByPlaceholderText(zhCN.erp.archiveSelect.search, {}, WAIT),
+      '张',
+    );
+    await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('张'), WAIT);
+  });
+});

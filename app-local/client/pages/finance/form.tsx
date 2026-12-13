@@ -33,13 +33,12 @@ import { errorText } from '#components/erp/messages';
 import {
   dictChoices,
   partnerChoiceFrom,
-  personChoiceFrom,
-  personChoices,
   useDictEntries,
-  usePersonOptions,
   withKnownChoices,
   type DictEntry,
 } from '#components/erp/options';
+import { PersonSelect } from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { useRecord } from '#components/erp/record';
 import { ScanField } from '#components/erp/scan-field';
 import { FeedbackForm } from '#components/feedback-form';
@@ -124,7 +123,6 @@ export function FinanceFormPage({
   const types = useDictEntries(kind.typeDict, dictView.can);
   const funds = useDictEntries('fund_account', dictView.can);
   const projects = useDictEntries('project', dictView.can);
-  const people = usePersonOptions(optionsView.can);
   const [payable, setPayable] = useState<readonly PayableOrder[]>([]);
   const [recons, setRecons] = useState<readonly PayableReconOption[]>([]);
   // RS-FIN-004：销售订单的可选项，只在支出新建时用，复用财务窄读端点。
@@ -269,7 +267,7 @@ export function FinanceFormPage({
       types={types.items}
       funds={funds.items}
       projects={projects.items}
-      people={people.items}
+      personOptionsEnabled={optionsView.can}
       payable={payable}
       recons={recons}
       saleOrders={saleOrders}
@@ -317,7 +315,7 @@ interface FinanceFormProps {
   readonly types: readonly DictEntry[] | undefined;
   readonly funds: readonly DictEntry[] | undefined;
   readonly projects: readonly DictEntry[] | undefined;
-  readonly people: readonly import('#components/erp/options').PersonOption[] | undefined;
+  readonly personOptionsEnabled: boolean;
   readonly payable: readonly PayableOrder[] | undefined;
   readonly recons: readonly PayableReconOption[];
   readonly saleOrders: readonly SaleOrderOption[];
@@ -336,7 +334,7 @@ function FinanceForm({
   types,
   funds,
   projects,
-  people,
+  personOptionsEnabled,
   canConfirm,
   picking,
   setPicking,
@@ -520,9 +518,6 @@ function FinanceForm({
   const fundChoices = dictChoices(funds);
   const projectChoices = dictChoices(projects);
   // 选项端点只回在职员工与在用供应商；已停用对象在老单据/待付款订单上仍要按标识显示名称。
-  const personOptions = withKnownChoices(personChoices(people), [
-    personChoiceFrom(record?.handler),
-  ]);
   const supplierChoices = withKnownChoices(
     (suppliers ?? []).map((one) => ({
       value: one.id,
@@ -715,10 +710,14 @@ function FinanceForm({
                 </Select>
               </FinanceField>
               <FinanceField id={`${formId}-handlerUserId`} label={t('finance.handler')} error={errors.handlerUserId}>
-                <Select items={personOptions} value={values.handlerUserId || null} onValueChange={(next) => set('handlerUserId', next ?? '')}>
-                  <SelectTrigger id={`${formId}-handlerUserId`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
-                  <SelectContent>{personOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-                </Select>
+                <PersonSelect
+                  id={`${formId}-handlerUserId`}
+                  value={values.handlerUserId}
+                  onChange={(value) => set('handlerUserId', value)}
+                  selected={record?.handler ?? null}
+                  enabled={personOptionsEnabled}
+                  labels={personSelectLabels(t, t('finance.handler'))}
+                />
               </FinanceField>
               <FinanceField id={`${formId}-remark`} label={t('erp.fields.note')} className='sm:col-span-2'>
                 <Textarea id={`${formId}-remark`} rows={2} value={values.remark} onChange={(event) => set('remark', event.target.value)} />

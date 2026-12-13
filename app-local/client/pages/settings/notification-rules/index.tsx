@@ -254,6 +254,7 @@ export default function NotificationRulesPage(): ReactElement {
                   loadingLabel: t('notificationRules.personLoading'),
                   errorLabel: t('notificationRules.personLoadFailed'),
                   retryLabel: t('notificationRules.personRetry'),
+                  searchPrompt: t('notificationRules.personSearch'),
                   clearLabel: t('notificationRules.personClear'),
                 }}
               />

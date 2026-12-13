@@ -6,10 +6,8 @@ import { ActionGlyph } from '#components/action-glyph';
 import { FeedbackForm } from '#components/feedback-form';
 import { errorText } from '#components/erp/messages';
 import { useListData } from '#hooks/use-list-data';
-import {
-  personChoices,
-  usePersonOptions,
-} from '#components/erp/options';
+import { PersonSelect } from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { formatDateTime } from './model.js';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
@@ -17,13 +15,6 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
 import { Label } from '#components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '#components/ui/select';
 import { Textarea } from '#components/ui/textarea';
 
 import { type ReviewAccess } from './review-access.js';
@@ -60,7 +51,6 @@ export function OrderReviewPanel({
   const api = useApiClient();
   const toaster = useToaster();
   const client = useMemo(() => new OrderReviewsClient(api), [api]);
-  const people = usePersonOptions(access.personOptions && access.create);
 
   const listPath = useMemo(() => {
     const query = new URLSearchParams({ salesOrderId, pageSize: '100' });
@@ -309,18 +299,13 @@ export function OrderReviewPanel({
               <Label htmlFor='order-review-reviewer'>
                 {t('orderReviews.reviewer')}
               </Label>
-              <Select value={reviewer || null} onValueChange={(value) => setReviewer(String(value ?? ''))}>
-                <SelectTrigger id='order-review-reviewer' aria-label={t('orderReviews.reviewer')}>
-                  <SelectValue placeholder={t('orderReviews.chooseReviewer')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {personChoices(people.items).map((person) => (
-                    <SelectItem key={person.value} value={person.value}>
-                      {person.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <PersonSelect
+                id='order-review-reviewer'
+                value={reviewer}
+                onChange={setReviewer}
+                enabled={access.personOptions && access.create}
+                labels={personSelectLabels(t, t('orderReviews.reviewer'))}
+              />
             </div>
             {REVIEW_FACTORS.map((factor) => (
               <div key={factor} className='flex flex-col gap-1'>

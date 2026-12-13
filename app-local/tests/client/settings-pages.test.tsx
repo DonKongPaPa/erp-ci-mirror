@@ -154,7 +154,13 @@ describe('RS-SET-025 notification rules page', () => {
     answer = (call) => {
       if (call.path === 'authorization/permissionSets') return { data: [] };
       if (call.path === 'settings/notification-rules') return { items: [] };
-      if (call.path === 'person-options') return { items: [], total: 0, page: 1, pageSize: 20 };
+      if (call.path === 'person-options') {
+        const q = String(call.query?.q ?? '').toLowerCase();
+        const items = q === ''
+          ? []
+          : [{ userId: 'u1', name: 'Sample Person', departmentId: null, departmentName: null }];
+        return { items, total: items.length, page: 1, pageSize: 20 };
+      }
       return notFound();
     };
     renderAt('/notification-rules', <NotificationRulesPage />);
@@ -162,9 +168,26 @@ describe('RS-SET-025 notification rules page', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('combobox', { name: enUS.notificationRules.recipientLabel }));
     await user.click(await screen.findByRole('option', { name: enUS.notificationRules.recipient.user }, WAIT));
-    expect(await screen.findByRole('combobox', { name: enUS.notificationRules.personLabel }, WAIT)).toBeInTheDocument();
+    const combo = await screen.findByRole(
+      'combobox',
+      { name: enUS.notificationRules.personLabel },
+      WAIT,
+    );
     // 未选人时不能提交。
     expect(screen.getByRole('button', { name: enUS.notificationRules.create })).toBeDisabled();
+    // 服务端搜索：打开下拉不发请求，输入后才带 q 取人。
+    const personCalls = (): { query?: Record<string, unknown> }[] =>
+      api.mock.calls
+        .map(([call]) => call as { path: string; query?: Record<string, unknown> })
+        .filter((call) => call.path === 'person-options');
+    await user.click(combo);
+    expect(personCalls()).toHaveLength(0);
+    await user.type(
+      await screen.findByPlaceholderText(enUS.notificationRules.personSearch, {}, WAIT),
+      'Sample',
+    );
+    await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('Sample'), WAIT);
+    await user.click(await screen.findByRole('option', { name: 'Sample Person' }, WAIT));
   });
 });
 

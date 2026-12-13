@@ -41,21 +41,19 @@ import { partyAutofillOf, partyDetailPath } from '#components/erp/party-detail';
 import { partnerSideOfReason } from '../../../shared/partner-sides.js';
 import { PartnerSearchSelect } from '#components/erp/partner-search-select';
 import { archiveSelectLabels } from '#components/erp/select-labels';
+import { PersonSelect } from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import {
   defaultDictRate,
   departmentChoices,
   dictChoices,
-  personChoiceFrom,
-  personChoices,
   taxRateChoices,
   useDepartmentOptions,
-  withKnownChoices,
   useDictEntries,
-  usePersonOptions,
+  withKnownChoices,
   type DictEntry,
   type DepartmentOption,
   type OptionChoice,
-  type PersonOption,
 } from '#components/erp/options';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { ImportFileButton } from '#components/erp/import-file-button';
@@ -233,7 +231,6 @@ export function StockDocFormPage({
   });
   const projects = useDictEntries('project', dictView.can);
   const taxRates = useDictEntries('tax_rate', dictView.can);
-  const people = usePersonOptions(optionsView.can);
   const departments = useDepartmentOptions(optionsView.can);
   const defaultTaxRate = defaultDictRate(taxRates.items);
   const rateChoices = taxRateChoices(taxRates.items);
@@ -314,8 +311,8 @@ export function StockDocFormPage({
       canPickUnit={unitLookup.can}
       canScanItems={def.kind === 'in' && itemView.can}
       projects={projects.items}
-      people={people.items}
       departments={departments.items}
+      personOptionsEnabled={optionsView.can}
       defaultTaxRate={defaultTaxRate}
       taxRateChoices={rateChoices}
     />
@@ -342,8 +339,8 @@ interface StockDocFormProps {
   /** RS-INV-005：入库单扫码要 items.view 的窄读；没有就不画扫码框。 */
   readonly canScanItems: boolean;
   readonly projects: readonly DictEntry[] | undefined;
-  readonly people: readonly PersonOption[] | undefined;
   readonly departments: readonly DepartmentOption[] | undefined;
+  readonly personOptionsEnabled: boolean;
   readonly defaultTaxRate: string;
   /** 明细税率的档位：value 是字典 rate、label 是名称。 */
   readonly taxRateChoices: readonly OptionChoice[];
@@ -365,8 +362,8 @@ function StockDocForm({
   canPickUnit,
   canScanItems,
   projects,
-  people,
   departments,
+  personOptionsEnabled,
   defaultTaxRate,
   taxRateChoices,
 }: StockDocFormProps): ReactElement {
@@ -447,12 +444,6 @@ function StockDocForm({
   const leave = usePageLeave(touched && !saved, busy);
   // 出库单的每一行旁边带现存量：填的数量超过它就标红（过账时以服务端的判断为准）。
   const hand = useLineStock(values.lines, def.kind === 'out' && canPick);
-  // 选项只回在职员工与在用部门；老单据上已存过的标识用详情里的摘要补成不可选项，
-  // 免得控件把裸标识画出来。职务没变的人仍在选项里，这里不会重复。
-  const personItems = withKnownChoices(personChoices(people), [
-    personChoiceFrom(doc?.handler),
-    personChoiceFrom(doc?.taker),
-  ]);
   const departmentItems = withKnownChoices(departmentChoices(departments), [
     doc?.takerDepartmentId
       ? {
@@ -461,8 +452,23 @@ function StockDocForm({
         }
       : undefined,
   ]);
+  // 人员改成服务端搜索后拿不到全体名单：只把「这次由用户新选的人」算作可选。
+  // 新建时非空值都来自搜索；编辑时与详情原值相同的人不回送，服务端保留原值
+  // （这与 R071 原先「选不到的人不回送」的保守做法一致，且不会把新选的人丢掉）。
+  const originalPersonIds = new Set(
+    [doc?.salesperson?.userId, doc?.handler?.userId, doc?.taker?.userId].filter(
+      (id): id is string => id !== undefined && id !== null,
+    ),
+  );
+  const pickedPersonIds = [
+    values.salespersonUserId,
+    values.handlerUserId,
+    values.takerUserId,
+  ].filter(
+    (id) => id.trim() !== '' && (doc === undefined || !originalPersonIds.has(id)),
+  );
   const selectable = {
-    people: new Set(personChoices(people).map((choice) => choice.value)),
+    people: new Set(pickedPersonIds),
     departments: new Set(departmentChoices(departments).map((choice) => choice.value)),
   };
 
@@ -1112,22 +1118,14 @@ function StockDocForm({
                   id={idOf('salespersonUserId')}
                   label={t('stockDocs.fields.salesperson')}
                 >
-                  <Select
-                    items={personItems}
-                    value={values.salespersonUserId || null}
-                    onValueChange={(next) => setHeader('salespersonUserId', next ?? '')}
-                  >
-                    <SelectTrigger id={idOf('salespersonUserId')} className='w-full'>
-                      <SelectValue placeholder={t('orderDocs.form.choose')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {personItems.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <PersonSelect
+                    id={idOf('salespersonUserId')}
+                    value={values.salespersonUserId}
+                    onChange={(value) => setHeader('salespersonUserId', value)}
+                    selected={doc?.salesperson ?? null}
+                    enabled={personOptionsEnabled}
+                    labels={personSelectLabels(t, t('stockDocs.fields.salesperson'))}
+                  />
                 </DocField>
               </>
             ) : null}
@@ -1156,22 +1154,14 @@ function StockDocForm({
               id={idOf('handlerUserId')}
               label={t('stockDocs.fields.handler')}
             >
-              <Select
-                items={personItems}
-                value={values.handlerUserId || null}
-                onValueChange={(next) => setHeader('handlerUserId', next ?? '')}
-              >
-                <SelectTrigger id={idOf('handlerUserId')} className='w-full'>
-                  <SelectValue placeholder={t('orderDocs.form.choose')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {personItems.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <PersonSelect
+                id={idOf('handlerUserId')}
+                value={values.handlerUserId}
+                onChange={(value) => setHeader('handlerUserId', value)}
+                selected={doc?.handler ?? null}
+                enabled={personOptionsEnabled}
+                labels={personSelectLabels(t, t('stockDocs.fields.handler'))}
+              />
             </DocField>
             {values.reason === 'internal_use' ? (
               <>
@@ -1208,26 +1198,14 @@ function StockDocForm({
                   required
                   error={errors.takerUserId}
                 >
-                  <Select
-                    items={personItems}
-                    value={values.takerUserId || null}
-                    onValueChange={(next) => setHeader('takerUserId', next ?? '')}
-                  >
-                    <SelectTrigger
-                      id={idOf('takerUserId')}
-                      className='w-full'
-                      aria-invalid={Boolean(errors.takerUserId)}
-                    >
-                      <SelectValue placeholder={t('orderDocs.form.choose')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {personItems.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <PersonSelect
+                    id={idOf('takerUserId')}
+                    value={values.takerUserId}
+                    onChange={(value) => setHeader('takerUserId', value)}
+                    selected={doc?.taker ?? null}
+                    enabled={personOptionsEnabled}
+                    labels={personSelectLabels(t, t('stockDocs.fields.taker'))}
+                  />
                 </DocField>
               </>
             ) : null}

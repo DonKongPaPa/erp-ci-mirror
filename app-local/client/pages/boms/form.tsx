@@ -20,7 +20,7 @@ import { errorText, serverMessage } from '#components/erp/messages';
 import { FormRoute } from '#components/erp/form-route';
 import { useOptionPage } from '#components/erp/options';
 import { PersonSelect } from '#components/erp/person-select';
-import { archiveSelectLabels } from '#components/erp/select-labels';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { FeedbackForm } from '#components/feedback-form';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
@@ -88,6 +88,8 @@ interface OperationDraft {
   unitWorkload: string;
   workCenterId: string;
   ownerUserId: string;
+  /** 单据行自带的姓名，用于编辑时回显；用户改选后清空。 */
+  ownerName: string | null;
   unitPrice: string;
   note: string;
   sourceKey: string;
@@ -104,6 +106,7 @@ const newOperation = (stepNo: number): OperationDraft => ({
   unitWorkload: '',
   workCenterId: '',
   ownerUserId: '',
+  ownerName: null,
   unitPrice: '',
   note: '',
   sourceKey: '',
@@ -120,6 +123,7 @@ const operationDraft = (operation: BomOperation): OperationDraft => ({
   unitWorkload: operation.unitWorkload === null ? '' : String(operation.unitWorkload),
   workCenterId: operation.workCenterId ?? '',
   ownerUserId: operation.owner?.userId ?? '',
+  ownerName: operation.owner?.name ?? null,
   unitPrice: operation.unitPrice === null ? '' : String(operation.unitPrice),
   note: operation.note ?? '',
   sourceKey: operation.sourceKey ?? '',
@@ -686,9 +690,17 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
                     id={`bom-operation-owner-${operation.key}`}
                     value={operation.ownerUserId}
                     onChange={(value) =>
-                      patchOperation(operation.key, { ownerUserId: value })
+                      patchOperation(operation.key, {
+                        ownerUserId: value,
+                        ownerName: null,
+                      })
                     }
-                    labels={archiveSelectLabels(
+                    selected={
+                      operation.ownerUserId === ''
+                        ? null
+                        : { userId: operation.ownerUserId, name: operation.ownerName }
+                    }
+                    labels={personSelectLabels(
                       t,
                       t('boms.fields.ownerInRow', { row }),
                     )}

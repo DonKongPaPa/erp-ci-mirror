@@ -4,7 +4,7 @@
  * 失败时可重试；清空按钮回传空串。所有文案由调用方传入，控件内不调用 `t()`。
  */
 import { XIcon } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import { cn } from 'cn';
 
@@ -40,6 +40,8 @@ export interface SearchSelectLabels {
   readonly errorLabel: string;
   readonly retryLabel: string;
   readonly clearLabel: string;
+  /** 服务端搜索时、还没输入关键字前浮层里的提示；不传就不显示。 */
+  readonly searchPrompt?: string;
 }
 
 /** 五个档案下拉共用的对外接口：回传标识字符串，文案由 `labels` 统一传入。 */
@@ -67,6 +69,11 @@ export interface SearchSelectProps {
   readonly validationError?: string;
   readonly labels: SearchSelectLabels;
   readonly className?: string;
+  /**
+   * 服务端搜索：给了就关掉 Combobox 的本地过滤，把输入原文回调出去（空串表示清空）。
+   * 选项由调用方按关键字取；现有档案下拉不传，行为不变。
+   */
+  readonly onSearch?: (term: string) => void;
 }
 
 export function SearchSelect({
@@ -89,9 +96,15 @@ export function SearchSelect({
     errorLabel,
     retryLabel,
     clearLabel,
+    searchPrompt,
   },
   className,
+  onSearch,
 }: SearchSelectProps) {
+  const serverSearch = onSearch !== undefined;
+  const [term, setTerm] = useState('');
+  // 还没输入关键字时浮层只显示提示，不画名单。
+  const ready = !serverSearch || term.trim() !== '';
   const byValue = useMemo(
     () => new Map(choices.map((choice) => [choice.value, choice])),
     [choices],
@@ -107,10 +120,33 @@ export function SearchSelect({
       <div className='flex min-w-0 items-center gap-1'>
         <Combobox
           items={items}
+          filter={serverSearch ? null : undefined}
           itemToStringLabel={itemLabel}
           value={value || null}
           disabled={disabled}
-          onValueChange={(next) => onChange(next === null ? '' : String(next))}
+          onInputValueChange={
+            serverSearch
+              ? (next, details) => {
+                  // 只有真的在输入框里打字/清空才算搜索词；选中项回填不算。
+                  if (
+                    details.reason !== 'input-change' &&
+                    details.reason !== 'input-clear'
+                  ) {
+                    return;
+                  }
+                  const value = typeof next === 'string' ? next : '';
+                  setTerm(value);
+                  onSearch(value);
+                }
+              : undefined
+          }
+          onValueChange={(next) => {
+            if (serverSearch) {
+              setTerm('');
+              onSearch('');
+            }
+            onChange(next === null ? '' : String(next));
+          }}
         >
           <ComboboxTrigger
             id={id}
@@ -137,7 +173,15 @@ export function SearchSelect({
               placeholder={searchLabel}
               showTrigger={false}
             />
-            {loading ? (
+            {serverSearch && !ready && searchPrompt !== undefined ? (
+              <div
+                role='status'
+                className='px-2 py-1.5 text-sm text-muted-foreground'
+              >
+                {searchPrompt}
+              </div>
+            ) : null}
+            {ready && loading ? (
               <div
                 role='status'
                 className='px-2 py-1.5 text-sm text-muted-foreground'
@@ -145,7 +189,7 @@ export function SearchSelect({
                 {loadingLabel}
               </div>
             ) : null}
-            {loadError !== undefined ? (
+            {ready && loadError !== undefined ? (
               <div
                 role='alert'
                 className='flex items-center gap-2 px-2 py-1.5 text-sm text-destructive'
@@ -158,7 +202,7 @@ export function SearchSelect({
                 ) : null}
               </div>
             ) : null}
-            {!loading && loadError === undefined ? (
+            {ready && !loading && loadError === undefined ? (
               <ComboboxList>
                 {(itemValue: string) => (
                   <ComboboxItem key={itemValue} value={itemValue}>
@@ -169,7 +213,7 @@ export function SearchSelect({
                 )}
               </ComboboxList>
             ) : null}
-            <ComboboxEmpty>{emptyLabel}</ComboboxEmpty>
+            {ready ? <ComboboxEmpty>{emptyLabel}</ComboboxEmpty> : null}
           </ComboboxContent>
         </Combobox>
         {value !== '' && !disabled ? (

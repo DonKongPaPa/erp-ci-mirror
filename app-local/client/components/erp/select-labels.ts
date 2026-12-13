@@ -5,6 +5,16 @@
 import type { Translate } from './messages.js';
 import type { SearchSelectLabels } from './search-select.js';
 
+export function personSelectLabels(
+  t: Translate,
+  ariaLabel: string,
+): SearchSelectLabels {
+  return {
+    ...archiveSelectLabels(t, ariaLabel),
+    searchPrompt: t('erp.personSelect.searchPrompt'),
+  };
+}
+
 export function archiveSelectLabels(
   t: Translate,
   ariaLabel: string,

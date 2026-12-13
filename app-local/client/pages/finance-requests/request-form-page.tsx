@@ -22,13 +22,11 @@ import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { errorText } from '#components/erp/messages';
+import { PersonSelectField } from '#components/erp/page-fields';
 import {
   dictChoices,
-  personChoices,
   useDictEntries,
-  usePersonOptions,
   type DictEntry,
-  type PersonOption,
 } from '#components/erp/options';
 import { AmountField } from '#components/erp/amount-field';
 import { FeedbackForm } from '#components/feedback-form';
@@ -99,7 +97,6 @@ export default function RequestFormPage({
     action: 'view',
   });
   const record = useFinanceRequest(id, editing && view.can);
-  const people = usePersonOptions(optionsView.can);
   const expenseTypes = useDictEntries('expense_type', dictView.can);
   const projects = useDictEntries('project', dictView.can);
   const request = record.data;
@@ -187,7 +184,7 @@ export default function RequestFormPage({
             }
       }
       request={request}
-      people={people.items}
+      personOptionsEnabled={optionsView.can}
       expenseTypes={expenseTypes.items}
       projects={projects.items}
       onNotEditable={record.reload}
@@ -219,7 +216,7 @@ interface RequestFormProps {
   readonly editing: boolean;
   readonly initial: RequestFormValues;
   readonly request: FinanceRequest | undefined;
-  readonly people: readonly PersonOption[] | undefined;
+  readonly personOptionsEnabled: boolean;
   readonly expenseTypes: readonly DictEntry[] | undefined;
   readonly projects: readonly DictEntry[] | undefined;
   readonly onNotEditable: () => void;
@@ -230,7 +227,7 @@ function RequestForm({
   editing,
   initial,
   request,
-  people,
+  personOptionsEnabled,
   expenseTypes,
   projects,
   onNotEditable,
@@ -330,7 +327,6 @@ function RequestForm({
   ];
   const expenseTypeOpts: Choice[] = dictChoices(expenseTypes);
   const projectOpts: Choice[] = dictChoices(projects);
-  const personOpts: Choice[] = personChoices(people);
 
   return (
     <RouteChildPage>
@@ -418,15 +414,15 @@ function RequestForm({
                       disabled={busy}
                     />}
               </PageField>
-              <SelectField
+              <PersonSelectField
                 id={`${formId}-handlerUserId`}
                 label={t('financeRequestDocs.fields.handler')}
                 error={errors.handlerUserId}
                 value={values.handlerUserId}
                 onChange={(value) => set('handlerUserId', value)}
-                options={personOpts}
-                placeholder={t('financeRequestDocs.form.choose')}
+                selected={request?.handler ?? null}
                 hint={t('financeRequestDocs.form.handlerHint')}
+                enabled={personOptionsEnabled}
                 disabled={busy}
               />
               <SelectField

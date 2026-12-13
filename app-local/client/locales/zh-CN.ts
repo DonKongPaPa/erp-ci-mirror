@@ -1199,6 +1199,9 @@ const zhCN: AppResource = {
       empty: '暂无可选值',
       manage: '去分类管理添加',
     },
+    personSelect: {
+      searchPrompt: '请输入姓名搜索',
+    },
     archiveSelect: {
       placeholder: '请选择',
       search: '搜索编码或名称',
@@ -3857,7 +3860,7 @@ const zhCN: AppResource = {
     },
     bizOptions: {
       title: '业务选项',
-      tables: { departments: '部门' },
+      tables: { departments: '部门', departmentMembers: '部门成员' },
       actions: { view: '查看业务选项' },
     },
     recordAccess: {

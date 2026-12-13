@@ -5,15 +5,6 @@ import { Upload } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 
-import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxTrigger,
-} from '#components/ui/combobox';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Label } from '#components/ui/label';
@@ -30,9 +21,10 @@ import { Textarea } from '#components/ui/textarea';
 import { useRouteOverlay } from '#components/use-route-overlay';
 import { errorText } from '#components/erp/messages';
 import {
-  personChoices,
-  usePersonOptions,
-} from '#components/erp/options';
+  PersonMultiSelect,
+} from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
+import type { PersonOption } from '#components/erp/options';
 import {
   PROCESS_DOC_CATEGORIES,
   PROCESS_DOC_CATEGORY_LABELS,
@@ -57,7 +49,6 @@ function UploadForm({ docKey }: { readonly docKey: string }): ReactElement {
   const toaster = useToaster();
   const client = useMemo(() => new ProcessDocumentsClient(api), [api]);
   const maintain = useCan({ resource: PROCESS_DOC_RESOURCE, action: 'maintain' });
-  const people = usePersonOptions(!maintain.isPending && maintain.can);
   const submission = useSubmission({
     scope: `${itemId}:process-doc:upload:${docKey || 'new'}`,
   });
@@ -65,12 +56,12 @@ function UploadForm({ docKey }: { readonly docKey: string }): ReactElement {
   const [category, setCategory] = useState<ProcessDocCategory>('drawing');
   const [reason, setReason] = useState('');
   const [selected, setSelected] = useState<readonly string[]>([]);
+  const [selectedPeople, setSelectedPeople] = useState<readonly PersonOption[]>([]);
   const [error, setError] = useState<string>();
 
-  const choices = personChoices(people.items);
   const recipients: readonly PersonRef[] = selected.flatMap((userId) => {
-    const option = choices.find((choice) => choice.value === userId);
-    return option ? [{ userId, name: option.label }] : [];
+    const person = selectedPeople.find((row) => row.userId === userId);
+    return person ? [{ userId, name: person.name }] : [];
   });
 
   const submit = async (): Promise<void> => {
@@ -185,45 +176,25 @@ function UploadForm({ docKey }: { readonly docKey: string }): ReactElement {
             <p className='text-xs text-muted-foreground'>
               {t('processDocs.upload.recipientsHint')}
             </p>
-            <Combobox
-              items={choices.map((choice) => choice.value)}
-              itemToStringLabel={(value) =>
-                choices.find((choice) => choice.value === value)?.label ?? value
-              }
-              multiple
+            <PersonMultiSelect
+              id='process-doc-recipients'
               value={selected}
-              onValueChange={(next) =>
-                setSelected(
-                  Array.isArray(next) ? next : typeof next === 'string' ? [next] : [],
+              onChange={(next) => setSelected(next)}
+              selected={selectedPeople.filter((person) => selected.includes(person.userId))}
+              onPick={(person) =>
+                setSelectedPeople((rows) =>
+                  rows.some((row) => row.userId === person.userId)
+                    ? rows
+                    : [...rows, person],
                 )
               }
-            >
-              <ComboboxTrigger
-                id='process-doc-recipients'
-                render={<Button variant='outline' className='w-full justify-between font-normal' />}
-              >
-                <span className='min-w-0 truncate'>
-                  {selected.length === 0
-                    ? t('processDocs.upload.recipientsPlaceholder')
-                    : recipients.map((person) => person.name).join(', ')}
-                </span>
-              </ComboboxTrigger>
-              <ComboboxContent>
-                <ComboboxInput
-                  aria-label={t('processDocs.upload.recipients')}
-                  placeholder={t('processDocs.upload.recipientsSearch')}
-                  showTrigger={false}
-                />
-                <ComboboxEmpty>{t('processDocs.upload.recipientsEmpty')}</ComboboxEmpty>
-                <ComboboxList>
-                  {(value: string) => (
-                    <ComboboxItem key={value} value={value}>
-                      {choices.find((choice) => choice.value === value)?.label ?? value}
-                    </ComboboxItem>
-                  )}
-                </ComboboxList>
-              </ComboboxContent>
-            </Combobox>
+              enabled={!maintain.isPending && maintain.can}
+              labels={{
+                ...personSelectLabels(t, t('processDocs.upload.recipients')),
+                placeholder: t('processDocs.upload.recipientsPlaceholder'),
+                searchLabel: t('processDocs.upload.recipientsSearch'),
+              }}
+            />
           </div>
           {error === undefined ? null : (
             <p role='alert' className='text-sm text-destructive'>

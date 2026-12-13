@@ -229,6 +229,19 @@ async function choose(
   await user.click(await screen.findByRole('option', { name: option }, WAIT));
 }
 
+async function choosePerson(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  option: string,
+): Promise<void> {
+  await user.click(await screen.findByRole('combobox', { name }, WAIT));
+  await user.type(
+    await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+    option.slice(0, Math.max(3, Math.ceil(option.length / 2))),
+  );
+  await user.click(await screen.findByRole('option', { name: option }, WAIT));
+}
+
 async function action(name: string) {
   return (
     screen.queryByRole('button', { name }) ??
@@ -245,7 +258,12 @@ beforeEach(() => {
     'GET customers/options': () => page(CUSTOMER),
     'GET warehouses': () => page(WAREHOUSE),
     'GET biz-dict/entries': () => page(PROJECT, SETTLEMENT, TAX_RATE),
-    'GET person-options': () => page(PERSON),
+    'GET person-options': (call) => {
+      const q = String(call.query?.q ?? '').toLowerCase();
+      return q !== '' && PERSON.name.toLowerCase().includes(q)
+        ? page(PERSON)
+        : page();
+    },
     'GET quotations': () => page(listRow()),
     'GET quotations/r1': () => rawQuotation(),
   };
@@ -292,7 +310,7 @@ describe('R-022 波 2 报价单页面', () => {
         expect(calls('GET', 'quotations').at(-1)?.query?.projectCode).toBe(PROJECT.code),
       WAIT,
     );
-    await choose(user, L.filters.handler, PERSON.name);
+    await choosePerson(user, L.filters.handler, PERSON.name);
     await waitFor(
       () => expect(calls('GET', 'quotations').at(-1)?.query?.handlerUserId).toBe(PERSON.userId),
       WAIT,
@@ -362,7 +380,7 @@ describe('R-022 波 2 报价单页面', () => {
     await choose(user, L.fields.warehouse, `${WAREHOUSE.code} ${WAREHOUSE.name}`);
     await choose(user, L.fields.settlement, SETTLEMENT.name);
     await choose(user, L.fields.project, PROJECT.name);
-    await choose(user, L.fields.handler, PERSON.name);
+    await choosePerson(user, L.fields.handler, PERSON.name);
     await user.type(
       await screen.findByRole('textbox', { name: L.fields.customerOrderNo }, WAIT),
       'CO-2',
@@ -678,22 +696,26 @@ describe('R-022 波 2 报价单页面', () => {
 
 // 缺陷 6：默认销售员只预填「当前登录人确实是在职员工」的情况；root/管理员不是员工就留空。
 describe('quotation salesperson default (R-022)', () => {
-  const sessionOf = (userId: string) => ({
-    data: { user: { id: userId }, session: { id: `s-${userId}` } },
+  const sessionOf = (userId: string, name: string) => ({
+    data: { user: { id: userId, name }, session: { id: `s-${userId}` } },
   });
 
   it('prefills the signed-in user only when they are among the active employees', async () => {
-    getSession.mockResolvedValue(sessionOf(PERSON.userId));
+    getSession.mockResolvedValue(sessionOf(PERSON.userId, PERSON.name));
     await renderAt('/quotations/new', seller);
     const handler = await screen.findByRole('combobox', { name: L.fields.handler }, WAIT);
-    expect(handler).toHaveTextContent(PERSON.name);
+    expect(
+      calls('GET', 'person-options').map((call) => call.query),
+      '应该按会话姓名发一次带 q 的搜索',
+    ).not.toHaveLength(0);
+    await waitFor(() => expect(handler).toHaveTextContent(PERSON.name), WAIT);
   });
 
   it('leaves the salesperson empty for a signed-in user who is not an active employee', async () => {
-    getSession.mockResolvedValue(sessionOf('root-admin-not-an-employee'));
+    getSession.mockResolvedValue(sessionOf('root-admin-not-an-employee', 'Root Admin'));
     await renderAt('/quotations/new', seller);
     const handler = await screen.findByRole('combobox', { name: L.fields.handler }, WAIT);
-    expect(handler).not.toHaveTextContent(PERSON.name);
+    await waitFor(() => expect(handler).not.toHaveTextContent(PERSON.name), WAIT);
     expect(handler).not.toHaveTextContent('root-admin-not-an-employee');
   });
 });

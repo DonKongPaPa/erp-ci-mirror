@@ -12,7 +12,7 @@ import {
 } from '#components/erp/form-dialog';
 import { DateField } from '#components/erp/date-field';
 import { PersonSelect } from '#components/erp/person-select';
-import { archiveSelectLabels } from '#components/erp/select-labels';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { FormRoute } from '#components/erp/form-route';
 import { NumberField } from '#components/erp/number-field';
 import { useOptionPage } from '#components/erp/options';
@@ -426,7 +426,7 @@ export default function WorkOrderNewPage(): ReactElement {
                       id={id}
                       value={values.ownerUserId}
                       onChange={(value) => set('ownerUserId', value)}
-                      labels={archiveSelectLabels(t, t('workOrders.fields.owner'))}
+                      labels={personSelectLabels(t, t('workOrders.fields.owner'))}
                     />
                   )}
                 </FormField>

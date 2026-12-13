@@ -1270,6 +1270,9 @@ const enUS = {
       empty: 'No values yet',
       manage: 'Add in the business dictionary',
     },
+    personSelect: {
+      searchPrompt: 'Type a name to search',
+    },
     archiveSelect: {
       placeholder: 'Select…',
       search: 'Search by code or name',
@@ -4061,7 +4064,7 @@ const enUS = {
     },
     bizOptions: {
       title: 'Business options',
-      tables: { departments: 'Departments' },
+      tables: { departments: 'Departments', departmentMembers: 'Department members' },
       actions: { view: 'View business options' },
     },
     recordAccess: {

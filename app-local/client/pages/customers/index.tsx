@@ -38,6 +38,8 @@ import {
 } from '#components/ui/dialog';
 
 import { CustomersClient, type CustomerRow } from './client.js';
+import { PersonSelectFilter } from '#components/erp/person-select';
+
 import { useCustomerDictionaries } from './dictionaries.js';
 import { CUSTOMERS_LIST_KEYS, CUSTOMERS_RESOURCE } from './page-id.js';
 import { CONTACT_RECORDS_RESOURCE } from '../contact-records/page-id.js';
@@ -409,13 +411,10 @@ export default function CustomersPage(): ReactElement {
                   onChange={(value) => list.setFilter('contactTo', value)}
                 />
               </div>
-              <SelectFilter
+              <PersonSelectFilter
                 label={t('customers.filters.salesperson')}
                 value={list.filters.salesperson ?? ''}
-                options={dictionaries.people.map((person) => ({
-                  value: person.userId,
-                  label: person.name ?? person.userId,
-                }))}
+                enabled={view.can}
                 onChange={(value) => list.setFilter('salesperson', value)}
               />
               <div className='flex w-44 flex-col gap-1.5'>

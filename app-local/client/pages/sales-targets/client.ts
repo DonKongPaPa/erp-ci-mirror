@@ -11,6 +11,8 @@ export type TargetMetric = 'amount' | 'qty';
 export interface PersonRef {
   readonly userId: string;
   readonly name: string | null;
+  readonly departmentId: string | null;
+  readonly departmentName: string | null;
 }
 
 export interface SalesTarget {

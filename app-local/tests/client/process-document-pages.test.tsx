@@ -306,7 +306,20 @@ describe('R-067 物料详情的工艺文件页签', () => {
       await within(dialog).findByLabelText(enUS.processDocs.upload.reason, {}, WAIT),
       'Tolerance revised',
     );
-    await choose(user, enUS.processDocs.upload.recipients, 'Planner B');
+    await user.click(
+      await within(dialog).findByRole(
+        'combobox',
+        { name: enUS.processDocs.upload.recipients },
+        WAIT,
+      ),
+    );
+    await user.type(
+      await screen.findByPlaceholderText(enUS.processDocs.upload.recipientsSearch, {}, WAIT),
+      'Planner',
+    );
+    await user.click(
+      await screen.findByRole('option', { name: 'Planner B · Planning' }, WAIT),
+    );
     // 收件人下拉关闭后才检查：拉选项的那一帧本就不该带邮箱与手机号字段。
     await waitFor(() => {
       expect(screen.queryByText('REDACTED-EMAIL')).not.toBeInTheDocument();

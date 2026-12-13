@@ -24,7 +24,7 @@ import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
 import { LinesTable } from '#components/erp/document';
 import { errorText } from '#components/erp/messages';
-import { personChoices, usePersonOptions, type PersonOption } from '#components/erp/options';
+import { PersonSelectField } from '#components/erp/page-fields';
 import { FeedbackForm } from '#components/feedback-form';
 import { NumberField } from '#components/erp/number-field';
 import { PageContainer } from '#components/page-container';
@@ -84,7 +84,6 @@ export default function ReturnFormPage({
   const warehouseView = useCan({ resource: { type: 'composite', id: 'inventory' }, action: 'warehouseView' });
   const allowed = editing ? update.can : create.can;
   const record = useReturnDoc(client, id, editing && (view.can || postView.can));
-  const people = usePersonOptions(optionsView.can);
   // 仓库只在选来源后填明细行时才用得到；新建时不放在首屏的关键路径上。
   const [needWarehouses, setNeedWarehouses] = useState(false);
   const warehouses = useReferencePage<WarehouseOption>(
@@ -175,6 +174,7 @@ export default function ReturnFormPage({
       def={def}
       editing={editing}
       record={doc}
+      personOptionsEnabled={optionsView.can}
       initial={
         doc
           ? returnFormOf(doc)
@@ -188,7 +188,6 @@ export default function ReturnFormPage({
               }
             : emptyReturnForm()
       }
-      people={people.items ?? []}
       warehouses={warehouses.items ?? []}
       pickerOpen={pickerOpen}
       setPickerOpen={setPickerOpen}
@@ -223,8 +222,8 @@ interface ReturnFormProps {
   readonly editing: boolean;
   readonly record: ReturnDoc | undefined;
   readonly initial: ReturnFormValues;
-  readonly people: readonly PersonOption[];
   readonly warehouses: readonly WarehouseOption[];
+  readonly personOptionsEnabled: boolean;
   readonly pickerOpen: boolean;
   readonly setPickerOpen: (open: boolean) => void;
   readonly openPicker: () => void;
@@ -236,8 +235,8 @@ function ReturnForm({
   def,
   editing,
   record,
+  personOptionsEnabled,
   initial,
-  people,
   warehouses,
   pickerOpen,
   setPickerOpen,
@@ -474,13 +473,17 @@ function ReturnForm({
                   </Button>
                 </div>
               </PageField>
-              <SelectField
+              <PersonSelectField
                 id={`${formId}-handler`}
                 label={t('returns.fields.handler')}
                 value={values.handlerUserId}
                 onChange={(value) => set('handlerUserId', value)}
-                options={personChoices(people)}
-                placeholder={t('returns.form.choose')}
+                selected={
+                  record?.handler === null || record?.handler === undefined
+                    ? null
+                    : { userId: record.handler.userId, name: record.handler.name }
+                }
+                enabled={personOptionsEnabled}
                 disabled={busy}
               />
               <PageField id={`${formId}-remark`} label={t('returns.fields.remark')} className='sm:col-span-2'>

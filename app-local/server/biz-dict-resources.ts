@@ -1,8 +1,14 @@
 import { defineCompositeResource } from '@nocobase/authorization/core';
 import {
   defineDatabasePermission,
+  recordAccess,
   type DatabaseCollectionDefinition,
 } from '@nocobase/app-plugin-authorization/server';
+
+import {
+  MY_DEPARTMENTS,
+  MY_DEPARTMENTS_AND_BELOW,
+} from './department-record-access.js';
 
 /**
  * R-072 的两个业务资源（只声明，不查库、不赋权）。注册在
@@ -78,12 +84,35 @@ const readOptionDepartments = defineDatabasePermission((permission) =>
     .read(['id', 'title']),
 );
 
+/**
+ * R028-02：人员选项的数据范围挂在部门成员表的占位读授权上。
+ *
+ * 两把部门范围键解析出来是「记录的 departmentId 等于调用者所在部门」，部门表
+ * 自己没有这一列（授权时会被框架拒掉），成员表有；端点本来也只回人员与部门，
+ * 这条授权只读 userId、departmentId 两列，不多给。引用写法照
+ * `department-record-access.ts` 与各处 `*_record-access.ts` 的 SCOPE_REFERENCES。
+ * 默认「全部」：既有角色不受影响，要收窄由管理员在授权页上改。
+ */
+const readOptionDepartmentMembers = defineDatabasePermission((permission) =>
+  permission
+    .collection('departmentMembers')
+    .title(title('authorization.bizOptions.tables.departmentMembers'))
+    .read(['userId', 'departmentId'])
+    .options(
+      { key: MY_DEPARTMENTS, collections: ['departmentMembers'] },
+      { key: MY_DEPARTMENTS_AND_BELOW, collections: ['departmentMembers'] },
+      recordAccess.allRecords,
+    )
+    .default(recordAccess.allRecords),
+);
+
 export const bizOptions = defineCompositeResource('bizOptions', (resource) =>
   resource
     .title(title('authorization.bizOptions.title'))
     .action('view', (action) =>
       action
         .title(title('authorization.bizOptions.actions.view'))
-        .grant('departments', readOptionDepartments),
+        .grant('departments', readOptionDepartments)
+        .grant('departmentMembers', readOptionDepartmentMembers),
     ),
 );

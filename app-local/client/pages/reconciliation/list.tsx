@@ -9,7 +9,8 @@ import {
   FilterRow, FilterToggle, ListPage, ListSearch, NewButton, ResultCount, SelectFilter,
 } from '#components/erp/list-page';
 import { SKELETON_ROW_COUNT, skeletonColumns, skeletonRows } from '#components/erp/list-skeleton';
-import { dictChoices, personChoices, useDictEntries, useOptionPage, usePersonOptions } from '#components/erp/options';
+import { dictChoices, useDictEntries, useOptionPage } from '#components/erp/options';
+import { PersonSelectFilter } from '#components/erp/person-select';
 import { useEntityList } from '#components/erp/list-state';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { Input } from '#components/ui/input';
@@ -83,7 +84,6 @@ export function ReconciliationListPage({ kind }: {
   const optionsView = useCan({ resource: { type: 'composite', id: 'bizOptions' }, action: 'view' });
   const funds = useDictEntries('fund_account', dictView.can);
   const projects = useDictEntries('project', dictView.can);
-  const people = usePersonOptions(optionsView.can);
   // 应收按客户筛、应付按供应商筛；两侧筛选都进地址栏，刷新后由 useEntityList 读回。
   const partnerFilterKey = kind.group === 'recon' ? kind.partnerKey : 'partnerId';
   const list = useEntityList<ListRow>({
@@ -380,8 +380,8 @@ export function ReconciliationListPage({ kind }: {
             ) : null}
             {kind.group === 'doc' ? (
               <>
-                <SelectFilter label={t('finance.handler')} value={list.filters.handlerUserId ?? ''}
-                  options={personChoices(people.items)}
+                <PersonSelectFilter label={t('finance.handler')} value={list.filters.handlerUserId ?? ''}
+                  enabled={optionsView.can}
                   onChange={(value) => list.setFilter('handlerUserId', value)} />
                 <SelectFilter label={t('finance.project')} value={list.filters.projectCode ?? ''}
                   options={dictChoices(projects.items)}

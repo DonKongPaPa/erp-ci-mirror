@@ -186,6 +186,10 @@ describe('sales order review tab (R-064)', () => {
     const dialog = await screen.findByTestId('order-review-create-dialog', {}, WAIT);
 
     await user.click(within(dialog).getByRole('combobox', { name: enUS.orderReviews.reviewer }));
+    await user.type(
+      await screen.findByPlaceholderText(enUS.erp.archiveSelect.search, {}, WAIT),
+      'Sample',
+    );
     await user.click(await screen.findByRole('option', { name: 'Sample Planner' }, WAIT));
     for (const factor of ['man', 'machine', 'material', 'method', 'environment'] as const) {
       await user.type(

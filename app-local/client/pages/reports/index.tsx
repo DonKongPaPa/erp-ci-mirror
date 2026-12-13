@@ -296,7 +296,11 @@ function FilterControl({
         id={testId}
         value={typeof value === 'string' ? value : ''}
         onChange={onChange}
-        labels={archiveLabels(t, label)}
+        labels={{
+          ...archiveLabels(t, label),
+          // R028-02：人员筛选也是「先输入再搜索」，打开时只给提示，不拉名单。
+          searchPrompt: t('erp.personSelect.searchPrompt'),
+        }}
       />
     );
   }

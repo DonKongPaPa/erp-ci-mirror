@@ -13,6 +13,8 @@ import {
   ReadonlyField,
 } from '#components/erp/form-dialog';
 import { FormSelect } from '#components/erp/form-select';
+import { PersonSelect } from '#components/erp/person-select';
+import { personSelectLabels } from '#components/erp/select-labels';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
@@ -51,7 +53,7 @@ export function SupplierFields({
   const dropContact = (key: string): void => {
     form.set('contacts', values.contacts.filter((entry) => entry.key !== key));
   };
-  const { groups, people } = supplierOptions(
+  const { groups } = supplierOptions(
     options,
     values.group,
     (key) => t(key),
@@ -144,13 +146,13 @@ export function SupplierFields({
           )}
         </FormField>
         <FormField name='buyerUserId' label={t('suppliers.fields.buyer')}>
-          {(id, invalid) => (
-            <FormSelect
+          {(id) => (
+            <PersonSelect
               id={id}
-              invalid={invalid}
               value={values.buyerUserId}
-              options={people}
               onChange={(next) => form.set('buyerUserId', next)}
+              selected={supplier?.buyer ?? null}
+              labels={personSelectLabels(t, t('suppliers.fields.buyer'))}
             />
           )}
         </FormField>
