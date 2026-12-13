@@ -3800,6 +3800,8 @@ const zhCN: AppResource = {
   orders: {
     errors: {
       orderNotFound: '这张订单不存在。',
+      purchaseOrderNoTaken: '这个采购订单号已经被别的订单占用。',
+      salesOrderNoTaken: '这个销售订单号已经被别的订单占用。',
       notDraft: '只有草稿订单可以修改或提交。',
       notCancellable: '这张订单不能取消（可能已有关联的出入库单）。',
       notIssuable: '只有已提交或部分完成的订单才能生成出入库单。',

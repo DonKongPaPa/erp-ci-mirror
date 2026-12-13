@@ -1250,7 +1250,12 @@ async function assertSourceRules(
   if (header === undefined || header.status === 'cancelled') return fail('source-invalid', input.sourceId);
   const orderLines = await knex<{ item_id: string; order_id: string; qty: string | number }>(config.lines)
     .select('item_id', 'qty').where({ order_id: input.sourceId });
-  const ordered = new Map(orderLines.map((line) => [line.item_id, num(line.qty)]));
+  // R-068 冻结日：迁入订单允许同一物料多行；订购量必须与订单侧按剩余量汇总同口径，
+  // 逐行累加。用 Map 直接覆盖只留最后一行时，全量生成会把两行相加后误判超量。
+  const ordered = new Map<string, number>();
+  for (const line of orderLines) {
+    ordered.set(line.item_id, (ordered.get(line.item_id) ?? 0) + num(line.qty));
+  }
   const issuedRows = await knex.raw<{ rows?: readonly { item_id: string; qty: string | number }[] }>(
     `select l.item_id, sum(l.qty) as qty
        from stock_doc_lines l join stock_docs d on d.id = l.doc_id

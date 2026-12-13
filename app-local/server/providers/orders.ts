@@ -1,6 +1,7 @@
 import type { Application } from '@nocobase/app-server/application';
 import {
   databaseManagerToken,
+  isUniqueConstraintViolation,
   type DatabaseConnection,
   type DatabaseManager,
 } from '@nocobase/db';
@@ -58,6 +59,9 @@ export type OrderStatus =
 
 export type OrderRuleCode =
   | 'order-not-found'
+  // R-068 冻结日：发号器领到迁入旧单已占用的号时，照库存单 STOCK_DOC_NO_TAKEN 回 409。
+  | 'purchase-order-no-taken'
+  | 'sales-order-no-taken'
   // R-022 第三批 RS-SAL-016：复制专用的两个规则码，不借用通用的 ORDER_NOT_FOUND。
   | 'sales-order-not-found'
   | 'not-copyable'
@@ -1633,47 +1637,56 @@ export class DatabaseOrderMutations implements OrderMutations {
       const orderNo = await this.codes.nextCode(tx, config.prefix);
       const id = randomUUID();
       const now = new Date();
-      await knex(config.headerTable).insert({
-        id,
-        order_no: orderNo,
-        [config.headerPartner]: input.partnerId,
-        order_date: input.orderDate,
-        status: 'draft',
-        remark: input.remark ?? '',
-        created_by_id: byUserId,
-        warehouse_id: input.warehouseId ?? null,
-        contact_name: input.contactName ?? null,
-        contact_phone: input.contactPhone ?? null,
-        delivery_address: input.deliveryAddress ?? null,
-        settlement_code: input.settlementCode ?? null,
-        project_code: input.projectCode ?? null,
-        ...(config.headerPartner === 'customer_id'
-          ? {
-            customer_order_no: input.customerOrderNo ?? null,
-            quotation_id: input.quotationId ?? null,
-            // R-022 复刻补齐第 4 条：新建时服务端填 CNY；老单据不回填。
-            currency_code: 'CNY',
-            // RS-SAL-004：销售方只存码；空着表示未填。
-            sales_party_code: (input.salesPartyCode ?? '').trim() || null,
-          }
-          : {}),
-        ...(kind === 'purchase'
-          ? {
-            purchase_request_id: input.purchaseRequestId ?? null,
-            upstream_sales_order_id: input.upstreamSalesOrderId ?? null,
-          }
-          : {}),
-        handler_user_id: handlerUserId,
-        discount_amount: totals.discountAmount,
-        total_qty: totals.totalQty,
-        tax_included_total: totals.taxIncludedTotal,
-        tax_excluded_total: totals.taxExcludedTotal,
-        tax_total: totals.taxTotal,
-        payable_total: totals.payableTotal,
-        latest_delivery_date: latestOf(input.lines),
-        created_at: now,
-        updated_at: now,
-      });
+      try {
+        await knex(config.headerTable).insert({
+          id,
+          order_no: orderNo,
+          [config.headerPartner]: input.partnerId,
+          order_date: input.orderDate,
+          status: 'draft',
+          remark: input.remark ?? '',
+          created_by_id: byUserId,
+          warehouse_id: input.warehouseId ?? null,
+          contact_name: input.contactName ?? null,
+          contact_phone: input.contactPhone ?? null,
+          delivery_address: input.deliveryAddress ?? null,
+          settlement_code: input.settlementCode ?? null,
+          project_code: input.projectCode ?? null,
+          ...(config.headerPartner === 'customer_id'
+            ? {
+              customer_order_no: input.customerOrderNo ?? null,
+              quotation_id: input.quotationId ?? null,
+              // R-022 复刻补齐第 4 条：新建时服务端填 CNY；老单据不回填。
+              currency_code: 'CNY',
+              // RS-SAL-004：销售方只存码；空着表示未填。
+              sales_party_code: (input.salesPartyCode ?? '').trim() || null,
+            }
+            : {}),
+          ...(kind === 'purchase'
+            ? {
+              purchase_request_id: input.purchaseRequestId ?? null,
+              upstream_sales_order_id: input.upstreamSalesOrderId ?? null,
+            }
+            : {}),
+          handler_user_id: handlerUserId,
+          discount_amount: totals.discountAmount,
+          total_qty: totals.totalQty,
+          tax_included_total: totals.taxIncludedTotal,
+          tax_excluded_total: totals.taxExcludedTotal,
+          tax_total: totals.taxTotal,
+          payable_total: totals.payableTotal,
+          latest_delivery_date: latestOf(input.lines),
+          created_at: now,
+          updated_at: now,
+        });
+      } catch (error) {
+        // R-068 冻结日：业务表里已有同号的迁入旧单时唯一索引会拒绝；照库存单回 409，
+        // 不再漏成 500。事务回滚，发号器的自增也一并撤销。
+        if (isUniqueConstraintViolation(error)) {
+          fail(kind === 'purchase' ? 'purchase-order-no-taken' : 'sales-order-no-taken', orderNo);
+        }
+        throw error;
+      }
       await this.insertLines(knex, kind, id, input.lines, amounts);
       // 同事务追加操作记录；故意放在附件绑定之前，附件失败时这一行一起回滚。
       const changed: ChangeEntry[] = [

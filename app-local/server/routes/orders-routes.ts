@@ -35,6 +35,7 @@ import { assertLegacyDocumentWritable } from '../legacy-doc-readonly.js';
 import { DocFileRuleError } from '../providers/doc-files.js';
 import { toLineFieldViolations } from '../providers/line-violations.js';
 import { StockRuleError } from '../providers/inventory.js';
+import { stockRuleApiError } from './inventory.js';
 import {
   OrderRuleError,
   orderMutationsToken,
@@ -68,11 +69,8 @@ import {
 import { StockDocSchemaOut } from './inventory-schemas.js';
 import { VoidReasonBody } from './schemas.js';
 
-/** 订单生成的库存单据只会碰到这四类引用校验；其余库存规则码不该在这里出现。 */
-type StockReferenceCode =
-  | 'warehouse-not-found' | 'warehouse-inactive'
-  | 'item-not-found' | 'item-inactive';
-type AnyRuleCode = OrderRuleCode | StockReferenceCode;
+/** R-068：库存来源类规则码统一走库存路由的映射，这里只保留订单自己的规则码。 */
+type AnyRuleCode = OrderRuleCode;
 type OrderAction =
   | 'view' | 'viewPrice' | 'create' | 'update' | 'submit' | 'cancel'
   | 'createReceipt' | 'createIssue' | 'receive' | 'ship' | 'purchaseOptions'
@@ -84,6 +82,9 @@ const RULE_STATUS: Readonly<
   Record<AnyRuleCode, { readonly status: ApiErrorStatus; readonly httpStatus?: 422 }>
 > = {
   'order-not-found': { status: 'NOT_FOUND' },
+  // R-068 冻结日：发号器领到迁入旧单已占用的号，409，与 STOCK_DOC_NO_TAKEN 同形。
+  'purchase-order-no-taken': { status: 'ALREADY_EXISTS' },
+  'sales-order-no-taken': { status: 'ALREADY_EXISTS' },
   // RS-SAL-016：复制专用规则码，不借通用的 ORDER_NOT_FOUND / ORDER_NOT_CANCELLABLE。
   'sales-order-not-found': { status: 'NOT_FOUND' },
   'not-copyable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -114,6 +115,8 @@ const RULE_STATUS: Readonly<
 /** 规则码逐项写死；订单自己的业务码沿用任务书的大写命名。 */
 const RULE_REASON: Readonly<Record<AnyRuleCode, string>> = {
   'order-not-found': 'ORDER_NOT_FOUND',
+  'purchase-order-no-taken': 'PURCHASE_ORDER_NO_TAKEN',
+  'sales-order-no-taken': 'SALES_ORDER_NO_TAKEN',
   'sales-order-not-found': 'SALES_ORDER_NOT_FOUND',
   'not-copyable': 'SALES_ORDER_NOT_COPYABLE',
   'not-draft': 'ORDER_NOT_DRAFT',
@@ -143,7 +146,7 @@ const RULE_REASON: Readonly<Record<AnyRuleCode, string>> = {
 const camelOf = (code: string): string =>
   code.replace(/-([a-z])/gu, (_, letter: string) => letter.toUpperCase());
 
-function orderApiError(
+export function orderApiError(
   error: unknown,
   translate: Translator,
   locale: string,
@@ -167,22 +170,15 @@ function orderApiError(
       cause: error,
     });
   }
-  let code: AnyRuleCode;
-  let detail: string | undefined;
-  let violations: readonly import('../providers/line-violations.js').LineViolation[] | undefined;
-  if (error instanceof OrderRuleError) {
-    code = error.code;
-    detail = error.detail;
-    violations = error.violations;
-  } else if (error instanceof StockRuleError) {
-    const stockCode = error.code as AnyRuleCode;
-    // 只有四类引用校验可能出现在这里；别的库存规则码说明调用链写错了，不要悄悄改头换面。
-    if (!(stockCode in RULE_REASON)) throw error;
-    code = stockCode;
-    detail = error.detail;
-  } else {
-    throw error;
+  // R-068：订单生成库存单据时的来源、引用与数量规则全部复用库存路由的映射表，
+  // 不在这里另抄一份。
+  if (error instanceof StockRuleError) {
+    return stockRuleApiError(error, translate, locale);
   }
+  if (!(error instanceof OrderRuleError)) throw error;
+  const code = error.code;
+  const detail = error.detail;
+  const violations = error.violations;
   const rule = RULE_STATUS[code];
   return new ApiError({
     status: rule.status,

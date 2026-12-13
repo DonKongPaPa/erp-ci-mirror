@@ -261,6 +261,18 @@ function inventoryApiError(
     });
   }
   if (!(error instanceof StockRuleError)) throw error;
+  return stockRuleApiError(error, translate, locale);
+}
+
+/**
+ * R-068：订单路由生成库存单据时也可能抛 `StockRuleError`（例如迁入订单同一物料
+ * 多行）。映射只维护一份 —— 订单路由复用这里，响应体与库存路由同形。
+ */
+export function stockRuleApiError(
+  error: StockRuleError,
+  translate: Translator,
+  locale: string,
+): ApiError {
   const rule = RULE_STATUS[error.code];
   return new ApiError({
     status: rule.status,

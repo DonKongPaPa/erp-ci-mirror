@@ -4,6 +4,7 @@ import scheduler from '@nocobase/app-plugin-scheduler/cli';
 import agents from '@nocobase/app-plugin-agents/cli';
 
 import authz from './authz/index.js';
+import codes from './codes/index.js';
 
 // Array order is command registration order. A plugin contributes its commands
 // by appearing in this list; removing its entry and its import removes them.
@@ -12,6 +13,7 @@ const cliPlugins: AppCliPlugins = defineCliPlugins([
   agents,
   foundation,
   authz,
+  codes,
 ]);
 
 export default cliPlugins;

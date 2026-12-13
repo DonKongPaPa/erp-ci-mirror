@@ -4003,6 +4003,10 @@ const enUS = {
   orders: {
     errors: {
       orderNotFound: 'That order does not exist.',
+      purchaseOrderNoTaken:
+        'That purchase order number is already used by another order.',
+      salesOrderNoTaken:
+        'That sales order number is already used by another order.',
       notDraft: 'Only a draft order can be changed or submitted.',
       notCancellable:
         'That order cannot be cancelled (it may already have a linked stock document).',

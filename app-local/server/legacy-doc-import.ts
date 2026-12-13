@@ -119,15 +119,21 @@ const MESSAGE: Readonly<Record<DocIssueCode, string>> = {
   LEGACY_LINK_ENDPOINT_MISSING: '关联的一端在对照表里找不到，边不落库',
 };
 
-/** 入库类型：5=生产入库、0=采购入库；1 未在探查材料里查到，走 other_in + issue。 */
+/** 入库类型：5=生产入库、0=采购入库、option2=其他入库；其余走 other_in + issue。 */
 const STOCK_IN_TYPE_REASON: Readonly<Record<string, string>> = {
+  'node.inventory.in.enterTypeOption2': 'other_in',
   '0': 'purchase_receipt',
   '5': 'production_receipt',
 };
-/** 出库类型：option1 / billType 0=内部领用，option3 / billType 2=销售出库；其余走 other_out + issue。 */
+/**
+ * 出库类型：option1 / billType 0=内部领用，option3 / billType 2=销售出库，
+ * option4=采购退货，option6=其他出库；其余走 other_out + issue。
+ */
 const STOCK_OUT_TYPE_REASON: Readonly<Record<string, string>> = {
   'node.inventory.out.outTypeOption1': 'internal_use',
   'node.inventory.out.outTypeOption3': 'sales_issue',
+  'node.inventory.out.outTypeOption4': 'purchase_return',
+  'node.inventory.out.outTypeOption6': 'other_out',
   '0': 'internal_use',
   '2': 'sales_issue',
 };

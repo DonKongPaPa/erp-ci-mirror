@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { expect, test, type Page } from '@playwright/test';
-import { expectListRowsStable } from '../list-stability.js';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /**
  * R-011 验收第 18 条的四个清单流程，各一条稳定性测试：
@@ -100,9 +99,43 @@ async function seed(page: Page, status: 'active' | 'left' = 'active'): Promise<S
   return { departmentId, positionId, name, username, employeeNo };
 }
 
-function row(page: Page, employeeNo: string) {
-  return page.locator('[data-testid="employee-row"]').filter({ hasText: employeeNo });
+/**
+ * 列表的数据行：员工页用公共 `DataTable`，行本身没有标记，行末那格带 `employee-actions`
+ * （页面把行操作收在最后一列的 `RowActions` 里），据此认数据行。
+ */
+function rows(page: Page): Locator {
+  return page.locator('tbody tr', { has: page.getByTestId('employee-actions') });
 }
+
+function row(page: Page, employeeNo: string): Locator {
+  return rows(page).filter({ hasText: employeeNo });
+}
+
+/** 列表重新取数的那一次请求：带 page 的 `/api/employees`，不是部门成员或详情。 */
+function isEmployeesListRequest(url: URL): boolean {
+  return url.pathname.endsWith('/api/employees') && url.searchParams.has('page');
+}
+
+/** 关键元素的矩形：用户看到的就是这几个数。 */
+async function box(locator: Locator, label: string) {
+  const measured = await locator.boundingBox();
+  expect(measured, `${label} 没有可量的矩形`).not.toBeNull();
+  return measured!;
+}
+
+const rounded = (rect: { x: number; y: number; width: number; height: number }) => ({
+  height: Math.round(rect.height * 10) / 10,
+  width: Math.round(rect.width * 10) / 10,
+  x: Math.round(rect.x * 10) / 10,
+  y: Math.round(rect.y * 10) / 10,
+});
+
+/** 只比位置与宽度：占位被内容替换时容器向下长高是应该的，被顶走不是。 */
+const placement = (rect: { x: number; y: number; width: number }) => ({
+  width: Math.round(rect.width * 10) / 10,
+  x: Math.round(rect.x * 10) / 10,
+  y: Math.round(rect.y * 10) / 10,
+});
 
 /** 行操作收进菜单后：先开这一行的菜单，再点菜单项。 */
 async function runRowAction(page: Page, name: string, action: string): Promise<void> {
@@ -132,11 +165,13 @@ test.describe('R-011 员工管理页的四条清单流程', () => {
     await hire.getByRole('button', { name: 'Hire' }).click();
     await expect(hire).toBeHidden();
 
-    const hiredRow = page.locator('[data-testid="employee-row"]').filter({ hasText: name });
-    await expect(hiredRow).toBeVisible();
+    const hiredRow = rows(page).filter({ hasText: name });
+    await expect(hiredRow, `${name} 没有出现在列表里`).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(page.getByRole('columnheader', { name: 'Email' })).toHaveCount(0);
     await expect(hiredRow).not.toContainText('@');
-    const employeeNo = (await hiredRow.locator('[role="cell"]').first().innerText()).trim();
+    const employeeNo = (await hiredRow.locator('td').first().innerText()).trim();
     expect(employeeNo).toMatch(/^E\d{6}$/);
 
     const members = await page.request.get(api(`departments/${departmentId}/members`), {
@@ -172,7 +207,10 @@ test.describe('R-011 员工管理页的四条清单流程', () => {
     await leave.getByLabel('Left on').fill('2026-11-25');
     await leave.getByRole('button', { name: 'Confirm' }).click();
     await expect(leave).toBeHidden();
-    await expect(row(page, data.employeeNo).getByText('Former')).toBeVisible();
+    // 状态列按当前语言显示 employees.left（en-US 是 `Former`）。
+    await expect(row(page, data.employeeNo).getByText('Former')).toBeVisible({
+      timeout: 15_000,
+    });
 
     const members = await page.request.get(api(`departments/${data.departmentId}/members`), {
       headers: { origin: origin() },
@@ -199,7 +237,10 @@ test.describe('R-011 员工管理页的四条清单流程', () => {
     await rehire.getByRole('button', { name: 'Confirm' }).click();
     await expect(rehire).toBeHidden();
 
-    await expect(row(page, data.employeeNo).getByText('Active')).toBeVisible();
+    // 状态列按当前语言显示 employees.active（en-US 是 `Active`）。
+    await expect(row(page, data.employeeNo).getByText('Active')).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(row(page, data.employeeNo)).toContainText(data.employeeNo);
     const members = await page.request.get(api(`departments/${data.departmentId}/members`), {
       headers: { origin: origin() },
@@ -207,25 +248,62 @@ test.describe('R-011 员工管理页的四条清单流程', () => {
     expect(JSON.stringify(await members.json())).toContain(data.name);
   });
 
-  test('骨架行与数据行同高、表头与首两行不跳（R-059）', async ({ page }) => {
+  test('首屏加载占位被数据行替换时，表头与视口里的别的内容不动（R-059）', async ({ page }) => {
     await signIn(page);
-    // 造两行，保证量得到第 1、2 行；helper 自己装 CLS 探针、延迟列表请求并导航。
+    // 造两行，保证替换后量得到第 1、2 行。
     await seed(page);
     await seed(page);
-    await expectListRowsStable(page, {
-      url: `${application()}/settings/employees`,
-      list: page.locator('[data-testid="employee-list"]'),
-      listSelector: '[data-testid="employee-list"]',
-      skeletonRows: page.locator('[data-testid="employee-skeleton-row"]'),
-      dataRows: page.locator('[data-testid="employee-row"]'),
-      headerRow: page
-        .locator('[data-testid="employee-list"] [role="row"]')
-        .filter({ has: page.locator('[role="columnheader"]') })
-        .first(),
-      afterList: page.locator('section[aria-label] + div').first(),
-      afterListFollowsRows: false,
-      isListRequest: (url) =>
-        url.pathname.endsWith('/api/employees') && url.searchParams.has('page'),
+    // 让首屏的列表请求停在半路：先量加载占位，再放行。
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    await page.route(
+      (url) => isEmployeesListRequest(url),
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+    );
+    await page.goto(`${application()}/settings/employees`);
+    const list = page.locator('[data-testid="employee-list"]');
+    await expect(list, '列表区没出现').toBeVisible({ timeout: 15_000 });
+    // DataTable 的加载态是表内一行加载指示，没有逐行的骨架行可量；所以守着
+    // 「首屏占位被数据行替换时，表头与视口里别的内容停在同一位置」。
+    const loading = list.locator('table [data-slot="loading"]');
+    await expect(loading, '加载占位没出现').toBeVisible({ timeout: 15_000 });
+    const heading = page.getByRole('heading', { name: 'Employees' }).first();
+    const search = page.getByRole('searchbox', { name: 'Search' });
+    const container = list.locator('table').locator('xpath=..');
+    const headerRow = list.locator('thead tr');
+    const before = {
+      heading: rounded(await box(heading, '页面标题')),
+      search: rounded(await box(search, '搜索框')),
+      table: placement(await box(container, '表格容器')),
+      header: rounded(await box(headerRow, '表头行')),
+    };
+
+    release();
+    await expect(
+      rows(page).first().getByRole('button'),
+      '数据行没铺出来',
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(loading, '数据到了就收掉加载占位').toHaveCount(0);
+    expect(
+      rounded(await box(heading, '替换后的页面标题')),
+      '首屏替换把页面标题顶走了',
+    ).toEqual(before.heading);
+    expect(
+      rounded(await box(search, '替换后的搜索框')),
+      '首屏替换把搜索框顶走了',
+    ).toEqual(before.search);
+    expect(
+      placement(await box(container, '替换后的表格容器')),
+      '首屏替换把表格容器顶走了',
+    ).toEqual(before.table);
+    expect(
+      rounded(await box(headerRow, '替换后的表头行')),
+      '首屏替换把表头行顶走了',
+    ).toEqual(before.header);
   });
 });

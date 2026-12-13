@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -277,6 +277,18 @@ async function counts(db: Knex, tables: readonly string[]): Promise<Record<strin
     result[table] = Number(row?.count ?? 0);
   }
   return result;
+}
+
+function patchRequest(body: unknown): RequestInit {
+  return {
+    method: 'PATCH',
+    headers: {
+      'content-type': 'application/json',
+      origin: 'http://localhost',
+      'Idempotency-Key': `${Date.now()}.${randomUUID()}`,
+    },
+    body: JSON.stringify(body),
+  };
 }
 
 test('plan 与 dry-run 不写任何单据表', async ({ connection }) => {
@@ -672,12 +684,108 @@ test('出库单 customerCode 为空：不阻塞，往来为空并按类型落 re
   }
 }, TIMEOUT);
 
-test('出库类型查不到：落 other_out 并记非阻塞 issue', async ({ connection }) => {
+test('入库 option2（其他入库）：落 other_in，不再记 LEGACY_VALUE_UNMAPPED', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockInPartner: 'none',
+    stockInType: { billType: 1, enterType: 'node.inventory.in.enterTypeOption2' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_in']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const docs = await db('stock_docs')
+      .orderBy('doc_no', 'asc')
+      .select<{ doc_no: string; partner_id: string | null; reason: string }[]>('doc_no', 'partner_id', 'reason');
+    expect(docs).toEqual([
+      { doc_no: 'IN-1', partner_id: null, reason: 'other_in' },
+      { doc_no: 'IN-2', partner_id: null, reason: 'other_in' },
+    ]);
+    const issues = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_VALUE_UNMAPPED', field: 'enterType' })
+      .select('id');
+    expect(issues).toHaveLength(0);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('出库 option6（其他出库）：落 other_out，不再记 LEGACY_VALUE_UNMAPPED', async ({ connection }) => {
   const db = await connection.client<Knex>();
   await seedReferences(db);
   const fixture = await writeFixture({
     stockOutPartner: 'none',
     stockOutType: { billType: 4, outType: 'node.inventory.out.outTypeOption6' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_out']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const doc = await db('stock_docs').first<{ partner_id: string | null; reason: string }>('partner_id', 'reason');
+    expect(doc).toEqual({ partner_id: null, reason: 'other_out' });
+    const issues = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_VALUE_UNMAPPED', field: 'outType' })
+      .select('id');
+    expect(issues).toHaveLength(0);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('出库 option4（采购退货）：落 purchase_return，直落档案不改库存，完结后只读', async ({ connection, testApp }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockOutPartner: 'none',
+    stockOutType: { billType: 3, outType: 'node.inventory.out.outTypeOption4' },
+  });
+  try {
+    const before = await counts(db, ['stock_balances', 'stock_transactions']);
+    const report = await run(db, fixture, 'apply', ['stock_out']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const doc = await db('stock_docs').first<{
+      id: string; reason: string; status: string; source_type: string | null; source_id: string | null;
+    }>('id', 'reason', 'status', 'source_type', 'source_id');
+    expect(doc).toEqual(expect.objectContaining({
+      reason: 'purchase_return', status: 'posted', source_type: null, source_id: null,
+    }));
+    // 迁入的是历史档案：导入器直接写 stock_docs，不生成库存余额与流水。
+    expect(await counts(db, ['stock_balances', 'stock_transactions'])).toEqual(before);
+    const issues = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_VALUE_UNMAPPED', field: 'outType' })
+      .select('id');
+    expect(issues).toHaveLength(0);
+
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const list = await admin.fetch('/stock-docs?q=OUT-1&page=1&pageSize=20', { method: 'GET' });
+    expect(list.status).toBe(200);
+    const listBody = await list.json() as { items: { docNo: string; reason: string }[] };
+    expect(listBody.items).toContainEqual(expect.objectContaining({ docNo: 'OUT-1', reason: 'purchase_return' }));
+
+    const detail = await admin.fetch(`/stock-docs/${doc!.id}`, { method: 'GET' });
+    expect(detail.status).toBe(200);
+    const detailBody = await detail.json() as {
+      docNo: string; reason: string; sourceType: string | null; sourceId: string | null; lines: unknown[];
+    };
+    expect(detailBody).toEqual(expect.objectContaining({
+      docNo: 'OUT-1', reason: 'purchase_return', sourceType: null, sourceId: null,
+    }));
+    expect(detailBody.lines).toHaveLength(1);
+
+    const patched = await admin.fetch(`/stock-docs/${doc!.id}`, patchRequest({ remark: 'x' }));
+    expect(patched.status).toBe(403);
+    const patchBody = await patched.json() as { error?: { reason?: string } };
+    expect(patchBody.error?.reason).toBe('LEGACY_DOCUMENT_READONLY');
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('出库类型查不到：落 other_out 并记非阻塞 issue', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockOutPartner: 'none',
+    stockOutType: { billType: 9, outType: 'node.inventory.out.outTypeOption9' },
   });
   try {
     const report = await run(db, fixture, 'apply', ['stock_out']);
