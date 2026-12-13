@@ -52,4 +52,26 @@ describe('DataTable sticky columns', () => {
     expect(cells[2]).toHaveClass('sticky', 'right-0');
     expect(cells[1]).not.toHaveClass('sticky');
   });
+
+  it('stickyHeader: false keeps the body cells pinned and lets the header scroll with the table', async () => {
+    const scrollingHeaderColumns: ColumnDef<Row>[] = columns.map((column) =>
+      column.id === 'actions'
+        ? { ...column, meta: { sticky: 'right', stickyHeader: false } }
+        : column,
+    );
+    await renderWithApp(
+      <DataTable
+        columns={scrollingHeaderColumns}
+        data={rows}
+        showSelectedCount={false}
+      />,
+      { namespace, namespaces },
+    );
+
+    const actionsHeader = screen.getByRole('columnheader', { name: 'Actions' });
+    expect(actionsHeader).not.toHaveClass('sticky');
+    const firstRow = within(screen.getByRole('table')).getAllByRole('row')[1]!;
+    const cells = within(firstRow).getAllByRole('cell');
+    expect(cells[2]).toHaveClass('sticky', 'right-0');
+  });
 });

@@ -1061,7 +1061,7 @@ export function OrderDetailPage({
                   nativeButton={false}
                   render={
                     <Link
-                      to={`/main/doc-print/purchase-receipt/${encodeURIComponent(printDocNo)}`}
+                      to={`/doc-print/purchase-receipt/${encodeURIComponent(printDocNo)}`}
                     />
                   }
                 >

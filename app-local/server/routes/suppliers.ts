@@ -27,6 +27,7 @@ import {
   objectResponse,
   operationOf,
   partyApiError,
+  type PartyAction,
 } from './party-api.js';
 import {
   CreateContactBody,
@@ -64,9 +65,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       router.use(base, auth.required(), authz.middleware());
     }
 
-    const authorizeFirst = (action: 'view' | 'create' | 'update') =>
+    const authorizeFirst = (action: PartyAction, fallback?: PartyAction) =>
       async (context: PartyContext, next: () => Promise<void>): Promise<void> => {
-        await authorizeParty(context, domain, action);
+        await authorizeParty(context, domain, action, fallback);
         await next();
       };
 
@@ -127,7 +128,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Suppliers'],
         summary: 'Narrow supplier picker for searchable selects',
         description:
-          'Requires suppliers.view. Returns only active suppliers as id, code and name; q matches name and code; no contacts, phone, email or bank details are ever read.',
+          'Requires suppliers.view or suppliers.options. Returns only active suppliers as id, code and name; q matches name and code; no contacts, phone, email or bank details are ever read. suppliers.options is the picker-only action for roles that choose a supplier on a stock document without reading the archive.',
         operationId: 'listSupplierOptions',
         responses: {
           '200': objectResponse(SupplierOptionsSchema, 'One page of narrow suppliers'),
@@ -137,7 +138,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
-      authorizeFirst('view'),
+      authorizeFirst('view', 'options'),
       apiValidator('query', SupplierOptionsQuery),
       async (context) => {
         const query = context.req.valid('query');

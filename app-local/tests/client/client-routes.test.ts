@@ -22,6 +22,21 @@ describe('app client routes', () => {
     expect(route?.authz).toBe('skip');
   });
 
+  it('serves the print view without the deployment base path and redirects the old double-prefixed address', () => {
+    const walk = (routes: readonly any[]): any[] =>
+      routes.flatMap((route) => [route, ...walk(route.children ?? [])]);
+    const byPath = new Map(
+      walk(resolveRoutes().routes)
+        .filter((route) => route.componentLoader)
+        .map((route) => [route.path, route.name]),
+    );
+    // 路由不写 /main：basename 已经负责这一层，再写就是 /main/main/…。
+    expect(byPath.get('/doc-print/:docType/:docNo')).toBe('docPrintView');
+    expect(byPath.get('/main/doc-print/:docType/:docNo')).toBe(
+      'docPrintLegacyRedirect',
+    );
+  });
+
   it('joins the settings system category across contributions without moving the log URL', () => {
     const shell = defineAppRoutes([
       {
@@ -421,9 +436,13 @@ describe('app client routes', () => {
       { name: 'productUnits', authorizedAs: 'composite:productUnits' },
       // R-078：报表中心按主会话决定留在侧栏顶层，审批之后、系统设置之前；页面授权 id 为 reports。
       { name: 'reports', authorizedAs: 'reports' },
+      // 账户安全：和「我的 API 密钥」一样只作用于当前登录人，不需要页面授权。
+      { name: 'accountSecurity', authorizedAs: null },
       { name: 'apiKeysManagement', authorizedAs: null },
       // R-076：打印视图不登记页面授权，进入时按 docType 检查 print 动作。
       { name: 'docPrintView', authorizedAs: null },
+      // 旧的双前缀打印地址只做重定向，同样不登记页面授权。
+      { name: 'docPrintLegacyRedirect', authorizedAs: null },
       // The AI Agent plugin's pages, in the order the application registers them. Each child route inherits its
       // parent page's grant, so `runtimes-connect`, `skills-new` and `skills-detail` share it.
       { name: 'models', authorizedAs: 'settings:agents.services' },
@@ -756,9 +775,13 @@ describe('app client routes', () => {
       { name: 'productUnits', authorizedAs: 'composite:productUnits' },
       // R-078：报表中心按主会话决定留在侧栏顶层，审批之后、系统设置之前；页面授权 id 为 reports。
       { name: 'reports', authorizedAs: 'reports' },
+      // 账户安全：和「我的 API 密钥」一样只作用于当前登录人，不需要页面授权。
+      { name: 'accountSecurity', authorizedAs: null },
       { name: 'apiKeysManagement', authorizedAs: null },
       // R-076：打印视图不登记页面授权，进入时按 docType 检查 print 动作。
       { name: 'docPrintView', authorizedAs: null },
+      // 旧的双前缀打印地址只做重定向，同样不登记页面授权。
+      { name: 'docPrintLegacyRedirect', authorizedAs: null },
       { name: 'models', authorizedAs: 'settings:agents.services' },
       { name: 'agents', authorizedAs: 'agents' },
       { name: 'runtimes', authorizedAs: 'runtimes' },

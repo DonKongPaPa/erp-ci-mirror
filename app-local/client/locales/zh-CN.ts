@@ -3684,7 +3684,7 @@ const zhCN: AppResource = {
     customers: {
       title: '客户',
       tables: { partners: '往来单位', contacts: '联系人' },
-      actions: { view: '查看客户', create: '新建客户', update: '修改客户', financeLedgerView: '查看客户的开票与收款（窄读）' },
+      actions: { view: '查看客户', create: '新建客户', update: '修改客户', options: '选择客户（窄读）', financeLedgerView: '查看客户的开票与收款（窄读）' },
     },
     suppliers: {
       title: '供应商',
@@ -3693,6 +3693,7 @@ const zhCN: AppResource = {
         view: '查看供应商',
         create: '新建供应商',
         update: '修改供应商',
+        options: '选择供应商（窄读）',
       },
     },
     // 复刻补齐第 3 条：联系记录（客户联系记录 / 报表 / 跟进）。
@@ -3841,6 +3842,21 @@ const zhCN: AppResource = {
   account: {
     ...systemZhCN.account,
     apiKeys: 'API 密钥',
+    security: '账户安全',
+  },
+  accountSecurity: {
+    title: '账户安全',
+    description: '修改登录密码。修改成功后，其它设备需要重新登录。',
+    currentPassword: '当前密码',
+    newPassword: '新密码',
+    confirmPassword: '确认新密码',
+    mismatch: '两次输入的新密码不一致。',
+    tooShort: '新密码至少 8 个字符。',
+    tooLong: '新密码不能超过 128 个字符。',
+    submit: '修改密码',
+    submitting: '正在修改…',
+    success: '密码已修改，其它设备需要重新登录。',
+    failed: '密码修改失败，请重试。',
   },
   apiKeys: {
     common: {

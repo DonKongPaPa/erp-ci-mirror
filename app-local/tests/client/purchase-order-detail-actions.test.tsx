@@ -246,7 +246,7 @@ const DETAIL_ACTIONS: readonly { name: string; href: string }[] = [
   },
   {
     name: enUS.docPrint.print,
-    href: '/main/doc-print/purchase-receipt/RK-20261130-0001',
+    href: '/doc-print/purchase-receipt/RK-20261130-0001',
   },
 ];
 
@@ -294,7 +294,7 @@ describe('R-021 条目 11 采购订单详情下游动作', () => {
     // 必须落到未作废的 RK-20261130-0001，不是列表最前面的那个作废单。
     expect(print).toHaveAttribute(
       'href',
-      `/main/doc-print/purchase-receipt/${RECEIPT_ROW.docNo}`,
+      `/doc-print/purchase-receipt/${RECEIPT_ROW.docNo}`,
     );
   });
 

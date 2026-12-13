@@ -55,17 +55,23 @@ import { cn } from 'cn';
 
 declare module '@tanstack/react-table' {
   // A column declares which scroll edge to pin to with `meta: { sticky: 'left' | 'right' }`.
+  // `stickyHeader: false` keeps the body cells pinned but lets the header scroll with the
+  // table, for a wide list whose pinned header box would otherwise cover the header next to it.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface ColumnMeta<TData extends RowData, TValue> {
     readonly sticky?: 'left' | 'right';
+    readonly stickyHeader?: boolean;
   }
 }
 
 /** The classes that pin one column to an edge of the table's horizontal scroll container. */
 function stickyClassName<TData, TValue>(
   column: Column<TData, TValue>,
+  part: 'header' | 'cell',
 ): string {
   const sticky = column.columnDef.meta?.sticky;
+  if (part === 'header' && column.columnDef.meta?.stickyHeader === false)
+    return '';
   if (sticky === 'left')
     return 'sticky left-0 z-10 bg-card shadow-[8px_0_12px_-10px_var(--border)]';
   if (sticky === 'right')
@@ -811,7 +817,7 @@ export function DataTable<TData, TValue = unknown>({
                     <TableHead
                       key={header.id}
                       colSpan={header.colSpan}
-                      className={stickyClassName(header.column)}
+                      className={stickyClassName(header.column, 'header')}
                       aria-sort={
                         header.column.getCanSort()
                           ? header.column.getIsSorted() === 'asc'
@@ -868,7 +874,7 @@ export function DataTable<TData, TValue = unknown>({
                         {row.getVisibleCells().map((cell) => (
                           <TableCell
                             key={cell.id}
-                            className={stickyClassName(cell.column)}
+                            className={stickyClassName(cell.column, 'cell')}
                           >
                             {flexRender(
                               cell.column.columnDef.cell,

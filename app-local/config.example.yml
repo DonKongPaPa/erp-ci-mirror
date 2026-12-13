@@ -130,6 +130,7 @@ auth:
   emailAndPassword:
     enabled: true
     autoSignIn: true
+    # Self sign-up is closed by default when NODE_ENV=production; set disableSignUp: false there to open it.
   session:
     storeSessionInDatabase: true
 

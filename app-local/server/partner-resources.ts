@@ -383,17 +383,28 @@ const definePartnerResource = (id: 'customers' | 'suppliers') =>
           .grant('partnerContacts', writeContacts)
           .grant('partnerAddresses', updateAddresses),
       );
+    // 2026-12-13：出入库单要手选往来单位，但选单位的人不该拿到档案读权限。
+    // `options` 只覆盖 /customers/options 与 /suppliers/options 的摘要三列
+    // （id / code / name，不碰联系人、电话、地址与银行信息）；端点按 view 或
+    // options 任一放行，老角色仍只持 view，仓管只持 options。
+    const summary = partnerSummaryPermissions(id);
+    const withOptions = base.action('options', (action) =>
+      action
+        .title({ key: `authorization.${id}.actions.options`, ns: NAMESPACE })
+        .grant('businessEntities', summary.entity)
+        .grant('partners', summary.archive),
+    );
     // R-096 第二批：只有客户有这个窄读 —— 销售在客户详情里看本客户的开票与收款。
     // 框架要求每个动作至少授一条；这里只授两张单据表的四列（单号、日期、金额、备注），
     // 不授经办人、付款方、发票号码、明细与客户；端点另按客户过滤。
     return side
-      ? base.action('financeLedgerView', (action) =>
+      ? withOptions.action('financeLedgerView', (action) =>
           action
             .title({ key: `authorization.${id}.actions.financeLedgerView`, ns: NAMESPACE })
             .grant('incomeRecords', ledgerIncome)
             .grant('saleInvoiceRecords', ledgerInvoice),
         )
-      : base;
+      : withOptions;
   });
 
 export const customers = definePartnerResource('customers');

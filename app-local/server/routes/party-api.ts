@@ -54,19 +54,34 @@ export const objectResponse = (
 });
 
 /** 客户与供应商资源上的动作；financeLedgerView 只有客户有（R-096 第二批）。 */
-export type PartyAction = 'view' | 'create' | 'update' | 'financeLedgerView';
+export type PartyAction = 'view' | 'create' | 'update' | 'options' | 'financeLedgerView';
 
-/** 授权只问本侧资源；没有动作的人 403，回包不含内容。 */
+/**
+ * 授权只问本侧资源；没有动作的人 403，回包不含内容。
+ *
+ * `fallback` 只给窄端点用：`/customers/options`、`/suppliers/options` 按
+ * `view` 或 `options` 任一放行。老角色仍只持 `view`，仓管只持 `options`
+ * （只回摘要三列），两条路径互不扩权。
+ */
 export async function authorizeParty(
   context: PartyContext,
   domain: PartyDomain,
   action: PartyAction,
+  fallback?: PartyAction,
 ): Promise<void> {
-  const decision = await context.get('authz').authorize({
-    resource: { type: 'composite', id: domain },
-    action,
-  });
-  if (decision.effect === 'deny') throw new AuthorizationDeniedError(decision);
+  const decide = (wanted: PartyAction) =>
+    context.get('authz').authorize({
+      resource: { type: 'composite', id: domain },
+      action: wanted,
+    });
+  const decision = await decide(action);
+  if (decision.effect !== 'deny') return;
+  if (fallback !== undefined) {
+    const alternate = await decide(fallback);
+    if (alternate.effect !== 'deny') return;
+    throw new AuthorizationDeniedError(alternate);
+  }
+  throw new AuthorizationDeniedError(decision);
 }
 
 /** 规则码翻成 404 / 409 / 422，带本地化文案；不是 PartyRuleError 的原样抛。 */

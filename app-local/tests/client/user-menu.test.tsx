@@ -65,6 +65,22 @@ it('uses CJK name endings in the avatar while retaining the full account name an
   expect(trigger).not.toHaveTextContent('周');
 });
 
+it('puts the account security entry in the account menu for every signed-in user', async () => {
+  await renderAuthenticatedClient(
+    <AppThemeProvider>
+      <UserMenu />
+    </AppThemeProvider>,
+  );
+  const user = userEvent.setup();
+  await user.tab();
+  await user.keyboard('{Enter}');
+  const entry = await screen.findByRole('menuitem', {
+    name: 'Account security',
+  });
+  // 部署前缀由运行时给出，链接里只钉页面自己的地址。
+  expect(entry.getAttribute('href')).toMatch(/\/account\/security$/u);
+});
+
 it('R-032: puts the API keys entry in the account menu for every signed-in user', async () => {
   await renderAuthenticatedClient(
     <AppThemeProvider>
@@ -99,7 +115,9 @@ it('keeps the language and theme submenu triggers at a 44px hit area on a phone'
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Open account menu' }));
   for (const name of ['Language', 'Theme']) {
-    const item = await screen.findByRole('menuitem', { name: new RegExp(name) });
+    const item = await screen.findByRole('menuitem', {
+      name: new RegExp(name),
+    });
     expect(item).toHaveAttribute('data-slot', 'dropdown-menu-sub-trigger');
     expect(item).toHaveClass('max-md:min-h-[var(--tap-target)]');
   }

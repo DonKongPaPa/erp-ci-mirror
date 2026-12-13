@@ -3876,6 +3876,7 @@ const enUS = {
         view: 'View customers',
         create: 'Create customers',
         update: 'Update customers',
+        options: 'Pick customers (narrow)',
         financeLedgerView: 'View customer invoices and receipts (narrow)',
       },
     },
@@ -3886,6 +3887,7 @@ const enUS = {
         view: 'View suppliers',
         create: 'Create suppliers',
         update: 'Update suppliers',
+        options: 'Pick suppliers (narrow)',
       },
     },
     // R-071 item 3: contact records (customer contact records / report / follow-ups).
@@ -4050,6 +4052,22 @@ const enUS = {
   account: {
     ...systemEnUS.account,
     apiKeys: 'API keys',
+    security: 'Account security',
+  },
+  accountSecurity: {
+    title: 'Account security',
+    description:
+      'Change the password you use to sign in. Other devices will need to sign in again after the change.',
+    currentPassword: 'Current password',
+    newPassword: 'New password',
+    confirmPassword: 'Confirm new password',
+    mismatch: 'The new passwords do not match.',
+    tooShort: 'The new password must be at least 8 characters.',
+    tooLong: 'The new password must be at most 128 characters.',
+    submit: 'Change password',
+    submitting: 'Changing password…',
+    success: 'Password changed. Other devices need to sign in again.',
+    failed: 'The password could not be changed. Try again.',
   },
   apiKeys: {
     common: {

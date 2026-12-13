@@ -19,4 +19,5 @@ export const DOC_PRINT_REASON_PATHS = {
   work_order: 'work-order',
 } as const;
 
-export const DOC_PRINT_ROUTE_PATH = '/main/doc-print/:docType/:docNo';
+/** 应用内的打印地址模板；不写部署的 base path（/main 由路由的 basename 补上）。 */
+export const DOC_PRINT_ROUTE_PATH = '/doc-print/:docType/:docNo';

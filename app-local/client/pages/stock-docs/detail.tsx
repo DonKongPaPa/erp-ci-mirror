@@ -528,7 +528,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
         variant='outline'
         nativeButton={false}
         render={
-          <Link to={`/main/doc-print/${printPath}/${encodeURIComponent(doc.docNo)}`} />
+          <Link to={`/doc-print/${printPath}/${encodeURIComponent(doc.docNo)}`} />
         }
       >
         <ActionGlyph action='print' />

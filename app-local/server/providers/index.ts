@@ -16,6 +16,7 @@ import DocPrintProvider from './doc-print.js';
 import DepartmentMutationsProvider from './department-mutations.js';
 import DepartmentProvider from './departments.js';
 import DevToolsGuardProvider from './dev-tools-guard.js';
+import SelfSignUpNoticeProvider from './self-sign-up-notice.js';
 import DocumentCorrectionsProvider from './document-corrections.js';
 import EmployeesProvider from './employee-service.js';
 import FinanceProvider from './finance.js';
@@ -73,6 +74,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   // R-037 / R-073：生产常驻的启动守卫，排在最前面 —— 开发工具的开关在非开发环境写了开启，
   // 别的提供者还没启动就先失败。
   DevToolsGuardProvider,
+  // 生产环境显式打开自助注册时留一行启动提示；默认关闭时不发声。
+  SelfSignUpNoticeProvider,
   SubmissionProvider,
   // R-016：统一发号器，内部服务；没有页面与端点，顺序无关。
   CodesProvider,

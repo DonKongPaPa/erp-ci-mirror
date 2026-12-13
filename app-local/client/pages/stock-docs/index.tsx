@@ -128,7 +128,10 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
     const actions: ColumnDef<StockDocSummary> = {
       // ui-component-exception: 1280 宽下内容区只有 953px，入库/出库表需 1420px、溢出 467px，操作列在屏幕外；按 UX 阶段 3 设计固定在右侧，未溢出的列表不受影响（T1.5）。
       id: 'actions',
-      meta: { sticky: 'right' },
+      // 操作列表头也在滚动容器右缘固定时，它的实底会压住紧邻的「创建时间 / 应付合计」表头
+      // （2026-12-13 在 1440/1280 量到 37.9/53.6px 的矩形相交）。表头本身 sr-only，让它随表滚动；
+      // 行的操作格仍固定在右侧。
+      meta: { sticky: 'right', stickyHeader: false },
       header: () => <span className='sr-only'>{t('erp.fields.actions')}</span>,
       cell: ({ row }: CellContext<StockDocSummary, unknown>) => {
         const doc = row.original;

@@ -702,7 +702,7 @@ describe('RS-MFG-012：工单导出与打印', () => {
     await screen.findAllByText('GD-0001', {}, WAIT);
     const label = await screen.findByText('打印', {}, WAIT);
     expect(label.closest('a')?.getAttribute('href')).toBe(
-      '/main/doc-print/work-order/GD-0001',
+      '/doc-print/work-order/GD-0001',
     );
   });
 });

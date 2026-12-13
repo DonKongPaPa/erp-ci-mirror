@@ -1176,6 +1176,31 @@ describe('R-072 人员选项与草稿编辑', () => {
 });
 
 describe('R-076 详情打印痕迹', () => {
+  it('打印入口指向单层前缀的打印地址', async () => {
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'stock-docs/d1'
+        ? doc({ reason: 'purchase_receipt', status: 'posted', postedAt: at })
+        : lookups(call);
+    await renderAt('/inbound-orders/d1', {
+      unrestricted: false,
+      permissions: [
+        ...keeper.permissions,
+        permission('docPrintPurchaseReceipt', ['print']),
+      ],
+    });
+
+    expect(
+      await screen.findByRole(
+        'button',
+        { name: enUS.docPrint.print },
+        WAIT,
+      ),
+    ).toHaveAttribute(
+      'href',
+      '/doc-print/purchase-receipt/RK-20261127-0001',
+    );
+  });
+
   it('shows the print count and last printer, and refetches the detail when coming back', async () => {
     rememberPrintTrace('CK-20261127-0001', {
       printCount: 2,

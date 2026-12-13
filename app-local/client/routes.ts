@@ -2065,6 +2065,15 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     path: '/reports',
   },
   {
+    // 每个登录用户自己改口令。接口是框架的 POST /api/auth/change-password，只作用于
+    // 当前会话，所以像 inbox 一样不需要页面授权；入口在右上角账号菜单，不声明 navigation。
+    auth: 'required',
+    authz: 'skip',
+    componentLoader: () => import('./pages/account/security.js'),
+    name: 'accountSecurity',
+    path: '/account/security',
+  },
+  {
     // R-032「我的 API 密钥」：每个登录用户只管自己的密钥，接口只作用于本人。
     // 所以页面像 inbox 一样不需要页面授权；入口在右上角账号菜单，不声明 navigation。
     auth: 'required',
@@ -2076,10 +2085,21 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
   {
     // R-076：浏览器打印视图。不进侧栏，也不登记页面授权——进入时由视图按 docType
     // 检查对应的 print 动作；没有就显示 403，且不发取数请求。
+    // 路由不写部署的 base path（/main 由运行时还原），否则地址会多一层 /main。
     auth: 'required',
     authz: 'skip',
     componentLoader: () => import('./pages/doc-print/index.js'),
     name: 'docPrintView',
+    path: '/doc-print/:docType/:docNo',
+  },
+  {
+    // R-076：旧地址 `/main/main/doc-print/:docType/:docNo`（路由里多写过一层 /main，
+    // 经 basename 拼成双前缀）兼容跳转。查过二维码、导出、通知与打印版式，没有引用这个
+    // 地址；保留一条重定向，避免旧书签与旧链接跳回首页。
+    auth: 'required',
+    authz: 'skip',
+    componentLoader: () => import('./pages/doc-print/legacy-redirect.js'),
+    name: 'docPrintLegacyRedirect',
     path: '/main/doc-print/:docType/:docNo',
   },
   {

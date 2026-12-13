@@ -134,6 +134,9 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // R-023 复刻补齐（第三批）：内部生产完成授权的新种子，排在 202612010021 之后；随本片入库后不可改。
   '202612010022_seed_internal_production_complete_grant.ts':
     '1b3f8015770e06f9af220bb523ccd9376ea3dcf566ca8f273fe600082105367e',
+  // 2026-12-13：仓管选往来单位补 suppliers.options / customers.options 窄读的新种子，排在 202612130001 之后；随本片入库后不可改。
+  '202612130002_seed_partner_options_grants.ts':
+    'c1d0b96cd5f12e7aa83e06b80be9e309e202f7a8b61876f326d02602fc6dd178',
 };
 
 const RULE =

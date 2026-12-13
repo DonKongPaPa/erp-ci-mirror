@@ -195,6 +195,11 @@
       "tests/project/dev-tools-not-in-prod.test.ts",
       "tests/project/deploy-dist-configs.test.ts"
     ],
+    "configSamples": [
+      "tests/project/deploy-dist-configs.test.ts",
+      "tests/server/auth-email-config.test.ts",
+      "tests/server/config.test.ts"
+    ],
     "approvalTimeout": [
       "tests/database/r017-timeout.test.ts",
       "tests/database/r017-engine-concurrency.test.ts"
@@ -337,6 +342,15 @@
       "id": "importSamples",
       "paths": ["app-local/public/import-samples/*.csv"],
       "group": "importSamples"
+    },
+    {
+      "id": "configSamples",
+      "paths": [
+        "app-local/config.example.yml",
+        "app-local/config.prod.example.yml",
+        "app-local/config.test.example.yml"
+      ],
+      "group": "configSamples"
     },
     {
       "id": "staticAssetDelivery",

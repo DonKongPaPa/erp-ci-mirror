@@ -21,6 +21,8 @@ auth:
   emailAndPassword:
     enabled: true
     autoSignIn: true
+    # 自助注册默认关闭；要开放就显式改成 false（启动日志会提示生产环境的自助注册已打开）。
+    disableSignUp: true
   session:
     storeSessionInDatabase: true
 

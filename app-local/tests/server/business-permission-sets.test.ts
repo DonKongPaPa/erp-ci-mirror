@@ -15,6 +15,11 @@ import inventoryCostViewSeed, {
 import purchaseFromSalesSeed, {
   purchaseOptionsGrant,
 } from '../../database/main/seeds/202612010021_seed_purchase_from_sales.js';
+import partnerOptionsSeed, {
+  PARTNER_OPTIONS_GRANTS,
+  PARTNER_OPTIONS_TARGETS,
+  persistPartnerOptionsGrants,
+} from '../../database/main/seeds/202612130002_seed_partner_options_grants.js';
 import type { QueryAdapter } from '@nocobase/db';
 
 import businessPermissionSetsSeed, {
@@ -1009,6 +1014,10 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202612020001_seed_inspection_results_page_grants': Object.fromEntries(
     INSPECTION_RESULTS_PAGE_TARGETS.map((role) => [role, [inspectionResultsPageGrant]]),
   ),
+  // 2026-12-13：空值窗口的仓管选往来单位，只补两个 options 窄读；别的角色一行不动。
+  '202612130002_seed_partner_options_grants': {
+    warehouse: [...PARTNER_OPTIONS_GRANTS],
+  },
 };
 
 /** 基础种子里已有的角色取 expectedRoles；craft 由 022 建、planning 由 003 建、production 由 031 建。 */
@@ -1093,6 +1102,69 @@ test('R-013: declares the keys, titles and grants of the designed roles', () => 
     expect(set.title).toEqual(expected.title);
     expect(set.grants).toEqual(expected.grants);
   }
+});
+
+/** 2026-12-13：仓管选往来单位的两个窄读只由新种子声明，别的角色一份都不带。 */
+test('2026-12-13: the partner options seed declares two picker reads for warehouse only', () => {
+  expect(partnerOptionsSeed.name).toBe('202612130002_seed_partner_options_grants');
+  expect(PARTNER_OPTIONS_TARGETS).toEqual(['warehouse']);
+  expect(PARTNER_OPTIONS_GRANTS).toEqual([
+    { resource: { type: 'composite', id: 'suppliers' }, actions: [{ action: 'options' }] },
+    { resource: { type: 'composite', id: 'customers' }, actions: [{ action: 'options' }] },
+  ]);
+  // 原种子与别的补丁都不该声明 options：只有这一颗补选单位窄读。
+  for (const set of businessPermissionSets) {
+    for (const grant of set.grants) {
+      for (const action of grant.actions) expect(action.action).not.toBe('options');
+    }
+  }
+});
+
+test('2026-12-13: the partner options seed fills only the missing picker action and re-runs write nothing', async ({
+  connection,
+}) => {
+  // 启动时已按种子补过：重跑不写。
+  expect(await persistPartnerOptionsGrants(connection.query)).toEqual({
+    granted: [],
+    skipped: ['warehouse'],
+  });
+  // 只拿掉 suppliers.options，customers.options 留着：再跑只补缺的那一条。
+  const row = await connection.query
+    .selectFrom('authorizationPermissionSets')
+    .select(['grants'])
+    .where('key', '=', 'warehouse')
+    .executeTakeFirst();
+  const stored = JSON.parse(String(row?.grants)) as PermissionGrant[];
+  const withoutSupplierOptions = stored
+    .map((grant) => ({
+      ...grant,
+      actions: grant.resource.id === 'suppliers'
+        ? grant.actions.filter((action) => action.action !== 'options')
+        : grant.actions,
+    }))
+    .filter((grant) => grant.actions.length > 0);
+  await connection.query
+    .updateTable('authorizationPermissionSets')
+    .set({ grants: JSON.stringify(withoutSupplierOptions), updatedAt: new Date() })
+    .where('key', '=', 'warehouse')
+    .execute();
+  expect(await persistPartnerOptionsGrants(connection.query)).toEqual({
+    granted: ['warehouse'],
+    skipped: [],
+  });
+  const after = await connection.query
+    .selectFrom('authorizationPermissionSets')
+    .select(['grants'])
+    .where('key', '=', 'warehouse')
+    .executeTakeFirst();
+  const pickers = (JSON.parse(String(after?.grants)) as PermissionGrant[])
+    .filter((grant) => grant.resource.type === 'composite')
+    .flatMap((grant) => grant.actions.filter((action) => action.action === 'options'));
+  expect(pickers, '缺的那一条补回来即可，不重复追加').toHaveLength(2);
+  expect(await persistPartnerOptionsGrants(connection.query)).toEqual({
+    granted: [],
+    skipped: ['warehouse'],
+  });
 });
 
 /** R-064：原种子恢复成主线样子后，planning 与 sales 补丁只由新种子声明。 */

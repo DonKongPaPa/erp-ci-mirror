@@ -73,9 +73,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     }
 
     /** 先授权后校验：放在 apiValidator 之前的中间件，校验解出来的只会是已授权的请求。 */
-    const authorizeFirst = (action: PartyAction) =>
+    const authorizeFirst = (action: PartyAction, fallback?: PartyAction) =>
       async (context: PartyContext, next: () => Promise<void>): Promise<void> => {
-        await authorizeParty(context, domain, action);
+        await authorizeParty(context, domain, action, fallback);
         await next();
       };
 
@@ -136,7 +136,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Customers'],
         summary: 'Narrow customer picker for searchable selects',
         description:
-          'Requires customers.view. Returns only id, code and name; q matches name and code; never reads contacts, phone, email or address.',
+          'Requires customers.view or customers.options. Returns only id, code and name; q matches name and code; never reads contacts, phone, email or address. customers.options is the picker-only action for roles that choose a customer on a stock document without reading the archive.',
         operationId: 'listCustomerOptions',
         responses: {
           '200': objectResponse(CustomerOptionsSchema, 'One page of narrow customers'),
@@ -146,7 +146,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
-      authorizeFirst('view'),
+      authorizeFirst('view', 'options'),
       apiValidator('query', CustomerOptionsQuery),
       async (context) => {
         const query = context.req.valid('query');

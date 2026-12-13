@@ -15,11 +15,12 @@ import {
 } from '@nocobase/app-testing/client';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import DocPrintViewPage from '../../client/pages/doc-print/index.js';
+import DocPrintLegacyRedirect from '../../client/pages/doc-print/legacy-redirect.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
 /**
@@ -80,7 +81,7 @@ async function renderAt(path: string, grants: AuthorizationSnapshot) {
   return await renderWithApp(
     <AuthenticationProvider>
       <Routes>
-        <Route path='/main/doc-print/:docType/:docNo' element={<DocPrintViewPage />} />
+        <Route path='/doc-print/:docType/:docNo' element={<DocPrintViewPage />} />
       </Routes>
     </AuthenticationProvider>,
     {
@@ -99,7 +100,7 @@ async function renderAt(path: string, grants: AuthorizationSnapshot) {
   );
 }
 
-const pathOf = (type: string) => `/main/doc-print/${type}/${encodeURIComponent(docNo)}`;
+const pathOf = (type: string) => `/doc-print/${type}/${encodeURIComponent(docNo)}`;
 const dataCalls = (method: string) =>
   api.mock.calls.map(([call]) => call).filter(
     (call) => call.method === method && call.path.startsWith('doc-print/'),
@@ -216,4 +217,30 @@ it('点打印后计数当场加一并把痕迹留给详情', async () => {
   await waitFor(() => expect(screen.getByTestId('print-count')).toHaveTextContent('1'), WAIT);
   const stored = JSON.parse(sessionStorage.getItem(`nocobase.doc-print.trace:${docNo}`) ?? '{}') as Record<string, unknown>;
   expect(stored).toMatchObject({ printCount: 1, lastPrintedBy: 'u1', lastPrintedByName: '' });
+});
+
+/** 新地址落点：只记录路由解析后的 pathname，证明旧地址被换成了单层前缀。 */
+function DocPrintDestination() {
+  return <p data-testid='doc-print-destination'>{useLocation().pathname}</p>;
+}
+
+it('旧的双前缀地址跳到单层前缀的新地址', async () => {
+  await renderWithApp(
+    <Routes>
+      <Route path='/doc-print/:docType/:docNo' element={<DocPrintDestination />} />
+      <Route
+        path='/main/doc-print/:docType/:docNo'
+        element={<DocPrintLegacyRedirect />}
+      />
+    </Routes>,
+    {
+      route: `/main/doc-print/internal-use/${encodeURIComponent(docNo)}`,
+      namespace: packageMetadata.name,
+      namespaces: { [packageMetadata.name]: enUS },
+    },
+  );
+
+  expect(
+    await screen.findByTestId('doc-print-destination', {}, WAIT),
+  ).toHaveTextContent(`/doc-print/internal-use/${docNo}`);
 });

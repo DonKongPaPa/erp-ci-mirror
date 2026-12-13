@@ -6,7 +6,7 @@ import {
 } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
-import { KeyRound, LogOut, UserRound } from 'lucide-react';
+import { KeyRound, LogOut, ShieldCheck, UserRound } from 'lucide-react';
 import { createElement, useState, type ReactElement } from 'react';
 import { Link } from 'react-router';
 
@@ -112,6 +112,14 @@ export function UserMenu(): ReactElement {
         </div>
         {section}
         <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className='gap-2'
+          closeOnClick
+          render={<Link to='/account/security' />}
+        >
+          <ShieldCheck className='size-4' />
+          {t('account.security', { defaultValue: 'Account security' })}
+        </DropdownMenuItem>
         <DropdownMenuItem
           className='gap-2'
           closeOnClick
