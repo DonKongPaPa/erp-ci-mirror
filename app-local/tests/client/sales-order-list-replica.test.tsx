@@ -311,6 +311,10 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
       (call) => call.path === 'person-options',
     );
     expect(personCalls.length).toBeGreaterThan(0);
+    // D1：回显请求的 pageSize 必须与端点上限一致（20），不能落回默认的 100。
+    expect(
+      personCalls.every((call) => call.query.pageSize === '20'),
+    ).toBe(true);
     expect(
       personCalls.every((call) => String(call.query?.userId ?? '') !== ''),
     ).toBe(true);

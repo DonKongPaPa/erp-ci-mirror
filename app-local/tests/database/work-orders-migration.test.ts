@@ -79,7 +79,7 @@ describe('R-023 W3-3/W3-4 工单与报工的迁移', () => {
       const decimalOf = async (table: string, column: string) => {
         const result = await knex.raw<{ rows?: { numeric_precision: number; numeric_scale: number }[] }>(
           `select numeric_precision, numeric_scale from information_schema.columns
-            where table_name = ? and column_name = ?`,
+            where table_schema = current_schema() and table_name = ? and column_name = ?`,
           [table, column],
         );
         return {
@@ -154,7 +154,7 @@ describe('R-023 W3-3/W3-4 工单与报工的迁移', () => {
       const decimalOf = async (column: string) => {
         const result = await knex.raw<{ rows?: { numeric_precision: number; numeric_scale: number }[] }>(
           `select numeric_precision, numeric_scale from information_schema.columns
-            where table_name = 'work_reports' and column_name = ?`,
+            where table_schema = current_schema() and table_name = 'work_reports' and column_name = ?`,
           [column],
         );
         return {

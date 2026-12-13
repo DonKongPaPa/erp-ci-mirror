@@ -325,7 +325,9 @@ export function MesSettingsList({
         {
           id: 'managerUserId',
           header: t('mesSettings.fields.manager'),
-          cell: ({ row }) => labelOrDash(row.original.managerUserId),
+          // D3：负责人列显示读端点带回的姓名；没有负责人（或姓名取不到）时画破折号。
+          // 不再用 labelOrDash(managerUserId)：15 位数字形标识不是 UUID，会被原样画出来。
+          cell: ({ row }) => row.original.managerName ?? DASH,
         },
         {
           id: 'workerCount',

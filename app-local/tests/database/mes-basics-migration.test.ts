@@ -63,7 +63,7 @@ describe('R-023 W3-1 基础设置的迁移', () => {
       const decimalOf = async (table: string, column: string) => {
         const result = await knex.raw<{ rows?: { numeric_precision: number; numeric_scale: number }[] }>(
           `select numeric_precision, numeric_scale from information_schema.columns
-            where table_name = ? and column_name = ?`,
+            where table_schema = current_schema() and table_name = ? and column_name = ?`,
           [table, column],
         );
         return {
@@ -118,7 +118,7 @@ describe('R-023 W3-1 基础设置的迁移', () => {
       });
       const types = await knex.raw<{ rows?: { column_name: string; data_type: string }[] }>(
         `select column_name, data_type from information_schema.columns
-          where table_name = 'work_centers'`,
+          where table_schema = current_schema() and table_name = 'work_centers'`,
       );
       expect(
         Object.fromEntries((types.rows ?? []).map((row) => [row.column_name, row.data_type])),

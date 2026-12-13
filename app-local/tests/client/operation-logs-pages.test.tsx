@@ -300,6 +300,10 @@ describe('global operation log query page (R-079)', () => {
     // 回显用显式 userId 取一次；不带 q、也不带 userId 的枚举一条都不能有。
     const personCalls = callsOf('person-options');
     expect(personCalls.length).toBeGreaterThan(0);
+    // D1：回显请求的 pageSize 必须与端点上限一致（20），不能落回默认的 100。
+    expect(
+      personCalls.every((call) => call.query.pageSize === '20'),
+    ).toBe(true);
     expect(
       personCalls.every((call) => String(call.query?.userId ?? '') !== ''),
     ).toBe(true);

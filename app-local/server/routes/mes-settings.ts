@@ -212,9 +212,16 @@ export const UpdateWorkTimeBody = CreateWorkTimeBody.partial()
   .extend({ active: z.boolean().optional() })
   .passthrough();
 
-/** passthrough：路由要先看见不可改的 code/docNo，不能让 zod 静默剥掉。 */
+/**
+ * passthrough：路由要先看见不可改的 code/docNo，不能让 zod 静默剥掉。
+ * `managerUserId` 单独放开 `null`（清空负责人）；其余标识类字段仍用 `optionalId`，
+ * 建、列查询、工价、批量更新都不受影响。
+ */
 export const UpdateMesBody = CreateMesBody.partial()
-  .extend({ active: z.boolean().optional() })
+  .extend({
+    active: z.boolean().optional(),
+    managerUserId: z.string().min(1).max(64).nullable().optional(),
+  })
   .passthrough();
 
 export const UpdateRuleBody = z.object({

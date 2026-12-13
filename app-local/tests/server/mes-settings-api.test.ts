@@ -366,6 +366,86 @@ test('R028 尾巴 B: 工作中心读端点只多回一个 managerName，响应�
   expect(text.includes(username)).toBe(false);
 });
 
+test('R028 尾巴 C: 工作中心负责人可以被 null 清空，不带这个键保持原值', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const managerName = '工作中心负责人乙';
+  const username = unique('wcmgr2');
+  const created = await admin.fetch('/users', write({
+    name: managerName,
+    username,
+    email: `${username.toLowerCase()}@example.test`,
+    password: PASSWORD,
+    roleScopes: { app: ['production'] },
+  }));
+  expect(created.status, `建负责人失败：${await created.clone().text()}`).toBe(201);
+  const managerUserId = String(((await jsonOf(created)).data as Row).id);
+
+  const center = await jsonOf(await admin.fetch('/work-centers', write({
+    code: unique('WC'),
+    name: '可清空负责人的工作中心',
+    managerUserId,
+    workerCount: 2,
+  })));
+  expect(center.managerUserId).toBe(managerUserId);
+
+  // 不带这个键：保持原值。
+  const renamed = await admin.fetch(`/work-centers/${String(center.id)}`, write({
+    name: '改过名的工作中心',
+  }, 'PATCH'));
+  expect(renamed.status, `改名失败：${await renamed.clone().text()}`).toBe(200);
+  const kept = await jsonOf(renamed);
+  expect(kept.name).toBe('改过名的工作中心');
+  expect(kept.managerUserId).toBe(managerUserId);
+  // 读端点（不是 PATCH 响应）带回负责人姓名；姓名仍指向原负责人。
+  const afterRename = await jsonOf(
+    await admin.fetch('/work-centers?active=all', get()),
+  );
+  const keptRow = (afterRename.items as Row[]).find(
+    (one) => one.id === center.id,
+  )!;
+  expect(keptRow.managerUserId).toBe(managerUserId);
+  expect(keptRow.managerName).toBe(managerName);
+
+  // null：清空。
+  const cleared = await admin.fetch(`/work-centers/${String(center.id)}`, write({
+    managerUserId: null,
+  }, 'PATCH'));
+  expect(cleared.status, `清空负责人失败：${await cleared.clone().text()}`).toBe(200);
+  const clearedBody = await jsonOf(cleared);
+  expect(clearedBody.managerUserId).toBeNull();
+  // PATCH 响应本来就不带 managerName（读端点才带）；清空后的姓名由下面的读回断言。
+  const body = await jsonOf(await admin.fetch('/work-centers?active=all', get()));
+  const row = (body.items as Row[]).find((one) => one.id === center.id)!;
+  expect(row.managerUserId).toBeNull();
+  expect(row.managerName).toBeNull();
+});
+
+test('R028 尾巴 C: 工作中心更新仍拒绝不存在的记录标识与空负责人标识', async ({
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const center = await jsonOf(await admin.fetch('/work-centers', write({
+    code: unique('WC'),
+    name: '校验标识的工作中心',
+  })));
+
+  // 记录标识不存在：schema 放行 null 之后仍然要走到服务层的 404。
+  const missing = await admin.fetch(`/work-centers/${randomUUID()}`, write({
+    managerUserId: null,
+  }, 'PATCH'));
+  expect(missing.status, `未知记录：${await missing.clone().text()}`).toBe(404);
+  expect((await jsonOf(missing)).error?.reason).toBe('MES_NOT_FOUND');
+
+  // 负责人标识不是合法字符串（空串）：仍然被路由 schema 拒绝。
+  const empty = await admin.fetch(`/work-centers/${String(center.id)}`, write({
+    managerUserId: '',
+  }, 'PATCH'));
+  expect(empty.status, `空标识：${await empty.clone().text()}`).toBe(400);
+  expect((await jsonOf(empty)).error?.reason).toBe('INVALID_INPUT');
+});
+
 test('RS-MFG-009: 工价列表回物料与工序摘要，价格仍按 priceView 裁', async ({
   testApp,
 }) => {

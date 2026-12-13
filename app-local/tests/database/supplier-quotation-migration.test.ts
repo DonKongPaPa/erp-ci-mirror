@@ -58,7 +58,8 @@ describe('复刻补齐：供应商报价表', () => {
         rows?: readonly { numeric_precision: number; numeric_scale: number }[];
       }>(
         `select numeric_precision, numeric_scale from information_schema.columns
-         where table_name = 'supplier_quotations' and column_name = 'tax_included_price'`,
+         where table_schema = current_schema() and table_name = 'supplier_quotations'
+           and column_name = 'tax_included_price'`,
       );
       expect(numeric.rows?.[0]).toEqual({
         numeric_precision: 18, numeric_scale: 4,
@@ -83,10 +84,13 @@ describe('复刻补齐：供应商报价表', () => {
       await expectCollection('supplierQuotations').toHaveIndex(['itemId', 'supplierId']);
       await expectCollection('supplierQuotations').toHaveIndex(['sourceKey']);
       // 部分唯一：只约束 sourceKey IS NOT NULL 的行，原生 SQL 才能看到 WHERE 子句。
+      // 必须限定 schemaname：测试文件各用一个 schema、同一个库里并发，别的文件收尾时正在删的 schema 里
+      // 有同名索引，不带限定会读到它，pg_indexes 展开时那个关系已经没了就报
+      // 「could not open relation」（2026-12-14 镜像全量红过一次）。
       const partial = await knex.raw<{
         rows?: readonly { indexdef: string }[];
       }>(
-        'select indexdef from pg_indexes where indexname = ?',
+        'select indexdef from pg_indexes where schemaname = current_schema() and indexname = ?',
         ['uq_supplier_quotations_source_key'],
       );
       expect(partial.rows?.[0]?.indexdef ?? '').toMatch(/unique/iu);

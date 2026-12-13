@@ -323,6 +323,9 @@ export function usePersonOption(
   const page = useOptionPage<PersonOption>(
     `person-options?userId=${encodeURIComponent(userId)}`,
     enabled && userId !== '',
+    // D1：回显走同一个端点，pageSize 上限也是 20；不传就落到默认的 100，
+    // 端点回 400，控件退回「请选择」。
+    PERSON_PAGE_SIZE,
   );
   return page.items?.[0];
 }

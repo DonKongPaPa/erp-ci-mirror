@@ -761,6 +761,62 @@ describe('MES 设置的档案下拉与显示状态开关', () => {
     ).toHaveLength(0);
   });
 
+  it('工作中心列表的负责人列显示姓名，不出现裸标识', async () => {
+    // 15 位数字形标识：labelOrDash 只隐藏 UUID，旧写法会把它原样画出来。
+    const numericId = '531018760021505';
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'work-centers')
+        return PAGE({
+          ...WORK_CENTER,
+          managerUserId: numericId,
+          managerName: 'Sample Manager',
+        });
+      return notFound();
+    };
+    await renderAt('/mes/work-centers', reader);
+    expect(await screen.findByText('Sample Manager', {}, WAIT)).toBeVisible();
+    expect(screen.queryByText(numericId)).not.toBeInTheDocument();
+  });
+
+  it('清空工作中心负责人后保存提交 managerUserId: null', async () => {
+    const user = userEvent.setup();
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'work-centers')
+        return PAGE({ ...WORK_CENTER, managerName: 'Sample Manager' });
+      if (call.method === 'PATCH' && call.path === 'work-centers/wc1')
+        return {
+          ...WORK_CENTER,
+          managerUserId: null,
+          managerName: null,
+          ...call.json,
+        };
+      return notFound();
+    };
+    await renderAt('/mes/work-centers/wc1/edit', admin);
+    const manager = await screen.findByRole(
+      'combobox',
+      { name: L.fields.manager },
+      WAIT,
+    );
+    await waitFor(() => expect(manager).toHaveTextContent('Sample Manager'), WAIT);
+    await user.click(
+      screen.getByRole('button', { name: enUS.erp.archiveSelect.clear }),
+    );
+    await user.click(
+      await screen.findByRole(
+        'button',
+        { name: enUS.erp.actions.save },
+        WAIT,
+      ),
+    );
+    await waitFor(() => {
+      const patched = calls().find(
+        (call) => call.method === 'PATCH' && call.path === 'work-centers/wc1',
+      );
+      expect(patched?.json).toMatchObject({ managerUserId: null });
+    }, WAIT);
+  });
+
   it('班组长下拉选中后提交的是人员标识', async () => {
     const user = userEvent.setup();
     await renderAt('/mes/work-centers/new', admin);
