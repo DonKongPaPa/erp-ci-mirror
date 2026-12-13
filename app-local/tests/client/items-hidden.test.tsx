@@ -229,13 +229,12 @@ describe('R019-06 物料设为隐藏', () => {
     ).toHaveTextContent('Hidden');
 
     const menu = await openRowMenu();
+    // 先等到菜单里确实有「取消隐藏」，再断言「设为隐藏」不在：断言不出现，前面要有稳态动作。
+    const unhide = await within(menu).findByRole('menuitem', { name: 'Unhide' });
     expect(
-      // eslint-disable-next-line app-local/no-sync-query-after-action -- 菜单已 await 到稳定态，这里断言隐藏行没有「设为隐藏」入口
       within(menu).queryByRole('menuitem', { name: 'Set hidden' }),
     ).toBeNull();
-    await userEvent.click(
-      within(menu).getByRole('menuitem', { name: 'Unhide' }),
-    );
+    await userEvent.click(unhide);
 
     await waitFor(
       () => expect(patches().map((call) => [call.path, call.json])).toEqual([
