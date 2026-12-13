@@ -11,6 +11,7 @@
     "tests/project/gate-fast-stage.test.ts": "读 .agents/rules/verification.md 的闸门分阶段规则；APP_LOCAL_EXCLUDED 有意不导出。",
     "tests/project/sync-query-guard.test.ts": "读 .agents/rules/verification.md（镜像不带 .agents/）；APP_LOCAL_EXCLUDED 有意不导出。",
     "tests/project/test-tiering.test.ts": "读 wiki/ 的测试分流台账与设计文档；APP_LOCAL_EXCLUDED 有意不导出。",
+    "tests/project/schema-mermaid.test.ts": "读 scripts/dev/schema-mermaid.mjs 与 raw/数模设计/ 的生成物（镜像里两处都没有）；APP_LOCAL_EXCLUDED 有意不导出，登记只为让快速闸门选到它。",
     "tests/client/material-shortage-registration.test.ts": "模块顶层读 HANDOFF/tasks/feature-registry.json（镜像不带 HANDOFF/）；APP_LOCAL_EXCLUDED 有意不导出。"
   },
   "entries": [
@@ -238,6 +239,18 @@
       ]
     },
     {
+      "id": "schemaMermaid",
+      "sources": [
+        "app-local/server/routes/*-schemas.ts",
+        "app-local/server/routes/schemas.ts",
+        "app-local/tests/database/__snapshots__/schema-snapshot.test.ts.snap",
+        "app-local/server/providers/*.ts"
+      ],
+      "tests": [
+        "tests/project/schema-mermaid.test.ts"
+      ]
+    },
+    {
       "id": "demoCoverage",
       "sources": [
         "app-local/server/providers/items.ts",
@@ -249,6 +262,16 @@
       ],
       "tests": [
         "tests/project/demo-coverage.test.ts"
+      ]
+    },
+    {
+      "id": "routeOutlets",
+      "sources": [
+        "app-local/client/routes.ts",
+        "app-local/client/routing/**"
+      ],
+      "tests": [
+        "tests/client/route-outlet-guard.test.ts"
       ]
     }
   ]

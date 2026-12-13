@@ -157,6 +157,7 @@ const text = (value: unknown): string => {
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return JSON.stringify(value);
 };
+const round2 = (value: number): number => Math.round(value * 100) / 100;
 const dateOf = (value: string | Date | null | undefined): string =>
   value === null || value === undefined ? '' : dateOnly(value);
 const dayDiff = (later: string, earlier: string): number =>
@@ -343,7 +344,8 @@ function purchaseOrderQuery(filters: Readonly<Record<string, FilterValue>>) {
     ...(single(filters.supplier) === undefined ? {} : { partnerId: single(filters.supplier) }),
     ...(single(filters.project) === undefined ? {} : { projectCode: single(filters.project) }),
     ...(single(filters.salesperson) === undefined ? {} : { handlerUserId: single(filters.salesperson) }),
-    ...(range === undefined ? {} : range),
+    // 报表的「时间」是业务日期 orderDate，不是录入时间；下推与内存匹配用同一口径。
+    ...(range === undefined ? {} : { ...range, dateField: 'orderDate' as const }),
   };
 }
 
@@ -505,7 +507,7 @@ export class DatabaseReportEngine {
   private readonly sources: Readonly<Record<string, ReportSource>>;
 
   public constructor(private readonly services: ReportEngineServices) {
-    const { orderReader, stockReader, stockReports, financeReader, reconciliationReader, orderLedger, returnsReader, inspectionReader, quotationReader } = services;
+    const { orderReader, stockReader, stockReports, financeReader, reconciliationReader, orderLedger, inspectionReader, quotationReader } = services;
     const loadCategoryIds = async (): Promise<ReadonlyMap<string, string>> =>
       await categoryIdsByItem(await this.services.database.connection().client<Knex>());
     /** 物品主档的显示字段：编码、规格、单位名称、品牌、制造商型号；按 id 批量查一次。 */
@@ -525,6 +527,31 @@ export class DatabaseReportEngine {
         brand: row.brand ?? '', manufacturerModel: row.manufacturerModel ?? '',
       }]));
     };
+    /**
+     * 退货数量：过账退货生成的库存单据带 return_doc_id，并继承了来源订单。
+     * 采5 / 销9 与采2 的退货金额都按这份「订单 + 物品」的已过账退货数量算，
+     * 不另读一遍退货单（退货单列表不带头行明细）。已过账退货不可作废，不另判状态。
+     */
+    const loadReturnedQty = async (
+      kind: 'purchase' | 'sales',
+    ): Promise<ReadonlyMap<string, number>> => {
+      const knex = await this.services.database.connection().client<Knex>();
+      const rows: { orderId: string | null; itemId: string; qty: string | number }[] =
+        await knex('stock_docs as d')
+          .join('stock_doc_lines as l', 'l.doc_id', 'd.id')
+          .whereNotNull('d.return_doc_id')
+          .where('d.status', 'posted')
+          .where('d.source_type', kind === 'purchase' ? 'purchase_order' : 'sales_order')
+          .select('d.source_id as orderId', 'l.item_id as itemId', 'l.qty as qty');
+      const totals = new Map<string, number>();
+      for (const row of rows) {
+        if (row.orderId === null) continue;
+        const key = `${row.orderId}|${row.itemId}`;
+        totals.set(key, (totals.get(key) ?? 0) + num(row.qty));
+      }
+      return totals;
+    };
+
     /**
      * 采5 合格率的判定数：按采购订单 + 物品一次批量聚合 IQC 检验明细，避免逐行查库。
      * 只取 IQC 检验单，作废单不计；未完成的检验单按当前明细取数，与采8 的口径一致。
@@ -572,6 +599,7 @@ export class DatabaseReportEngine {
       const categoryById = await loadCategoryIds();
       const itemInfo = await loadItemInfo();
       const inspectionTotals = await loadInspectionTotals();
+      const returnedByLine = await loadReturnedQty('purchase');
       const orders = (await allPages((page) => orderReader.list('purchase', {
         ...purchaseOrderQuery(filters), page,
       }, withPrice))).filter((order) => order.status !== 'draft' && order.status !== 'cancelled');
@@ -605,7 +633,8 @@ export class DatabaseReportEngine {
             purchaseAmount: line.taxIncludedAmount ?? null,
             orderCount: 1,
             receivedQty: received, actualQty: received,
-            returnQty: 0, pendingQty: Math.max(0, totalQty - received),
+            returnQty: returnedByLine.get(`${order.id}|${String(line.itemId)}`) ?? 0,
+            pendingQty: Math.max(0, totalQty - received),
             qualifiedRate,
             qualifiedQty: judged?.qualified ?? 0,
             unqualifiedQty: judged?.unqualified ?? 0,
@@ -620,12 +649,15 @@ export class DatabaseReportEngine {
       const withPrice = await allows('salesOrders.viewPrice');
       const categoryById = await loadCategoryIds();
       const itemInfo = await loadItemInfo();
+      const returnedByLine = await loadReturnedQty('sales');
       const orders = (await allPages((page) => orderReader.list('sales', {
         ...purchaseOrderQuery(filters), page,
       }, withPrice))).filter((order) => order.status !== 'draft' && order.status !== 'cancelled');
       const rows: SourceRow[] = [];
       for (const order of orders) {
         const detail = await orderReader.detail('sales', order.id, withPrice);
+        // 销4 的已收 / 待收是订单头金额：同一订单多行时只在第一行带出，避免按行重复求和。
+        let firstLine = true;
         for (const line of detail?.lines ?? []) {
           const totalQty = num(line.qty);
           const shipped = num(line.shippedQty);
@@ -645,10 +677,13 @@ export class DatabaseReportEngine {
             amount: line.taxIncludedAmount ?? null,
             orderCount: 1,
             shippedQty: shipped, actualQty: shipped,
-            returnQty: 0, pendingQty: Math.max(0, totalQty - shipped),
-            receivedAmount: order.receivedAmount ?? 0,
-            unreceivedAmount: Math.max(0, num(order.payableTotal) - num(order.receivedAmount)),
+            returnQty: returnedByLine.get(`${order.id}|${String(line.itemId)}`) ?? 0,
+            pendingQty: Math.max(0, totalQty - shipped),
+            receivedAmount: firstLine ? num(order.receivedAmount) : 0,
+            unreceivedAmount: firstLine
+              ? Math.max(0, num(order.payableTotal) - num(order.receivedAmount)) : 0,
           });
+          firstLine = false;
         }
       }
       return rows;
@@ -661,13 +696,7 @@ export class DatabaseReportEngine {
       const orders = (await allPages((page) => orderReader.list(kind, {
         ...purchaseOrderQuery(filters), page,
       }, withPrice))).filter((order) => order.status !== 'draft' && order.status !== 'cancelled');
-      const returns = await allPages((page) => returnsReader.list(kind, { page, pageSize: 1000 }));
-      const returnsByOrder = new Map<string, number>();
-      for (const doc of returns) {
-        if (doc.status !== 'posted') continue; // 作废与未过账不计
-        const qty = doc.lines.reduce((sum, line) => sum + num(line.returnQty), 0);
-        returnsByOrder.set(doc.sourceId, (returnsByOrder.get(doc.sourceId) ?? 0) + qty);
-      }
+      const returnedByLine = await loadReturnedQty(kind);
       // RS-FIN-019：采购侧的入库日期取该订单最近一张已过账采购入库单的单据日期。
       // 库存单据行没有 sourceLineId（见 order-progress），只能按订单头取最近一次入库。
       const receivedOnByOrder = new Map<string, string>();
@@ -700,7 +729,25 @@ export class DatabaseReportEngine {
         const paid = purchase ? order.paidAmount : num(order.receivedAmount);
         const invoiced = order.invoicedAmount;
         const total = num(order.payableTotal);
-        const returned = returnsByOrder.get(order.id) ?? 0;
+        const doneByLine = (line: { receivedQty?: number; shippedQty?: number }) =>
+          num(purchase ? line.receivedQty : line.shippedQty);
+        const returnedByOrderLine = (line: { itemId: string }) =>
+          returnedByLine.get(`${order.id}|${String(line.itemId)}`) ?? 0;
+        const returned = lines.reduce((sum, line) => sum + returnedByOrderLine(line), 0);
+        // 采2 的金额列：已入库 / 退货 / 未入库都按含税单价 × 数量。
+        // 拿不到价格时给 null（对应列还会被 viewPrice 裁掉），不拿别的金额冒充。
+        const receivedStockAmount = withPrice
+          ? round2(lines.reduce((sum, line) => sum + doneByLine(line) * num(line.price), 0))
+          : null;
+        const returnAmount = withPrice
+          ? round2(lines.reduce((sum, line) => sum + returnedByOrderLine(line) * num(line.price), 0))
+          : null;
+        const unreceivedStockAmount = withPrice
+          ? round2(lines.reduce(
+            (sum, line) => sum + Math.max(0, num(line.qty) - doneByLine(line)) * num(line.price),
+            0,
+          ))
+          : null;
         const base: SourceRow = {
           orderId: order.id,
           date: order.orderDate,
@@ -714,6 +761,7 @@ export class DatabaseReportEngine {
           qty: totalQty,
           amount: withPrice ? total : 0,
           receivedQty: doneQty, shippedQty: doneQty, returnQty: returned,
+          receivedStockAmount, returnAmount, unreceivedStockAmount,
           unreceivedQty: Math.max(0, totalQty - doneQty),
           unshippedQty: Math.max(0, totalQty - doneQty),
           paidAmount: paid, receivedAmount: paid,
@@ -800,24 +848,78 @@ export class DatabaseReportEngine {
           });
         }
       }
-      if (definition.key === 'stock_summary') {
-        const dateRange = dayRange(filters.date);
-        const transactions = await allPages((page) => stockReader.listTransactions({
-          page, pageSize: 1000,
-          ...(dateRange === undefined ? {} : dateRange),
-        }));
-        const movement = new Map<string, number>();
-        for (const transaction of transactions) {
-          const key = `${transaction.itemId}|${transaction.warehouseId}`;
-          movement.set(key, (movement.get(key) ?? 0) + num(transaction.qtyDelta));
+      if (definition.key !== 'stock_summary') return rows;
+      /**
+       * 入4 的期初 / 期末按单据业务日期（stock_docs.docDate）算，与 入1–入3 的
+       * 时间筛选同一口径：期初 = 区间开始前所有已过账流水之和；期末 = 期初 +
+       * 区间内入库 − 区间内出库。流水表只有过账时刻，业务日期在单据头上，按单号关联。
+       */
+      const dateRange = dayRange(filters.date);
+      const knex = await this.services.database.connection().client<Knex>();
+      const transactions: {
+        docId: string; itemId: string; warehouseId: string;
+        docType: string; qtyDelta: string | number; docDate: string | Date | null;
+      }[] = await knex('stock_transactions as t')
+        .join('stock_docs as d', 'd.id', 't.doc_id')
+        .select(
+          't.doc_id as docId', 't.item_id as itemId', 't.warehouse_id as warehouseId',
+          'd.doc_type as docType', 't.qty_delta as qtyDelta', 'd.doc_date as docDate',
+        );
+      const balances = new Map<string, {
+        opening: number; inQty: number; outQty: number;
+        inDocs: Set<string>; outDocs: Set<string>;
+      }>();
+      for (const transaction of transactions) {
+        const day = dateOf(transaction.docDate);
+        const before = dateRange !== undefined && day < dateRange.from;
+        const within = dateRange === undefined || (day >= dateRange.from && day <= dateRange.to);
+        if (!before && !within) continue;
+        const key = `${transaction.itemId}|${transaction.warehouseId}`;
+        const entry = balances.get(key) ?? {
+          opening: 0, inQty: 0, outQty: 0, inDocs: new Set<string>(), outDocs: new Set<string>(),
+        };
+        if (before) entry.opening += num(transaction.qtyDelta);
+        else if (transaction.docType === 'in') {
+          entry.inQty += Math.abs(num(transaction.qtyDelta));
+          entry.inDocs.add(String(transaction.docId));
+        } else {
+          entry.outQty += Math.abs(num(transaction.qtyDelta));
+          entry.outDocs.add(String(transaction.docId));
         }
-        for (const row of rows) {
-          const key = `${text(row.item)}|${text(row.warehouse)}`;
-          row.closingQty = movement.get(key) ?? 0;
-          row.openingQty = row.closingQty - num(row.inQty) + num(row.outQty);
-        }
+        balances.set(key, entry);
       }
-      return rows;
+      // 入库均价与金额仍按区间内单据行的含税金额汇总；没有价格权限时两项都给 0。
+      const prices = new Map<string, { amount: number; inAmount: number; inQty: number }>();
+      for (const row of rows) {
+        const key = `${text(row.item)}|${text(row.warehouse)}`;
+        const entry = prices.get(key) ?? { amount: 0, inAmount: 0, inQty: 0 };
+        entry.amount += num(row.amount);
+        if (num(row.inQty) > 0) {
+          entry.inAmount += num(row.amount);
+          entry.inQty += num(row.inQty);
+        }
+        prices.set(key, entry);
+      }
+      return [...balances.entries()].map(([key, entry]) => {
+        const separator = key.indexOf('|');
+        const itemId = key.slice(0, separator);
+        const warehouseId = key.slice(separator + 1);
+        const price = prices.get(key);
+        return {
+          date: dateRange?.from ?? '',
+          itemCategory: categoryById.get(itemId) ?? '',
+          item: itemId, warehouse: warehouseId, project: '', status: 'posted',
+          openingQty: round2(entry.opening),
+          inQty: round2(entry.inQty),
+          outQty: round2(entry.outQty),
+          closingQty: round2(entry.opening + entry.inQty - entry.outQty),
+          inCount: entry.inDocs.size,
+          outCount: entry.outDocs.size,
+          avgPrice: withPrice && (price?.inQty ?? 0) > 0
+            ? round2((price?.inAmount ?? 0) / (price?.inQty ?? 1)) : 0,
+          amount: withPrice ? round2(price?.amount ?? 0) : 0,
+        };
+      });
     };
     /**
      * RS-RPT-026：报表中心的批次 / 呆滞料查询表直接调 INV 独立页用的 provider，
@@ -870,30 +972,72 @@ export class DatabaseReportEngine {
     };
     const financeRecords: ReportSource = async ({ definition, filters }) => {
       const query = financeQuery(filters);
+      const knex = await this.services.database.connection().client<Knex>();
+      /**
+       * 本币折算：R-065 的四张单据只存 currencyCode（null = 本币），没有汇率 / 牌价列，
+       * 本应用也没有汇率表（R-065「不做多币种，只在单据留币种列」）。取不到汇率时按 1，
+       * 即本币金额 = 原币金额；以后单据上有了汇率，只改这一处。
+       */
+      const rateOf = (_currencyCode: string | null | undefined): number => 1;
+      const local = (amount: number, currencyCode: string | null | undefined): number =>
+        round2(amount * rateOf(currencyCode));
+      /** 财2 / 财3 的订单含税总金额：单据行只存优惠后金额，含税总金额要按订单号回查订单头。 */
+      const purchaseInfo = async (ids: readonly string[]): Promise<ReadonlyMap<string, {
+        orderNo: string; taxIncludedTotal: number | null;
+      }>> => {
+        const info = new Map<string, { orderNo: string; taxIncludedTotal: number | null }>();
+        if (ids.length === 0) return info;
+        const found = await knex('purchase_orders')
+          .select('id', 'order_no', 'tax_included_total')
+          .whereIn('id', [...new Set(ids)]) as
+          { id: string; order_no: string; tax_included_total: string | number | null }[];
+        for (const row of found) info.set(String(row.id), {
+          orderNo: String(row.order_no),
+          taxIncludedTotal: row.tax_included_total === null ? null : num(row.tax_included_total),
+        });
+        return info;
+      };
+      const salesInfo = async (ids: readonly string[]): Promise<ReadonlyMap<string, {
+        orderNo: string; taxIncludedTotal: number | null;
+      }>> => {
+        const info = new Map<string, { orderNo: string; taxIncludedTotal: number | null }>();
+        if (ids.length === 0) return info;
+        const found = await knex('sales_orders')
+          .select('id', 'order_no', 'tax_included_total')
+          .whereIn('id', [...new Set(ids)]) as
+          { id: string; order_no: string; tax_included_total: string | number | null }[];
+        for (const row of found) info.set(String(row.id), {
+          orderNo: String(row.order_no),
+          taxIncludedTotal: row.tax_included_total === null ? null : num(row.tax_included_total),
+        });
+        return info;
+      };
+      const totalOf = (values: readonly number[]): number =>
+        round2(values.reduce((sum, value) => sum + num(value), 0));
       const rows: SourceRow[] = [];
       const incomeDoc = (doc: {
-        id: string; date: string; totalAmount: number; customerId: string | null;
+        id: string; docNo: string; date: string; totalAmount: number; customerId: string | null;
         handler: { name: string } | null; projectCode: string | null;
         fundAccountCode: string | null; incomeTypeCode: string | null; payerName: string | null;
+        currencyCode?: string | null;
       }): SourceRow => ({
         date: doc.date, incomeExpenseType: doc.incomeTypeCode ?? '',
         incomeType: doc.incomeTypeCode ?? '', fundAccount: doc.fundAccountCode ?? '',
         project: doc.projectCode ?? '', handler: doc.handler?.name ?? '',
         customer: doc.customerId ?? '', supplier: '', payer: doc.payerName ?? '',
-        payee: '', salesOrder: doc.id,
+        payee: '', salesOrder: '',
+        docNo: doc.docNo,
         receivedAmount: doc.totalAmount, incomeAmount: doc.totalAmount,
-        incomeAmountLocal: doc.totalAmount,
+        incomeAmountLocal: local(doc.totalAmount, doc.currencyCode),
         postDiscountAmount: doc.totalAmount, totalIncomeAmount: doc.totalAmount,
         orderTaxIncludedAmount: doc.totalAmount,
       });
-      if (['income_expense_detail', 'sales_income_expense', 'income_record_detail'].includes(definition.key)) {
+      if (['income_expense_detail', 'sales_income_expense'].includes(definition.key)) {
         const docs = await allPages((page) => reconciliationReader.listDocs('income', { ...query, page }));
         for (const doc of docs) {
           if (doc.status === 'void') continue;
           rows.push(incomeDoc(doc));
         }
-      }
-      if (['income_expense_detail', 'sales_income_expense', 'expense_record_detail'].includes(definition.key)) {
         const records = await allPages((page) => financeReader.list('expense', { ...query, page }));
         for (const record of records) {
           if (record.status === 'void') continue;
@@ -902,8 +1046,80 @@ export class DatabaseReportEngine {
             expenseType: record.expenseTypeCode ?? '', fundAccount: record.fundAccountCode ?? '',
             project: record.projectCode ?? '', handler: record.handler?.name ?? '',
             payee: record.payeeName ?? '', customer: '', supplier: record.supplier?.id ?? '',
-            expenseAmount: record.totalAmount, expenseAmountLocal: record.totalAmount,
+            docNo: record.docNo,
+            expenseAmount: record.totalAmount,
+            expenseAmountLocal: local(record.totalAmount, record.currencyCode),
             totalExpenseAmount: record.totalAmount, postDiscountAmount: record.totalAmount,
+          });
+        }
+      }
+      if (definition.key === 'income_record_detail') {
+        const docs = await allPages((page) => reconciliationReader.listDocs('income', { ...query, page }));
+        for (const doc of docs) {
+          if (doc.status === 'void') continue;
+          const detail = await reconciliationReader.detailDoc('income', doc.id);
+          const lines = detail?.lines ?? [];
+          const orderNumbers = [...new Set(lines
+            .map((line) => line.salesOrderId)
+            .filter((id): id is string => id !== null && id !== undefined))];
+          const orders = await salesInfo(orderNumbers);
+          const upstream = [...new Set(orderNumbers
+            .map((id) => orders.get(id)?.orderNo)
+            .filter((no): no is string => no !== undefined && no !== ''))];
+          rows.push({
+            date: doc.date, incomeType: doc.incomeTypeCode ?? '',
+            fundAccount: doc.fundAccountCode ?? '', project: doc.projectCode ?? '',
+            handler: doc.handler?.name ?? '', payer: doc.payerName ?? '',
+            customer: doc.customerId ?? '', supplier: '',
+            // 一条单据只绑一张上游订单时显示单号；多张时无法在单值列里归到哪一张，给空。
+            salesOrder: upstream.length === 1 ? upstream[0] : '',
+            incomeRecordNo: doc.docNo,
+            postDiscountAmount: lines.length === 0
+              ? null : totalOf(lines.map((line) => line.orderPayableAmount)),
+            incomeAmount: lines.length === 0
+              ? doc.totalAmount : totalOf(lines.map((line) => line.amount)),
+            incomeAmountLocal: local(
+              lines.length === 0 ? doc.totalAmount : totalOf(lines.map((line) => line.amount)),
+              doc.currencyCode,
+            ),
+            totalIncomeAmount: doc.totalAmount,
+          });
+        }
+      }
+      if (definition.key === 'expense_record_detail') {
+        const records = await allPages((page) => financeReader.list('expense', { ...query, page }));
+        for (const record of records) {
+          if (record.status === 'void') continue;
+          const detail = await financeReader.detail('expense', record.id);
+          const lines = detail?.lines ?? [];
+          const purchaseIds = [...new Set(lines
+            .map((line) => line.purchaseOrderId)
+            .filter((id): id is string => id !== null && id !== undefined))];
+          const salesIds = [...new Set(lines
+            .map((line) => line.salesOrderId)
+            .filter((id): id is string => id !== null && id !== undefined))];
+          const purchases = await purchaseInfo(purchaseIds);
+          const sales = await salesInfo(salesIds);
+          const upstream = [...new Set([
+            ...purchaseIds.map((id) => purchases.get(id)?.orderNo),
+            ...salesIds.map((id) => sales.get(id)?.orderNo),
+          ].filter((no): no is string => no !== undefined && no !== ''))];
+          rows.push({
+            date: record.date, expenseType: record.expenseTypeCode ?? '',
+            fundAccount: record.fundAccountCode ?? '', project: record.projectCode ?? '',
+            handler: record.handler?.name ?? '', payee: record.payeeName ?? '',
+            customer: '', supplier: record.supplier?.id ?? '',
+            salesOrder: upstream.length === 1 ? upstream[0] : '',
+            expenseRecordNo: record.docNo,
+            postDiscountAmount: lines.length === 0
+              ? null : totalOf(lines.map((line) => line.orderPayableAmount)),
+            expenseAmount: lines.length === 0
+              ? record.totalAmount : totalOf(lines.map((line) => line.amount)),
+            expenseAmountLocal: local(
+              lines.length === 0 ? record.totalAmount : totalOf(lines.map((line) => line.amount)),
+              record.currencyCode,
+            ),
+            totalExpenseAmount: record.totalAmount,
           });
         }
       }
@@ -911,30 +1127,75 @@ export class DatabaseReportEngine {
         const records = await allPages((page) => financeReader.list('invoiceReceipt', { ...query, page }));
         for (const record of records) {
           if (record.status === 'void') continue;
-          rows.push({
-            date: record.date, supplier: record.supplier?.id ?? '',
-            handler: record.handler?.name ?? '', project: record.projectCode ?? '',
-            invoiceType: record.invoiceTypeCode ?? '', invoiceNo: record.invoiceNo ?? '',
-            purchaseOrderNo: record.id,
-            orderTaxIncludedAmount: record.totalAmount,
-            postDiscountAmount: record.totalAmount,
-            receivedInvoiceAmount: record.totalAmount, totalInvoiceAmount: record.totalAmount,
-          });
+          const detail = await financeReader.detail('invoiceReceipt', record.id);
+          const lines = detail?.lines ?? [];
+          if (lines.length === 0) {
+            // 没绑订单的记录只有单据头金额：明细列取不到，给 null，不拿总金额冒充。
+            rows.push({
+              date: record.date, supplier: record.supplier?.id ?? '',
+              handler: record.handler?.name ?? '', project: record.projectCode ?? '',
+              invoiceType: record.invoiceTypeCode ?? '', invoiceNo: record.invoiceNo ?? '',
+              purchaseOrderNo: '', invoiceReceiptNo: record.docNo,
+              orderTaxIncludedAmount: null, postDiscountAmount: null,
+              receivedInvoiceAmount: record.totalAmount,
+              totalReceivedInvoiceAmount: record.totalAmount,
+            });
+            continue;
+          }
+          const orders = await purchaseInfo(lines.map((line) => line.purchaseOrderId));
+          for (const line of lines) {
+            const order = orders.get(String(line.purchaseOrderId));
+            rows.push({
+              date: record.date, supplier: record.supplier?.id ?? '',
+              handler: record.handler?.name ?? '', project: record.projectCode ?? '',
+              invoiceType: record.invoiceTypeCode ?? '', invoiceNo: record.invoiceNo ?? '',
+              purchaseOrderNo: order?.orderNo ?? line.orderNo,
+              invoiceReceiptNo: record.docNo,
+              orderTaxIncludedAmount: order?.taxIncludedTotal ?? null,
+              postDiscountAmount: line.orderPayableAmount,
+              receivedInvoiceAmount: line.amount,
+              // 到票总金额 = 这张订单在本单之前的已到票 + 本单到票金额。
+              totalReceivedInvoiceAmount: round2(num(line.invoicedBefore) + num(line.amount)),
+            });
+          }
         }
       }
       if (definition.key === 'sale_invoice_detail') {
         const docs = await allPages((page) => reconciliationReader.listDocs('saleInvoice', { ...query, page }));
         for (const doc of docs) {
           if (doc.status === 'void') continue;
-          rows.push({
-            date: doc.date, customer: doc.customerId ?? '',
-            handler: doc.handler?.name ?? '', project: doc.projectCode ?? '',
-            invoiceType: doc.invoiceTypeCode ?? '', invoiceNo: doc.invoiceNo ?? '',
-            salesOrderNo: doc.id,
-            orderTaxIncludedAmount: doc.totalAmount,
-            postDiscountAmount: doc.totalAmount,
-            invoiceAmount: doc.totalAmount, totalInvoiceAmount: doc.totalAmount,
-          });
+          const detail = await reconciliationReader.detailDoc('saleInvoice', doc.id);
+          const lines = detail?.lines ?? [];
+          if (lines.length === 0) {
+            rows.push({
+              date: doc.date, customer: doc.customerId ?? '',
+              handler: doc.handler?.name ?? '', project: doc.projectCode ?? '',
+              invoiceType: doc.invoiceTypeCode ?? '', invoiceNo: doc.invoiceNo ?? '',
+              salesOrderNo: '', saleInvoiceNo: doc.docNo,
+              salesOrderTaxIncludedAmount: null, postDiscountAmount: null,
+              invoiceAmount: doc.totalAmount, totalInvoiceAmount: doc.totalAmount,
+            });
+            continue;
+          }
+          const orderIds = [...new Set(lines
+            .map((line) => line.salesOrderId)
+            .filter((id): id is string => id !== null && id !== undefined))];
+          const orders = await salesInfo(orderIds);
+          for (const line of lines) {
+            const order = line.salesOrderId === null || line.salesOrderId === undefined
+              ? undefined : orders.get(line.salesOrderId);
+            rows.push({
+              date: doc.date, customer: doc.customerId ?? '',
+              handler: doc.handler?.name ?? '', project: doc.projectCode ?? '',
+              invoiceType: doc.invoiceTypeCode ?? '', invoiceNo: doc.invoiceNo ?? '',
+              salesOrderNo: order?.orderNo ?? '',
+              saleInvoiceNo: doc.docNo,
+              salesOrderTaxIncludedAmount: order?.taxIncludedTotal ?? null,
+              postDiscountAmount: line.orderPayableAmount,
+              invoiceAmount: line.amount,
+              totalInvoiceAmount: round2(num(line.invoicedBefore) + num(line.amount)),
+            });
+          }
         }
       }
       return rows;

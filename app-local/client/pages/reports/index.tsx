@@ -17,7 +17,7 @@ import {
 import {
   SearchSelect, type SearchChoice,
 } from '#components/erp/search-select';
-import { ListPage, ListSearch } from '#components/erp/list-page';
+import { FilterToggle, ListPage, ListSearch } from '#components/erp/list-page';
 import { useListLocation } from '#hooks/use-list-location';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
@@ -38,8 +38,11 @@ import {
 
 import {
   formatCell,
+  isAllFilter,
   matchesReportName,
+  missingObjectDimensions,
   REPORT_CATEGORIES,
+  requiredObjectDimensions,
   type ReportBrief,
   type ReportColumn,
   type ReportFilterSpec,
@@ -316,13 +319,8 @@ function FilterControl({
   );
 }
 
-/** 空串 / 空数组 / 空区间都是「全部」，不提交给服务端。 */
-const isAll = (value: FilterValue | undefined): boolean => {
-  if (value === undefined) return true;
-  if (typeof value === 'string') return value.trim() === '';
-  if (Array.isArray(value)) return value.length === 0;
-  return value.from === '' && value.to === '';
-};
+/** 收起筛选时仍显示的常用项：时间与对象（物品 / 仓库）；必填对象维度无论是否常用都保留。 */
+const COMMON_DIMENSIONS: ReadonlySet<string> = new Set(['date', 'item', 'warehouse']);
 
 /**
  * R-078 报表中心通用页：左侧按四组列服务端给得起的报表，右侧一份通用表单。
@@ -349,6 +347,7 @@ export default function ReportsPage(): ReactElement {
   const [schema, setSchema] = useState<Keyed<ReportSchema> | null>(null);
   const [schemaErrorKey, setSchemaErrorKey] = useState<string | null>(null);
   const [filters, setFilters] = useState<Readonly<Record<string, FilterValue>>>({});
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [dimensions, setDimensions] = useState<readonly string[]>([]);
   const [measures, setMeasures] = useState<readonly string[]>([]);
   const [pageState, setPageState] = useState({ pageIndex: 0, pageSize: 20 });
@@ -418,6 +417,7 @@ export default function ReportsPage(): ReactElement {
         setMeasures(restored?.measures ?? [...next.measures]);
         setPageState({ pageIndex: 0, pageSize: 20 });
         setResult(null);
+        setFiltersOpen(false);
         setViewMode('table');
         setSavedConfigs(readFilterConfigs(selectedKey));
       })
@@ -431,9 +431,40 @@ export default function ReportsPage(): ReactElement {
   const activeResult = result?.key === selectedKey ? result.value : null;
   const schemaPending = selectedKey !== null && activeSchema === null && schemaErrorKey !== selectedKey;
 
+  // RS-RPT-002：按定义里的 filter 类型判定必填对象维度；一个都没选时不生成、不导出。
+  const requiredDimensions = useMemo(
+    () => (activeSchema === null ? [] : requiredObjectDimensions(activeSchema)),
+    [activeSchema],
+  );
+  const missingRequired = useMemo(
+    () => (activeSchema === null ? [] : missingObjectDimensions(activeSchema, filters)),
+    [activeSchema, filters],
+  );
+  const blocked = missingRequired.length > 0;
+  const missingLabels = missingRequired.map((dimension) => t(`reporting.columns.${dimension}`));
+  const requiredHint =
+    missingLabels.length === 0
+      ? null
+      : missingLabels.length === 1
+        ? t('reports.requiredDimension', { field: missingLabels.join('') })
+        : t('reports.requiredDimensions', {
+            fields: missingLabels.join(t('reports.dimensionOr')),
+          });
+  const appliedFilterCount = Object.values(filters).filter((value) => !isAllFilter(value)).length;
+  // RS-RPT-003：收起时只留常用项与必填对象维度，展开时回到定义的完整白名单。
+  const visibleDimensions =
+    activeSchema === null
+      ? []
+      : filtersOpen
+        ? activeSchema.dimensions
+        : activeSchema.dimensions.filter(
+            (dimension) =>
+              COMMON_DIMENSIONS.has(dimension) || requiredDimensions.includes(dimension),
+          );
+
   const inputOf = (pageIndex: number, pageSize: number): RunReportInput => ({
     filters: Object.fromEntries(
-      Object.entries(filters).filter(([, value]) => !isAll(value)),
+      Object.entries(filters).filter(([, value]) => !isAllFilter(value)),
     ),
     dimensions: [...dimensions],
     measures: [...measures],
@@ -455,7 +486,7 @@ export default function ReportsPage(): ReactElement {
   };
 
   const generate = async (pageIndex: number, pageSize: number): Promise<boolean> => {
-    if (selectedKey === null) return false;
+    if (selectedKey === null || blocked) return false;
     setRunning(true);
     setResultError(undefined);
     try {
@@ -477,7 +508,7 @@ export default function ReportsPage(): ReactElement {
   };
 
   const download = async (): Promise<boolean> => {
-    if (selectedKey === null) return false;
+    if (selectedKey === null || blocked) return false;
     setExporting(true);
     try {
       const csv = await api.request<string>({
@@ -502,7 +533,7 @@ export default function ReportsPage(): ReactElement {
 
   /** RS-RPT-004 一键生成并导出：同一份输入先出表，再下载 CSV。 */
   const generateAndExport = async (): Promise<void> => {
-    if (selectedKey === null) return;
+    if (selectedKey === null || blocked) return;
     setExporting(true);
     setResultError(undefined);
     try {
@@ -544,6 +575,26 @@ export default function ReportsPage(): ReactElement {
     setFilters(config.filters);
     setDimensions(config.dimensions.filter((key) => activeSchema.dimensions.includes(key)));
     setMeasures(config.measures.filter((key) => activeSchema.measures.includes(key)));
+  };
+
+  /** RS-RPT-003：重置筛选回到打开报表时的初始状态；不自动重新生成（本页改筛选从不自动出数）。 */
+  const resetFilters = (): void => {
+    if (activeSchema === null) return;
+    setFilters({});
+    setDimensions([...activeSchema.dimensions]);
+    setMeasures([...activeSchema.measures]);
+    setResult(null);
+    setResultError(undefined);
+    setPageState({ pageIndex: 0, pageSize: 20 });
+    setFiltersOpen(false);
+    setSearchParams(
+      (old) => {
+        const next = new URLSearchParams(old);
+        next.delete('cfg');
+        return next;
+      },
+      { replace: true },
+    );
   };
 
   const toggleFavorite = async (): Promise<void> => {
@@ -710,7 +761,20 @@ export default function ReportsPage(): ReactElement {
                       <legend className='text-sm font-medium'>
                         {t('reports.filters')}
                       </legend>
-                      {activeSchema.dimensions.map((dimension) => (
+                      <div className='flex flex-wrap items-center gap-2'>
+                        <FilterToggle
+                          expanded={filtersOpen}
+                          applied={appliedFilterCount}
+                          label={t(
+                            filtersOpen ? 'reports.collapseFilters' : 'reports.expandFilters',
+                          )}
+                          onClick={() => setFiltersOpen((open) => !open)}
+                        />
+                        <Button variant='outline' onClick={resetFilters}>
+                          {t('reports.resetFilters')}
+                        </Button>
+                      </div>
+                      {visibleDimensions.map((dimension) => (
                         <div key={dimension} className='flex flex-col gap-1'>
                           <label
                             htmlFor={`filter-${dimension}`}
@@ -767,6 +831,7 @@ export default function ReportsPage(): ReactElement {
                       {run.can ? (
                         <PendingButton
                           busy={running}
+                          disabled={blocked}
                           onClick={() =>
                             void generate(pageState.pageIndex, pageState.pageSize)
                           }
@@ -775,7 +840,12 @@ export default function ReportsPage(): ReactElement {
                         </PendingButton>
                       ) : null}
                       {exportAllowed.can ? (
-                        <PendingButton busy={exporting} variant='outline' onClick={() => void download()}>
+                        <PendingButton
+                          busy={exporting}
+                          variant='outline'
+                          disabled={blocked}
+                          onClick={() => void download()}
+                        >
                           {t('reports.export')}
                         </PendingButton>
                       ) : null}
@@ -783,6 +853,7 @@ export default function ReportsPage(): ReactElement {
                         <PendingButton
                           busy={exporting}
                           variant='outline'
+                          disabled={blocked}
                           onClick={() => void generateAndExport()}
                         >
                           {t('reports.generateAndExport')}
@@ -802,6 +873,14 @@ export default function ReportsPage(): ReactElement {
                         </PendingButton>
                       ) : null}
                     </div>
+                    {requiredHint !== null ? (
+                      <p
+                        data-testid='reports-required-hint'
+                        className='text-sm text-muted-foreground'
+                      >
+                        {requiredHint}
+                      </p>
+                    ) : null}
                     <fieldset className='flex flex-col gap-2'>
                       <legend className='text-sm font-medium'>
                         {t('reports.filterConfig')}

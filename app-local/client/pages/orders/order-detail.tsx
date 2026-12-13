@@ -1,4 +1,5 @@
 import { unitName, categoryPathName, useItemDictionaries } from '../items/dictionaries.js';
+import { ItemImageThumb } from '../items/item-media.js';
 import {
   useApiClient,
   usePageBreadcrumb,
@@ -446,6 +447,20 @@ export function OrderDetailPage({
     [items.items],
   );
   const columns = useMemo<ColumnDef<OrderLine>[]>(() => {
+    // RS-SAL-005：销售明细画只读图片列（复刻清单），采购清单 :134 不含图片列。
+    const imageColumn: ColumnDef<OrderLine> = {
+      id: 'image',
+      header: t('orderDocs.fields.image'),
+      cell: ({ row }) => {
+        const fileId = itemsById.get(row.original.itemId)?.itemImageFileId;
+        return fileId ? (
+          <ItemImageThumb
+            fileId={fileId}
+            name={t('orderDocs.fields.imageInLine', { row: row.index + 1 })}
+          />
+        ) : null;
+      },
+    };
     const cols: ColumnDef<OrderLine>[] = [
       {
         id: 'index',
@@ -469,6 +484,7 @@ export function OrderDetailPage({
         cell: ({ row }) =>
           unitName(dictionaries.data, itemsById.get(row.original.itemId)?.unitCode ?? '') || <Dash />,
       },
+      ...(def.id === 'sales' ? [imageColumn] : []),
       // RS-SAL-005：销售与采购明细都画五列物品属性，读物品档案，不落行快照。
       {
         id: 'brand',
@@ -575,7 +591,7 @@ export function OrderDetailPage({
         },
       );
     return cols;
-  }, [ t, def.l, itemsById, locale, priceView.can, dictionaries.data ]);
+  }, [ t, def.l, def.id, itemsById, locale, priceView.can, dictionaries.data ]);
 
   const statusBar = (
     tone: 'neutral' | 'info' | 'destructive',

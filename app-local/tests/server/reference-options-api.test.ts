@@ -68,6 +68,20 @@ const expectCreated = async (response: Response): Promise<Row> => {
   return await jsonOf(response);
 };
 
+/** 上传一张编造的假图片，返回 docFiles 的 id。 */
+async function uploadFile(session: TestSession, name: string): Promise<string> {
+  const form = new FormData();
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+  form.append('file', new File([png], name, { type: 'image/png' }));
+  const response = await session.fetch('/doc-files', {
+    method: 'POST',
+    headers: { origin: ORIGIN },
+    body: form,
+  });
+  expect(response.status).toBe(201);
+  return String((await jsonOf(response)).id);
+}
+
 // R-096 第五片之二：旧适配层的窄选项端点已下线；等价断言在 customers-api /
 // suppliers-api 的 options 测试里（只回 id/code/name、无读动作 403）。
 
@@ -88,6 +102,7 @@ test('物料选项：回 id/code/name/spec/unit 与五个明细属性，q 搜编
   const manufacturerModel = `型号${tag}`;
   const englishName = `English ${tag}`;
   const barcode = `BC${tag}`;
+  const image = await uploadFile(admin, 'tag-grid.png');
   const item = await expectCreated(await admin.fetch('/items', write({
     name: `物料${tag}`,
     itemType: 'material',
@@ -98,6 +113,7 @@ test('物料选项：回 id/code/name/spec/unit 与五个明细属性，q 搜编
     manufacturerModel,
     englishName,
     barcode,
+    imageFileIds: [image],
   })));
   const otherName = `物料${unique('OTHER')}`;
   await expectCreated(await admin.fetch('/items', write({
@@ -121,6 +137,7 @@ test('物料选项：回 id/code/name/spec/unit 与五个明细属性，q 搜编
       'code',
       'englishName',
       'id',
+      'itemImageFileId',
       'manufacturerModel',
       'name',
       'spec',
@@ -132,9 +149,18 @@ test('物料选项：回 id/code/name/spec/unit 与五个明细属性，q 搜编
     expect(row.englishName).toBe(englishName);
     expect(row.barcode).toBe(barcode);
     expect(row.categoryCode).toBeNull();
+    // RS-SAL-005：明细图片列只带首图 id（物品 imageFileIds 的第一个）。
+    expect(row.itemImageFileId).toBe(image);
   }
   // 价格不能出现在窄读回包里。
   expect(JSON.stringify(body).includes(String(price))).toBe(false);
+
+  // 没有图片的物品：同一个键回 null，不是缺键。
+  const bareOptions = await jsonOf(await admin.fetch(
+    `/items/options?q=${encodeURIComponent(otherName)}`,
+    get(),
+  ));
+  expect(bareOptions.items?.map((row) => row.itemImageFileId)).toEqual([null]);
 
   const byCode = await jsonOf(await admin.fetch(
     `/items/options?q=${encodeURIComponent(String(item.code))}`,

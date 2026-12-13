@@ -228,6 +228,33 @@ test('②报销单批准同样自动生成支出草稿', async ({ testApp, conne
   expect(await expenseDraftsOf(connection, reason)).toHaveLength(1);
 }, TIMEOUT);
 
+/**
+ * 只认本用例单据的待办：`/approvals/tasks` 按当前会话的可见范围返回，
+ * 共享测试库并发时别的用例也会有待办，不能取第一条（取到 root 的票会 404 TASK_NOT_FOUND）。
+ * 按审批单 id 精确筛，断言恰好一条；失败时列出当前会话与待办里各任务属于哪张单。
+ */
+async function pendingTaskOf(
+  session: TestSession,
+  approvalId: string,
+  requestId: string,
+): Promise<Row> {
+  const body = await expectStatus(
+    await session.fetch('/approvals/tasks?scope=pending&pageSize=100', get()),
+    200,
+  );
+  const tasks = (body.data ?? []) as Row[];
+  const mine = tasks.filter((row) => String(row.approvalId ?? '') === approvalId);
+  const who = session.user.username ?? session.user.id;
+  const listed = tasks
+    .map((row) => `${String(row.docNo ?? row.id)}（审批 ${String(row.approvalId ?? '')}）`)
+    .join('，');
+  expect(
+    mine.length,
+    `会话 ${who} 的待办里应恰好有单据 ${requestId}（审批 ${approvalId}）的一张任务；实际待办：${listed === '' ? '无' : listed}`,
+  ).toBe(1);
+  return mine[0]!;
+}
+
 test('③驳回不生成支出草稿；未批准时人工转支出仍被拒', async ({ testApp, connection }) => {
   const { staff, approver, draft, submitted, reason } =
     await newSubmitted(testApp, connection, 'payment_request');
@@ -236,15 +263,11 @@ test('③驳回不生成支出草稿；未批准时人工转支出仍被拒', as
     await approver.session.fetch(`${PATH}/${String(draft.id)}/create-expense`, write()), 422,
   )).error?.reason).toBe('FINANCE_REQUEST_NOT_APPROVED');
 
-  const rows = await connection.query
-    .selectFrom('approvalRecords')
-    .innerJoin('approvalRounds', 'approvalRecords.roundId', 'approvalRounds.id')
-    .select(['approvalRecords.id as id'])
-    .where('approvalRounds.approvalId', '=', String(submitted.approvalId ?? ''))
-    .where('approvalRecords.status', '=', 'pending')
-    .execute();
+  const task = await pendingTaskOf(
+    approver.session, String(submitted.approvalId ?? ''), String(draft.id),
+  );
   await expectStatus(
-    await approver.session.fetch(`/approvals/tasks/${String(rows[0]?.id)}/reject`, write({ comment: '不批' })),
+    await approver.session.fetch(`/approvals/tasks/${String(task.id)}/reject`, write({ comment: '不批' })),
     200,
   );
 

@@ -10,12 +10,13 @@ export interface ItemOption {
   readonly name: string;
   readonly spec: string | null;
   readonly unit: string;
-  /** RS-SAL-005：明细里要显示的五个物品属性随选项一起回，选中后不用再逐行请求。 */
+  /** RS-SAL-005：明细里要显示的五个物品属性与首图随选项一起回，选中后不用再逐行请求。 */
   readonly englishName?: string | null;
   readonly brand?: string | null;
   readonly manufacturerModel?: string | null;
   readonly barcode?: string | null;
   readonly categoryCode?: string | null;
+  readonly itemImageFileId?: string | null;
 }
 
 export function ItemPickerDialog({

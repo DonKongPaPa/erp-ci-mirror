@@ -642,6 +642,66 @@ describe('R-084 快速档选测试', () => {
     ).not.toContain(coverage);
   });
 
+  it('S2：schemaMermaid 登记让响应结构与数据模型改动选中表结构素材，名单外不选', () => {
+    // #965：支出响应加 sourceRequestDocNo，改的是 routes/finance-schemas.ts 与
+    // providers/finance.ts；快速闸门按词元只选到财务测试，schema-mermaid 没进选择集，
+    // 生成物与钉值（289614 字节）因此陈旧，主线红了两条。
+    // 生成器只读两处输入：schema-snapshot.test.ts.snap 与 server/providers/*.ts；
+    // 响应结构定义一并登记（这类改动的交界就是「schemas.ts 的键 + provider 的列」）。
+    const entry = realRegistry.entries.find(
+      (item: { id: string }) => item.id === 'schemaMermaid',
+    );
+    expect(entry, '登记表必须保留 schemaMermaid 条目').toBeDefined();
+    expect(
+      entry?.sources,
+      'schemaMermaid 只登记响应结构定义与生成器的两处输入',
+    ).toEqual([
+      'app-local/server/routes/*-schemas.ts',
+      'app-local/server/routes/schemas.ts',
+      'app-local/tests/database/__snapshots__/schema-snapshot.test.ts.snap',
+      'app-local/server/providers/*.ts',
+    ]);
+    expect(entry?.tests).toEqual(['tests/project/schema-mermaid.test.ts']);
+
+    const { root } = makeRepo(realMapping, {
+      version: 1,
+      entries: entry === undefined ? [] : [entry],
+    });
+    const coverage = testFile(root, 'project/schema-mermaid.test.ts');
+    // 名单外的诱饵测试：映射模式必须有派生结果，才走正常选测路径。
+    const decoy = testFile(root, 'server/employees-api.test.ts');
+    let base = commitAll(root);
+
+    for (const changed of [
+      'app-local/server/routes/finance-schemas.ts',
+      'app-local/server/routes/schemas.ts',
+      'app-local/server/providers/finance.ts',
+      'app-local/tests/database/__snapshots__/schema-snapshot.test.ts.snap',
+    ]) {
+      write(root, changed, '// replay\n');
+      const result = runSelector(root, ['--base', base]);
+      expect(result.status, `${result.output}`).toBe(0);
+      expect(
+        result.selection.tests,
+        `${changed} 必须选中 schema-mermaid：${result.output}`,
+      ).toContain(coverage);
+      expect(
+        result.selection.sources[coverage],
+        `${changed} 的 schema-mermaid 必须来自登记：${result.output}`,
+      ).toContain('registry:schemaMermaid');
+      base = commitAll(root);
+    }
+
+    write(root, 'app-local/server/employees.ts', 'export const replayMarker = 2;\n');
+    const outside = runSelector(root, ['--base', base]);
+    expect(outside.status, `${outside.output}`).toBe(0);
+    expect(outside.selection.tests, `${outside.output}`).toContain(decoy);
+    expect(
+      outside.selection.tests,
+      `名单外的源文件不许选中 schema-mermaid：${outside.output}`,
+    ).not.toContain(coverage);
+  });
+
   // D-117：2026-12-04 一天 5 条 main 红，都是跨域改动在映射模式下按词元选不到测试。
   // 用真仓库的映射表跑临时夹具：只改一条真实路径，断言固定组里的测试都在选择集里。
   const d117Cases = [

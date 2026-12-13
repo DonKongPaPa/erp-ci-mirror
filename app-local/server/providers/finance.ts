@@ -113,11 +113,18 @@ export interface FinanceRecord {
   readonly projectCode: string | null;
   readonly projectLabel: string | null;
   readonly remark: string;
+  /** RS-FIN-001：币种只存码，null = 本币；本应用没有汇率表，不换算。 */
+  readonly currencyCode?: string | null;
   readonly totalAmount: number;
   readonly confirmedAt: string | null;
   readonly voidedAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /**
+   * RS-FIN-003③：支出记录上的来源请款单号；手工新建为 null，键始终出现。
+   * 请款单转出的支出没有明细行，沿 R-066 的既有回链 `finance_request_docs.expense_record_id` 读。
+   */
+  readonly sourceRequestDocNo?: string | null;
   readonly lines: readonly FinanceLine[];
   readonly files?: readonly DocFileView[];
 }
@@ -535,9 +542,14 @@ export class DatabaseFinanceReader implements FinanceReader {
     const rows = (await base.clone()
       .orderBy(config.date, 'desc').orderBy('id', 'asc')
       .limit(query.pageSize).offset((query.page - 1) * query.pageSize)) as HeaderRow[];
+    const requestDocNos = kind === 'expense'
+      ? await this.sourceRequestDocNos(knex, rows.map((row) => row.id))
+      : new Map<string, string>();
     return {
       total,
-      items: await Promise.all(rows.map(async (row) => this.view(kind, knex, row, [], false))),
+      items: await Promise.all(rows.map(async (row) => this.view(
+        kind, knex, row, [], false, requestDocNos.get(row.id) ?? null,
+      ))),
     };
   }
 
@@ -547,7 +559,31 @@ export class DatabaseFinanceReader implements FinanceReader {
     if (row === undefined) return undefined;
     const lines = await knex<LineRow>(CONFIG[kind].lineTable)
       .where({ record_id: id }).orderBy('id', 'asc');
-    return await this.view(kind, knex, row, lines, true);
+    const requestDocNo = kind === 'expense'
+      ? (await this.sourceRequestDocNos(knex, [id])).get(id) ?? null
+      : null;
+    return await this.view(kind, knex, row, lines, true, requestDocNo);
+  }
+
+  /**
+   * RS-FIN-003③：支出记录上的来源请款单号，沿 R-066 的既有回链读，不落新列。
+   * 转出的支出没有明细行（`bindMode=none`），行上的 `source_request_doc_no` 没有承载行；
+   * 一张支出最多由一张请款单转出（服务层保证），多行时取最早建的那张，避免响应漂移。
+   */
+  private async sourceRequestDocNos(
+    knex: Knex,
+    recordIds: readonly string[],
+  ): Promise<Map<string, string>> {
+    if (recordIds.length === 0) return new Map();
+    const rows = await knex<{ expense_record_id: string; doc_no: string }>('finance_request_docs')
+      .select('expense_record_id', 'doc_no')
+      .whereIn('expense_record_id', recordIds)
+      .orderBy('created_at', 'asc');
+    const byRecordId = new Map<string, string>();
+    for (const row of rows) {
+      if (!byRecordId.has(row.expense_record_id)) byRecordId.set(row.expense_record_id, row.doc_no);
+    }
+    return byRecordId;
   }
 
   private async view(
@@ -556,6 +592,7 @@ export class DatabaseFinanceReader implements FinanceReader {
     row: HeaderRow,
     lines: readonly LineRow[] | undefined,
     withDetail: boolean,
+    sourceRequestDocNo: string | null = null,
   ): Promise<FinanceRecord> {
     const config = CONFIG[kind];
     const orderIds = lines === undefined
@@ -619,6 +656,7 @@ export class DatabaseFinanceReader implements FinanceReader {
         payeeAccountNo: row.payee_account_no ?? null,
         payeeBankName: row.payee_bank_name ?? null,
         payeeBankCode: row.payee_bank_code ?? null,
+        sourceRequestDocNo,
       };
     }
     return {

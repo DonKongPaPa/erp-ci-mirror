@@ -21,6 +21,8 @@ export interface Item {
   readonly englishName?: string | null;
   readonly brand?: string | null;
   readonly manufacturerModel?: string | null;
+  /** RS-SAL-005：明细图片列只读首图；没有图片、或老接口形状里没有这个键时格子为空。 */
+  readonly itemImageFileId?: string | null;
   readonly unitCode: string;
   /** RS-SAL-005：基本单位数量按物品的辅助单位换算系数算；没有系数时按 1。 */
   readonly auxUnitCode?: string | null;

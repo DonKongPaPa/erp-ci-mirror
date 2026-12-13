@@ -70,6 +70,8 @@ export interface FinanceRecord {
   readonly voidedAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** RS-FIN-003③：支出记录上的来源请款单号；手工新建为 null，键始终出现。 */
+  readonly sourceRequestDocNo?: string | null;
   /** 列表行不带明细与附件。 */
   readonly lines: readonly FinanceLine[];
   readonly files: readonly DocFile[];

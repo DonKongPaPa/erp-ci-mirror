@@ -228,6 +228,12 @@ export function FinanceDetailPage({
           { label: t('finance.invoiceNo'), value: doc.invoiceNo },
         ]),
     { label: t('finance.supplier'), value: doc.supplier?.name },
+    ...(kind.id === 'expense'
+      ? [{
+          label: t('finance.sourceRequestDocNo'),
+          value: doc.sourceRequestDocNo ?? doc.lines[0]?.sourceRequestDocNo,
+        }]
+      : []),
     { label: t('finance.project'), value: doc.projectLabel },
     { label: t('finance.handler'), value: doc.handler?.name },
     { label: t('finance.totalAmount'), value: <span className='tabular-nums'>{formatAmount(doc.totalAmount, locale)}</span> },

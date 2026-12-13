@@ -86,7 +86,10 @@ function answer(call: ApiCall): unknown {
   if (call.path.startsWith('customers/options') || call.path.startsWith('suppliers/options')) {
     return { items: [{ id: 'p1', code: 'C001', name: '交易对方' }], total: 1 };
   }
-  if (call.path.startsWith('items?')) return { items: [{ id: 'i1', code: 'I001', name: '测试物料', spec: null, unitCode: 'PCS' }], total: 1 };
+  // 物品下拉走窄读端点 items/options；选对象是 RS-RPT-002 的出数前提。
+  if (call.path.startsWith('items/options') || call.path.startsWith('items?')) {
+    return { items: [{ id: 'i1', code: 'I001', name: '测试物料', spec: null, unitCode: 'PCS' }], total: 1 };
+  }
   if (call.path.startsWith('person-options')) return { items: [{ userId: 'u1', name: '张三', departmentId: null, departmentName: null }], total: 1 };
   if (call.path.startsWith('warehouses')) return { items: [{ id: 'w1', code: 'W001', name: '主仓' }], total: 1 };
   if (call.path.startsWith('item-categories')) return { items: [{ id: 'c1', code: 'CAT1', name: '成品' }], total: 1 };
@@ -122,6 +125,8 @@ async function renderPage() {
 async function openReport(user: ReturnType<typeof userEvent.setup>) {
   const button = await screen.findByRole('button', { name: 'Sales detail' }, WAIT);
   await user.click(button);
+  // RS-RPT-003：筛选区默认收起，先展开再操作控件。
+  await user.click(await screen.findByRole('button', { name: 'Expand filters' }, WAIT));
   await waitFor(() => expect(screen.getByTestId('filter-date')).toBeInTheDocument(), WAIT);
 }
 
@@ -177,6 +182,8 @@ describe('report filters by type (R-078 补节)', () => {
     await choose(user, 'shipStatus', enUS.reporting.filterOptions.partial);
     await choose(user, 'expenseType', '差旅费');
     await choose(user, 'customer', 'C001 交易对方');
+    // RS-RPT-002：本 schema 含物品 / 仓库，先选一个对象才允许出数。
+    await choose(user, 'item', 'I001 测试物料');
 
     await user.click(await screen.findByRole('button', { name: 'Generate report' }, WAIT));
     const run = calls.find((call) => call.path.endsWith('/run'));
@@ -187,6 +194,7 @@ describe('report filters by type (R-078 补节)', () => {
         shipStatus: ['shipped', 'partial'],
         expenseType: ['travel'],
         customer: 'p1',
+        item: 'i1',
       },
     });
   });
@@ -201,10 +209,12 @@ describe('report filters by type (R-078 补节)', () => {
     await choose(user, 'shipStatus', enUS.reporting.filterOptions.none);
     await user.click(screen.getByRole('combobox', { name: 'shipStatus' }));
     await user.click(await screen.findByRole('option', { name: 'All' }, WAIT));
+    // 对象维度是出数闸门，保留一个；被清掉的 customer / shipStatus 不进请求。
+    await choose(user, 'item', 'I001 测试物料');
 
     await user.click(await screen.findByRole('button', { name: 'Generate report' }, WAIT));
     const run = calls.find((call) => call.path.endsWith('/run'));
-    expect(run?.json?.filters).toEqual({});
+    expect(run?.json?.filters).toEqual({ item: 'i1' });
   });
 
   it('toasts on export success and on failure with an explanation', async () => {
@@ -216,6 +226,8 @@ describe('report filters by type (R-078 补节)', () => {
       const user = userEvent.setup();
       const view = await renderPage();
       await openReport(user);
+      // RS-RPT-002：导出同样属于出数，先选一个对象维度。
+      await choose(user, 'item', 'I001 测试物料');
 
       await user.click(await screen.findByRole('button', { name: 'Export CSV' }, WAIT));
       expect(await screen.findByText(enUS.reports.exportSuccess, {}, WAIT)).toBeVisible();

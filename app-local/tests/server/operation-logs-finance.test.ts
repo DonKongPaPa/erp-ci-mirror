@@ -265,7 +265,7 @@ test('金额改前改后落在记录里，但没有价格动作的会话读到�
   });
 }, TIMEOUT);
 
-test('收款账号与开户行只记「改过」，值不进操作记录', async ({ testApp, connection }) => {
+test('收款账号、开户行与联行号只记「改过」，值不进操作记录', async ({ testApp, connection }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const dict = unique('EXP');
   const fund = unique('FUND');
@@ -273,15 +273,16 @@ test('收款账号与开户行只记「改过」，值不进操作记录', async
   await createDictEntry(connection, 'fund_account', fund);
   const secretAccount = `SECRET_ACCOUNT_${randomUUID()}`;
   const secretBank = `SECRET_BANK_${randomUUID()}`;
+  const secretBankCode = `BANKCODE-${randomUUID().slice(0, 8)}`;
   const created = await expectStatus(await admin.fetch('/expenses', write({
     expenseDate: '2026-11-28', bindMode: 'none', expenseTypeCode: dict,
     fundAccountCode: fund, amount: 66,
-    payeeAccountNo: secretAccount, payeeBankName: secretBank,
+    payeeAccountNo: secretAccount, payeeBankName: secretBank, payeeBankCode: secretBankCode,
   })), 201);
   const id = String(created.id);
   await expectStatus(await admin.fetch(`/expenses/${id}`, patch({
     amount: 66, payeeAccountNo: secretAccount, payeeBankName: secretBank,
-    remark: '改了收款信息',
+    payeeBankCode: secretBankCode, remark: '改了收款信息',
   })), 200);
 
   for (const action of ['create', 'update']) {
@@ -293,10 +294,14 @@ test('收款账号与开户行只记「改过」，值不进操作记录', async
     expect(changed.find((entry) => entry.field === 'payeeBankName')).toEqual({
       field: 'payeeBankName', changed: true,
     });
+    expect(changed.find((entry) => entry.field === 'payeeBankCode')).toEqual({
+      field: 'payeeBankCode', changed: true,
+    });
   }
   const dump = JSON.stringify(await allLogs(connection));
   expect(dump).not.toContain(secretAccount);
   expect(dump).not.toContain(secretBank);
+  expect(dump).not.toContain(secretBankCode);
 }, TIMEOUT);
 
 test('业务写入在提交前失败时，操作记录跟着回滚', async ({ testApp, connection }) => {

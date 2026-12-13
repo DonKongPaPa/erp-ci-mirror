@@ -149,6 +149,8 @@ async function openReport() {
   await user.click(
     await screen.findByRole('button', { name: 'Sales order tracking' }, WAIT),
   );
+  // RS-RPT-003：筛选区默认收起，操作筛选控件前先展开。
+  await user.click(await screen.findByRole('button', { name: 'Expand filters' }, WAIT));
   return user;
 }
 

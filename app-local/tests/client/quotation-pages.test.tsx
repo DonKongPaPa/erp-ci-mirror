@@ -181,6 +181,8 @@ async function renderAt(route: string, grants: AuthorizationSnapshot) {
       <Routes>
         <Route path='/quotations' element={<QuotationsPage />}>
           <Route path='new' element={<QuotationNewPage />} />
+          {/* 报价详情页没有 Outlet；编辑页在这里单独挂一条，测试能直接渲染表单。 */}
+          <Route path=':quotationId/edit-direct' element={<QuotationEditPage />} />
           <Route path=':quotationId' element={<QuotationDetailPage />}>
             <Route path='edit' element={<QuotationEditPage />} />
           </Route>
@@ -598,6 +600,62 @@ describe('R-022 波 2 报价单页面', () => {
     expect(calls('POST', 'quotations/r1/void')[0]?.json).toEqual({
       reason: '重复报价，作废',
     });
+  });
+
+  it('RS-SAL-029：报价单新建不出现「图片」列（R-022 验收 7 / 清单 :103 少图片列）', async () => {
+    const user = userEvent.setup();
+    const withImage = { ...ITEM, itemImageFileId: 'file-quote' };
+    handlers = {
+      ...handlers,
+      'GET items': () => page(withImage),
+      'GET items/options': () => page({ ...withImage, unit: 'KG' }),
+    };
+    await renderAt('/quotations/new', seller);
+    await user.click(
+      await screen.findByRole(
+        'button',
+        { name: enUS.orderDocs.actions.addLine },
+        WAIT,
+      ),
+    );
+    await choose(
+      user,
+      enUS.orderDocs.fields.itemInLine.replace('{{row}}', '1'),
+      `${ITEM.code} ${ITEM.name}`,
+    );
+    // 等明细行真的装配出来，再断言列与缩略图都不存在（不是拿加载态凑数）。
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole('button', {
+            name: enUS.orderDocs.fields.itemInLine.replace('{{row}}', '1'),
+          }),
+        ).toHaveTextContent(ITEM.name),
+      WAIT,
+    );
+    expect(screen.queryByRole('columnheader', { name: 'Image' })).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Item image, line 1' })).toBeNull();
+  });
+
+  it('RS-SAL-029：报价单编辑不出现「图片」列（R-022 验收 7 / 清单 :103 少图片列）', async () => {
+    const withImage = { ...ITEM, itemImageFileId: 'file-quote' };
+    handlers = {
+      ...handlers,
+      'GET items': () => page(withImage),
+      'GET items/options': () => page({ ...withImage, unit: 'KG' }),
+    };
+    await renderAt('/quotations/r1/edit-direct', seller);
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole('button', {
+            name: enUS.orderDocs.fields.itemInLine.replace('{{row}}', '1'),
+          }),
+        ).toHaveTextContent(ITEM.name),
+      WAIT,
+    );
+    expect(screen.queryByRole('columnheader', { name: 'Image' })).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Item image, line 1' })).toBeNull();
   });
 
   it('只读会话不画新建、编辑、确定、作废与转销售订单', async () => {

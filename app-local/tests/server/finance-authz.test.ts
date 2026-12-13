@@ -177,3 +177,46 @@ test('R-015 第三批: 供应商详情付款的保存路径——supplierId+不�
   expect(denied.status, `无 expenses.create 应 403：${await denied.clone().text()}`).toBe(403);
   expect((await jsonOf(denied)).error?.reason).not.toBe('FINANCE_LINE_INVALID');
 }, TIMEOUT);
+
+/**
+ * R-065 补记：收款三列不新增授权。授权仍是先判后读：没有 expenses.view 的会话
+ * 读支出详情、供应商选项都 403，响应里也不带收款账号的值；到票 view 按设计能用选项。
+ */
+test('没有 expenses.view 的会话读支出详情与供应商选项都 403，响应不外泄收款值', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const supplier = await jsonOf(await admin.fetch('/suppliers', write({
+    name: unique('授权测试供应商'),
+  })));
+  const created = await jsonOf(await admin.fetch('/expenses', write({
+    expenseDate: '2026-12-13', bindMode: 'none', amount: 5,
+    supplierId: String(supplier.id),
+    payeeAccountNo: '6222000000000002',
+    payeeBankName: '授权测试开户行',
+    payeeBankCode: '654321',
+  })));
+  const { session: nobody } = await makeRoleUser(admin, testApp, 'r065banknone', []);
+  for (const [path, label] of [
+    [`/expenses/${String(created.id)}`, '支出详情'],
+    ['/expenses/supplier-options', '供应商选项'],
+  ] as const) {
+    const response = await nobody.fetch(path, get());
+    expect(response.status, `${label} 应 403：${await response.clone().text()}`).toBe(403);
+    const text = await response.text();
+    expect(text).not.toContain('6222000000000002');
+    expect(text).not.toContain('654321');
+  }
+  // 到票表单复用同一个供应商选项端点（设计明写）：到票 view 能读选项，但读支出详情仍 403。
+  const { session: receiptReader } = await makeRoleUser(admin, testApp, 'r065bankrcv', [
+    { resource: { type: 'composite', id: 'invoiceReceipts' }, actions: [{ action: 'view' }] },
+  ]);
+  expect((await receiptReader.fetch(`/expenses/${String(created.id)}`, get())).status).toBe(403);
+  const options = await receiptReader.fetch('/expenses/supplier-options?pageSize=100', get());
+  expect(options.status, `到票 view 读选项应 200：${await options.clone().text()}`).toBe(200);
+  const found = ((await jsonOf(options)).items as Row[])
+    .find((row) => String(row.id) === String(supplier.id));
+  expect(found).toBeDefined();
+  // 选项的行只有 id / code / name 与收款三列：没有邮箱、手机号、工号。
+  expect(Object.keys(found!).sort()).toEqual([
+    'code', 'id', 'name', 'payeeAccountNo', 'payeeBankCode', 'payeeBankName',
+  ]);
+}, TIMEOUT);

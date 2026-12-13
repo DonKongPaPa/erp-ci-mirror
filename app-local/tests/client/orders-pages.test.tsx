@@ -79,6 +79,20 @@ const ITEM_B = {
   code: 'M2611180002',
   name: 'Sample Aluminum Bar',
 };
+/** 选项端点的窄行：五个明细属性 + 首图 id（RS-SAL-005）。 */
+const optionOf = (item: Raw): Raw => ({
+  id: item.id,
+  code: item.code,
+  name: item.name,
+  spec: item.spec,
+  unit: item.unitCode ?? 'KG',
+  brand: item.brand ?? null,
+  manufacturerModel: item.manufacturerModel ?? null,
+  englishName: item.englishName ?? null,
+  barcode: item.barcode ?? null,
+  categoryCode: item.categoryCode ?? null,
+  itemImageFileId: item.itemImageFileId ?? null,
+});
 const PARTNER = {
   id: 'p1',
   code: 'SU202611080002',
@@ -358,6 +372,17 @@ async function choose(
   }
   await user.click(await within(scope).findByRole('combobox', { name }, WAIT));
   await user.click(await screen.findByRole('option', { name: option }, WAIT));
+}
+
+/** 等选中的物料真被装配到行上（按钮文字变成「编码 名称」），再断言这一行画了什么。 */
+async function chosenItem(name: string): Promise<void> {
+  await waitFor(
+    () =>
+      expect(
+        screen.getByRole('button', { name: 'Item, line 1' }),
+      ).toHaveTextContent(name),
+    WAIT,
+  );
 }
 
 /**
@@ -900,18 +925,6 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
         { code: 'CAT-33', name: 'Bearings' },
       ],
     };
-    const optionOf = (item: Raw): Raw => ({
-      id: item.id,
-      code: item.code,
-      name: item.name,
-      spec: item.spec,
-      unit: 'KG',
-      brand: item.brand ?? null,
-      manufacturerModel: item.manufacturerModel ?? null,
-      englishName: item.englishName ?? null,
-      barcode: item.barcode ?? null,
-      categoryCode: item.categoryCode ?? null,
-    });
     handlers = {
       ...handlers,
       'GET items': () => page(attrItem, ITEM_B),
@@ -965,6 +978,247 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
       expect(screen.queryByText('6901234500001')).toBeNull();
     }, WAIT);
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('RS-SAL-005：明细「图片」列画选中物品的首图，换物料跟着变，无图的格子为空', async () => {
+    const user = userEvent.setup();
+    // 档案列表里的物品：首图来自列表读行的 itemImageFileId。
+    const listedImage = {
+      ...ITEM_A,
+      id: 'i-image',
+      code: 'M2611180011',
+      name: 'Sample Bearing',
+      itemImageFileId: 'file-listed',
+    };
+    // 只在选项回包里出现的物品：映射到行上时也要带上首图。
+    const pickedImage = {
+      ...ITEM_B,
+      id: 'i-picked-image',
+      code: 'M2611180012',
+      name: 'Sample Pulley',
+      itemImageFileId: 'file-picked',
+    };
+    handlers = {
+      ...handlers,
+      'GET items': () => page(listedImage, ITEM_B),
+      'GET items/options': () =>
+        page(optionOf(listedImage), optionOf(pickedImage), optionOf(ITEM_B)),
+    };
+    await renderAt(`${kind.path}/new`, writer(kind));
+    await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+    await choose(user, 'Item, line 1', `${listedImage.code} ${listedImage.name}`);
+
+    if (kind.kind === 'purchase') {
+      // RS-PUR-015（复刻功能语义清单 :134）：采购明细列不含图片列，采购侧不画。
+      await chosenItem(listedImage.name);
+      await waitFor(() => {
+        expect(
+          screen.queryByRole('columnheader', { name: 'Image' }),
+        ).toBeNull();
+        expect(
+          screen.queryByRole('img', { name: 'Item image, line 1' }),
+        ).toBeNull();
+      }, WAIT);
+      return;
+    }
+
+    // 字段配置里有「图片」列；行上画的是物品首图的缩略图。
+    expect(
+      await screen.findByRole(
+        'columnheader',
+        { name: 'Image' },
+        WAIT,
+      ),
+    ).toBeVisible();
+    const first = await screen.findByRole(
+      'img',
+      { name: 'Item image, line 1' },
+      WAIT,
+    );
+    expect(first.getAttribute('src')).toContain('file-listed');
+
+    // 换一个不在档案列表里的物品：首图跟着选项回包变。
+    await choose(user, 'Item, line 1', `${pickedImage.code} ${pickedImage.name}`);
+    await waitFor(() => {
+      expect(
+        screen.getByRole('img', { name: 'Item image, line 1' }).getAttribute('src'),
+      ).toContain('file-picked');
+    }, WAIT);
+
+    // 没有图片的物品：格子为空，不画占位符也不报错。
+    await choose(user, 'Item, line 1', `${ITEM_B.code} ${ITEM_B.name}`);
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByRole('img', { name: 'Item image, line 1' }),
+        ).toBeNull(),
+      WAIT,
+    );
+  });
+
+  it('RS-SAL-005：详情明细同样画物品首图，无图的行不画', async () => {
+    const listedImage = {
+      ...ITEM_A,
+      id: 'i1',
+      name: 'Sample Steel Sheet',
+      itemImageFileId: 'file-detail',
+    };
+    handlers = {
+      ...handlers,
+      'GET items': () => page(listedImage, ITEM_B),
+    };
+    await renderAt(`${kind.path}/o1`, writer(kind));
+
+    if (kind.kind === 'purchase') {
+      // RS-PUR-015（复刻功能语义清单 :134）：采购明细列不含图片列，详情也不画。
+      expect(await screen.findByText(listedImage.name, {}, WAIT)).toBeVisible();
+      expect(
+        screen.queryByRole('columnheader', { name: 'Image' }),
+      ).toBeNull();
+      expect(screen.queryByRole('img', { name: 'Item image, line 1' })).toBeNull();
+      return;
+    }
+
+    expect(
+      await screen.findByRole(
+        'columnheader',
+        { name: 'Image' },
+        WAIT,
+      ),
+    ).toBeVisible();
+    const image = await screen.findByRole(
+      'img',
+      { name: 'Item image, line 1' },
+      WAIT,
+    );
+    expect(image.getAttribute('src')).toContain('file-detail');
+    // 第二行（i2）没有首图：这一格不画图。
+    expect(
+      screen.queryByRole('img', { name: 'Item image, line 2' }),
+    ).toBeNull();
+  });
+
+  it('RS-SAL-005：没有 items.view 的会话取不到物品，图片列显示为空', async () => {
+    const listedImage = {
+      ...ITEM_A,
+      itemImageFileId: 'file-denied',
+    };
+    const granted = (): boolean =>
+      permissions.permissions.some((entry) => entry.resource.id === 'items');
+    handlers = {
+      ...handlers,
+      // 服务端对没有 items.view 的会话回 403：图片列不能靠别处的物品列表偷看。
+      'GET items': () =>
+        granted() ? page(listedImage, ITEM_B) : new Response(null, { status: 403 }),
+      'GET items/options': () =>
+        granted() ? page(optionOf(listedImage)) : new Response(null, { status: 403 }),
+    };
+    const blind: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: writer(kind).permissions.filter(
+        (entry) => entry.resource.id !== 'items',
+      ),
+    };
+    const view = await renderAt(`${kind.path}/o1/edit`, blind);
+
+    // 等明细行装配出来，再断言这一格里没有图（不是拿加载态凑数）。
+    expect(
+      await screen.findByRole('button', { name: 'Item, line 1' }, WAIT),
+    ).toBeVisible();
+    if (kind.kind === 'purchase') {
+      // RS-PUR-015：采购明细连列都不出现。
+      expect(
+        screen.queryByRole('columnheader', { name: 'Image' }),
+      ).toBeNull();
+      expect(screen.queryByRole('img')).toBeNull();
+      expect(view.toasts().filter((toast) => toast.type === 'error')).toEqual([]);
+      return;
+    }
+    // 列仍在（字段配置里有），但格子为空：没有图片，也没有裂图或报错。
+    expect(
+      await screen.findByRole(
+        'columnheader',
+        { name: 'Image' },
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(view.toasts().filter((toast) => toast.type === 'error')).toEqual([]);
+  });
+
+  it('RS-SAL-005：保存后详情的明细仍显示首图', async () => {
+    const user = userEvent.setup();
+    const imageItem = {
+      ...ITEM_A,
+      itemImageFileId: 'file-saved',
+    };
+    let stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'GET items': () => page(imageItem, ITEM_B),
+      'GET items/options': () => page(optionOf(imageItem), optionOf(ITEM_B)),
+      [`POST ${kind.api}`]: (call) => {
+        const body = call.json as {
+          lines: { itemId: string; qty: number; price?: number }[];
+        };
+        stored = rawOrder(kind, {
+          id: 'o9',
+          orderNo: kind.no.created,
+          lines: body.lines.map((line, index) => ({
+            id: `n${index + 1}`,
+            itemId: line.itemId,
+            qty: line.qty,
+            price: line.price ?? null,
+            receivedQty: 0,
+            shippedQty: 0,
+            remainingQty: line.qty,
+          })),
+        });
+        return stored;
+      },
+      [`GET ${kind.api}/o9`]: () => stored,
+    };
+    await renderAt(`${kind.path}/new`, writer(kind));
+    if (kind.kind === 'sales') {
+      await user.click(
+        await screen.findByRole('checkbox', { name: 'Continue creating' }, WAIT),
+      );
+    }
+    await choose(user, text.partnerLabel, `${PARTNER.code} ${PARTNER.name}`);
+    await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+    await choose(user, 'Item, line 1', `${imageItem.code} ${imageItem.name}`);
+    if (kind.kind === 'purchase') {
+      // RS-PUR-015：采购明细连列都不画，保存前后都不该有缩略图。
+      await chosenItem(imageItem.name);
+      await waitFor(() => {
+        expect(
+          screen.queryByRole('columnheader', { name: 'Image' }),
+        ).toBeNull();
+        expect(
+          screen.queryByRole('img', { name: 'Item image, line 1' }),
+        ).toBeNull();
+      }, WAIT);
+      return;
+    }
+    expect(
+      await screen.findByRole('img', { name: 'Item image, line 1' }, WAIT),
+    ).toHaveAttribute('src', expect.stringContaining('file-saved'));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+      '10',
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Save draft' }, WAIT),
+    );
+
+    // 保存后落在详情：销售明细的图片列仍在，仍指向物品首图。
+    expect(await screen.findByText(kind.no.created, {}, WAIT)).toBeVisible();
+    const saved = await screen.findByRole(
+      'img',
+      { name: 'Item image, line 1' },
+      WAIT,
+    );
+    expect(saved.getAttribute('src')).toContain('file-saved');
   });
 
   it('generates a draft stock document from the order and returns to the order', async () => {
@@ -1479,6 +1733,37 @@ describe.each(KINDS)('$kind order pages', (kind: Kind) => {
 // 缺陷 5 与界面模拟 SIMU-F06（欠账 D-077 的老缺口）：请购单转出的采购订单详情里，
 // 「来源请购单」要是一条能点回原单的链接，文案自述「请购单 + 单据号」；
 // 会话没有请购单读权限时不给链接、也不出现编号，只留一句不带编号的「请购单」。
+it('RS-SAL-005：图片位不是图片时退回附件芯片，不留浏览器裂图', async () => {
+  const user = userEvent.setup();
+  const sales = KINDS[1]!;
+  const withImage = { ...ITEM_A, itemImageFileId: 'file-pdf' };
+  handlers = {
+    ...handlers,
+    'GET items': () => page(withImage, ITEM_B),
+    'GET items/options': () => page(optionOf(withImage), optionOf(ITEM_B)),
+  };
+  await renderAt('/sales-orders/new', writer(sales));
+  await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+  await choose(user, 'Item, line 1', `${withImage.code} ${withImage.name}`);
+  const image = await screen.findByRole(
+    'img',
+    { name: 'Item image, line 1' },
+    WAIT,
+  );
+  expect(image.getAttribute('src')).toContain('file-pdf');
+
+  // 图片位允许 PDF（上传只校验 DOC_FILE_TYPES），取不到内容类型时按附件芯片降级。
+  fireEvent.error(image);
+  await waitFor(
+    () =>
+      expect(
+        screen.queryByRole('img', { name: 'Item image, line 1' }),
+      ).toBeNull(),
+    WAIT,
+  );
+  expect(screen.getByText('Item image, line 1')).toBeVisible();
+});
+
 describe('purchase order backlink to its purchase request', () => {
   const sourcedOrder = () =>
     rawOrder(KINDS[0]!, {

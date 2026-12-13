@@ -35,6 +35,7 @@ import {
   useItemDictionaries,
   type ItemDictionaries,
 } from '../items/dictionaries.js';
+import { ItemImageThumb } from '../items/item-media.js';
 
 import { CellField } from './fields.js';
 import type { LineDraft } from './model.js';
@@ -279,6 +280,19 @@ function UnitLineCell({ line }: { readonly line: LineDraft }): ReactElement {
   );
 }
 
+/** RS-SAL-005：物品首图只读缩略图；没有图片（或没有 items.view 取不到物品）时格子为空。 */
+function ItemImageLineCell({ line, index }: Line): ReactElement | null {
+  const { itemsById } = useEditor();
+  const { t } = useTranslation();
+  const fileId = itemsById.get(line.itemId)?.itemImageFileId;
+  return fileId ? (
+    <ItemImageThumb
+      fileId={fileId}
+      name={t('orderDocs.fields.imageInLine', { row: index + 1 })}
+    />
+  ) : null;
+}
+
 type ItemAttrField = 'brand' | 'manufacturerModel' | 'englishName' | 'barcode';
 
 /** RS-SAL-005：物品主档的只读属性，选中物料时带出、换物料后跟着变；没有值时画「—」。 */
@@ -367,6 +381,9 @@ const CELLS = {
   ),
   unit: (context: CellContext<LineDraft, unknown>): ReactElement => (
     <UnitLineCell line={context.row.original} />
+  ),
+  image: (context: CellContext<LineDraft, unknown>): ReactElement | null => (
+    <ItemImageLineCell {...line(context)} />
   ),
   brand: itemAttrCell('brand'),
   manufacturerModel: itemAttrCell('manufacturerModel'),
@@ -515,6 +532,7 @@ export function LinesEditor({
   onRemove,
   onItemPicked,
   importControls,
+  showImageColumn,
 }: {
   readonly formId: string;
   readonly lines: readonly LineDraft[];
@@ -528,6 +546,11 @@ export function LinesEditor({
   readonly onItemPicked?: (item: ItemOption) => void;
   /** RS-SAL-007 / RS-PUR-017：「批量导入」与「下载模板」；新建页才传。 */
   readonly importControls?: ReactNode;
+  /**
+   * RS-SAL-005 / RS-PUR-015 / RS-SAL-029：「图片」列只复刻在销售订单明细。
+   * 采购清单（复刻功能语义清单 :134）与报价清单（:103「少图片列」）都不含图片列。
+   */
+  readonly showImageColumn: boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const dictionaries = useItemDictionaries(true);
@@ -544,6 +567,16 @@ export function LinesEditor({
       { id: 'index', header: '#', cell: CELLS.index },
       { id: 'item', header: t('orderDocs.fields.item'), cell: CELLS.item },
       { id: 'unit', header: t('orderDocs.fields.unit'), cell: CELLS.unit },
+      // RS-SAL-005：图片列只读展示物品首图，随选中的物料更新；采购与报价不画。
+      ...(showImageColumn
+        ? [
+            {
+              id: 'image',
+              header: t('orderDocs.fields.image'),
+              cell: CELLS.image,
+            },
+          ]
+        : []),
       // RS-SAL-005：五列物品主档属性只读展示，随选中的物料更新。
       { id: 'brand', header: t('orderDocs.fields.brand'), cell: CELLS.brand },
       {
@@ -585,7 +618,7 @@ export function LinesEditor({
       { id: 'note', header: t('erp.fields.note'), cell: CELLS.note },
       { id: 'remove', header: REMOVE_HEADER, cell: CELLS.remove },
     ],
-    [t],
+    [t, showImageColumn],
   );
 
   const stopEnter = (event: KeyboardEvent<HTMLElement>): void => {

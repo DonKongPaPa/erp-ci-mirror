@@ -213,6 +213,8 @@ export function visibleItem(
   } = row;
   return {
     ...rest,
+    // RS-SAL-005：订单明细的图片列只读首图，读时从 imageFileIds 派生，不是库列。
+    itemImageFileId: row.imageFileIds?.[0] ?? null,
     ...(canPurchase ? { basePurchasePrice: row.basePurchasePrice } : {}),
     ...(canSales ? { baseSalesPrice: row.baseSalesPrice } : {}),
     ...(canStock

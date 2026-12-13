@@ -89,7 +89,8 @@ export const formOf = (record: FinanceRecord): FinanceFormValues => ({
   issuerName: record.issuerName ?? '',
   invoiceNo: record.invoiceNo ?? '',
   bindMode: record.bindMode,
-  sourceRequestDocNo: record.lines[0]?.sourceRequestDocNo ?? '',
+  // RS-FIN-003③：转出的支出没有明细行，来源单号在记录上；导入的历史单据仍在行上。
+  sourceRequestDocNo: record.sourceRequestDocNo ?? record.lines[0]?.sourceRequestDocNo ?? '',
   amount: record.bindMode === 'none' ? String(record.totalAmount) : '',
   projectCode: record.projectCode ?? '',
   handlerUserId: record.handler?.userId ?? '',
@@ -156,15 +157,21 @@ export function inputOf(
       fundAccountCode: values.fundAccountCode,
       payeeName: values.payeeName,
       supplierId: values.supplierId,
-      payeeAccountNo: values.payeeAccountNo,
-      payeeBankName: values.payeeBankName,
-      payeeBankCode: values.payeeBankCode,
       issuerName: values.issuerName,
       invoiceNo: values.invoiceNo,
       projectCode: values.projectCode,
       handlerUserId: values.handlerUserId,
       remark: values.remark,
     }),
+    // RS-FIN-003 口径①：支出三键始终发送，空串转 null —— 省略键会被 PATCH 当「不改」，
+    // 用户清空后旧值就永远删不掉。到票没有这三键，保持原样。
+    ...(kind.id === 'expense'
+      ? {
+          payeeAccountNo: values.payeeAccountNo === '' ? null : values.payeeAccountNo,
+          payeeBankName: values.payeeBankName === '' ? null : values.payeeBankName,
+          payeeBankCode: values.payeeBankCode === '' ? null : values.payeeBankCode,
+        }
+      : {}),
     ...(values.fileIds.length > 0 ? { fileIds: [...values.fileIds] } : {}),
     ...(values.bindMode === 'none'
       ? { amount: parseMoney(values.amount) ?? 0 }

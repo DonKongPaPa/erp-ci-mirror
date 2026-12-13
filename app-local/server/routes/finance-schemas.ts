@@ -142,6 +142,8 @@ export const ExpenseSchema = z.object({
   fundAccountCode: z.string().nullable(), fundAccountLabel: z.string().nullable(),
   payeeAccountNo: z.string().nullable(), payeeBankName: z.string().nullable(),
   payeeBankCode: z.string().nullable(),
+  /** RS-FIN-003③：支出记录上的来源请款单号；手工新建为 null，键始终出现。 */
+  sourceRequestDocNo: z.string().nullable(),
 });
 export const InvoiceReceiptSchema = z.object({
   ...commonRecord,

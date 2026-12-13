@@ -402,18 +402,27 @@ export function FavoriteReportsWidget(): ReactElement {
   return (
     <WidgetCard>
       {favorites !== null && favorites.length > 0 ? (
-        <div className='flex flex-col gap-1' data-testid='favorite-reports-list'>
-          {favorites.map((item) => (
-            <Link
-              key={item.key}
-              to={`/reports?key=${encodeURIComponent(item.key)}`}
-              className='flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted hover:text-foreground'
-            >
-              <ChartColumn className='size-4 shrink-0 text-muted-foreground' aria-hidden />
-              <span className='min-w-0 truncate'>{t(item.titleKey)}</span>
-            </Link>
-          ))}
-        </div>
+        <>
+          <div className='flex flex-col gap-1' data-testid='favorite-reports-list'>
+            {favorites.map((item) => (
+              <Link
+                key={item.key}
+                to={`/reports?key=${encodeURIComponent(item.key)}`}
+                className='flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted hover:text-foreground'
+              >
+                <ChartColumn className='size-4 shrink-0 text-muted-foreground' aria-hidden />
+                <span className='min-w-0 truncate'>{t(item.titleKey)}</span>
+              </Link>
+            ))}
+          </div>
+          {/* RS-HOM-010 口径③：入口是原生链接，Ctrl（⌘）点选由浏览器开新标签。 */}
+          <p
+            data-testid='favorite-reports-ctrl-hint'
+            className='px-3 text-xs text-muted-foreground'
+          >
+            {t('dashboard.reports.ctrlHint')}
+          </p>
+        </>
       ) : (
         /* 空态有内容（R-093 第 1 节第 6 条）：图标、一句「为什么空、下一步做什么」，
            加一个带图标的入口进报表中心（/reports，R-078）。 */

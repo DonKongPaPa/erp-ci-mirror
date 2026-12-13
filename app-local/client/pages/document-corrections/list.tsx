@@ -3,7 +3,7 @@ import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, type ReactElement } from 'react';
-import { useLocation, useSearchParams } from 'react-router';
+import { Outlet, useLocation, useSearchParams } from 'react-router';
 
 import {
   DOCUMENT_CORRECTION_RESOURCE,
@@ -181,6 +181,8 @@ export default function DocumentCorrectionsPage(): ReactElement {
         )}
         summary={<ResultCount count={list.data?.total ?? 0} />}
       />
+      {/* 更正申请详情从这里出来。 */}
+      <Outlet />
     </ListPage>
   );
 }

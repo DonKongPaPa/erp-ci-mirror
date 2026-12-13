@@ -130,16 +130,19 @@ export function ListSearch({
 export function FilterToggle({
   expanded,
   applied = 0,
+  label,
   onClick,
 }: {
   readonly expanded: boolean;
   readonly applied?: number;
+  /** 需要更明确的文案（如报表页的「展开 / 收起筛选」）时覆盖默认的「筛选」。 */
+  readonly label?: string;
   readonly onClick: () => void;
 }): ReactElement {
   const { t } = useTranslation();
   return (
     <Button variant='outline' aria-expanded={expanded} onClick={onClick}>
-      {t('erp.list.filters')}
+      {label ?? t('erp.list.filters')}
       <ChevronDownIcon
         aria-hidden='true'
         className={expanded ? 'rotate-180' : undefined}

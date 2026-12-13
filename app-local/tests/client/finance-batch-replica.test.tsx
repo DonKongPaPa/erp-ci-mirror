@@ -12,13 +12,16 @@ import { answerApi, renderWithApp, type ApiCall } from '@nocobase/app-testing/cl
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import DocNewPage from '../../client/pages/income-records/new.js';
+import ExpenseDetailPage from '../../client/pages/expenses/detail/index.js';
+import ExpensesPage from '../../client/pages/expenses/index.js';
 import ExpenseNewPage from '../../client/pages/expenses/new.js';
 import RequestNewPage from '../../client/pages/finance-requests/new.js';
+import InvoiceReceiptNewPage from '../../client/pages/invoice-receipts/new.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
 /** RS-FIN 复刻补齐批次：真实 hook 与路由容器、HTTP 用夹具；数据一律编造。 */
@@ -33,6 +36,7 @@ const finance = (): AuthorizationSnapshot => ({
   permissions: [
     grant('expenses', ['view', 'create', 'update', 'confirm', 'void']),
     grant('incomeRecords', ['view', 'create', 'update', 'confirm']),
+    grant('invoiceReceipts', ['view', 'create', 'update', 'confirm', 'void']),
     grant('financeRequests', ['view', 'create', 'update']),
     grant('purchaseOrders', ['financeView']),
     grant('salesOrders', ['financeView']),
@@ -47,39 +51,102 @@ const supplier = {
   id: 's1', code: 'SU1', name: 'Sample Vendor',
   payeeAccountNo: 'ACC-1', payeeBankName: 'Sample Bank', payeeBankCode: 'BANK-1',
 };
+const secondSupplier = {
+  id: 's2', code: 'SU2', name: 'Second Vendor',
+  payeeAccountNo: 'ACC-2', payeeBankName: 'Second Bank', payeeBankCode: 'BANK-2',
+};
+const payableOrder = {
+  id: 'po1', orderNo: 'CG-20261127-0001', orderDate: '2026-11-27',
+  status: 'ordered', payableTotal: 500, paidAmount: 100, invoicedAmount: 0,
+  unpaidAmount: 400, supplier,
+};
 const saleOrder = {
   id: 'so1', orderNo: 'XS-20261128-0001', orderDate: '2026-11-28', status: 'ordered',
   customerId: 'c1', payableTotal: 800, receivedAmount: 100, invoicedAmount: 50,
   customer: { id: 'c1', code: 'CU1', name: 'Sample Customer' },
 };
+const DOC_ID = 'f1';
+const DOC_NO = 'EXP-20261213-0001';
+const savedExpense = (overrides: Record<string, unknown> = {}) => ({
+  id: DOC_ID,
+  docNo: DOC_NO,
+  expenseDate: '2026-12-13',
+  status: 'draft',
+  expenseTypeCode: null,
+  expenseTypeLabel: null,
+  fundAccountCode: null,
+  fundAccountLabel: null,
+  payeeName: 'Sample Vendor',
+  supplier,
+  payeeAccountNo: 'ACC-1',
+  payeeBankName: 'Sample Bank',
+  payeeBankCode: 'BANK-1',
+  bindMode: 'none',
+  handler: null,
+  projectCode: null,
+  projectLabel: null,
+  remark: '',
+  totalAmount: 30,
+  confirmedAt: null,
+  voidedAt: null,
+  createdAt: at,
+  updatedAt: at,
+  lines: [],
+  files: [],
+  ...overrides,
+});
 
 let permissions: AuthorizationSnapshot;
 let answer: (call: ApiCall) => unknown;
+let expensesRows: unknown[] = [];
 const api = vi.fn((call: ApiCall) =>
   call.path === 'authorization/permissions' ? { data: permissions } : answer(call));
 const getSession = vi.fn(async () => ({ data: null }));
 
 const lookups = (call: ApiCall): unknown => {
-  if (call.path === 'biz-dict/entries')
-    return pageOf([{ id: 'e1', dictType: 'expense_type', code: 'GOODS', name: 'Goods', rate: null, startDate: null, endDate: null, description: null, isDefault: true, sort: 0, status: 'active', createdAt: at, updatedAt: at }]);
+  if (call.path === 'biz-dict/entries') {
+    const dictType = String(call.query?.dictType ?? '');
+    const entry = (code: string, name: string, sort: number) => ({
+      id: `${dictType}-${code}`, dictType, code, name, rate: null,
+      startDate: null, endDate: null, description: null, isDefault: sort === 0,
+      sort, status: 'active', createdAt: at, updatedAt: at,
+    });
+    const entries: Record<string, unknown[]> = {
+      expense_type: [entry('GOODS', 'Goods', 0), entry('TRAVEL', 'Travel', 1)],
+      fund_account: [entry('CASH', 'Cash', 0), entry('BANK', 'Bank', 1)],
+      project: [entry('P1', 'Project One', 0), entry('P2', 'Project Two', 1)],
+    };
+    return pageOf(entries[dictType] ?? []);
+  }
   if (call.path.startsWith('person-options'))
-    return pageOf([{ userId: 'u1', name: 'Sam Finance', departmentId: null, departmentName: null }]);
-  if (call.path.startsWith('expenses/supplier-options')) return pageOf([supplier]);
-  if (call.path === 'purchase-orders/payable') return pageOf([]);
+    return pageOf([
+      { userId: 'u1', name: 'Sam Finance', departmentId: null, departmentName: null },
+      { userId: 'u2', name: 'Alex Finance', departmentId: null, departmentName: null },
+    ]);
+  if (call.path.startsWith('expenses/supplier-options'))
+    return pageOf([supplier, secondSupplier]);
+  if (call.path === 'purchase-orders/payable') return pageOf([payableOrder]);
   if (call.path.startsWith('payable-recons/options')) return pageOf([]);
   if (call.path.startsWith('sales-orders/receivable')) return pageOf([saleOrder]);
   if (call.path === 'reconciliation/partners')
     return pageOf([{ id: 'c1', code: 'CU1', name: 'Sample Customer' }]);
+  if (call.method === 'GET' && call.path === 'expenses') return pageOf(expensesRows);
+  if (call.method === 'GET' && call.path === `expenses/${DOC_ID}`)
+    return savedExpense();
   return notFound();
 };
 
-async function renderAt(route: string, page: ReactElement, path: string): Promise<void> {
+function LocationProbe(): ReactElement {
+  const location = useLocation();
+  return <span data-testid='location'>{location.pathname}</span>;
+}
+
+async function renderWithRoutes(route: string, routes: ReactElement): Promise<void> {
   permissions = finance();
   await renderWithApp(
     <AuthenticationProvider>
-      <Routes>
-        <Route path={path} element={page} />
-      </Routes>
+      <LocationProbe />
+      {routes}
     </AuthenticationProvider>,
     {
       route,
@@ -97,10 +164,33 @@ async function renderAt(route: string, page: ReactElement, path: string): Promis
   );
 }
 
+async function renderAt(route: string, page: ReactElement, path: string): Promise<void> {
+  await renderWithRoutes(
+    route,
+    <Routes>
+      <Route path={path} element={page} />
+    </Routes>,
+  );
+}
+
+/** RS-FIN-007：列表、新建、详情都是真实路由，才能守住保存后的去向。 */
+async function renderExpensesAt(route: string): Promise<void> {
+  await renderWithRoutes(
+    route,
+    <Routes>
+      <Route path='/expenses' element={<ExpensesPage />}>
+        <Route path='new' element={<ExpenseNewPage />} />
+        <Route path=':expenseId' element={<ExpenseDetailPage />} />
+      </Route>
+    </Routes>,
+  );
+}
+
 beforeEach(() => {
   api.mockClear();
   getSession.mockClear();
   answer = lookups;
+  expensesRows = [];
 });
 
 describe('RS-FIN 复刻补齐（财务批次）', () => {
@@ -118,6 +208,96 @@ describe('RS-FIN 复刻补齐（财务批次）', () => {
     const supplierBox = await screen.findByRole('combobox', { name: 'Supplier' }, WAIT);
     await waitFor(() => expect(supplierBox.textContent).toContain('Sample Vendor'), WAIT);
     await waitFor(() => expect(systemSupplier).toHaveValue('Sample Vendor'), WAIT);
+  });
+
+  it('R-065 补记：支出新建页有收款账户/开户行/联行号三个可编辑输入', async () => {
+    await renderAt('/expenses/new', <ExpenseNewPage />, '/expenses/new');
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+    for (const name of ['Payee account', 'Payee bank', 'Bank code']) {
+      const input = await screen.findByRole('textbox', { name }, WAIT);
+      expect(input).not.toHaveAttribute('readonly');
+      expect(input).not.toBeDisabled();
+    }
+  });
+
+  it('R-065 补记：到票表单不出现收款账户/开户行/联行号', async () => {
+    await renderAt('/invoice-receipts/new', <InvoiceReceiptNewPage />, '/invoice-receipts/new');
+    await screen.findByRole('heading', { name: 'New invoice receipt record' }, WAIT);
+    // 到票有收款方，但没有支出这三个银行录入。
+    expect(await screen.findByRole('textbox', { name: 'Payee' }, WAIT)).toBeVisible();
+    for (const name of ['Payee account', 'Payee bank', 'Bank code']) {
+      expect(screen.queryByRole('textbox', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it('R-065 补记：选供应商带出收款信息与收款方，改过的字段不被覆盖，保存请求体带实际值', async () => {
+    let created: unknown;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'expenses') {
+        created = call.json;
+        return savedExpense();
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    // 供应商详情「付款」入口的预填形态：?supplierId= 进入，绑定方式为「不绑定单据」。
+    await renderAt('/expenses/new?supplierId=s1', <ExpenseNewPage />, '/expenses/new');
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+
+    const account = await screen.findByRole('textbox', { name: 'Payee account' }, WAIT);
+    const bankName = await screen.findByRole('textbox', { name: 'Payee bank' }, WAIT);
+    const bankCode = await screen.findByRole('textbox', { name: 'Bank code' }, WAIT);
+    const payee = await screen.findByRole('textbox', { name: 'Payee' }, WAIT);
+    // 供应商选项是异步取的：先等到预填供应商的档案值被带出，再断言。
+    await waitFor(() => expect(account).toHaveValue('ACC-1'), WAIT);
+    expect(bankName).toHaveValue('Sample Bank');
+    expect(bankCode).toHaveValue('BANK-1');
+    expect(payee).toHaveValue('Sample Vendor');
+
+    // 用户改开户行与收款方，再换成第二家供应商：改过的两项保留，其余跟随新供应商。
+    await user.clear(bankName);
+    await user.type(bankName, 'Hand Edited Bank');
+    await user.clear(payee);
+    await user.type(payee, 'Manual Payee');
+    await user.click(await screen.findByRole('combobox', { name: 'Supplier' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'SU2 Second Vendor' }, WAIT));
+    await waitFor(() => expect(account).toHaveValue('ACC-2'), WAIT);
+    expect(bankName).toHaveValue('Hand Edited Bank');
+    expect(bankCode).toHaveValue('BANK-2');
+    expect(payee).toHaveValue('Manual Payee');
+
+    await user.type(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT), '30');
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(created).toBeDefined(), WAIT);
+    expect(created).toMatchObject({
+      bindMode: 'none',
+      supplierId: 's2',
+      payeeName: 'Manual Payee',
+      payeeAccountNo: 'ACC-2',
+      payeeBankName: 'Hand Edited Bank',
+      payeeBankCode: 'BANK-2',
+    });
+  });
+
+  it('R-065 补记：新建页选订单带出的供应商时带出收款四列', async () => {
+    const user = userEvent.setup();
+    await renderAt('/expenses/new', <ExpenseNewPage />, '/expenses/new');
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+
+    const account = await screen.findByRole('textbox', { name: 'Payee account' }, WAIT);
+    const bankName = await screen.findByRole('textbox', { name: 'Payee bank' }, WAIT);
+    const bankCode = await screen.findByRole('textbox', { name: 'Bank code' }, WAIT);
+    const payee = await screen.findByRole('textbox', { name: 'Payee' }, WAIT);
+    expect(account).toHaveValue('');
+    expect(payee).toHaveValue('');
+
+    // 采购订单的选择器会把订单供应商回填到表单供应商；按同一条规则带出四列。
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.click(await screen.findByRole('button', { name: 'Select order CG-20261127-0001' }, WAIT));
+    await waitFor(() => expect(account).toHaveValue('ACC-1'), WAIT);
+    expect(bankName).toHaveValue('Sample Bank');
+    expect(bankCode).toHaveValue('BANK-1');
+    expect(payee).toHaveValue('Sample Vendor');
   });
 
   it('RS-FIN-004：绑定方式有第四个「绑定销售订单」，选中后按销售订单行提交', async () => {
@@ -194,18 +374,19 @@ describe('RS-FIN 复刻补齐（财务批次）', () => {
     for (const q of receivableQueries) expect(q).not.toBe('');
   });
 
-  it('RS-FIN-007：连续新建默认不勾，勾选保存后留在新建页且保留表头默认值', async () => {
+  it('RS-FIN-007：勾选连续新建时保存后留在新建页、表单清空、不进详情', async () => {
     const created: unknown[] = [];
     answer = (call) => {
       if (call.method === 'POST' && call.path === 'expenses') {
         created.push(call.json);
-        return new Response(null, { status: 201 });
+        expensesRows = [savedExpense({ totalAmount: 30 })];
+        return savedExpense({ totalAmount: 30 });
       }
       return lookups(call);
     };
     const user = userEvent.setup();
     // supplierId 预填时绑定方式默认「不绑定单据」，正好填一个总金额即可保存。
-    await renderAt('/expenses/new?supplierId=s1', <ExpenseNewPage />, '/expenses/new');
+    await renderExpensesAt('/expenses/new?supplierId=s1');
     await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
 
     const toggle = await screen.findByRole('checkbox', { name: 'Continue creating' }, WAIT);
@@ -216,15 +397,114 @@ describe('RS-FIN 复刻补齐（财务批次）', () => {
     await user.type(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT), '30');
     await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
     await waitFor(() => expect(created.length).toBe(1), WAIT);
-    // 留在新建页（没有跳详情），且表头预填的供应商还在；再填一张能继续提交。
+    // 保存成功：停留在新建页时表单会被重置（回到默认「绑定采购订单」，明细金额为空），
+    // 这个重置标记出现后才能断言地址没变；只查地址会与导航竞态。
+    const lineAmount = await screen.findByRole('textbox', { name: 'Expense amount' }, WAIT);
+    expect(lineAmount).toHaveValue('');
+    await waitFor(
+      () => expect(screen.getByTestId('location')).toHaveTextContent(/^\/expenses\/new$/),
+      WAIT,
+    );
     expect(await screen.findByRole('heading', { name: 'New expense record' }, WAIT)).toBeVisible();
-    const supplierBox = await screen.findByRole('combobox', { name: 'Supplier' }, WAIT);
-    expect(supplierBox.textContent).toContain('Sample Vendor');
-    await user.clear(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT));
-    await user.type(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT), '45');
+    // 详情页没有出现：无论是加载态标题还是单据号标题都不在。
+    expect(screen.queryByRole('heading', { name: 'Expense record details' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: DOC_NO })).not.toBeInTheDocument();
+  });
+
+  it('RS-FIN-007：不勾连续新建时保存后回列表，新单据出现在列表里', async () => {
+    const created: unknown[] = [];
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'expenses') {
+        created.push(call.json);
+        expensesRows = [savedExpense({ totalAmount: 30 })];
+        return savedExpense({ totalAmount: 30 });
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderExpensesAt('/expenses/new?supplierId=s1');
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+    expect(await screen.findByRole('checkbox', { name: 'Continue creating' }, WAIT)).not.toBeChecked();
+
+    await user.type(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT), '30');
     await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
-    await waitFor(() => expect(created.length).toBe(2), WAIT);
-    expect(created[1]).toMatchObject({ bindMode: 'none', amount: 45 });
+    await waitFor(() => expect(created.length).toBe(1), WAIT);
+    // 回到列表页地址，列表里能看到刚保存的单据；不是停在详情。
+    await waitFor(
+      () => expect(screen.getByTestId('location')).toHaveTextContent(/^\/expenses$/),
+      WAIT,
+    );
+    expect(await screen.findByRole('heading', { name: 'Expense records' }, WAIT)).toBeVisible();
+    expect(await screen.findByText(DOC_NO, {}, WAIT)).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Expense record details' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: DOC_NO })).not.toBeInTheDocument();
+  });
+
+  it('RS-FIN-007：勾选连续新建时保留日期、类型、资金账户、经办人、项目，清空供应商与明细', async () => {
+    const created: unknown[] = [];
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'expenses') {
+        created.push(call.json);
+        return savedExpense({ totalAmount: 30 });
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderExpensesAt('/expenses/new');
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+
+    const choose = async (label: string, option: string | RegExp): Promise<void> => {
+      await user.click(await screen.findByRole('combobox', { name: label }, WAIT));
+      await user.click(await screen.findByRole('option', { name: option }, WAIT));
+    };
+
+    // 第 1 步：把设计点名保留的五项都改成非默认值，再选供应商、填明细。
+    const date = await screen.findByRole('textbox', { name: 'Expense date' }, WAIT);
+    await user.clear(date);
+    await user.type(date, '2026-12-01');
+    await choose('Expense type', 'Travel');
+    await choose('Fund account', 'Bank');
+    await choose('Project', 'Project Two');
+    await choose('Handler', 'Alex Finance');
+    await choose('Supplier', /Sample Vendor/);
+    await choose('Upstream order', /CG-20261127-0001/);
+    await user.type(await screen.findByRole('textbox', { name: 'Expense amount' }, WAIT), '30');
+
+    // 第 2 步：勾选连续新建并保存。
+    await user.click(await screen.findByRole('checkbox', { name: 'Continue creating' }, WAIT));
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(created.length).toBe(1), WAIT);
+    expect(created[0]).toMatchObject({
+      expenseDate: '2026-12-01',
+      expenseTypeCode: 'TRAVEL',
+      fundAccountCode: 'BANK',
+      handlerUserId: 'u2',
+      projectCode: 'P2',
+      supplierId: 's1',
+      lines: [{ purchaseOrderId: 'po1', amount: 30 }],
+    });
+
+    // 第 3 步：明细金额清空是「真的重置了」的标记；以此等待保存后的稳定态。
+    await waitFor(
+      () => expect(screen.getByRole('textbox', { name: 'Expense amount' })).toHaveValue(''),
+      WAIT,
+    );
+    await waitFor(
+      () => expect(screen.getByTestId('location')).toHaveTextContent(/^\/expenses\/new$/),
+      WAIT,
+    );
+    expect(await screen.findByRole('heading', { name: 'New expense record' }, WAIT)).toBeVisible();
+    // 设计点名保留的五项必须还是第 1 步选的非默认值。
+    expect(screen.getByRole('textbox', { name: 'Expense date' })).toHaveValue('2026-12-01');
+    expect(screen.getByRole('combobox', { name: 'Expense type' })).toHaveTextContent('Travel');
+    expect(screen.getByRole('combobox', { name: 'Fund account' })).toHaveTextContent('Bank');
+    expect(screen.getByRole('combobox', { name: 'Handler' })).toHaveTextContent('Alex Finance');
+    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveTextContent('Project Two');
+    // 供应商与明细金额按重置清空；详情页没有出现。
+    expect(screen.getByRole('combobox', { name: 'Supplier' })).not.toHaveTextContent('Sample Vendor');
+    expect(screen.getByRole('textbox', { name: 'Expense amount' })).toHaveValue('');
+    expect(screen.queryByRole('heading', { name: 'Expense record details' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: DOC_NO })).not.toBeInTheDocument();
   });
 
   it('RS-FIN-010/011：收入新建的明细行显示只读的优惠后金额与已收入金额', async () => {

@@ -32,6 +32,53 @@ const SLOTS = [
 ] as const;
 
 /**
+ * RS-SAL-005：订单明细只读的物品首图，与图片位共用 `GET /api/doc-files/:id/content`
+ * 的内容通道（按 items.view 放行），不把文件 id 端给用户。
+ *
+ * 图片位上传只校验 DOC_FILE_TYPES（jpeg / png / webp / pdf），绑定也不看内容类型，
+ * 明细行又只有 id：<img> 解不出来时按 `AttachmentList` 对非图片的既有处理降级成
+ * 附件芯片，不把浏览器的裂图图标留在表格里。记住出错的 URL 而不是一个布尔值，
+ * 换到另一个文件 id 时会重新尝试。
+ */
+export function ItemImageThumb({
+  fileId,
+  name,
+}: {
+  readonly fileId: string;
+  /** 可访问名（缩略图的 alt / 降级后附件芯片的名字），由调用方按行号给。 */
+  readonly name: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  const { locale } = useLocale();
+  const api = useApiClient();
+  const client = useMemo(() => new DocFilesClient(api), [api]);
+  const url = client.contentUrl(fileId);
+  const [failedUrl, setFailedUrl] = useState<string>();
+  if (failedUrl === url) {
+    const files: readonly AttachmentFile[] = [
+      { id: fileId, name, url, downloadUrl: url, image: false },
+    ];
+    return (
+      <AttachmentList
+        files={files}
+        labels={docFileLabels(t)}
+        locale={locale}
+        className='min-w-24'
+      />
+    );
+  }
+  return (
+    <img
+      src={url}
+      alt={name}
+      loading='lazy'
+      className='size-20 shrink-0 rounded-md border bg-muted object-cover sm:size-24'
+      onError={() => setFailedUrl(url)}
+    />
+  );
+}
+
+/**
  * RS-ITM-011：物品的六个图片位。上传走与单据附件同一个 `POST /api/doc-files`，
  * 回来后把 id 写进对应的表单字段；页面只显示缩略图（图片）或文件名（其它）与删除按钮，
  * 不把文件 id 端给用户。

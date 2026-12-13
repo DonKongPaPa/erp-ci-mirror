@@ -88,11 +88,15 @@ test('财1：两笔收入一笔支出，列键与 items 键一致、合计逐列
   });
   expect(response.status).toBe(200);
   const columns = body.columns as { key: string; money?: boolean }[];
-  expect(columns.map((column) => column.key)).toEqual(measures);
-  // 财1 的四个度量都是金额：页面据此加 ¥；数量/百分比类不带这个标记。
-  for (const column of columns) expect(column.money).toBe(true);
+  // 财1 补了旧系统的「单据编号」附加列，列序是度量在前、附加列在后。
+  expect(columns.map((column) => column.key)).toEqual([...measures, 'docNo']);
+  // 财1 的四个度量都是金额：页面据此加 ¥；单据编号是文本，不带货币标记。
+  for (const column of columns.filter((candidate) => candidate.key !== 'docNo')) {
+    expect(column.money).toBe(true);
+  }
+  expect(columns.find((column) => column.key === 'docNo')?.money).toBeFalsy();
   const item = firstItem(body);
-  expect(Object.keys(item).sort()).toEqual([...measures].sort());
+  expect(Object.keys(item).sort()).toEqual([...measures, 'docNo'].sort());
   expect(Number(item.receivedAmount)).toBe(180);
   expect(Number(item.incomeAmountLocal)).toBe(180);
   expect(Number(item.expenseAmount)).toBe(50);

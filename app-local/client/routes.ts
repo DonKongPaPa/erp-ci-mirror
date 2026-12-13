@@ -1556,6 +1556,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
               import('./pages/document-corrections/detail.js'),
             name: 'documentCorrectionDetail',
             path: ':id',
+            presentation: { kind: 'child-page' },
           },
         ],
       },

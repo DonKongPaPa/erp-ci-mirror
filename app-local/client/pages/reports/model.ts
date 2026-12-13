@@ -63,6 +63,40 @@ export interface ReportSchema {
 export type ReportFilterValue =
   | string | string[] | { from: string; to: string };
 
+/** 空串 / 空数组 / 空区间都是「全部」，不提交给服务端。 */
+export function isAllFilter(value: ReportFilterValue | undefined): boolean {
+  if (value === undefined) return true;
+  if (typeof value === 'string') return value.trim() === '';
+  if (Array.isArray(value)) return value.length === 0;
+  return value.from === '' && value.to === '';
+}
+
+/**
+ * RS-RPT-002「先选对象才出列」：设计 R-078.md:262 只写「由定义维度与页面控制」，
+ * 没写逐张的必填维度。任务书的保守口径是「维度含物品或仓库的，至少选一个」；
+ * 这里按定义里维度的 `filter` 类型判定，不按键名猜（生15 的缺陷物品也是物品选择器）。
+ */
+export function requiredObjectDimensions(schema: ReportSchema): readonly string[] {
+  const filterTypeByDimension = new Map(
+    schema.columns.map((column) => [column.key, column.filter?.type]),
+  );
+  return schema.dimensions.filter((dimension) => {
+    const type = filterTypeByDimension.get(dimension);
+    return type === 'item' || type === 'warehouse';
+  });
+}
+
+/** 返回还差哪些对象维度；空数组表示可以出数。必填维度里任选一个即可。 */
+export function missingObjectDimensions(
+  schema: ReportSchema,
+  filters: Readonly<Record<string, ReportFilterValue | undefined>>,
+): readonly string[] {
+  const required = requiredObjectDimensions(schema);
+  return required.some((dimension) => !isAllFilter(filters[dimension]))
+    ? []
+    : required;
+}
+
 export interface RunReportInput {
   readonly filters: Readonly<Record<string, ReportFilterValue>>;
   readonly dimensions: readonly string[];

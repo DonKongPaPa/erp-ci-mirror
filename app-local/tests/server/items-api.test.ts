@@ -695,3 +695,82 @@ test('RS-ITM-011：编辑只绑新增图片 id，已在组里的不重新 bind',
     release.mockRestore();
   }
 }, 60_000);
+
+/**
+ * RS-SAL-005：订单明细的图片列只带首图 id，不落行快照。物品读行（列表 / 详情 / 选项）
+ * 每行多回一个可空 `itemImageFileId` = `imageFileIds` 的第一个；没有图片是 null。
+ * 写入 schema 不接受这个键：请求体里带的值被剥掉，响应永远从库里的 imageFileIds 派生。
+ */
+test('RS-SAL-005：物品读行带首图 id（有图 / 无图），写入 schema 不接受 itemImageFileId', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const unitCode = unique('U');
+  await createUnit(admin, unitCode);
+  const first = await uploadFile(admin, 'first.png');
+  const second = await uploadFile(admin, 'second.png');
+
+  const name = `物料${unique('N')}`;
+  const createdResponse = await admin.fetch('/items', write({
+    name,
+    itemType: 'material',
+    unitCode,
+    imageFileIds: [first, second],
+    // 写 schema 没有这个键：它不该被收下，回包从 imageFileIds 派生。
+    itemImageFileId: 'not-a-real-file',
+  }));
+  await expectStatus(createdResponse, 201);
+  const created = await jsonOf(createdResponse);
+  const id = String(created.id);
+  expect(created.itemImageFileId).toBe(first);
+
+  // 读行（列表）带同一个派生值。
+  const listed = await jsonOf(
+    await admin.fetch(`/items?q=${encodeURIComponent(name)}`, get()),
+  );
+  const listRow = listed.items?.find((row) => String(row.id) === id);
+  expect(listRow?.itemImageFileId).toBe(first);
+
+  // 详情行与选项行也一样。
+  expect((await jsonOf(await admin.fetch(`/items/${id}`, get()))).itemImageFileId)
+    .toBe(first);
+  const options = await jsonOf(
+    await admin.fetch(`/items/options?q=${encodeURIComponent(name)}`, get()),
+  );
+  expect(options.items?.find((row) => String(row.id) === id)?.itemImageFileId)
+    .toBe(first);
+
+  // PATCH 带这个键也不改任何东西：值仍从 imageFileIds 派生。
+  const patched = await admin.fetch(
+    `/items/${id}`,
+    write({ itemImageFileId: second }, 'PATCH'),
+  );
+  await expectStatus(patched, 200);
+  expect((await jsonOf(patched)).itemImageFileId).toBe(first);
+
+  // 库里的物品表没有这一列：它只是读时派生的键。
+  const stored = await connection.repository<Row>('items').findOne({
+    filter: { id },
+  });
+  expect(stored).toBeDefined();
+  expect(Object.keys(stored ?? {})).not.toContain('itemImageFileId');
+
+  // 没有图片：null；清空图片后也是 null。
+  const bareName = `物料${unique('N')}`;
+  const bareResponse = await admin.fetch('/items', write({
+    name: bareName,
+    itemType: 'material',
+    unitCode,
+    itemImageFileId: first,
+  }));
+  await expectStatus(bareResponse, 201);
+  const bare = await jsonOf(bareResponse);
+  expect(bare.itemImageFileId).toBeNull();
+
+  const cleared = await admin.fetch(
+    `/items/${id}`,
+    write({ imageFileIds: null }, 'PATCH'),
+  );
+  await expectStatus(cleared, 200);
+  expect((await jsonOf(cleared)).itemImageFileId).toBeNull();
+}, 60_000);

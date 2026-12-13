@@ -1012,6 +1012,8 @@ export const ItemOptionSchema = z.object({
   brand: z.string().nullable(),
   manufacturerModel: z.string().nullable(),
   categoryCode: z.string().nullable(),
+  // RS-SAL-005：明细图片列只带首图 id（imageFileIds 的第一个）；没有图片是 null，不是缺键。
+  itemImageFileId: z.string().nullable(),
 });
 export const ItemOptionsSchema = z.object({
   items: z.array(ItemOptionSchema),
@@ -1087,6 +1089,8 @@ export const ItemSchema = z.object({
   // RS-ITM-011：描述与图片 id 数组是库列；images / files 只在详情端点拼出来。
   description: z.string().nullable(),
   imageFileIds: z.array(z.string()).nullable(),
+  // RS-SAL-005：订单明细的图片列只读首图，读时从 imageFileIds 派生，不是库列。
+  itemImageFileId: z.string().nullable(),
   images: z.array(ItemFileSchema).optional(),
   files: z.array(ItemFileSchema).optional(),
 });

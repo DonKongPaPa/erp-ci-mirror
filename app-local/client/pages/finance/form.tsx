@@ -10,6 +10,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -124,7 +125,6 @@ export function FinanceFormPage({
   const funds = useDictEntries('fund_account', dictView.can);
   const projects = useDictEntries('project', dictView.can);
   const people = usePersonOptions(optionsView.can);
-  const [suppliers, setSuppliers] = useState<readonly SupplierOption[]>([]);
   const [payable, setPayable] = useState<readonly PayableOrder[]>([]);
   const [recons, setRecons] = useState<readonly PayableReconOption[]>([]);
   // RS-FIN-004：销售订单的可选项，只在支出新建时用，复用财务窄读端点。
@@ -134,12 +134,6 @@ export function FinanceFormPage({
   useEffect(() => {
     if (!view.can) return;
     const controller = new AbortController();
-    void client
-      .supplierOptions()
-      .then((page) => {
-        if (!controller.signal.aborted) setSuppliers(page.items);
-      })
-      .catch(() => undefined);
     void client
       .payable({ pageSize: 100 })
       .then((page) => {
@@ -276,7 +270,6 @@ export function FinanceFormPage({
       funds={funds.items}
       projects={projects.items}
       people={people.items}
-      suppliers={suppliers}
       payable={payable}
       recons={recons}
       saleOrders={saleOrders}
@@ -289,6 +282,33 @@ export function FinanceFormPage({
   );
 }
 
+/** RS-FIN-003 口径①：供应商档案带出的四个字段；用户改过的不再被档案覆盖。 */
+const BANK_FIELDS = [
+  'payeeName',
+  'payeeAccountNo',
+  'payeeBankName',
+  'payeeBankCode',
+] as const;
+type BankField = (typeof BANK_FIELDS)[number];
+
+/** 供应商档案 → 收款四列的补丁；用户改过的字段不出现在补丁里。 */
+function bankPatchOf(
+  supplier: SupplierOption,
+  touched: ReadonlySet<BankField>,
+): Partial<Record<BankField, string>> {
+  const archive: Record<BankField, string> = {
+    payeeName: supplier.name,
+    payeeAccountNo: supplier.payeeAccountNo ?? '',
+    payeeBankName: supplier.payeeBankName ?? '',
+    payeeBankCode: supplier.payeeBankCode ?? '',
+  };
+  const patch: Partial<Record<BankField, string>> = {};
+  for (const field of BANK_FIELDS) {
+    if (!touched.has(field)) patch[field] = archive[field];
+  }
+  return patch;
+}
+
 interface FinanceFormProps {
   readonly kind: FinanceKind;
   readonly client: FinanceClient;
@@ -298,7 +318,6 @@ interface FinanceFormProps {
   readonly funds: readonly DictEntry[] | undefined;
   readonly projects: readonly DictEntry[] | undefined;
   readonly people: readonly import('#components/erp/options').PersonOption[] | undefined;
-  readonly suppliers: readonly SupplierOption[] | undefined;
   readonly payable: readonly PayableOrder[] | undefined;
   readonly recons: readonly PayableReconOption[];
   readonly saleOrders: readonly SaleOrderOption[];
@@ -318,7 +337,6 @@ function FinanceForm({
   funds,
   projects,
   people,
-  suppliers,
   canConfirm,
   picking,
   setPicking,
@@ -354,6 +372,12 @@ function FinanceForm({
   const [error, setError] = useState<string>();
   const [focus, setFocus] = useState<string>();
   const leave = usePageLeave(touched && !saved, busy);
+  // RS-FIN-003 口径①：供应商档案的收款四列在这里取，因为新建页要以它为预填源。
+  const [suppliers, setSuppliers] = useState<readonly SupplierOption[]>([]);
+  // 供应商标识与用户改过的字段放进 ref：供应商选项在异步回调里落定时按它们判断，
+  // 不在 effect 体内同步 setState（会撞 react-hooks/set-state-in-effect）。
+  const supplierIdRef = useRef(initial.supplierId);
+  const bankTouchedRef = useRef<Set<BankField>>(new Set());
 
   const set = <K extends keyof FinanceFormValues>(
     key: K,
@@ -365,6 +389,44 @@ function FinanceForm({
       old[key] === undefined ? old : { ...old, [key]: undefined },
     );
   };
+  const setBank = (field: BankField, value: string): void => {
+    bankTouchedRef.current.add(field);
+    set(field, value);
+  };
+  /**
+   * 选定供应商时从档案带出收款方与收款三列（R-065 补记待确认 1 甲 / 3 乙）。
+   * 用户改过的字段保留；没有选供应商（含选「无」）时不动已有值。
+   */
+  const applySupplierBanks = (supplierId: string): void => {
+    const picked = supplierId === ''
+      ? undefined
+      : suppliers.find((one) => one.id === supplierId);
+    if (!picked) return;
+    const patch = bankPatchOf(picked, bankTouchedRef.current);
+    if (Object.keys(patch).length === 0) return;
+    setValues((old) => ({ ...old, ...patch }));
+  };
+
+  // 新建页带 ?supplierId= 预填时，供应商选项是异步取的：取回后带出收款信息。
+  // 编辑页打开时只显示单据快照（不自动用供应商档案覆盖历史值）。
+  useEffect(() => {
+    const controller = new AbortController();
+    void client
+      .supplierOptions()
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setSuppliers(page.items);
+        if (record !== undefined) return;
+        const picked = page.items.find((one) => one.id === supplierIdRef.current);
+        if (!picked) return;
+        const patch = bankPatchOf(picked, bankTouchedRef.current);
+        if (Object.keys(patch).length === 0) return;
+        setValues((old) => ({ ...old, ...patch }));
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [client, record]);
+
   const setLine = (key: string, patch: Partial<FinanceLineDraft>): void => {
     setTouched(true);
     setValues((old) => ({
@@ -427,16 +489,21 @@ function FinanceForm({
           handlerUserId: old.handlerUserId,
           projectCode: old.projectCode,
         }));
+        // 新单据重新开始：供应商与「用户改过的收款字段」不带到下一张。
+        supplierIdRef.current = '';
+        bankTouchedRef.current.clear();
         setErrors({});
         setTouched(false);
         setSaved(false);
         return;
       }
       leave.allow();
+      // R-065:762 / 2026-12-13 主会话裁决：不勾「连续新建」保存后回列表；
+      // 勾选时已在上面留在本页。编辑草稿仍回上一页（详情）。
       await navigate(
         record
           ? { pathname: '..', search: location.search }
-          : { pathname: `${kind.base}/${encodeURIComponent(result.id)}`, search: location.search },
+          : { pathname: kind.base, search: location.search },
         { replace: true },
       );
     } catch (cause) {
@@ -610,14 +677,37 @@ function FinanceForm({
                 </>
               ) : null}
               <FinanceField id={`${formId}-supplierId`} label={t('finance.supplier')} error={errors.supplierId}>
-                <Select items={supplierChoices} value={values.supplierId || null} onValueChange={(next) => set('supplierId', next ?? '')}>
+                <Select
+                  items={supplierChoices}
+                  value={values.supplierId || null}
+                  onValueChange={(next) => {
+                    const supplierId = next ?? '';
+                    supplierIdRef.current = supplierId;
+                    set('supplierId', supplierId);
+                    applySupplierBanks(supplierId);
+                  }}
+                >
                   <SelectTrigger id={`${formId}-supplierId`} className='w-full'><SelectValue placeholder={t('erp.partyPick.supplier')} /></SelectTrigger>
                   <SelectContent>{supplierChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
                 </Select>
               </FinanceField>
               <FinanceField id={`${formId}-payeeName`} label={t('finance.payeeName')}>
-                <Input id={`${formId}-payeeName`} value={values.payeeName} onChange={(event) => set('payeeName', event.target.value)} />
+                <Input id={`${formId}-payeeName`} value={values.payeeName} onChange={(event) => setBank('payeeName', event.target.value)} />
               </FinanceField>
+              {kind.id === 'expense' ? (
+                <>
+                  {/* RS-FIN-003 口径①：收款账户 / 开户行 / 联行号，选填，保存时为空即清空。 */}
+                  <FinanceField id={`${formId}-payeeAccountNo`} label={t('finance.payeeAccountNo')}>
+                    <Input id={`${formId}-payeeAccountNo`} value={values.payeeAccountNo} onChange={(event) => setBank('payeeAccountNo', event.target.value)} />
+                  </FinanceField>
+                  <FinanceField id={`${formId}-payeeBankName`} label={t('finance.payeeBankName')}>
+                    <Input id={`${formId}-payeeBankName`} value={values.payeeBankName} onChange={(event) => setBank('payeeBankName', event.target.value)} />
+                  </FinanceField>
+                  <FinanceField id={`${formId}-payeeBankCode`} label={t('finance.payeeBankCode')}>
+                    <Input id={`${formId}-payeeBankCode`} value={values.payeeBankCode} onChange={(event) => setBank('payeeBankCode', event.target.value)} />
+                  </FinanceField>
+                </>
+              ) : null}
               <FinanceField id={`${formId}-projectCode`} label={t('finance.project')} error={errors.projectCode}>
                 <Select items={projectChoices} value={values.projectCode || null} onValueChange={(next) => set('projectCode', next ?? '')}>
                   <SelectTrigger id={`${formId}-projectCode`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
@@ -703,6 +793,11 @@ function FinanceForm({
             onPick={(order) => {
               setPicking(false);
               // 选中的订单 id 直接填到第一行（空行则新建），金额仍由财务填。
+              // 订单带供应商时表单供应商随之变化；只有「确实变了」才带出收款信息 ——
+              // 编辑页上供应商没变时四列是单据快照，不能被档案现值悄悄覆盖。
+              const previousSupplierId = supplierIdRef.current;
+              const pickedSupplierId = order.supplier?.id ?? previousSupplierId;
+              supplierIdRef.current = pickedSupplierId;
               setValues((old) => {
                 const first = old.lines[0];
                 const line = {
@@ -713,8 +808,9 @@ function FinanceForm({
                   amount: first?.amount ?? '',
                   note: first?.note ?? '',
                 };
-                return { ...old, lines: first ? [line, ...old.lines.slice(1)] : [line], supplierId: order.supplier?.id ?? old.supplierId };
+                return { ...old, lines: first ? [line, ...old.lines.slice(1)] : [line], supplierId: pickedSupplierId };
               });
+              if (pickedSupplierId !== previousSupplierId) applySupplierBanks(pickedSupplierId);
               setTouched(true);
             }}
           />

@@ -1307,6 +1307,8 @@ function OrderForm({
             items={displayItems}
             taxRateChoices={taxRateChoices}
             disabled={busy}
+            // RS-SAL-005：图片列只复刻销售订单；采购清单 :134 不含图片列。
+            showImageColumn={def.id === 'sales'}
             onAdd={addLine}
             onChange={setLine}
             onRemove={removeLine}
@@ -1337,11 +1339,12 @@ function OrderForm({
                         categoryCode: item.categoryCode ?? null,
                         unitCode: item.unit,
                         status: 'active',
-                        // RS-SAL-005：五列只读属性随选项回包带出。
+                        // RS-SAL-005：五列只读属性与首图随选项回包带出。
                         englishName: item.englishName ?? null,
                         brand: item.brand ?? null,
                         manufacturerModel: item.manufacturerModel ?? null,
                         barcode: item.barcode ?? null,
+                        itemImageFileId: item.itemImageFileId ?? null,
                       },
                     ],
               )

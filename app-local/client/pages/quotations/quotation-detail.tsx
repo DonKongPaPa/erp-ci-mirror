@@ -8,7 +8,7 @@ import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState, type ReactElement } from 'react';
-import { Link, useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
+import { Link, Outlet, useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
@@ -377,6 +377,8 @@ export default function QuotationDetailPage(): ReactElement {
         onCancel={() => setConfirming(false)}
         onConfirm={(reason) => void act('void', reason)}
       />
+      {/* 编辑的子页从这里出来：放在子页旁边，下一层盖住这一层。 */}
+      <Outlet />
     </>
   );
 }

@@ -636,6 +636,8 @@ function QuotationForm({
             items={items}
             taxRateChoices={taxRateChoices}
             disabled={busy}
+            // RS-SAL-029：报价明细没有图片列（R-022 验收 7、复刻功能语义清单 :103）。
+            showImageColumn={false}
             onAdd={addLine}
             onChange={setLine}
             onRemove={removeLine}

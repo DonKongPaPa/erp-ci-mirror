@@ -171,7 +171,7 @@ function withStock(
 
 /**
  * 选项端点的窄行：标识、编码、名称、规格与已解析的单位名，加上明细要展示的五个主档属性
- * （RS-SAL-005：品牌、制造商型号、英文名称、条码、类目编码）；不含价格等其它列。
+ * （RS-SAL-005：品牌、制造商型号、英文名称、条码、类目编码）与首图 id；不含价格等其它列。
  */
 export interface ItemOption {
   readonly id: string;
@@ -184,6 +184,8 @@ export interface ItemOption {
   readonly brand: string | null;
   readonly manufacturerModel: string | null;
   readonly categoryCode: string | null;
+  /** RS-SAL-005：明细图片列只带首图 id，取物品 imageFileIds 的第一个；没有图片是 null。 */
+  readonly itemImageFileId: string | null;
 }
 
 export interface ItemOptionsQuery {
@@ -689,12 +691,13 @@ export class DatabaseItemsReader implements ItemsReader {
         name: row.name,
         spec: row.spec,
         unit: unitNames.get(row.unitCode) ?? row.unitCode,
-        // RS-SAL-005：明细五列随选项回包带出，选中后不用逐行再读物品。
+        // RS-SAL-005：明细五列与首图随选项回包带出，选中后不用逐行再读物品。
         englishName: row.englishName ?? null,
         barcode: row.barcode ?? null,
         brand: row.brand ?? null,
         manufacturerModel: row.manufacturerModel ?? null,
         categoryCode: row.categoryCode ?? null,
+        itemImageFileId: row.imageFileIds?.[0] ?? null,
       })),
     };
   }

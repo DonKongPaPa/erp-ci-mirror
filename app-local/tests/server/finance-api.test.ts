@@ -298,3 +298,60 @@ test('供应商选项：页面原样查询串、省略 q 与非空 q 都返回�
     await check(session, `/expenses/supplier-options?q=${term}&pageSize=100`, `${label}：非空 q`);
   }
 }, TIMEOUT);
+
+/**
+ * R-065 补记（RS-FIN-003 口径①）：服务端建/改端点早已支持支出收款三列，
+ * 本片只补回归 —— 建单往返、只改一列不动另两列、显式 null 清空落库、超长 422。
+ */
+test('支出收款账户/开户行/联行号：建单往返、单列更新、清空落库、长度超限被拒', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await createFinanceUser(admin, testApp);
+  const bank = {
+    payeeName: '测试收款方',
+    payeeAccountNo: '6222000000000001',
+    payeeBankName: '测试开户行',
+    payeeBankCode: '123456789012',
+  };
+  const created = await finance.fetch('/expenses', write({
+    expenseDate: '2026-12-13', bindMode: 'none', amount: 10, ...bank,
+  }));
+  expect(created.status, `建支出失败：${await created.clone().text()}`).toBe(201);
+  const record = await jsonOf(created);
+  const id = String(record.id);
+  expect(record).toMatchObject(bank);
+
+  // 只改开户行：另两列与收款方保持原值。页面总是连金额一起发（表单请求体形状）。
+  const patched = await finance.fetch(`/expenses/${id}`, write({ amount: 10, payeeBankName: '改后开户行' }, 'PATCH'));
+  expect(patched.status, `改支出失败：${await patched.clone().text()}`).toBe(200);
+  expect(await jsonOf(patched)).toMatchObject({
+    ...bank, payeeBankName: '改后开户行',
+  });
+
+  // 显式 null 清空开户行：落库后详情读回是 null，另两列不动。
+  const cleared = await finance.fetch(`/expenses/${id}`, write({ amount: 10, payeeBankName: null }, 'PATCH'));
+  expect(cleared.status, `清空开户行失败：${await cleared.clone().text()}`).toBe(200);
+  const detail = await jsonOf(await finance.fetch(`/expenses/${id}`, get()));
+  expect(detail).toMatchObject({
+    payeeName: bank.payeeName,
+    payeeAccountNo: bank.payeeAccountNo,
+    payeeBankName: null,
+    payeeBankCode: bank.payeeBankCode,
+  });
+
+  // 长度上限由 schema 守：64 / 128 / 32。实测超出走 apiValidator 的 400 INVALID_INPUT
+  // （设计与本补记原写 422，实际契约是 400；本片不改服务端契约，按实测钉住）。
+  for (const [field, limit] of [
+    ['payeeAccountNo', 64], ['payeeBankName', 128], ['payeeBankCode', 32],
+  ] as const) {
+    const tooLong = await finance.fetch('/expenses', write({
+      expenseDate: '2026-12-13', bindMode: 'none', amount: 1,
+      [field]: 'x'.repeat(limit + 1),
+    }));
+    expect(tooLong.status, `${field} 超长应被拒：${await tooLong.clone().text()}`).toBe(400);
+    const failure = await jsonOf(tooLong);
+    expect(failure.error?.reason).toBe('INVALID_INPUT');
+    expect(((failure.error as Row).fieldViolations as Row[])[0]).toMatchObject({
+      field, reason: 'too_big',
+    });
+  }
+}, TIMEOUT);

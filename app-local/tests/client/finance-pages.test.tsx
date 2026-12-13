@@ -71,10 +71,26 @@ const supplier = {
   id: 's1', code: 'SU1', name: 'Sample Vendor',
   payeeAccountNo: 'ACC-1', payeeBankName: 'Sample Bank', payeeBankCode: 'BANK-1',
 };
+const secondSupplier = {
+  id: 's2', code: 'SU2', name: 'Second Vendor',
+  payeeAccountNo: 'ACC-2', payeeBankName: 'Second Bank', payeeBankCode: 'BANK-2',
+};
 const payable = {
   id: 'po1', orderNo: 'CG-20261127-0001', orderDate: '2026-11-27',
   status: 'ordered', payableTotal: 500, paidAmount: 100, invoicedAmount: 0,
   unpaidAmount: 400, supplier,
+};
+/** 同一家供应商的第二张订单：选它后表单供应商不变，收款四列必须保持单据快照。 */
+const payableSameSupplier = {
+  id: 'po2', orderNo: 'CG-20261127-0002', orderDate: '2026-11-27',
+  status: 'ordered', payableTotal: 300, paidAmount: 0, invoicedAmount: 0,
+  unpaidAmount: 300, supplier,
+};
+/** 另一家供应商的订单：选它后表单供应商变了，未改过的收款四列跟随新档案。 */
+const payableOtherSupplier = {
+  id: 'po3', orderNo: 'CG-20261127-0003', orderDate: '2026-11-27',
+  status: 'ordered', payableTotal: 200, paidAmount: 0, invoicedAmount: 0,
+  unpaidAmount: 200, supplier: secondSupplier,
 };
 const record = (overrides: Record<string, unknown> = {}) => ({
   id: 'f1', docNo: 'EXP-20261128-0001', expenseDate: '2026-11-28',
@@ -155,8 +171,9 @@ const lookups = (call: ApiCall): unknown => {
     return pageOf([{ id: 'e1', dictType: 'expense_type', code: 'GOODS', name: 'Goods', rate: null, startDate: null, endDate: null, description: null, isDefault: true, sort: 0, status: 'active', createdAt: at, updatedAt: at }]);
   if (call.path.startsWith('person-options'))
     return pageOf([{ userId: 'u1', name: 'Sam Finance', departmentId: null, departmentName: null }]);
-  if (call.path.startsWith('expenses/supplier-options')) return pageOf([supplier]);
-  if (call.path === 'purchase-orders/payable') return pageOf([payable]);
+  if (call.path.startsWith('expenses/supplier-options')) return pageOf([supplier, secondSupplier]);
+  if (call.path === 'purchase-orders/payable')
+    return pageOf([payable, payableSameSupplier, payableOtherSupplier]);
   if (call.path.startsWith('payable-recons/options'))
     return pageOf([{ id: 'recon-1', docNo: 'YF-TEST-1', reconDate: '2026-11-28', periodAmount: 100, reconciledPaidAmount: 0, reconciledInvoiceAmount: 0 }]);
   return notFound();
@@ -236,6 +253,122 @@ describe('R-065 finance pages', () => {
     await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
     await waitFor(() => expect(created).toBeDefined(), WAIT);
     expect(created).toMatchObject({ bindMode: 'none', supplierId: 's1' });
+  });
+
+  it('R-065 补记：支出编辑页回显单据快照，切换供应商只更新未改字段，清空开户行提交 null', async () => {
+    const snapshot = record({
+      payeeName: 'Snapshot Payee',
+      payeeAccountNo: 'SNAP-ACC',
+      payeeBankName: 'Snapshot Bank',
+      payeeBankCode: 'SNAP-BANK',
+    });
+    let patched: unknown;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'expenses/f1') return snapshot;
+      if (call.method === 'PATCH' && call.path === 'expenses/f1') {
+        patched = call.json;
+        return snapshot;
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/f1/edit', finance());
+    await screen.findByRole('heading', { name: 'Edit expense record' }, WAIT);
+
+    const account = await screen.findByRole('textbox', { name: 'Payee account' }, WAIT);
+    const bankName = await screen.findByRole('textbox', { name: 'Payee bank' }, WAIT);
+    const bankCode = await screen.findByRole('textbox', { name: 'Bank code' }, WAIT);
+    const payee = await screen.findByRole('textbox', { name: 'Payee' }, WAIT);
+    // 打开时只显示单据快照，不用供应商档案现值覆盖历史值（快照与档案刻意不同）。
+    expect(account).toHaveValue('SNAP-ACC');
+    expect(bankName).toHaveValue('Snapshot Bank');
+    expect(bankCode).toHaveValue('SNAP-BANK');
+    expect(payee).toHaveValue('Snapshot Payee');
+    await waitFor(
+      () => expect(screen.getByRole('combobox', { name: 'Supplier' }).textContent).toContain('Sample Vendor'),
+      WAIT,
+    );
+    expect(account).toHaveValue('SNAP-ACC');
+
+    // 用户改收款账户后主动切换供应商：改过的保留，没改的跟随新供应商。
+    await user.clear(account);
+    await user.type(account, 'Hand Edited Account');
+    await user.click(await screen.findByRole('combobox', { name: 'Supplier' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'SU2 Second Vendor' }, WAIT));
+    await waitFor(() => expect(bankName).toHaveValue('Second Bank'), WAIT);
+    expect(account).toHaveValue('Hand Edited Account');
+    expect(bankCode).toHaveValue('BANK-2');
+    expect(payee).toHaveValue('Second Vendor');
+
+    // 清空开户行后保存：三键始终进 PATCH 体，空串转 null。
+    await user.clear(bankName);
+    await user.click(await screen.findByRole('button', { name: 'Save draft' }, WAIT));
+    await waitFor(() => expect(patched).toBeDefined(), WAIT);
+    expect(patched).toMatchObject({
+      payeeName: 'Second Vendor',
+      payeeAccountNo: 'Hand Edited Account',
+      payeeBankName: null,
+      payeeBankCode: 'BANK-2',
+    });
+    for (const key of ['payeeAccountNo', 'payeeBankName', 'payeeBankCode'])
+      expect(patched).toHaveProperty(key);
+  });
+
+  it('R-065 补记：编辑页选同供应商的订单不覆盖收款四列快照', async () => {
+    const snapshot = record({
+      payeeName: 'Snapshot Payee',
+      payeeAccountNo: 'SNAP-ACC',
+      payeeBankName: 'Snapshot Bank',
+      payeeBankCode: 'SNAP-BANK',
+    });
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'expenses/f1') return snapshot;
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/f1/edit', finance());
+    await screen.findByRole('heading', { name: 'Edit expense record' }, WAIT);
+
+    // 单据供应商是 s1；订单 po2 的供应商也是 s1。选它之后表单供应商没变，
+    // 收款四列必须仍是单据快照，不能悄悄换成档案现值。
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.click(await screen.findByRole('button', { name: 'Select order CG-20261127-0002' }, WAIT));
+    expect(
+      await screen.findByRole('textbox', { name: 'Payee' }, WAIT),
+    ).toHaveValue('Snapshot Payee');
+    expect(screen.getByRole('textbox', { name: 'Payee account' })).toHaveValue('SNAP-ACC');
+    expect(screen.getByRole('textbox', { name: 'Payee bank' })).toHaveValue('Snapshot Bank');
+    expect(screen.getByRole('textbox', { name: 'Bank code' })).toHaveValue('SNAP-BANK');
+  });
+
+  it('R-065 补记：编辑页选不同供应商的订单只更新未改的收款四列', async () => {
+    const snapshot = record({
+      payeeName: 'Snapshot Payee',
+      payeeAccountNo: 'SNAP-ACC',
+      payeeBankName: 'Snapshot Bank',
+      payeeBankCode: 'SNAP-BANK',
+    });
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'expenses/f1') return snapshot;
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/f1/edit', finance());
+    await screen.findByRole('heading', { name: 'Edit expense record' }, WAIT);
+
+    const account = await screen.findByRole('textbox', { name: 'Payee account' }, WAIT);
+    const bankName = screen.getByRole('textbox', { name: 'Payee bank' });
+    const bankCode = screen.getByRole('textbox', { name: 'Bank code' });
+    const payee = screen.getByRole('textbox', { name: 'Payee' });
+    // 用户改联行号；订单 po3 的供应商是 s2，表单供应商由 s1 变成 s2。
+    await user.clear(bankCode);
+    await user.type(bankCode, 'Hand Edited Code');
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.click(await screen.findByRole('button', { name: 'Select order CG-20261127-0003' }, WAIT));
+    await waitFor(() => expect(account).toHaveValue('ACC-2'), WAIT);
+    expect(bankName).toHaveValue('Second Bank');
+    expect(payee).toHaveValue('Second Vendor');
+    expect(bankCode).toHaveValue('Hand Edited Code');
   });
 
   it('uses the shared amount field for the finance line amount', async () => {

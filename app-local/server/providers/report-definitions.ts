@@ -124,6 +124,11 @@ const MONEY_MEASURES: ReadonlySet<string> = new Set([
   'uninvoicedAmount',
   'unpaidAmount',
   'unreceivedAmount',
+  'receivedStockAmount',
+  'returnAmount',
+  'unreceivedStockAmount',
+  'totalReceivedInvoiceAmount',
+  'salesOrderTaxIncludedAmount',
 ]);
 
 const enumSpec = (values: readonly string[]): ReportFilterSpec => ({
@@ -251,12 +256,19 @@ export const REPORT_DEFINITIONS: readonly ReportDefinition[] = [
     key: 'purchase_tracking', title: '采2 采购订单跟踪汇总表', category: 'purchase',
     source: 'purchaseTracking', baseActions: [PURCHASE_VIEW],
     dimensions: ['date', 'supplier', 'project', ...STATUS_DIMS],
-    measures: ['receivedQty', 'returnQty', 'unreceivedQty', 'paidAmount', 'unpaidAmount', 'invoicedAmount', 'uninvoicedAmount'],
+    // R-078.md:119：已入库、退货、未入库在数量之外另有金额列；金额按含税单价 × 数量，
+    // 退货金额同时受 purchaseReturns.view 管。数量列保留，金额另起键，不覆盖。
+    measures: [
+      'receivedQty', 'receivedStockAmount', 'returnQty', 'returnAmount',
+      'unreceivedQty', 'unreceivedStockAmount',
+      'paidAmount', 'unpaidAmount', 'invoicedAmount', 'uninvoicedAmount',
+    ],
     refs: { supplier: PARTNER },
     // RS-FIN-019：交付日期与超期天数只显示，不参与筛选 / 分组。
     extras: ['deliveryDate', 'overdueDays'],
     gated: {
-      returnQty: ['purchaseReturns.view'],
+      returnQty: ['purchaseReturns.view'], returnAmount: [PURCHASE_PRICE, 'purchaseReturns.view'],
+      receivedStockAmount: [PURCHASE_PRICE], unreceivedStockAmount: [PURCHASE_PRICE],
       paidAmount: [PURCHASE_PRICE], unpaidAmount: [PURCHASE_PRICE],
       invoicedAmount: [PURCHASE_PRICE], uninvoicedAmount: [PURCHASE_PRICE],
     },
@@ -476,23 +488,29 @@ export const REPORT_DEFINITIONS: readonly ReportDefinition[] = [
   define({
     key: 'income_expense_detail', title: '财1 收支明细表', category: 'finance',
     source: 'financeRecords', baseActions: [EXPENSE_VIEW, INCOME_VIEW],
-    dimensions: ['date', 'incomeExpenseType', 'customer', 'supplier', 'project', 'handler', 'fundAccount'],
+    dimensions: [
+      'date', 'incomeExpenseType', 'customer', 'supplier', 'project', 'handler',
+      'fundAccount', 'payer', 'payee',
+    ],
     measures: ['receivedAmount', 'expenseAmount', 'incomeAmountLocal', 'expenseAmountLocal'],
     refs: { customer: PARTNER, supplier: PARTNER },
+    extras: ['docNo'],
   }),
   define({
     key: 'invoice_receipt_detail', title: '财2 到票记录明细表', category: 'finance',
     source: 'financeRecords', baseActions: [INVOICE_RECEIPT_VIEW],
     dimensions: ['date', 'purchaseOrderNo', 'supplier', 'handler', 'invoiceType', 'invoiceNo', 'project'],
-    measures: ['orderTaxIncludedAmount', 'postDiscountAmount', 'receivedInvoiceAmount', 'totalInvoiceAmount'],
+    measures: ['orderTaxIncludedAmount', 'postDiscountAmount', 'receivedInvoiceAmount', 'totalReceivedInvoiceAmount'],
     refs: { supplier: PARTNER },
+    extras: ['invoiceReceiptNo'],
   }),
   define({
     key: 'sale_invoice_detail', title: '财3 开票记录明细表', category: 'finance',
     source: 'financeRecords', baseActions: [SALE_INVOICE_VIEW],
     dimensions: ['date', 'salesOrderNo', 'customer', 'handler', 'invoiceType', 'invoiceNo', 'project'],
-    measures: ['orderTaxIncludedAmount', 'postDiscountAmount', 'invoiceAmount', 'totalInvoiceAmount'],
+    measures: ['salesOrderTaxIncludedAmount', 'postDiscountAmount', 'invoiceAmount', 'totalInvoiceAmount'],
     refs: { customer: PARTNER },
+    extras: ['saleInvoiceNo'],
   }),
   define({
     key: 'income_record_detail', title: '财4 收入记录明细表', category: 'finance',
@@ -500,13 +518,15 @@ export const REPORT_DEFINITIONS: readonly ReportDefinition[] = [
     dimensions: ['date', 'incomeType', 'fundAccount', 'project', 'handler', 'payer', 'salesOrder'],
     measures: ['postDiscountAmount', 'incomeAmount', 'totalIncomeAmount'],
     refs: {},
+    extras: ['incomeRecordNo'],
   }),
   define({
     key: 'expense_record_detail', title: '财5 支出记录明细表', category: 'finance',
     source: 'financeRecords', baseActions: [EXPENSE_VIEW],
-    dimensions: ['date', 'expenseType', 'fundAccount', 'project', 'handler', 'payee'],
+    dimensions: ['date', 'expenseType', 'fundAccount', 'project', 'handler', 'payee', 'salesOrder'],
     measures: ['postDiscountAmount', 'expenseAmount', 'totalExpenseAmount'],
     refs: {},
+    extras: ['expenseRecordNo'],
   }),
   // RS-RPT-019 客户流失预警表：R-096 的 customer_level / follow_up_status 已建；
   // 「上次交易」按任务书口径取最近一笔销售订单日期，不引入出库或收款口径。

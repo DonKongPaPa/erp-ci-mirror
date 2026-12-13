@@ -33,7 +33,8 @@ import { peopleQueryServiceToken } from '../providers/departments.js';
 
 /**
  * RS-SET-025 / RS-SET-026 的设置端点。沿用 R-072 RS-SET-019 的权限口径：
- * 读要 bizDict.view（开单页与首页要用默认天数），写要 bizDict.manage（只有 root）。
+ * 提醒天数与数据精度的读要 bizDict.view（开单页与首页要用默认值），写要 bizDict.manage（只有 root）。
+ * 通知规则不同：列清单会补收件人姓名，读取与维护同一类权限，只有 root 能读。
  * 先授权、后读内容；没有 DELETE，规则停用走 PATCH active=false。
  */
 type SettingsContext = Context<AuthEnv & AuthorizationEnv>;
@@ -258,7 +259,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       },
     }),
     async (context, next) => {
-      await authorize(context, 'view');
+      // RS-SET-025：规则里可能带指定人姓名，读取面收窄到能维护设置的人。
+      await authorize(context, 'manage');
       await next();
     },
     async (context) => {
