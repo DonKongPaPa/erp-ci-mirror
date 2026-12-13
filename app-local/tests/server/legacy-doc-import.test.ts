@@ -163,16 +163,21 @@ async function writeFixture(options: {
   readonly stockOutPartner?: 'customer' | 'supplier' | 'none';
   readonly stockOutType?: { readonly billType?: string | number; readonly outType?: string };
   readonly stockInDetailHead?: Row;
+  readonly supplierFields?: {
+    readonly purchaseOrder?: Row;
+    readonly stockIn?: Row;
+    readonly stockOut?: Row;
+  };
 } = {}): Promise<Fixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), 'r068-docs-'));
   const purchaseRows: Row[] = [
     {
-      key: 'PO-1', billNo: 'PO-1', supplierCode: 'S1', purchaseOrderDate: MS, state: 1,
+      key: 'PO-1', billNo: 'PO-1', ...(options.supplierFields?.purchaseOrder ?? { supplierCode: 'S1' }), purchaseOrderDate: MS, state: 1,
       warehouseName: 'WH1', aggregateAmount: 100, taxAllAmount: 13, discountAmount: 0,
       payAmount: 50, invoiceAmount: 40, prodAbstract: '采购单', approvedTime: MS, updatedTime: MS,
     },
     {
-      key: 'PO-2', billNo: 'PO-2', supplierCode: 'S1', purchaseOrderDate: MS, state: 0,
+      key: 'PO-2', billNo: 'PO-2', ...(options.supplierFields?.purchaseOrder ?? { supplierCode: 'S1' }), purchaseOrderDate: MS, state: 0,
       warehouseName: 'WH1', aggregateAmount: 200, taxAllAmount: 26, discountAmount: 0,
       payAmount: 0, invoiceAmount: 0, prodAbstract: '采购单二', approvedTime: MS, updatedTime: MS,
     },
@@ -200,6 +205,7 @@ async function writeFixture(options: {
     recQuantity: out, deliveryDeadlineDate: MS, remarks: '行备注',
   }];
   const stockInPartner = (): Row => {
+    if (options.supplierFields?.stockIn !== undefined) return options.supplierFields.stockIn;
     if (options.stockInPartner === 'customer') return { customerCode: 'C1' };
     if (options.stockInPartner === 'both') return { supplierCode: 'S1', customerCode: 'C1' };
     if (options.stockInPartner === 'none') return {};
@@ -222,11 +228,13 @@ async function writeFixture(options: {
     id, prodNo: 'I1', quantity: 1, unitPrice: 20, amount: 20, taxRate: 13, tax: 2.3,
     untaxedAmount: 17.7, untaxedPrice: 17.7, recQuantity: 1, remarks: '行备注', ...extra,
   });
-  const outPartner = options.stockOutPartner === 'supplier'
-    ? { supplierCode: 'S1' }
-    : options.stockOutPartner === 'none'
-      ? {}
-      : { fkCustomerNo: 'C1' };
+  const outPartner = options.supplierFields?.stockOut !== undefined
+    ? options.supplierFields.stockOut
+    : options.stockOutPartner === 'supplier'
+      ? { supplierCode: 'S1' }
+      : options.stockOutPartner === 'none'
+        ? {}
+        : { fkCustomerNo: 'C1' };
   const outRows: Row[] = [{
     key: 'OUT-1', billNo: 'OUT-1', ...outPartner, fkSaleOrderBillNo: 'SO-1', outDate: MS,
     warehouseName: 'WH1', aggregateAmount: 20, taxAllAmount: 2.3, discountAmount: 0,
@@ -679,6 +687,144 @@ test('出库单 customerCode 为空：不阻塞，往来为空并按类型落 re
       .where({ reason: 'LEGACY_REQUIRED_EMPTY' })
       .select('id');
     expect(blocking).toHaveLength(0);
+    const conflict = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_VALUE_CONFLICT' })
+      .select('id');
+    expect(conflict).toHaveLength(0);
+    expect(report.issues.some((entry) => entry.code === 'LEGACY_VALUE_CONFLICT')).toBe(false);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('出库单只有 supplierCode：与迁移前一致，按供应商解析', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({ stockOutPartner: 'supplier' });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_out']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const doc = await db('stock_docs').first<{ partner_id: string | null; reason: string }>('partner_id', 'reason');
+    expect(doc).toEqual({ partner_id: 'sup-s1', reason: 'purchase_return' });
+    expect(report.issues.some((entry) => entry.code === 'LEGACY_VALUE_CONFLICT')).toBe(false);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('出库单只有 fkSupplierNo：按供应商解析并挂往来', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockOutPartner: 'none',
+    stockOutType: { billType: 3, outType: 'node.inventory.out.outTypeOption4' },
+    supplierFields: { stockOut: { fkSupplierNo: 'S1' } },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_out']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const doc = await db('stock_docs').first<{ partner_id: string | null; reason: string }>('partner_id', 'reason');
+    expect(doc).toEqual({ partner_id: 'sup-s1', reason: 'purchase_return' });
+    expect(report.issues.some((entry) => entry.code === 'LEGACY_VALUE_CONFLICT')).toBe(false);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('出库单两个供应商字段一致：正常挂供应商，不记冲突', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    stockOutPartner: 'none',
+    supplierFields: { stockOut: { supplierCode: 'S1', fkSupplierNo: 'S1' } },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_out']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const doc = await db('stock_docs').first<{ partner_id: string | null; reason: string }>('partner_id', 'reason');
+    expect(doc).toEqual({ partner_id: 'sup-s1', reason: 'purchase_return' });
+    const conflict = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_VALUE_CONFLICT' })
+      .select('id');
+    expect(conflict).toHaveLength(0);
+    expect(report.issues.some((entry) => entry.code === 'LEGACY_VALUE_CONFLICT')).toBe(false);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('出库单两个供应商字段不一致：以 supplierCode 为准，报告记冲突', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const now = new Date('2026-01-01T00:00:00.000Z');
+  await db('business_entities').insert({
+    id: 'entity-s2', name: '测试供应商二', entity_type: 'company', created_at: now, updated_at: now,
+  }).onConflict('id').ignore();
+  await db('suppliers').insert({
+    id: 'sup-s2', entity_id: 'entity-s2', code: 'S2', status: 'active', created_at: now, updated_at: now,
+  }).onConflict('code').ignore();
+  const fixture = await writeFixture({
+    stockOutPartner: 'none',
+    stockOutType: { billType: 3, outType: 'node.inventory.out.outTypeOption4' },
+    supplierFields: { stockOut: { supplierCode: 'S1', fkSupplierNo: 'S2' } },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_out']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const doc = await db('stock_docs').first<{ partner_id: string | null; reason: string }>('partner_id', 'reason');
+    expect(doc).toEqual({ partner_id: 'sup-s1', reason: 'purchase_return' });
+    const conflicts = report.issues.filter((entry) => entry.code === 'LEGACY_VALUE_CONFLICT');
+    expect(conflicts).toEqual([expect.objectContaining({ sourceKey: 'OUT-1', field: 'supplierCode' })]);
+    const rows = await db('legacy_import_issues')
+      .where({ reason: 'LEGACY_VALUE_CONFLICT' })
+      .select<{ source_key: string; field: string }[]>('source_key', 'field');
+    expect(rows).toEqual([{ source_key: 'OUT-1', field: 'supplierCode' }]);
+    // 冲突是非阻塞问题：单据照常落库，批次完成。
+    const completed = await db('legacy_import_batches').where({ phase: 'completed' }).select('id');
+    expect(completed.length).toBeGreaterThan(0);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('采购订单只有 fkSupplierNo：按供应商解析', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({ supplierFields: { purchaseOrder: { fkSupplierNo: 'S1' } } });
+  try {
+    const report = await run(db, fixture, 'apply', ['purchase_order']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const orders = await db('purchase_orders')
+      .orderBy('order_no', 'asc')
+      .select<{ order_no: string; supplier_id: string | null }[]>('order_no', 'supplier_id');
+    expect(orders).toEqual([
+      { order_no: 'PO-1', supplier_id: 'sup-s1' },
+      { order_no: 'PO-2', supplier_id: 'sup-s1' },
+    ]);
+    expect(report.issues.some((entry) => entry.code === 'LEGACY_VALUE_CONFLICT')).toBe(false);
+  } finally {
+    await removeFixture(fixture);
+  }
+}, TIMEOUT);
+
+test('入库单只有 fkSupplierNo：按供应商解析', async ({ connection }) => {
+  const db = await connection.client<Knex>();
+  await seedReferences(db);
+  const fixture = await writeFixture({
+    supplierFields: { stockIn: { fkSupplierNo: 'S1' } },
+    stockInType: { billType: 0, enterType: '0' },
+  });
+  try {
+    const report = await run(db, fixture, 'apply', ['stock_in']);
+    expect(report.domains[0]?.errorCount).toBe(0);
+    const docs = await db('stock_docs')
+      .orderBy('doc_no', 'asc')
+      .select<{ doc_no: string; partner_id: string | null; reason: string }[]>('doc_no', 'partner_id', 'reason');
+    expect(docs).toEqual([
+      { doc_no: 'IN-1', partner_id: 'sup-s1', reason: 'purchase_receipt' },
+      { doc_no: 'IN-2', partner_id: 'sup-s1', reason: 'purchase_receipt' },
+    ]);
+    expect(report.issues.some((entry) => entry.code === 'LEGACY_VALUE_CONFLICT')).toBe(false);
   } finally {
     await removeFixture(fixture);
   }

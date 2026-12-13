@@ -15,6 +15,7 @@ import {
   useSubmission,
   useToaster,
 } from '@nocobase/app-client';
+import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import {
   UsersClient,
@@ -46,6 +47,7 @@ import {
   SelectItem,
 } from '#components/ui/select';
 import { ConfirmAction, SettingsError } from './shared.js';
+import { ResetPasswordDialog } from './reset-password-dialog.js';
 
 function UserName({ user }: { readonly user: ManagedUser }): ReactElement {
   const canUpdate = useUserPermission('update', user.id);
@@ -71,12 +73,18 @@ function UserActions({
   const api = useApiClient();
   const toaster = useToaster();
   const client = useMemo(() => new UsersClient(api), [api]);
+  const { session } = useAuthentication();
   const canDisable = useUserPermission('disable', user.id);
   const canEnable = useUserPermission('enable', user.id);
   const canRevoke = useUserPermission('revoke-sessions', user.id);
+  const canReset = useUserPermission('reset-password', user.id);
+  // Replacing your own password is the account-security flow, not an admin
+  // action on somebody else (R-128).
+  const isSelf = session?.user.id === user.id;
   const [action, setAction] = useState<
     'disable' | 'enable' | 'revokeSessions'
   >();
+  const [resetOpen, setResetOpen] = useState(false);
   const [requestBusy, setRequestBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const submission = useSubmission();
@@ -121,6 +129,12 @@ function UserActions({
               label: t('settings.enable'),
               onClick: () => setAction('enable'),
             },
+          canReset &&
+            !isSelf && {
+              key: 'resetPassword',
+              label: t('settings.resetPassword'),
+              onClick: () => setResetOpen(true),
+            },
           canRevoke && {
             key: 'revokeSessions',
             label: t('settings.revokeSessions'),
@@ -151,6 +165,9 @@ function UserActions({
         onCancel={() => setAction(undefined)}
         onConfirm={() => void run()}
       />
+      {resetOpen && (
+        <ResetPasswordDialog user={user} onClose={() => setResetOpen(false)} />
+      )}
     </>
   );
 }

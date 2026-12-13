@@ -172,6 +172,20 @@ const settings = {
   enable: 'Enable',
   disable: 'Disable',
   revokeSessions: 'Revoke sessions',
+  resetPassword: 'Reset password',
+  resetPasswordTitle: 'Reset the password for "{{name}}"',
+  resetPasswordHint:
+    'Setting a new password signs this user out of their other devices. The new password is shown only once, in this dialog.',
+  newPassword: 'New password',
+  confirmPassword: 'Enter the new password again',
+  generatePassword: 'Generate',
+  resetPasswordSubmit: 'Reset password',
+  resetPasswordTooShort: 'The new password must be at least 8 characters.',
+  resetPasswordMismatch: 'The two new passwords do not match.',
+  resetPasswordDone:
+    'Password reset. This user has been signed out of their other devices; hand the new password to them in person',
+  resetPasswordDoneTitle: 'Reset the password for "{{name}}"',
+  done: 'Done',
   disableTitle: 'Disable user "{{name}}"?',
   disableHint:
     'This user will be unable to sign in and existing sessions will end.',

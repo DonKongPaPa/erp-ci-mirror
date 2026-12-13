@@ -80,6 +80,7 @@ export type DocIssueCode =
   | 'LEGACY_REF_NOT_FOUND'
   | 'LEGACY_STATUS_UNMAPPED'
   | 'LEGACY_VALUE_UNMAPPED'
+  | 'LEGACY_VALUE_CONFLICT'
   | 'LEGACY_OPTIONAL_REF_NOT_FOUND'
   | 'LEGACY_VALUE_TRUNCATED'
   | 'LEGACY_QTY_OVERFLOW'
@@ -111,6 +112,7 @@ const MESSAGE: Readonly<Record<DocIssueCode, string>> = {
   LEGACY_REF_NOT_FOUND: '引用的客户 / 供应商 / 物料 / 仓库对不上',
   LEGACY_STATUS_UNMAPPED: '旧状态映射不上新状态',
   LEGACY_VALUE_UNMAPPED: '单据类型映射不上新原因，按其他入库 / 其他出库处理',
+  LEGACY_VALUE_CONFLICT: '同一单据上两个供应商字段都有值且不一致，按 supplierCode 落库',
   LEGACY_OPTIONAL_REF_NOT_FOUND: '可选引用（仓库等）对不上，留空',
   LEGACY_VALUE_TRUNCATED: '超长文本已截断到目标列宽',
   LEGACY_QTY_OVERFLOW: '已发生数量超过订购数量，原样迁入',
@@ -606,6 +608,22 @@ function resultOf(
   };
 }
 
+/**
+ * 供应商编号：`supplierCode` 优先，缺失时回退旧系统出库单上的 `fkSupplierNo`。
+ * 两个字段都有值且不一致时按 `supplierCode` 落库，并记一条非阻塞 issue —— 不静默取后者。
+ */
+function supplierCodeOf(context: Context, head: LegacyDocRow): string | null {
+  const supplierCode = text(context, head.supplierCode, 'supplierCode', 64);
+  if (supplierCode !== null) {
+    const fkSupplierNo = rawText(head.fkSupplierNo)?.trim() ?? '';
+    if (fkSupplierNo !== '' && fkSupplierNo !== supplierCode) {
+      issue(context, 'LEGACY_VALUE_CONFLICT', 'supplierCode');
+    }
+    return supplierCode;
+  }
+  return text(context, head.fkSupplierNo, 'fkSupplierNo', 64);
+}
+
 async function prepareDoc(
   doc: LoadedDoc,
   context: Context,
@@ -633,13 +651,13 @@ async function prepareDoc(
   if (domain === 'purchase_order') {
     partnerSide = 'supplier';
     partnerField = 'supplierCode';
-    partnerCode = text(context, head.supplierCode, 'supplierCode', 64);
+    partnerCode = supplierCodeOf(context, head);
   } else if (domain === 'sales_order') {
     partnerSide = 'customer';
     partnerField = 'customerNo';
     partnerCode = text(context, head.customerNo ?? head.customerCode ?? head.fkCustomerNo, 'customerNo', 64);
   } else if (domain === 'stock_in') {
-    const supplierCode = text(context, head.supplierCode, 'supplierCode', 64);
+    const supplierCode = supplierCodeOf(context, head);
     const customerCode = text(context, head.customerCode ?? head.customerNo ?? head.fkCustomerNo, 'customerCode', 64);
     if (supplierCode !== null) {
       partnerSide = 'supplier';
@@ -652,7 +670,7 @@ async function prepareDoc(
     }
   } else {
     const customerCode = text(context, head.customerNo ?? head.customerCode ?? head.fkCustomerNo, 'customerNo', 64);
-    const supplierCode = text(context, head.supplierCode, 'supplierCode', 64);
+    const supplierCode = supplierCodeOf(context, head);
     if (customerCode !== null) {
       partnerSide = 'customer';
       partnerField = 'customerNo';

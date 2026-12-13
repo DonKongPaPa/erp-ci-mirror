@@ -196,7 +196,7 @@ it.each(['/users', '/settings/users'])(
     await user.click(menu);
     expect(
       (await screen.findAllByRole('menuitem')).map((item) => item.textContent),
-    ).toEqual(['Disable', 'Revoke sessions']);
+    ).toEqual(['Disable', 'Reset password', 'Revoke sessions']);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(menu).toHaveFocus());
     if (base === '/users') {
@@ -437,7 +437,7 @@ it('keeps names as plain text and hides account actions for read-only users', as
   expect(
     screen.queryByRole('link', { name: 'Alice', exact: true }),
   ).not.toBeInTheDocument();
-  for (const name of ['Disable', 'Enable', 'Revoke sessions'])
+  for (const name of ['Disable', 'Enable', 'Reset password', 'Revoke sessions'])
     expect(
       screen.queryByRole('button', { name, exact: true }),
     ).not.toBeInTheDocument();
