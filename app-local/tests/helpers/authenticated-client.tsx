@@ -137,11 +137,17 @@ function createClientTestServer(
  * Reuse installation within a file whose tests only change their own identity's state.
  * Each render gets a new user, session, grants, cookies and client. Tests that mutate
  * shared application configuration or business data use renderAuthenticatedClient instead.
+ * Server options are fixed for the whole file; individual renders cannot change them.
  */
-export function createAuthenticatedClientRenderer() {
+export function createAuthenticatedClientRenderer(
+  serverOptions?: Readonly<{
+    env?: Readonly<Record<string, string>>;
+    config?: Readonly<Record<string, unknown>>;
+  }>,
+) {
   let server: TestApp | undefined;
   beforeAll(async () => {
-    server = await createClientTestServer();
+    server = await createClientTestServer(serverOptions ?? {});
   });
   afterAll(async () => {
     await server?.close();

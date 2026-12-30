@@ -6,12 +6,16 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ClientRoute } from '../../client/routing/client-route.js';
 import { useRouteNavigation } from '../../client/routing/route-navigation.js';
-import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
+import {
+  createAuthenticatedClientRenderer,
+  renderAuthenticatedClient,
+} from '../helpers/authenticated-client.js';
 
-const member = {
-  email: 'member@example.test',
+const memberCredentials = (email: string) => ({
+  email,
   password: 'test-member-password',
-};
+});
+const renderShared = createAuthenticatedClientRenderer();
 const routes: AppClientRegisteredRoute[] = ['apps', 'users'].map((name) => ({
   id: name,
   name,
@@ -39,7 +43,7 @@ function Menu() {
   );
 }
 function setup(options: Parameters<typeof renderAuthenticatedClient>[1] = {}) {
-  return renderAuthenticatedClient(
+  return renderShared(
     <>
       <Menu />
       <ClientRoute route={routes[1]} />
@@ -72,8 +76,8 @@ async function changePermissions(
 ) {
   await view.server.application.container
     .resolve(authorizationToken)
-    .permissionSets.update('test-access', {
-      key: 'test-access',
+    .permissionSets.update(view.permissionSetKey, {
+      key: view.permissionSetKey,
       grants: grants(full),
     });
 }
@@ -87,7 +91,7 @@ describe('account permission changes without a browser reload', () => {
     await expectMenu(false);
     await view.signInAs(DEFAULT_ADMIN_CREDENTIALS);
     await expectMenu(true);
-    await view.signInAs(member);
+    await view.signInAs(memberCredentials(view.session.user.email));
     await expectMenu(false);
     await view.signInAs(DEFAULT_ADMIN_CREDENTIALS);
     await expectMenu(true);
@@ -110,7 +114,7 @@ describe('account permission changes without a browser reload', () => {
       screen.getByRole('navigation', { name: 'Pages' }),
     ).toBeEmptyDOMElement();
     await changePermissions(view, false);
-    await view.signInAs(member);
+    await view.signInAs(memberCredentials(view.session.user.email));
     expect(view.identity().session!.session.id).not.toBe(firstSession);
     await expectMenu(false);
   });
@@ -167,7 +171,7 @@ describe('account permission changes without a browser reload', () => {
     try {
       await received.promise;
       await changePermissions(view, false);
-      await view.signInAs(member);
+      await view.signInAs(memberCredentials(view.session.user.email));
       await expectMenu(false);
       await act(async () => {
         old.resolve();

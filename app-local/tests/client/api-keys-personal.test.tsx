@@ -5,7 +5,7 @@ import { beforeEach, expect, it } from 'vitest';
 
 import MyApiKeysPage from '../../client/pages/account/api-keys.js';
 import enUS from '../../client/locales/en-US.js';
-import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
+import { createAuthenticatedClientRenderer } from '../helpers/authenticated-client.js';
 
 /**
  * R-032 第 2、3 条的界面这一半：页面按 `mayCreate` 显示「创建」，创建成功后明文只
@@ -17,6 +17,8 @@ import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
  * 用真实的应用与会话：密钥接口真的写进 `apikey` 表，页面拿真实响应渲染。
  * 权限收紧本身（root 能建、非 root 不能建）在 `tests/server/api-keys-own-policy.test.ts`。
  */
+
+const renderShared = createAuthenticatedClientRenderer();
 
 beforeEach(() => window.sessionStorage.clear());
 
@@ -74,7 +76,7 @@ async function openCreateDialog(user: User) {
 
 it('lets root create a key and shows the secret once, never in the list', async () => {
   const user = userEvent.setup();
-  const view = await renderAuthenticatedClient(<MyApiKeysPage />, {
+  const view = await renderShared(<MyApiKeysPage />, {
     route: '/account/api-keys',
     locale: 'en-US',
   });
@@ -140,7 +142,7 @@ it('lets root create a key and shows the secret once, never in the list', async 
 
 it('hides creating and rotating from a non-root user but still lists their keys', async () => {
   const user = userEvent.setup();
-  await renderAuthenticatedClient(<MyApiKeysPage />, {
+  await renderShared(<MyApiKeysPage />, {
     route: '/account/api-keys',
     locale: 'en-US',
     member: true,
@@ -185,7 +187,7 @@ it('explains an unknown create outcome instead of blaming the name', async () =>
   const user = userEvent.setup();
   const requests: Recorded[] = [];
   let dropCreate = true;
-  await renderAuthenticatedClient(<MyApiKeysPage />, {
+  await renderShared(<MyApiKeysPage />, {
     route: '/account/api-keys',
     locale: 'en-US',
     beforeRequest: (request) => {
@@ -248,7 +250,7 @@ it('retries the original create with the same idempotency key', async () => {
   const user = userEvent.setup();
   const requests: Recorded[] = [];
   let dropCreate = true;
-  await renderAuthenticatedClient(<MyApiKeysPage />, {
+  await renderShared(<MyApiKeysPage />, {
     route: '/account/api-keys',
     locale: 'en-US',
     beforeRequest: (request) => {
@@ -313,7 +315,7 @@ it('unlocks a changed create after the operator checked the list', async () => {
   const user = userEvent.setup();
   const requests: Recorded[] = [];
   let dropCreate = true;
-  await renderAuthenticatedClient(<MyApiKeysPage />, {
+  await renderShared(<MyApiKeysPage />, {
     route: '/account/api-keys',
     locale: 'en-US',
     beforeRequest: (request) => {
@@ -385,7 +387,7 @@ it('unlocks a changed create after the operator checked the list', async () => {
 it('reports a response without a secret as already handled, not as created', async () => {
   const user = userEvent.setup();
   let dropSecret = true;
-  await renderAuthenticatedClient(<MyApiKeysPage />, {
+  await renderShared(<MyApiKeysPage />, {
     route: '/account/api-keys',
     locale: 'en-US',
     afterResponse: async (request, response) => {
@@ -437,7 +439,7 @@ it('reports a response without a secret as already handled, not as created', asy
 
 it('reports a successful revoke and does not mistake it for a replay', async () => {
   const user = userEvent.setup();
-  const view = await renderAuthenticatedClient(<MyApiKeysPage />, {
+  const view = await renderShared(<MyApiKeysPage />, {
     route: '/account/api-keys',
     locale: 'en-US',
     prepare: async (server, session) => {

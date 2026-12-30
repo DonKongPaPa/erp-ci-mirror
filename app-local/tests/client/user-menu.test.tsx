@@ -4,9 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { UserMenu } from '../../client/layouts/components/user-menu.js';
-import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
+import { createAuthenticatedClientRenderer } from '../helpers/authenticated-client.js';
 
 // jsdom has no media queries; the real account menu includes the theme provider.
+const renderShared = createAuthenticatedClientRenderer();
+
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -16,7 +18,7 @@ beforeEach(() => {
 });
 
 it('uses CJK name endings in the avatar while retaining the full account name and picture', async () => {
-  const view = await renderAuthenticatedClient(
+  const view = await renderShared(
     <AppThemeProvider>
       <UserMenu />
     </AppThemeProvider>,
@@ -66,7 +68,7 @@ it('uses CJK name endings in the avatar while retaining the full account name an
 });
 
 it('puts the account security entry in the account menu for every signed-in user', async () => {
-  await renderAuthenticatedClient(
+  await renderShared(
     <AppThemeProvider>
       <UserMenu />
     </AppThemeProvider>,
@@ -82,7 +84,7 @@ it('puts the account security entry in the account menu for every signed-in user
 });
 
 it('R-032: puts the API keys entry in the account menu for every signed-in user', async () => {
-  await renderAuthenticatedClient(
+  await renderShared(
     <AppThemeProvider>
       <UserMenu />
     </AppThemeProvider>,
@@ -96,7 +98,7 @@ it('R-032: puts the API keys entry in the account menu for every signed-in user'
 });
 
 it('keeps the account trigger at a 44px hit area on a phone', async () => {
-  await renderAuthenticatedClient(
+  await renderShared(
     <AppThemeProvider>
       <UserMenu />
     </AppThemeProvider>,
@@ -107,7 +109,7 @@ it('keeps the account trigger at a 44px hit area on a phone', async () => {
 });
 
 it('keeps the language and theme submenu triggers at a 44px hit area on a phone', async () => {
-  await renderAuthenticatedClient(
+  await renderShared(
     <AppThemeProvider>
       <UserMenu />
     </AppThemeProvider>,

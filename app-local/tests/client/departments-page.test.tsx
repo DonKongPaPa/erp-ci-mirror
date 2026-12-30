@@ -11,10 +11,7 @@ import {
 import type { TestApp } from '@nocobase/app-testing/server';
 
 import DepartmentsPage from '../../client/pages/settings/departments/index.js';
-import {
-  createAuthenticatedClientRenderer,
-  renderAuthenticatedClient,
-} from '../helpers/authenticated-client.js';
+import { createAuthenticatedClientRenderer } from '../helpers/authenticated-client.js';
 
 /**
  * R-012 部门维护页的验收（第 10 条之前在 playwright 里走真应用，这里走真实进程内服务器）。
@@ -407,7 +404,7 @@ it('详情字段块：名称/编码/排序的标签与值成对渲染', async ()
   const memberName = `Bob${suffix}`;
 
   // 只读会话才看到 DetailFields 字段块；有 manage 的人看到的是编辑表单。
-  await renderAuthenticatedClient(<DepartmentsPage />, {
+  await renderShared(<DepartmentsPage />, {
     route: '/settings/departments',
     member: true,
     grants: [pageAccessGrant, viewGrant],
@@ -446,7 +443,7 @@ it('详情字段块：名称/编码/排序的标签与值成对渲染', async ()
 });
 
 it('refuses the page to a member without departments.view', async () => {
-  await renderAuthenticatedClient(<DepartmentsPage />, {
+  await renderShared(<DepartmentsPage />, {
     route: '/settings/departments',
     member: true,
     grants: [pageAccessGrant],
@@ -471,7 +468,7 @@ it('shows no write control to a member who can view but not manage', async () =>
   const title = `Readonly${suffix}`;
   const memberName = `Bob${suffix}`;
 
-  await renderAuthenticatedClient(<DepartmentsPage />, {
+  await renderShared(<DepartmentsPage />, {
     route: '/settings/departments',
     member: true,
     grants: [pageAccessGrant, viewGrant],
@@ -518,7 +515,7 @@ it('moves a batch of selected members to another department', async () => {
   const toTitle = `To${suffix}`;
   const memberName = `Erin${suffix}`;
 
-  await renderAuthenticatedClient(<DepartmentsPage />, {
+  await renderShared(<DepartmentsPage />, {
     route: '/settings/departments',
     prepare: async (server: TestApp) => {
       const admin = await signIn(server, DEFAULT_ADMIN_CREDENTIALS);
@@ -586,7 +583,7 @@ it('explains what to do when removing the manager or naming a non-member the man
   const managerName = `Carol${suffix}`;
   const outsiderName = `Dave${suffix}`;
 
-  await renderAuthenticatedClient(<DepartmentsPage />, {
+  await renderShared(<DepartmentsPage />, {
     route: '/settings/departments',
     prepare: async (server: TestApp) => {
       const admin = await signIn(server, DEFAULT_ADMIN_CREDENTIALS);

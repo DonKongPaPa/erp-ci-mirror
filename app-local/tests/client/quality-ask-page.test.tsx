@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 
 import AskPage from '../../client/pages/quality/ask.js';
-import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
+import { createAuthenticatedClientRenderer } from '../helpers/authenticated-client.js';
 
 /**
  * R-004 页面验收：输入框提交问题、回答与聚合并排、范围说明可见、错误态可读。
@@ -20,6 +20,10 @@ const FQC_VIEW = {
   actions: [{ action: 'view', policy: { type: 'composite', scopes: { fqcTickets: 'allRecords' } } }],
 };
 
+const renderShared = createAuthenticatedClientRenderer({
+  config: { quality: { drafting: { modelEnabled: true } } },
+});
+
 function answerResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -29,10 +33,9 @@ function answerResponse(status: number, body: unknown): Response {
 
 it('R-004 页面：提交问题后显示回答、聚合数字与本次查询范围', async () => {
   const answer = '按聚合数字成文：共三张未关工单，经办人 A1 两张、A2 一张。';
-  await renderAuthenticatedClient(<AskPage />, {
+  await renderShared(<AskPage />, {
     member: true,
     grants: [ASK_PAGE_GRANT, FQC_VIEW],
-    config: { quality: { drafting: { modelEnabled: true } } },
     afterResponse: (request, response) => {
       if (!new URL(request.url).pathname.endsWith('/quality/ask')) return response;
       return answerResponse(200, {
@@ -72,10 +75,9 @@ it('R-004 页面：提交问题后显示回答、聚合数字与本次查询范�
 }, 60_000);
 
 it('R-004 页面：403 时给出可读错误，不显示回答', async () => {
-  await renderAuthenticatedClient(<AskPage />, {
+  await renderShared(<AskPage />, {
     member: true,
     grants: [FQC_VIEW],
-    config: { quality: { drafting: { modelEnabled: true } } },
     afterResponse: (request, response) => {
       if (!new URL(request.url).pathname.endsWith('/quality/ask')) return response;
       return answerResponse(403, {

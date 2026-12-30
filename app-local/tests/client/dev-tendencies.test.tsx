@@ -15,13 +15,15 @@ import {
 } from '../fixtures/feedback.js';
 import { buildRequirementsBoard } from '../../server/dev-tools/requirements-board.js';
 import { buildSnapshot } from '../../server/dev-tools/feedback.js';
-import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
+import { createAuthenticatedClientRenderer } from '../helpers/authenticated-client.js';
 
 /**
  * 验收第 4、6 条的渲染部分：看板「倾向」页签十行、证据链接、按下纠正后刷新；
  * 功能登记页签（验收清单）复用「未反馈」分组。功能分两列在 PR #838 按用户口径
  * （排版凌乱、去掉源文件与功能分）已不上屏，所以这里不再断言分数排序。
  */
+
+const renderShared = createAuthenticatedClientRenderer();
 
 const tendencies: TendencySnapshot = {
   generatedAt: '2026-11-28T08:00:00+08:00',
@@ -76,7 +78,7 @@ const board = buildRequirementsBoard(POOL_FIXTURE, FOLLOW_UPS_FIXTURE);
 async function renderBoard() {
   const corrections: { dimension: string; note: unknown }[] = [];
   let getCount = 0;
-  const renderer = await renderAuthenticatedClient(<RequirementsBoardPage />, {
+  const renderer = await renderShared(<RequirementsBoardPage />, {
     route: '/dev/requirements-board',
     afterResponse: async (request, response) => {
       const pathname = new URL(request.url).pathname;
@@ -157,7 +159,7 @@ const checklistSnapshot = buildSnapshot(
 
 describe('功能登记页签（验收清单）', () => {
   it('未反馈单独成组，有反馈与看过的行不落在这一组', async () => {
-    await renderAuthenticatedClient(<FeedbackPage />, {
+    await renderShared(<FeedbackPage />, {
       route: '/dev/feedback',
       afterResponse: (request, response) =>
         request.method === 'GET' &&

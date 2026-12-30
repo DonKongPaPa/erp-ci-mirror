@@ -6,7 +6,7 @@ import {
   FOLLOW_UPS_FIXTURE,
   POOL_FIXTURE,
 } from '../fixtures/requirements-board.js';
-import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
+import { createAuthenticatedClientRenderer } from '../helpers/authenticated-client.js';
 import RequirementsBoardPage from '../../client/extensions/dev-requirements-board/index.js';
 import { buildRequirementsBoard } from '../../server/dev-tools/requirements-board.js';
 
@@ -20,6 +20,8 @@ vi.setConfig({ testTimeout: 90_000 });
  * 数字与需求池一致那一条是界面检查，不在本测试里（副本不连开发环境）。
  * 2026-11-28 重新设计后的结构也在这里守：卡片短摘要、状态磁贴、三条轨道与迷你卡、抽屉时间线、依赖徽章跳转。
  */
+
+const renderShared = createAuthenticatedClientRenderer();
 
 const board = buildRequirementsBoard(
   POOL_FIXTURE,
@@ -40,7 +42,7 @@ const STATUSES = [
 type Board = typeof board;
 
 async function renderBoard(data: Board = board) {
-  return await renderAuthenticatedClient(<RequirementsBoardPage />, {
+  return await renderShared(<RequirementsBoardPage />, {
     afterResponse: (request, response) => {
       if (new URL(request.url).pathname.endsWith('/dev/requirements-board')) {
         return new Response(JSON.stringify({ data }), {

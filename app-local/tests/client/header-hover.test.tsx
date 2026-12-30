@@ -9,7 +9,9 @@ import {
   suppressHoverAfterOverlayClose,
 } from '../../client/lib/overlay-hover-guard.js';
 
-import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
+import { createAuthenticatedClientRenderer } from '../helpers/authenticated-client.js';
+
+const renderShared = createAuthenticatedClientRenderer();
 
 beforeEach(() => {
   // jsdom does not implement the media queries used by the real theme provider.
@@ -34,7 +36,7 @@ it.each(panels)(
   'opens and closes %s on hover',
   async (label, Component, role) => {
     const user = userEvent.setup();
-    await renderAuthenticatedClient(
+    await renderShared(
       <AppThemeProvider>
         <Component />
       </AppThemeProvider>,
@@ -63,7 +65,7 @@ it.each(panels)(
   'opens %s by keyboard and closes with Escape',
   async (label, Component, role) => {
     const user = userEvent.setup();
-    await renderAuthenticatedClient(
+    await renderShared(
       <AppThemeProvider>
         <Component />
       </AppThemeProvider>,
@@ -82,7 +84,7 @@ it.each(panels)(
 
 it('offers appearance only inside the account menu with keyboard selection', async () => {
   const user = userEvent.setup();
-  await renderAuthenticatedClient(
+  await renderShared(
     <AppThemeProvider>
       <HeaderActions />
     </AppThemeProvider>,
@@ -128,7 +130,7 @@ it('does not open the account menu from the hover a closing overlay leaves behin
   // armed, and must work again once the pointer leaves the trigger.
   suppressHoverAfterOverlayClose(60_000);
   try {
-    await renderAuthenticatedClient(
+    await renderShared(
       <AppThemeProvider>
         <HeaderActions />
       </AppThemeProvider>,

@@ -4,13 +4,15 @@ import { expect, it, vi } from 'vitest';
 
 import zhCN from '../../client/locales/zh-CN.ts';
 import QualityPage from '../../client/pages/quality/index.js';
-import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
+import { createAuthenticatedClientRenderer } from '../helpers/authenticated-client.js';
 
 /**
  * 审查 #10：质量页原先在读取失败时把 `error.message` / `String(error)` 直接贴到页面，
  * 服务端原文是英文「Quality rule violated…」。这里从页面全文验证：已收录的码翻成中文，
  * 没收录的码只显示通用提示，两样都不把原码或英文原话端给用户。
  */
+const renderShared = createAuthenticatedClientRenderer();
+
 const viewGrant: PermissionGrant = {
   resource: { type: 'composite', id: 'fqc' },
   actions: [
@@ -32,7 +34,7 @@ const viewGrant: PermissionGrant = {
 
 /** 只把工单列表的读取换成带原因码的 400，其余请求照真实服务端走。 */
 function renderWithTicketReason(reason: string) {
-  return renderAuthenticatedClient(<QualityPage />, {
+  return renderShared(<QualityPage />, {
     route: '/quality',
     locale: 'zh-CN',
     member: true,

@@ -3,7 +3,9 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserMenu } from '../../client/layouts/components/user-menu.tsx';
-import { renderAuthenticatedClient } from '../helpers/authenticated-client.js';
+import { createAuthenticatedClientRenderer } from '../helpers/authenticated-client.js';
+
+const renderShared = createAuthenticatedClientRenderer();
 
 // jsdom has no media queries; the real account menu includes the theme provider.
 beforeEach(() => {
@@ -25,7 +27,7 @@ async function signOutFromMenu() {
 
 describe('account menu sign out', () => {
   it('ends the server session and refreshes the displayed identity', async () => {
-    const view = await renderAuthenticatedClient(
+    const view = await renderShared(
       <AppThemeProvider>
         <UserMenu />
       </AppThemeProvider>,
@@ -41,7 +43,7 @@ describe('account menu sign out', () => {
     expect(screen.queryByText(view.session.user.email)).not.toBeInTheDocument();
   });
   it('reports a rejected origin without pretending the session ended', async () => {
-    const view = await renderAuthenticatedClient(
+    const view = await renderShared(
       <AppThemeProvider>
         <UserMenu />
       </AppThemeProvider>,
@@ -70,7 +72,7 @@ describe('account menu sign out', () => {
   });
   it('reports a network failure and successfully retries sign-out', async () => {
     let offline = true;
-    const view = await renderAuthenticatedClient(
+    const view = await renderShared(
       <AppThemeProvider>
         <UserMenu />
       </AppThemeProvider>,
