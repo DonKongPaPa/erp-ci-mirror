@@ -40,10 +40,16 @@ function sameMetrics(a: TableScrollMetrics, b: TableScrollMetrics): boolean {
 interface ScrollbarTrackProps {
   readonly side: TableScrollbarSide;
   readonly metrics: TableScrollMetrics;
+  readonly active: boolean;
   readonly onScrollTo: (next: number) => void;
 }
 
-function ScrollbarTrack({ side, metrics, onScrollTo }: ScrollbarTrackProps) {
+function ScrollbarTrack({
+  side,
+  metrics,
+  active,
+  onScrollTo,
+}: ScrollbarTrackProps) {
   const trackRef = React.useRef<HTMLDivElement>(null);
   const cleanupRef = React.useRef<() => void>(() => {});
 
@@ -137,17 +143,23 @@ function ScrollbarTrack({ side, metrics, onScrollTo }: ScrollbarTrackProps) {
   return (
     <div
       ref={trackRef}
-      data-slot={`table-scrollbar-${side}`}
+      data-slot={active ? `table-scrollbar-${side}` : undefined}
       data-side={side}
       aria-hidden='true'
-      className='relative h-2.5 w-full shrink-0 touch-none select-none'
-      onPointerDown={handlePointerDown}
+      // Always reserve the track height: inserting the track only when the
+      // table starts overflowing pushes the table container down by h-2.5.
+      className={`relative h-2.5 w-full shrink-0 touch-none select-none${
+        active ? '' : ' pointer-events-none'
+      }`}
+      onPointerDown={active ? handlePointerDown : undefined}
     >
-      <div
-        data-slot='table-scrollbar-thumb'
-        className='absolute top-0 bottom-0 touch-none select-none'
-        style={{ width: `${widthPercent}%`, left: `${leftPercent}%` }}
-      />
+      {active ? (
+        <div
+          data-slot='table-scrollbar-thumb'
+          className='absolute top-0 bottom-0 touch-none select-none'
+          style={{ width: `${widthPercent}%`, left: `${leftPercent}%` }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -155,9 +167,11 @@ function ScrollbarTrack({ side, metrics, onScrollTo }: ScrollbarTrackProps) {
 /**
  * The scroll container behind every Table, with an always-visible horizontal
  * scrollbar above and below the table while the table is wider than its
- * container. Both bars and the native scroll container stay in sync; the
- * container keeps the native scrolling (touch, trackpad, Shift+wheel, arrow
- * keys) and its own native horizontal bar is hidden by client/styles.css.
+ * container. The track slots stay mounted (only their height) even when the
+ * table fits, so first-render content growth cannot shift the table. Both bars
+ * and the native scroll container stay in sync; the container keeps the native
+ * scrolling (touch, trackpad, Shift+wheel, arrow keys) and its own native
+ * horizontal bar is hidden by client/styles.css.
  */
 export function TableScrollbars({ children }: { children: React.ReactNode }) {
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -213,9 +227,12 @@ export function TableScrollbars({ children }: { children: React.ReactNode }) {
 
   return (
     <div data-slot='table-scroll-shell' className='relative w-full'>
-      {scrollable ? (
-        <ScrollbarTrack side='top' metrics={metrics} onScrollTo={scrollTo} />
-      ) : null}
+      <ScrollbarTrack
+        side='top'
+        metrics={metrics}
+        active={scrollable}
+        onScrollTo={scrollTo}
+      />
       <div
         ref={containerRef}
         data-slot='table-container'
@@ -223,9 +240,12 @@ export function TableScrollbars({ children }: { children: React.ReactNode }) {
       >
         {children}
       </div>
-      {scrollable ? (
-        <ScrollbarTrack side='bottom' metrics={metrics} onScrollTo={scrollTo} />
-      ) : null}
+      <ScrollbarTrack
+        side='bottom'
+        metrics={metrics}
+        active={scrollable}
+        onScrollTo={scrollTo}
+      />
     </div>
   );
 }

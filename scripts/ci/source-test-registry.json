@@ -453,6 +453,24 @@
       ]
     },
     {
+      "id": "feedbacksPage",
+      "sources": [
+        "app-local/client/pages/feedbacks/index.tsx"
+      ],
+      "tests": [
+        "tests/client/feedback-pages.test.tsx"
+      ]
+    },
+    {
+      "id": "tableScrollbars",
+      "sources": [
+        "app-local/client/components/ui/table-scrollbars.tsx"
+      ],
+      "tests": [
+        "tests/client/data-table-scrollbars.test.tsx"
+      ]
+    },
+    {
       "id": "dataSelectDialog",
       "sources": [
         "app-local/client/components/erp/data-select-dialog.tsx"

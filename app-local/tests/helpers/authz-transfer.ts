@@ -11,23 +11,20 @@ import {
   signIn,
 } from '@nocobase/app-plugin-authentication/testing';
 import type { Application } from '@nocobase/app-server/application';
-import {
-  bindAppCommand,
-  createTestAppConfig,
-  runAppCommand,
-  type TestAppConfig,
-} from '@nocobase/app-testing/cli';
+import type { TestAppConfig } from '@nocobase/app-testing/server';
+import { bindAppCommand, runAppCommand } from '@nocobase/app-testing/cli';
 
 import AuthzExport from '../../cli/authz/export.js';
 import AuthzImport from '../../cli/authz/import.js';
 import type { AuthorizationApis } from '../../cli/authz/transfer.js';
 import { createStandaloneServer } from '../../server/standalone.js';
+import { createTestApp } from './test-app.js';
 
 /**
  * R-013 导出/导入测试共用的夹具。
  *
- * 命令不靠子进程：应用由 `createStandaloneServer()` 按 `createTestAppConfig()` 的隔离库
- * 拉起；`bindAppCommand()` 把命令钉在这个已经起好的应用上，`runAppCommand()` 按真实
+ * 命令不靠子进程：应用由 `createTestApp()` 经 `createStandaloneServer()` 拉起（默认走模板克隆库，
+ * `HS_TEST_TEMPLATE_DB=off` 回退旧 schema 路径）；`bindAppCommand()` 把命令钉在这个已经起好的应用上，`runAppCommand()` 按真实
  * oclif runner 的方式跑它并收下 JSON 信封、退出码与 stdout。
  */
 export const appRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -47,31 +44,17 @@ export interface Environment {
 
 /** 起一个隔离环境，库已按应用自己的迁移与 seed 安装好。 */
 export async function openEnvironment(): Promise<Environment> {
-  const config = await createTestAppConfig({ config: authConfig });
-  try {
-    const server = await createStandaloneServer({
-      viteDevUrl: false,
-      configPath: config.path,
-      env: { APP_STORAGE_DIR: path.join(config.directory, 'storage') },
-    });
-    const app = server.application;
-    return {
-      config,
-      app,
-      publicBasePath: app.publicBasePath,
-      fetch: (request) => server.fetch(request),
-      close: async () => {
-        try {
-          await server.close();
-        } finally {
-          await config.dispose();
-        }
-      },
-    };
-  } catch (error) {
-    await config.dispose();
-    throw error;
-  }
+  const testApp = await createTestApp({
+    createServer: createStandaloneServer,
+    config: authConfig,
+  });
+  return {
+    config: testApp.config,
+    app: testApp.application,
+    publicBasePath: testApp.publicBasePath,
+    fetch: (request) => testApp.fetch(request),
+    close: () => testApp.close(),
+  };
 }
 
 /**

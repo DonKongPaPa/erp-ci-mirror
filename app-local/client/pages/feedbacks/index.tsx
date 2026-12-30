@@ -50,8 +50,9 @@ import { feedbackErrorText } from './reasons.js';
 
 // min-h 钉住行高：骨架末格是 h-3 骨架块（约 12px），数据末格是 h-7 的操作按钮（约 28px），
 // 两态的内容高度不同。共享行类给一个足够容纳按钮的最小高度，替换时每一行 y 都不动（R-026）。
-// 列宽按字段用途分给 fr，操作列独占 auto，业务单号列留出更宽的一格并允许换行，
-// 避免长单号溢出压到状态徽标或与操作按钮挤在一起（1366 与 150% 走查修复）。
+// 列宽按字段用途分给 fr，操作列独占 auto，业务单号列留出更宽的一格并单行截断，
+// 避免长单号溢出压到状态徽标或与操作按钮挤在一起（1366 与 150% 走查修复），
+// 也避免换行把数据行撑得比骨架行的 min-h-14 高（R-154）。
 const rowGridColumns: Readonly<Record<number, string>> = {
   7: 'grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_minmax(0,0.9fr)_auto]',
   6: 'grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.6fr)_minmax(0,0.75fr)_minmax(0,1fr)_auto]',
@@ -550,12 +551,14 @@ function FeedbackRowItem({
         return <span className='block truncate'>{item.productName ?? '-'}</span>;
       case 'batchNo':
         return <span className='block truncate'>{item.batchNo ?? '-'}</span>;
-      case 'bizDocNo':
+      case 'bizDocNo': {
+        const text = bizDocText(item, t);
         return (
-          <span className='block whitespace-normal break-words'>
-            {bizDocText(item, t)}
+          <span className='block truncate' title={text}>
+            {text}
           </span>
         );
+      }
       case 'status':
         return (
           <StatusBadge tone={item.status === 'open' ? 'info' : 'neutral'} size='sm'>
@@ -564,12 +567,14 @@ function FeedbackRowItem({
         );
       case 'progress':
         return <FeedbackProgressCell progress={item.progress} />;
-      case 'createdAt':
+      case 'createdAt': {
+        const text = formatTime(item.createdAt, locale);
         return (
-          <span className='block text-xs text-muted-foreground'>
-            {formatTime(item.createdAt, locale)}
+          <span className='block truncate text-xs text-muted-foreground' title={text}>
+            {text}
           </span>
         );
+      }
       default:
         return <span />;
     }
