@@ -73,8 +73,10 @@ describe('shared detail tables on a phone', () => {
     ).not.toBeNull();
   });
 
-  it('stacks correction records as cards instead of a wide table', async () => {
+  it('stacks correction records as cards instead of a wide table without clipping long text', async () => {
     stubPhone();
+    const longReason =
+      'A deliberately long correction reason that used to be clipped on a phone card';
     await renderWithApp(
       <CorrectionRecordsTab
         list={
@@ -85,8 +87,14 @@ describe('shared detail tables on a phone', () => {
                   id: 'c1',
                   createdAt: '2026-11-30T00:00:00.000Z',
                   applicant: { name: 'Tester', userId: 'tester' },
-                  reason: 'Changed the quantity',
-                  details: [],
+                  reason: longReason,
+                  details: [
+                    {
+                      field: 'contactPhone',
+                      before: '000-1111',
+                      after: '000-2222',
+                    },
+                  ],
                   status: 'approved',
                   approvalId: 'AP-1',
                 },
@@ -103,8 +111,14 @@ describe('shared detail tables on a phone', () => {
             id: 'c1',
             createdAt: '2026-11-30T00:00:00.000Z',
             applicant: { name: 'Tester', userId: 'tester' },
-            reason: 'Changed the quantity',
-            details: [],
+            reason: longReason,
+            details: [
+              {
+                field: 'contactPhone',
+                before: '000-1111',
+                after: '000-2222',
+              },
+            ],
             approvalId: 'AP-1',
           },
         ]}
@@ -112,8 +126,12 @@ describe('shared detail tables on a phone', () => {
       />,
       { namespace, namespaces },
     );
-    const list = await screen.findByRole('list');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    const card = await screen.findByTestId('correction-record-card');
+    expect(document.querySelectorAll('[data-slot="data-table-card"]')).toHaveLength(1);
+    expect(card).toHaveTextContent(longReason);
+    expect(card.querySelector('.truncate')).toBeNull();
+    expect(screen.getByText(longReason)).toHaveClass('wrap-anywhere');
+    expect(card).toHaveTextContent(/000-1111.*000-2222/u);
   });
 });

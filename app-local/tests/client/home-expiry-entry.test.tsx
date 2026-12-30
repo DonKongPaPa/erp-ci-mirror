@@ -28,6 +28,9 @@ const calls: ApiCall[] = [];
 
 const api = vi.fn((call: ApiCall) => {
   calls.push(call);
+  if (call.path === 'authorization/permissions') {
+    return { data: { unrestricted: true, permissions: [] } };
+  }
   if (call.path === 'home/reminders') {
     const tab = String(call.query?.tab ?? '');
     return {

@@ -81,6 +81,11 @@ export default class LifecycleProvider extends ServiceProvider<Application> {
           const { documentCorrectionsServiceToken } = await import('./document-corrections.js');
           await this.app.container.resolve(documentCorrectionsServiceToken).onApprovalFinal(event);
         },
+        // R-119 第二片：手工其他出库的审批终态留痕；延迟 import 避开模块环。
+        syncStockDocApproval: async (event) => {
+          const { stockMutationsToken } = await import('./inventory.js');
+          await this.app.container.resolve(stockMutationsToken).onApprovalFinal(event);
+        },
       }),
     });
     runtime.register(fqcTicketsLifecycle, {

@@ -155,15 +155,29 @@ test('规则码：往来单位与物料校验、重复物料、空明细、空 P
   });
   await reject(base(unique('NO-SUPPLIER'), [{ itemId: item, qty: 1 }]), 'PARTNER_NOT_FOUND', 404);
   await reject(base(customer.id, [{ itemId: item, qty: 1 }]), 'PARTNER_NOT_SUPPLIER');
-  await reject(base(inactiveSupplier.id, [{ itemId: item, qty: 1 }]), 'PARTNER_INACTIVE');
-  await reject(base(supplier.id, []), 'ORDER_LINE_INVALID');
-  await reject(base(supplier.id, [{ itemId: item, qty: 0 }]), 'ORDER_LINE_INVALID');
   await reject(base(supplier.id, [{ itemId: item, qty: 1, price: -1 }]), 'ORDER_LINE_INVALID');
   await reject(base(supplier.id, [
     { itemId: item, qty: 1 }, { itemId: item, qty: 2 },
   ]), 'ORDER_LINE_DUPLICATED');
   await reject(base(supplier.id, [{ itemId: unique('NO-ITEM'), qty: 1 }]), 'ITEM_NOT_FOUND', 404);
-  await reject(base(supplier.id, [{ itemId: inactiveItem, qty: 1 }]), 'ITEM_INACTIVE');
+
+  // 草稿放宽：停用供应商、空明细、数量 0、停用物料都 201；拒绝移到提交。
+  const draft = async (body: unknown): Promise<Row> => {
+    const response = await admin.fetch(PATH, write(body));
+    expect(response.status, `草稿应 201：${await response.clone().text()}`).toBe(201);
+    return await jsonOf(response);
+  };
+  const drafts = [
+    [await draft(base(inactiveSupplier.id, [{ itemId: item, qty: 1 }])), 'PARTNER_INACTIVE'],
+    [await draft(base(supplier.id, [])), 'ORDER_LINES_REQUIRED'],
+    [await draft(base(supplier.id, [{ itemId: item, qty: 0 }])), 'ORDER_LINE_INVALID'],
+    [await draft(base(supplier.id, [{ itemId: inactiveItem, qty: 1 }])), 'ITEM_INACTIVE'],
+  ] as const;
+  for (const [row, reason] of drafts) {
+    const submitted = await admin.fetch(`${PATH}/${String(row.id)}/submit`, write());
+    expect(submitted.status, `提交应 422 ${reason}：${await submitted.clone().text()}`).toBe(422);
+    expect((await jsonOf(submitted)).error?.reason).toBe(reason);
+  }
 
   const order = await createOrder(admin, 'purchase', { lines: [{ itemId: item, qty: 1 }] });
   const empty = await admin.fetch(`${PATH}/${String(order.id)}`, write({}, 'PATCH'));
@@ -346,11 +360,33 @@ test('加片拒绝路径：单价、优惠、字典码、经办人四类规则�
     expect((await jsonOf(response)).error?.reason).toBe(reason);
   };
   await reject({ lines: [{ itemId: item, qty: 1, taxExcludedPrice: 10 }] }, 'ORDER_LINE_PRICE_INVALID');
-  await reject({ lines: [{ itemId: item, qty: 1, price: 113, taxRate: 13 }], discountAmount: 200 }, 'ORDER_DISCOUNT_INVALID');
-  await reject({ projectCode: 'PROJ-OFF' }, 'ORDER_DICT_CODE_INVALID');
   await reject({ projectCode: 'PROJ-NO-SUCH' }, 'ORDER_DICT_CODE_INVALID');
   // A 方案下经办人只能写登录人本人；这里用 root 自己的 id 走到「不是在职员工」那条。
   await reject({ handlerUserId: admin.user.id }, 'ORDER_PERSON_INVALID');
+
+  // 优惠超合计与停用字典码：草稿保存原值/允许停用引用，提交时才拦。
+  const over = await admin.fetch(PATH, write({
+    ...base,
+    lines: [{ itemId: item, qty: 1, price: 113, taxRate: 13 }],
+    discountAmount: 200,
+  }));
+  expect(over.status, `优惠超合计草稿应 201：${await over.clone().text()}`).toBe(201);
+  const overDraft = await jsonOf(over);
+  expect(overDraft.discountAmount).toBe(200);
+  const overSubmit = await admin.fetch(`${PATH}/${String(overDraft.id)}/submit`, write());
+  expect(overSubmit.status).toBe(422);
+  expect((await jsonOf(overSubmit)).error?.reason).toBe('ORDER_DISCOUNT_INVALID');
+
+  const off = await admin.fetch(PATH, write({
+    ...base,
+    projectCode: 'PROJ-OFF',
+    lines: [{ itemId: item, qty: 1 }],
+  }));
+  expect(off.status, `停用字典码草稿应 201：${await off.clone().text()}`).toBe(201);
+  const offDraft = await jsonOf(off);
+  const offSubmit = await admin.fetch(`${PATH}/${String(offDraft.id)}/submit`, write());
+  expect(offSubmit.status).toBe(422);
+  expect((await jsonOf(offSubmit)).error?.reason).toBe('ORDER_DICT_CODE_INVALID');
 }, TIMEOUT);
 
 test('风险反向：只持 view 的会话读列表与详情都没有价格键；默认经办人是登录人', async ({
@@ -413,7 +449,7 @@ test('风险反向：只持 view 的会话读列表与详情都没有价格键�
   }
 }, TIMEOUT);
 
-test('经办人缺省：非员工建单留空且能改草稿；在职员工取登录人；显式离职员工仍被拒', async ({
+test('经办人缺省：非员工建单留空且能改草稿；在职员工取登录人；显式离职员工草稿可存、提交被拒', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -463,7 +499,7 @@ test('经办人缺省：非员工建单留空且能改草稿；在职员工取�
   expect(staffOrder.handler).toMatchObject({ userId });
   expect(staffOrder.handlerUserId).toBe(userId);
 
-  // 显式把自己的 id 写成经办人，但本人已离职：仍是 ORDER_PERSON_INVALID。
+  // 显式把自己的 id 写成经办人，但本人已离职：草稿可以存，提交才是 ORDER_PERSON_INVALID。
   const leftName = unique('r021left');
   const leftPassword = 'R021-left-123!';
   const leftCreated = await admin.fetch('/users', write({
@@ -474,8 +510,12 @@ test('经办人缺省：非员工建单留空且能改草稿；在职员工取�
   const leftId = String((await jsonOf(leftCreated)).data?.id);
   await createEmployee(connection, leftId, 'left');
   const leftSession = await signIn(testApp, { username: leftName, password: leftPassword });
-  const rejected = await leftSession.fetch(PATH, write({ ...base, handlerUserId: leftId }));
-  expect(rejected.status, `离职员工把自己写成经办人应当被拒：${await rejected.clone().text()}`).toBe(422);
+  const saved = await leftSession.fetch(PATH, write({ ...base, handlerUserId: leftId }));
+  expect(saved.status, `离职员工把自己写成经办人的草稿应 201：${await saved.clone().text()}`).toBe(201);
+  const savedBody = await jsonOf(saved);
+  expect(savedBody.handlerUserId).toBe(leftId);
+  const rejected = await leftSession.fetch(`${PATH}/${String(savedBody.id)}/submit`, write());
+  expect(rejected.status, `离职员工草稿提交应当被拒：${await rejected.clone().text()}`).toBe(422);
   expect((await jsonOf(rejected)).error?.reason).toBe('ORDER_PERSON_INVALID');
 }, TIMEOUT);
 

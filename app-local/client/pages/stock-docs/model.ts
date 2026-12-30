@@ -1,11 +1,15 @@
 import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
-import { type Translate } from '#components/erp/messages';
+import {
+  errorText,
+  localizedErrorText,
+  type Translate,
+} from '#components/erp/messages';
 import { TABLE_URL_KEYS } from '#hooks/use-table-url-state';
 
 import { parseDate, parseDecimal } from '../orders/model.js';
-import type { DocReason, StockDoc, StockLineInput } from './client.js';
+import type { DocReason, SourceType, StockDoc, StockLineInput } from './client.js';
 
 /** 列表记在地址栏里的键：从单据回到列表时原样带着（搜索、状态、创建时间、分页）。 */
 export const STOCK_DOC_LIST_KEYS = [
@@ -73,7 +77,7 @@ export interface DocFormValues {
   readonly discountAmount: string;
   readonly fileIds: readonly string[];
   /** 带来源的单：从订单选择时带入，与明细一起保存；端点据此校验行与数量。 */
-  readonly sourceType: 'purchase_order' | 'sales_order' | null;
+  readonly sourceType: SourceType | null;
   readonly sourceId: string | null;
   /** R-070：采购入库从检验单选单时记录检验单 id；空串不发送。 */
   readonly inspectionId: string;
@@ -242,7 +246,7 @@ function text(value: string | undefined, clear: boolean): string | null | undefi
 export interface DocInput {
   readonly reason: DocReason;
   readonly remark: string;
-  readonly sourceType?: 'purchase_order' | 'sales_order' | null;
+  readonly sourceType?: SourceType | null;
   readonly sourceId?: string | null;
   /** R-070：只有从检验单选单时才有；空串不带。 */
   readonly inspectionId?: string;
@@ -289,6 +293,8 @@ export interface SelectableRefs {
 /** 表单的值 → 请求体里改得了的那几项。调用前一定先过 `validateDocForm`。 */
 export function inputOf(values: DocFormValues, selectable?: SelectableRefs): DocInput {
   const clear = values.hasAddons;
+  // 从订单生成的单据：界面没填的单价、税率省略键，服务端才按来源订单行补齐（R-020 缺陷修复）。
+  const orderSourced = values.sourceType === 'purchase_order' || values.sourceType === 'sales_order';
   const kept = (
     value: string,
     choices: ReadonlySet<string> | undefined,
@@ -365,13 +371,13 @@ export function inputOf(values: DocFormValues, selectable?: SelectableRefs): Doc
           : {}),
         ...((line.taxIncludedPrice ?? '').trim()
           ? { taxIncludedPrice: Number(line.taxIncludedPrice) }
-          : clear ? { taxIncludedPrice: null } : {}),
+          : clear && !orderSourced ? { taxIncludedPrice: null } : {}),
         ...((line.taxExcludedPrice ?? '').trim()
           ? { taxExcludedPrice: Number(line.taxExcludedPrice) }
-          : clear ? { taxExcludedPrice: null } : {}),
+          : clear && !orderSourced ? { taxExcludedPrice: null } : {}),
         ...((line.taxRate ?? '').trim()
           ? { taxRate: Number(line.taxRate) }
-          : clear ? { taxRate: null } : {}),
+          : clear && !orderSourced ? { taxRate: null } : {}),
         ...((line.productionDate ?? '').trim()
           ? { productionDate: line.productionDate.trim() }
           : clear ? { productionDate: null } : {}),
@@ -471,7 +477,94 @@ export function validateDocForm(values: DocFormValues, t: Translate): FieldError
 export const isNotDraft = (error: unknown): boolean =>
   error instanceof ApiClientError && error.reason === 'STOCK_DOC_NOT_DRAFT';
 
+/** 库存单据规则码 → 词条键。服务端缺词条时会回落到英文原话，界面按码取自己的词条。 */
+const RULE_HINTS: Readonly<Record<string, string>> = {
+  WAREHOUSE_INVALID: 'inventory.errors.warehouseInvalid',
+  WAREHOUSE_CODE_EXISTS: 'inventory.errors.warehouseCodeExists',
+  WAREHOUSE_NOT_FOUND: 'inventory.errors.warehouseNotFound',
+  WAREHOUSE_CODE_IMMUTABLE: 'inventory.errors.warehouseCodeImmutable',
+  WAREHOUSE_INACTIVE: 'inventory.errors.warehouseInactive',
+  ITEM_INACTIVE: 'inventory.errors.itemInactive',
+  ITEM_NOT_FOUND: 'inventory.errors.itemNotFound',
+  STOCK_LINE_INVALID: 'inventory.errors.lineInvalid',
+  STOCK_DOC_INVALID: 'inventory.errors.docInvalid',
+  STOCK_DOC_REASON_INVALID: 'inventory.errors.docReasonInvalid',
+  STOCK_DOC_NOT_FOUND: 'inventory.errors.docNotFound',
+  STOCK_DOC_NOT_DRAFT: 'inventory.errors.docNotDraft',
+  STOCK_DOC_NO_REQUIRED: 'inventory.errors.docNoRequired',
+  STOCK_DOC_NO_TAKEN: 'inventory.errors.docNoTaken',
+  STOCK_INSUFFICIENT: 'inventory.errors.insufficient',
+  EMPTY_UPDATE: 'inventory.errors.emptyUpdate',
+  STOCK_SOURCE_REQUIRED: 'inventory.errors.sourceRequired',
+  STOCK_SOURCE_INVALID: 'inventory.errors.sourceInvalid',
+  STOCK_SOURCE_LINE_INVALID: 'inventory.errors.sourceLineInvalid',
+  STOCK_SOURCE_QTY_EXCEEDS: 'inventory.errors.sourceQtyExceeds',
+  STOCK_SOURCE_NOT_ALLOWED: 'inventory.errors.sourceNotAllowed',
+  STOCK_SOURCE_SYSTEM_RESERVED: 'inventory.errors.sourceSystemReserved',
+  STOCK_TAKER_REQUIRED: 'inventory.errors.takerRequired',
+  STOCK_PARTNER_MISMATCH: 'inventory.errors.partnerMismatch',
+  STOCK_LINE_PRICE_INVALID: 'inventory.errors.linePriceInvalid',
+  STOCK_DISCOUNT_INVALID: 'inventory.errors.discountInvalid',
+  STOCK_DICT_CODE_INVALID: 'inventory.errors.dictCodeInvalid',
+  STOCK_PERSON_INVALID: 'inventory.errors.personInvalid',
+  RECEIPT_NO_GOOD: 'inventory.errors.receiptNoGood',
+  RECEIPT_EXCEED_GOOD: 'inventory.errors.receiptExceedGood',
+  ITEM_TYPE_INVALID: 'inventory.errors.itemTypeInvalid',
+  STOCK_APPROVAL_SCOPE_INVALID: 'inventory.errors.approvalScopeInvalid',
+  STOCK_APPROVAL_REQUIRED: 'inventory.errors.approvalRequired',
+  STOCK_APPROVAL_NOT_APPROVED: 'inventory.errors.approvalNotApproved',
+  STOCK_APPROVAL_REJECTED: 'inventory.errors.approvalRejected',
+  STOCK_APPROVAL_PENDING: 'inventory.errors.approvalPending',
+  STOCK_APPROVAL_APPROVED: 'inventory.errors.approvalApproved',
+  STOCK_APPROVAL_FAILED: 'inventory.errors.approvalFailed',
+};
+
+/** 服务端缺词条时的英文回落原话（`Stock rule violated: …`）不拿来上屏。 */
+const RAW_RULE_MESSAGE = /rule violated/iu;
+
+/**
+ * 库存单据写操作失败的那句话：有规则码先按码取词条；服务端已经翻好的具体话
+ * （例如入库超量带的上限说明）仍优先，但英文回落原话不当成可显示的文案。
+ */
+export function stockDocErrorText(error: unknown, t: Translate): string {
+  if (error instanceof ApiClientError && error.reason !== undefined) {
+    const key = RULE_HINTS[error.reason];
+    if (key !== undefined) {
+      const localized = localizedErrorText(error);
+      if (localized !== undefined && !RAW_RULE_MESSAGE.test(localized))
+        return localized;
+      return t(key);
+    }
+    const localized = localizedErrorText(error);
+    if (localized !== undefined && RAW_RULE_MESSAGE.test(localized))
+      return t('erp.errors.invalid');
+  }
+  return errorText(error, t);
+}
+
 /** 销售出库过账必须带来源销售订单（R1）。 */
 export const needsSource = (doc: StockDoc): boolean =>
   doc.reason === 'sales_issue' &&
   !(doc.sourceType === 'sales_order' && Boolean(doc.sourceId));
+
+/**
+ * R-119 第二片：手工新建、原因为其他出库。系统生成的（盘点 / 调拨 / 委外 / 旧数据导入）
+ * 不走审批；页面只在手工单上显示「提交审批」与审批状态。
+ */
+export const isManualOtherOut = (
+  doc: Pick<
+    StockDoc,
+    | 'docType'
+    | 'reason'
+    | 'stocktakingId'
+    | 'transferDocId'
+    | 'outsourcingOrderId'
+    | 'sourceSystem'
+  >,
+): boolean =>
+  doc.docType === 'out' &&
+  doc.reason === 'other_out' &&
+  !doc.stocktakingId &&
+  !doc.transferDocId &&
+  !doc.outsourcingOrderId &&
+  doc.sourceSystem !== 'legacy';

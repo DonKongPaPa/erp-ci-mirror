@@ -1,8 +1,8 @@
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Loader2 } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 
+import { PendingButton } from '#components/pending-button';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '#components/ui/dialog';
@@ -74,10 +74,13 @@ function ActionFrame({
           <Button variant='outline' onClick={onClose} disabled={saving}>
             {t('actions.cancel')}
           </Button>
-          <Button onClick={() => void onSubmit()} disabled={saving || disabled}>
-            {saving ? <Loader2 className='size-4 animate-spin' /> : null}
+          <PendingButton
+            onClick={() => void onSubmit()}
+            busy={saving}
+            disabled={disabled}
+          >
             {submitLabel}
-          </Button>
+          </PendingButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

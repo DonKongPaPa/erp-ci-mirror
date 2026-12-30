@@ -114,34 +114,61 @@ async function fixture(admin: TestSession): Promise<{
   };
 }
 
-test('R-019 波2 验收6: craft / planning 只读只读得到，维护端点 403', async ({
+test('R-019 波2 验收6: craft / planning 只读只读得到；craft 能建单，维护端点 403', async ({
   testApp,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const { bomId, productId, itemId } = await fixture(admin);
+  const readPaths = (role: string, session: TestSession) =>
+    [
+      ['列表', () => session.fetch('/boms', get())],
+      ['详情', () => session.fetch(`/boms/${bomId}`, get())],
+      ['生效版本', () => session.fetch(
+        `/boms/effective?productId=${productId}&asOf=2026-03-15`, get())],
+      ['展开', () => session.fetch(
+        `/boms/explode?productId=${productId}&asOf=2026-03-15`, get())],
+    ] as const;
+  const expectReadOnlyDenied = async (session: TestSession) => {
+    for (const [label, request] of [
+      ['改单', () => session.fetch(`/boms/${bomId}`, write({ remark: '改' }, 'PATCH'))],
+      ['停用', () => session.fetch(`/boms/${bomId}/void`, write({}))],
+    ] as const) {
+      const response = await request();
+      expect(response.status, `${label} 应被拒绝`).toBe(403);
+    }
+  };
   for (const role of ['craft', 'planning'] as const) {
     const session = await makeUser(admin, testApp, role);
-    for (const [label, response] of [
-      ['列表', await session.fetch('/boms', get())],
-      ['详情', await session.fetch(`/boms/${bomId}`, get())],
-      ['生效版本', await session.fetch(
-        `/boms/effective?productId=${productId}&asOf=2026-03-15`, get())],
-      ['展开', await session.fetch(
-        `/boms/explode?productId=${productId}&asOf=2026-03-15`, get())],
-    ] as const) {
+    for (const [label, request] of readPaths(role, session)) {
+      const response = await request();
       expect(response.status, `${role} ${label} 应可读`).toBe(200);
     }
-    for (const [label, response] of [
-      ['建单', await session.fetch('/boms', write({
+    await expectReadOnlyDenied(session);
+    if (role === 'planning') {
+      const create = await session.fetch('/boms', write({
         version: 'X', productId, effectiveFrom: '2026-01-01',
         lines: [{ itemId, qty: 1 }],
-      }))],
-      ['改单', await session.fetch(`/boms/${bomId}`, write({ remark: '改' }, 'PATCH'))],
-      ['停用', await session.fetch(`/boms/${bomId}/void`, write({}))],
-    ] as const) {
-      expect(response.status, `${role} ${label} 应被拒绝`).toBe(403);
+      }));
+      expect(create.status, 'planning 建单应被拒绝').toBe(403);
     }
   }
+  // craft 拿到 boms.create（小修片 B）：给它一个没有既有 BOM 的成品，建单应成功。
+  const unit = unique('U');
+  await expectStatus(
+    await admin.fetch('/units', write({ code: unit, name: '单位' })),
+    201,
+  );
+  const secondProduct = await jsonOf(
+    await admin.fetch('/items', write({
+      name: unique('成品'), itemType: 'product', unitCode: unit,
+    })),
+  );
+  const craft = await makeUser(admin, testApp, 'craft');
+  const created = await craft.fetch('/boms', write({
+    version: 'X', productId: secondProduct.id, effectiveFrom: '2026-01-01',
+    lines: [{ itemId, qty: 1 }],
+  }));
+  expect(created.status, `craft 建单应成功：${await created.clone().text()}`).toBe(201);
 }, TIMEOUT);
 
 test('R-019 波2 验收6: 采购/销售/仓管/财务/质量七个端点全 403，非法内容也先 403', async ({
@@ -213,7 +240,7 @@ test('R-019 波2 验收6: craft 没有 items.viewPurchasePrice，展开的金额
   }
 }, TIMEOUT);
 
-test('R-019 波2 验收6: 资源声明六个动作、两张表无删除；业务角色只拿到两个读动作', async ({
+test('R-019 波2 验收6: 资源声明六个动作、两张表无删除；craft 多一个 boms.create，planning 仍只读', async ({
   app,
 }) => {
   const authz = app.container.resolve(authorizationToken);
@@ -236,14 +263,21 @@ test('R-019 波2 验收6: 资源声明六个动作、两张表无删除；业务
   };
 
   for (const role of ['craft', 'planning'] as const) {
-    const grant = (await grantsOf(role)).find(
-      (entry) => (entry.resource as Row).id === 'boms',
+    const grants = await grantsOf(role);
+    const bom = grants.filter(
+      (entry) =>
+        (entry.resource as Row).type === 'composite' &&
+        (entry.resource as Row).id === 'boms',
     );
-    expect(grant, `${role} 缺 BOM 授权`).toBeDefined();
-    expect(
-      (grant?.actions as Row[]).map((action) => action.action).sort(),
-      `${role} 只该拿到两个读动作`,
-    ).toEqual(['explode', 'view']);
+    expect(bom, `${role} 缺 BOM 授权`).not.toEqual([]);
+    const actions = bom
+      .flatMap((grant) => (grant.actions as Row[]).map((action) => action.action))
+      .sort();
+    expect(actions, `${role} 的 BOM 动作与设计不一致`).toEqual(
+      role === 'craft'
+        ? ['create', 'explode', 'view']
+        : ['explode', 'view'],
+    );
   }
   for (const role of [
     'purchase', 'sales', 'warehouse', 'finance', 'quality_inspector',

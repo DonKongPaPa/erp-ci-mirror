@@ -39,6 +39,7 @@ describe('PageHeader on a phone', () => {
         name: 'Preview',
       }).parentElement!;
       expect(actions).toHaveClass('max-w-full', 'flex-wrap');
+      expect(actions).not.toHaveClass('sm:flex-nowrap');
       expect(
         within(actions)
           .getAllByRole('button')

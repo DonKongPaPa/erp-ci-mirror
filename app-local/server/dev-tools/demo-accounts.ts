@@ -52,6 +52,11 @@ export const DEMO_ACCOUNTS: readonly DemoAccountDefinition[] = [
     role: 'sales',
   },
   {
+    username: 'demo.after_sales',
+    name: '演示 · 售后',
+    role: 'after_sales',
+  },
+  {
     username: 'demo.finance',
     name: '演示 · 财务',
     role: 'finance',

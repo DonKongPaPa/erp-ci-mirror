@@ -112,7 +112,7 @@ function CardShell({
     >
       <div className='flex min-w-0 items-start gap-1'>
         <div className='flex min-w-0 flex-1 flex-col gap-1'>
-          <div className='flex min-h-10 min-w-0 items-center gap-2'>
+          <div className='flex min-h-[var(--card-action-target)] min-w-0 items-center gap-2'>
             {first}
           </div>
           <div className='flex min-w-0 items-baseline justify-between gap-2'>
@@ -127,7 +127,7 @@ function CardShell({
         </div>
         <div
           data-testid='dense-card-actions'
-          className='-mt-1 flex min-h-10 min-w-10 shrink-0 items-center justify-end [&_button]:min-h-10 [&_button]:min-w-10'
+          className='-mt-1 flex min-h-[var(--card-action-target)] min-w-[var(--card-action-target)] shrink-0 items-center justify-end [&_button]:min-h-[var(--card-action-target)] [&_button]:min-w-[var(--card-action-target)]'
         >
           {actions}
         </div>
@@ -157,7 +157,7 @@ export function OrderCard({
             type='button'
             variant='ghost'
             size='sm'
-            className='min-h-10 min-w-0 justify-start px-0 text-left font-mono text-sm font-semibold hover:underline'
+            className='min-h-[var(--card-action-target)] min-w-0 justify-start px-0 text-left font-mono text-sm font-semibold hover:underline'
             onClick={() => onOpen(row)}
           >
             <span className='truncate'>
@@ -225,7 +225,7 @@ export function StockCard({
             type='button'
             variant='ghost'
             size='sm'
-            className='min-h-10 min-w-0 justify-start px-0 text-left text-sm font-semibold hover:underline'
+            className='min-h-[var(--card-action-target)] min-w-0 justify-start px-0 text-left text-sm font-semibold hover:underline'
             onClick={() => onOpen(row)}
           >
             <span className='truncate'>

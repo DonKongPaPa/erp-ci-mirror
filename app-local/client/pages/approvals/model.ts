@@ -81,6 +81,7 @@ const WORKFLOW_LABEL_KEYS: Readonly<Record<string, string>> = {
   purchase_request: 'approvals.workflow.purchase_request',
   leave: 'approvals.workflow.leave',
   document_correction: 'approvals.workflow.document_correction',
+  stock_doc_other_out: 'approvals.workflow.stock_doc_other_out',
 };
 
 export function workflowLabel(t: Translator, workflowKey: string): string {
@@ -104,6 +105,7 @@ const APPLICATION_TYPE_KEYS: Readonly<Record<string, string>> = {
   purchaseRequests: 'navigation.purchaseRequests',
   financeRequestDocs: 'navigation.financeRequests',
   documentCorrections: 'navigation.documentCorrections',
+  stockDocs: 'navigation.outboundOrders',
 };
 
 export function applicationLabel(

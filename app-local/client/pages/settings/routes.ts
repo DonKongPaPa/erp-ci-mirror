@@ -358,6 +358,21 @@ const systemSettingsRoutes: AppClientRouteContribution = defineAppRoutes([
     ],
   },
   {
+    // R-132：公司信息（客户单据抬头与落款），页面授权不写进业务角色种子，默认只有 root 能进。
+    parent: 'settingsSystem',
+    name: 'companyInfo',
+    path: '/company-info',
+    auth: 'required',
+    authz: { resource: { type: 'page', id: 'companyInfo' }, action: 'access' },
+    navigation: {
+      title: 'companyInfo.title',
+      description: 'companyInfo.description',
+      icon: Building2,
+    },
+    breadcrumb: { title: 'companyInfo.title' },
+    componentLoader: () => import('./company-info/index.js'),
+  },
+  {
     // RS-SET-030：下载中心，只读现成的报表导出留痕端点。
     // 权限按「能导出报表的人」收窄：复用 reports.export，不另设页面授权。
     parent: 'settingsSystem',

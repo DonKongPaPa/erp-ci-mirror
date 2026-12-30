@@ -1,5 +1,5 @@
-import { createRef } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { createRef, useState } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PendingButton } from '../../client/components/pending-button';
 import { useSubmission } from '@nocobase/app-client';
@@ -121,4 +121,154 @@ it('shares the submission lock across click and form submission, retains input o
   fireEvent.submit(screen.getByRole('form', { name: 'Editor' }));
   expect(operation).toHaveBeenCalledTimes(2);
   await act(async () => reject(new Error('Rejected again')));
+});
+
+it('locks synchronously and marks aria-busy before React re-renders; a second click in the same task does not run the handler', async () => {
+  vi.useRealTimers();
+  const handler = vi.fn();
+  render(
+    <PendingButton busy={false} onClick={handler}>
+      Save
+    </PendingButton>,
+  );
+  const button = screen.getByRole('button', { name: 'Save', exact: true });
+  await act(async () => {
+    button.click();
+    // 第一击的处理函数返回后立即读 DOM（还没有等到异步重渲染）。
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(handler).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(button).toBeEnabled());
+});
+
+it('releases the synchronous lock when a synchronous handler never marks busy, so validation failures can retry', async () => {
+  vi.useRealTimers();
+  const handler = vi.fn();
+  render(
+    <PendingButton busy={false} onClick={handler}>
+      Save
+    </PendingButton>,
+  );
+  const button = screen.getByRole('button', { name: 'Save', exact: true });
+  await act(async () => {
+    button.click();
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(handler).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(button).toBeEnabled());
+  await act(async () => {
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(handler).toHaveBeenCalledTimes(2);
+});
+
+it('locks a type=submit button synchronously in the same task and still submits the form once', async () => {
+  vi.useRealTimers();
+  let settle!: () => void;
+  const operation = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        settle = resolve;
+      }),
+  );
+  render(<Editor operation={operation} />);
+  const button = screen.getByRole('button', { name: 'Save', exact: true });
+  await act(async () => {
+    button.click();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(operation).toHaveBeenCalledTimes(1);
+  await act(async () => settle());
+  await waitFor(() => expect(button).toBeEnabled());
+});
+
+it('syncLock={false} keeps an always-effective click action repeatable', async () => {
+  vi.useRealTimers();
+  const handler = vi.fn();
+  render(
+    <PendingButton busy={false} syncLock={false} onClick={handler}>
+      Toggle
+    </PendingButton>,
+  );
+  const button = screen.getByRole('button', { name: 'Toggle', exact: true });
+  await act(async () => {
+    button.click();
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(handler).toHaveBeenCalledTimes(2);
+});
+
+
+function ConcurrentForm({
+  request,
+}: {
+  readonly request: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const run = (): void => {
+    setBusy(true);
+    void request().finally(() => setBusy(false));
+  };
+  return (
+    <form
+      id='concurrent-form'
+      aria-label='Concurrent'
+      onSubmit={(event) => {
+        event.preventDefault();
+        run();
+      }}
+    >
+      <input aria-label='Name' defaultValue='Draft' />
+      <PendingButton
+        type='submit'
+        form='concurrent-form'
+        lockGroup='concurrent-form'
+        busy={busy}
+      >
+        Save
+      </PendingButton>
+      <PendingButton
+        type='button'
+        lockGroup='concurrent-form'
+        busy={busy}
+        onClick={run}
+      >
+        Save and register
+      </PendingButton>
+    </form>
+  );
+}
+
+it('locks Enter submit and button click in the same task to one call', async () => {
+  vi.useRealTimers();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const request = vi.fn(() => gate);
+  render(<ConcurrentForm request={request} />);
+  const form = screen.getByRole('form', { name: 'Concurrent' });
+  const save = screen.getByRole('button', { name: 'Save', exact: true });
+  await act(async () => {
+    fireEvent.submit(form);
+    expect(
+      save.disabled || save.getAttribute('aria-busy') === 'true',
+    ).toBe(true);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save and register' }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(request).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    release();
+  });
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
 });

@@ -43,6 +43,8 @@ const TICKET_CODES = [
   'TICKET_NOT_WRITTEN',
   'TICKET_NOT_READABLE',
   'TICKET_VERSION_CONFLICT',
+  // 工单流转由 lifecycle 运行时抛出的同版本冲突（关闭连点实测 409）。
+  'CONFLICT',
   'REVIEW_NOT_WRITTEN',
 ] as const;
 

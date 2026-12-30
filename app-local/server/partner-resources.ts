@@ -280,6 +280,24 @@ const viewAddresses = defineDatabasePermission((permission) =>
   permission.collection('customerAddresses').title(addressesTitle).read(ADDRESS_READ_FIELDS),
 );
 
+/**
+ * R-028 售后加片：只读客户联系方式的窄动作 `customers.viewContacts`。
+ * 只展开四组窄列：实体名称、客户编码、联系人四列、交货地址一列。
+ * 不带客户分级、来源、标签、跟进状态、联系记录、自定义字段、备注与人员标识。
+ */
+const viewContactEntities = defineDatabasePermission((permission) =>
+  permission.collection('businessEntities').title(entityTitle).read(['id', 'name']),
+);
+const viewContactArchives = defineDatabasePermission((permission) =>
+  permission.collection('customers').title(customersTitle).read(['id', 'code']),
+);
+const viewContactPeople = defineDatabasePermission((permission) =>
+  permission.collection('contacts').title(contactsTitle).read(['name', 'title', 'phone', 'email']),
+);
+const viewContactAddresses = defineDatabasePermission((permission) =>
+  permission.collection('customerAddresses').title(addressesTitle).read(['address']),
+);
+
 /** 地址没有独立的建动作端点：两条写端点都挂在 update 上，所以建列也写在 update 里。 */
 const updateAddresses = defineDatabasePermission((permission) =>
   permission
@@ -338,12 +356,12 @@ export function partnerSummaryPermissions(side: PartnerArchiveSide): {
   return { archive, entity };
 }
 
-/** 客户详情窄读能读的字段：收入记录与销售开票记录各四列。 */
+/** 客户详情窄读能读的字段：收入记录五列（R-138 补记 A 多 isRefund），销售开票记录四列。 */
 const ledgerIncome = defineDatabasePermission((permission) =>
   permission
     .collection('incomeRecords')
     .title({ key: 'authorization.incomeRecords.tables.records', ns: NAMESPACE })
-    .read(['docNo', 'incomeDate', 'totalAmount', 'remark']),
+    .read(['docNo', 'incomeDate', 'totalAmount', 'isRefund', 'remark']),
 );
 const ledgerInvoice = defineDatabasePermission((permission) =>
   permission
@@ -394,17 +412,26 @@ const definePartnerResource = (id: 'customers' | 'suppliers') =>
         .grant('businessEntities', summary.entity)
         .grant('partners', summary.archive),
     );
-    // R-096 第二批：只有客户有这个窄读 —— 销售在客户详情里看本客户的开票与收款。
-    // 框架要求每个动作至少授一条；这里只授两张单据表的四列（单号、日期、金额、备注），
+    // R-096 第二批 / R-138 补记 A：只有客户有这个窄读 —— 销售在客户详情里看本客户的开票与收款。
+    // 框架要求每个动作至少授一条；这里收入记录授五列（单号、日期、金额、isRefund、备注），开票记录四列，
     // 不授经办人、付款方、发票号码、明细与客户；端点另按客户过滤。
-    return side
-      ? withOptions.action('financeLedgerView', (action) =>
-          action
-            .title({ key: `authorization.${id}.actions.financeLedgerView`, ns: NAMESPACE })
-            .grant('incomeRecords', ledgerIncome)
-            .grant('saleInvoiceRecords', ledgerInvoice),
-        )
-      : withOptions;
+    if (!side) return withOptions;
+    return withOptions
+      .action('financeLedgerView', (action) =>
+        action
+          .title({ key: `authorization.${id}.actions.financeLedgerView`, ns: NAMESPACE })
+          .grant('incomeRecords', ledgerIncome)
+          .grant('saleInvoiceRecords', ledgerInvoice),
+      )
+      // R-028 售后加片：只读客户联系方式的窄动作；与 view 分开，不连带建改与其它资源。
+      .action('viewContacts', (action) =>
+        action
+          .title({ key: `authorization.${id}.actions.viewContacts`, ns: NAMESPACE })
+          .grant('businessEntities', viewContactEntities)
+          .grant('partners', viewContactArchives)
+          .grant('partnerContacts', viewContactPeople)
+          .grant('partnerAddresses', viewContactAddresses),
+      );
   });
 
 export const customers = definePartnerResource('customers');

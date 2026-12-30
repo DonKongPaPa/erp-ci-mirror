@@ -125,7 +125,7 @@ describe('单据明细里的单位显示名称', () => {
         items={[ITEM]}
         taxRateChoices={[]}
         disabled={false}
-        onAdd={() => undefined}
+        onAddItems={() => undefined}
         onChange={() => undefined}
         onRemove={() => undefined}
       />,

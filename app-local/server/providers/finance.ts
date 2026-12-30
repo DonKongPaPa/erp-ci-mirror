@@ -1164,7 +1164,19 @@ export class DatabaseFinanceMutations implements FinanceMutations {
         });
       }
       await this.docFiles.bind(knex, config.ownerType, id, input.fileIds, byUserId);
-      if (input.confirm === true) await this.confirmIn(knex, kind, id, byUserId);
+      if (input.confirm === true) {
+        await this.confirmIn(knex, kind, id, byUserId);
+        if (log !== undefined) {
+          await recordOperation(knex, log.actor, {
+            docType: OPLOG_DOC_TYPE[kind], docId: id, docNo: null,
+            action: 'confirm',
+            changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'confirmed' }] },
+            requestId: log.requestId,
+            whitelist: OPLOG_WHITELIST,
+            sensitiveFields: OPLOG_SENSITIVE,
+          });
+        }
+      }
       return await this.detailIn(knex, kind, id);
     });
   }

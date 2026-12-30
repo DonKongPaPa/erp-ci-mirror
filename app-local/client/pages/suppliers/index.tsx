@@ -266,6 +266,7 @@ export default function SuppliersPage(): ReactElement {
       }
     >
       <DataTable<SupplierRow>
+        rowLink={(row) => (skeleton ? undefined : `/suppliers/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(

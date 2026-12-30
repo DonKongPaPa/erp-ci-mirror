@@ -13,8 +13,9 @@ import { createStandaloneServer } from '../../server/standalone.js';
 
 /**
  * 六个原本恒回空数组的提醒页签（RS-HOM-007 补齐）：
- * 生产 / 工单 / 退货接真数据，各自用自己的资源授权；工序没有计划日期列、
- * 临期 / 到期没有合同证照资质类到期日主数据，回 noDataSource 标记而不是静默空数组。
+ * 生产 / 工单 / 工序 / 退货接真数据，各自用自己的资源授权；工序没有自己的计划日期列，
+ * 按父工单的 plannedEndAt 派生。临期 / 到期没有合同证照资质类到期日主数据，
+ * 回 noDataSource 标记而不是静默空数组。
  * 夹具全编造；日期相对今天算，不写死日历日。真 Postgres。
  */
 const test = createAppTest({
@@ -84,20 +85,36 @@ async function seedProduction(
 async function seedWorkOrders(
   connection: Writer,
   productId: string,
-): Promise<{ due: string; future: string; closed: string }> {
+): Promise<{
+  due: string;
+  dueNo: string;
+  upcoming: string;
+  upcomingNo: string;
+  future: string;
+  closed: string;
+  completed: string;
+}> {
   const now = new Date().toISOString();
   const prefix = `RWO${randomUUID().slice(0, 8)}`;
   const due = randomUUID();
+  const upcoming = randomUUID();
   const future = randomUUID();
   const closed = randomUUID();
+  const completed = randomUUID();
+  const dueNo = `${prefix}-DUE`;
+  const upcomingNo = `${prefix}-UPCOMING`;
   const base = {
     productId, planQty: 10, lockedBomId: `${prefix}-BOM`, lockedBomVersion: 'V1',
     priority: 'normal', remark: '', createdById: prefix, createdAt: now, updatedAt: now,
   };
   await connection.query.insertInto('work_orders').values([
     {
-      ...base, id: due, docNo: `${prefix}-DUE`, status: 'issued',
+      ...base, id: due, docNo: dueNo, status: 'issued',
       plannedEndAt: `${dayShift(-2)}T10:00:00.000Z`,
+    },
+    {
+      ...base, id: upcoming, docNo: upcomingNo, status: 'issued',
+      plannedEndAt: `${dayShift(10)}T10:00:00.000Z`,
     },
     {
       ...base, id: future, docNo: `${prefix}-FUTURE`, status: 'issued',
@@ -107,8 +124,61 @@ async function seedWorkOrders(
       ...base, id: closed, docNo: `${prefix}-CLOSED`, status: 'closed',
       plannedEndAt: `${dayShift(-1)}T10:00:00.000Z`,
     },
+    {
+      ...base, id: completed, docNo: `${prefix}-COMPLETED`, status: 'completed',
+      plannedEndAt: `${dayShift(-1)}T10:00:00.000Z`,
+    },
   ]).execute();
-  return { due, future, closed };
+  return { due, dueNo, upcoming, upcomingNo, future, closed, completed };
+}
+
+async function seedOperations(
+  connection: Writer,
+  workOrders: Awaited<ReturnType<typeof seedWorkOrders>>,
+): Promise<{
+  dueOpen: string;
+  dueCompleted: string;
+  upcomingOpen: string;
+  futureOpen: string;
+  closedOpen: string;
+  completedOpen: string;
+}> {
+  const now = new Date().toISOString();
+  const prefix = `ROP${randomUUID().slice(0, 8)}`;
+  const opA = randomUUID();
+  const opB = randomUUID();
+  await connection.query.insertInto('operations').values([
+    {
+      id: opA, code: `${prefix}-OP1`, name: '编造的工序甲',
+      defaultWorkCenterId: null, sortOrder: 1, unitHourlyCapacity: null,
+      equipmentRequired: null, handoverConfirm: null, inspectionFree: null,
+      autoComplete: null, currentReportLimit: null, previousReportLimit: null,
+      displayStatus: 'active', active: true, createdById: prefix, createdAt: now, updatedAt: now,
+    },
+    {
+      id: opB, code: `${prefix}-OP2`, name: '编造的工序乙',
+      defaultWorkCenterId: null, sortOrder: 2, unitHourlyCapacity: null,
+      equipmentRequired: null, handoverConfirm: null, inspectionFree: null,
+      autoComplete: null, currentReportLimit: null, previousReportLimit: null,
+      displayStatus: 'active', active: true, createdById: prefix, createdAt: now, updatedAt: now,
+    },
+  ]).execute();
+  const dueOpen = randomUUID();
+  const dueCompleted = randomUUID();
+  const upcomingOpen = randomUUID();
+  const futureOpen = randomUUID();
+  const closedOpen = randomUUID();
+  const completedOpen = randomUUID();
+  const base = { planQty: 10, goodQty: 0, badQty: 0, reopenCount: 0 };
+  await connection.query.insertInto('work_order_operations').values([
+    { ...base, id: dueOpen, workOrderId: workOrders.due, operationId: opA, stepNo: 1, status: 'issued' },
+    { ...base, id: dueCompleted, workOrderId: workOrders.due, operationId: opB, stepNo: 2, status: 'completed' },
+    { ...base, id: upcomingOpen, workOrderId: workOrders.upcoming, operationId: opA, stepNo: 1, status: 'issued' },
+    { ...base, id: futureOpen, workOrderId: workOrders.future, operationId: opA, stepNo: 1, status: 'issued' },
+    { ...base, id: closedOpen, workOrderId: workOrders.closed, operationId: opA, stepNo: 1, status: 'issued' },
+    { ...base, id: completedOpen, workOrderId: workOrders.completed, operationId: opA, stepNo: 1, status: 'issued' },
+  ]).execute();
+  return { dueOpen, dueCompleted, upcomingOpen, futureOpen, closedOpen, completedOpen };
 }
 
 async function seedReturns(
@@ -174,6 +244,7 @@ test('六个页签：有数据源的接上行、无数据源的显式标记、�
     updatedAt: new Date().toISOString(),
   }).execute();
   const workOrders = await seedWorkOrders(connection, productId);
+  const operations = await seedOperations(connection, workOrders);
   const returns = await seedReturns(connection);
 
   // 生产交付：内部生产单 demandDate，窗口内 + 超期算提醒，已完成与窗口外不进。
@@ -197,6 +268,32 @@ test('六个页签：有数据源的接上行、无数据源的显式标记、�
     date: dayShift(-2), overdueDays: 2, href: `/work-orders/${workOrders.due}`,
   });
 
+  // 工序：按父工单 plannedEndAt 派生，每工序一行；已完工工序、未完结父工单下
+  // 窗口外的工单、以及已完工 / 已关闭父工单的工序都不进。
+  const opsResponse = await admin.fetch(path('operations', 14), get());
+  expect(opsResponse.status, `工序页签失败：${await opsResponse.clone().text()}`).toBe(200);
+  const opsBody = await opsResponse.json() as Row;
+  expect(opsBody.noDataSource).toBe(false);
+  expect(opsBody.total).toBe(2);
+  const opsItems = opsBody.items as Row[];
+  expect(opsItems.map((row) => row.id)).toEqual([
+    operations.dueOpen, operations.upcomingOpen,
+  ]);
+  expect(opsItems[0]).toMatchObject({
+    label: `${workOrders.dueNo} · 编造的工序甲`,
+    party: null,
+    date: dayShift(-2),
+    overdueDays: 2,
+    href: `/work-orders/${workOrders.due}`,
+  });
+  expect(opsItems[1]).toMatchObject({
+    label: `${workOrders.upcomingNo} · 编造的工序甲`,
+    party: null,
+    date: dayShift(10),
+    overdueDays: -10,
+    href: `/work-orders/${workOrders.upcoming}`,
+  });
+
   // 退货：未完结（draft）的采购与销售退货都进，已过账的不进。
   const retResponse = await admin.fetch(path('returns'), get());
   expect(retResponse.status, `退货页签失败：${await retResponse.clone().text()}`).toBe(200);
@@ -213,7 +310,7 @@ test('六个页签：有数据源的接上行、无数据源的显式标记、�
   });
 
   // 无数据源：静默空数组和「没有这种数据」必须分得开。
-  for (const tab of ['operations', 'expiring', 'expired']) {
+  for (const tab of ['expiring', 'expired']) {
     const response = await admin.fetch(path(tab), get());
     expect(response.status, `${tab} 页签失败：${await response.clone().text()}`).toBe(200);
     const body = await response.json() as Row;
@@ -222,7 +319,7 @@ test('六个页签：有数据源的接上行、无数据源的显式标记、�
 
   // 权限：无资源授权的会话回空数组（不是 403），且不把「无权限」误报成「无数据源」。
   const nobody = await noRoleUser(admin, testApp);
-  for (const tab of ['production', 'workOrders', 'returns']) {
+  for (const tab of ['production', 'workOrders', 'operations', 'returns']) {
     const response = await nobody.fetch(path(tab), get());
     expect(response.status, `${tab} 无授权不该报错：${await response.clone().text()}`).toBe(200);
     const body = await response.json() as Row;

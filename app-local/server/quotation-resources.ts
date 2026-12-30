@@ -47,6 +47,13 @@ const LINE_READ = [
 const readHeader = defineDatabasePermission((permission) =>
   permission.collection('quotations').title(headerTitle).read(HEADER_READ),
 );
+/**
+ * R-133：viewCost 是窄动作，只做门槛，不借 view 的整份读范围；
+ * 写一条最窄的报价单标识读，满足复合动作必须带底层授权。
+ */
+const readHeaderForCost = defineDatabasePermission((permission) =>
+  permission.collection('quotations').title(headerTitle).read(['id']),
+);
 const writeHeader = defineDatabasePermission((permission) =>
   permission
     .collection('quotations')
@@ -109,5 +116,11 @@ export const quotations = defineCompositeResource('quotations', (resource) => {
         .grant('bizDictEntries', readDict),
     );
   }
+  // R-133：只有拿到这个窄动作的账号才在报价单响应里看到单件估算成本。
+  result = result.action('viewCost', (definition) =>
+    definition
+      .title(title('authorization.quotations.actions.viewCost'))
+      .grant('quotations', readHeaderForCost),
+  );
   return result;
 });

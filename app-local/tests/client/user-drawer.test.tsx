@@ -5,7 +5,7 @@ import {
   AuthorizationClient,
   authorizationClientToken,
 } from '@nocobase/app-plugin-authorization/client';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Routes, Route, useLocation } from 'react-router';
 import { expect, it, vi } from 'vitest';
@@ -441,6 +441,58 @@ it('keeps names as plain text and hides account actions for read-only users', as
     expect(
       screen.queryByRole('button', { name, exact: true }),
     ).not.toBeInTheDocument();
+});
+
+it('does not make a row without user edit permission clickable', async () => {
+  const user = userEvent.setup();
+  await renderUsers('/users', '', false, true, ['read']);
+  const email = await screen.findByText('alice@example.test');
+  const row = email.closest('tr')!;
+  const location = screen.getByTestId('location');
+  await waitFor(() => expect(row).not.toHaveClass('cursor-pointer'));
+  await act(async () => {
+    await user.click(email);
+  });
+  expect(location).toHaveTextContent(`/users${search}`);
+});
+
+it('opens edit from a permitted row click, not only the name link', async () => {
+  const user = userEvent.setup();
+  await renderUsers('/users', '', false, true, ['read', 'update']);
+  const email = await screen.findByText('alice@example.test');
+  const row = email.closest('tr')!;
+  await waitFor(() => expect(row).toHaveClass('cursor-pointer'));
+  await user.click(email);
+  await waitFor(() =>
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      `/users/alice/edit${search}`,
+    ),
+  );
+});
+
+it('renders phone cards without nested anchor console errors', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('max-width: 767px'),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await renderUsers('/users', '', false, true, ['read', 'update']);
+    const list = await screen.findByRole('list');
+    expect(list).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(list).getByRole('link', { name: 'Alice', exact: true }),
+      ).toBeVisible(),
+    );
+    const errors = errorSpy.mock.calls.flat().map(String).join('\n');
+    expect(errors).not.toMatch(/cannot be a descendant|nested/i);
+  } finally {
+    errorSpy.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 it('keeps the editor read-only without management permission', async () => {

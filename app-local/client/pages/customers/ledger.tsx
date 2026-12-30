@@ -27,7 +27,7 @@ function useLedgerPage<T>(path: string, enabled: boolean) {
 
 /** 一页只读表的三态：没有权限 → 空态；加载中 → 骨架；出错 → 一行说明；空 → 暂无记录。 */
 export function LedgerTable<T>({
-  path, enabled, columns, rowId, renderCard, columnLabels,
+  path, enabled, columns, rowId, renderCard, columnLabels, rowLink,
 }: {
   readonly path: string;
   readonly enabled: boolean;
@@ -35,6 +35,7 @@ export function LedgerTable<T>({
   readonly rowId: (row: T) => string;
   readonly renderCard: (row: Row<T>) => ReactNode;
   readonly columnLabels: Readonly<Record<string, string>>;
+  readonly rowLink?: (row: Row<T>) => string | undefined;
 }): ReactElement {
   const { t } = useTranslation();
   const { pageIndex, setPageIndex, page, error } = useLedgerPage<T>(path, enabled);
@@ -45,6 +46,7 @@ export function LedgerTable<T>({
   }
   return (
     <DataTable<T>
+      rowLink={rowLink}
       columns={[...columns]}
       data={page.items}
       getRowId={rowId}

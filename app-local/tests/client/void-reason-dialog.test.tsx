@@ -1,6 +1,6 @@
 import { I18nRuntime } from '@nocobase/i18n';
 import { I18nProvider } from '@nocobase/i18n/client';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
@@ -108,4 +108,25 @@ describe('void reason dialog', () => {
     expect(onCancel).toHaveBeenCalledOnce();
     expect(onConfirm).not.toHaveBeenCalled();
   });
+});
+
+it('R-146: confirms once when clicked twice in the same task and marks aria-busy immediately', async () => {
+  const { onConfirm } = await mount();
+  const input = screen.getByTestId('void-reason-input');
+  fireEvent.change(input, { target: { value: '录错了' } });
+  const confirm = await screen.findByTestId(
+    'void-reason-confirm',
+    {},
+    WAIT,
+  );
+  await act(async () => {
+    confirm.click();
+    expect(
+      confirm.disabled || confirm.getAttribute('aria-busy') === 'true',
+    ).toBe(true);
+    confirm.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+  expect(onConfirm).toHaveBeenCalledWith('录错了');
 });

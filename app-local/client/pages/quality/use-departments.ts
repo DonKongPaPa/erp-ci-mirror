@@ -1,57 +1,11 @@
 import { useEffect, useState } from 'react';
 
-import type { QualityClient, DepartmentOptionNode } from './client.js';
+import type { QualityClient } from './client.js';
 
 /** 下拉里的一行：只有标识与显示名，不给编码、上级这些管理字段。 */
 export interface DepartmentOption {
   id: string;
   title: string;
-}
-
-function flattenTree(
-  nodes: readonly DepartmentOptionNode[],
-  into: DepartmentOption[],
-): void {
-  for (const node of nodes) {
-    // 停用的部门不进选项：派单与转派的目标部门都必须未停用，服务端也挡一道。
-    if (node.active) into.push({ id: node.id, title: node.title });
-    flattenTree(node.children, into);
-  }
-}
-
-/**
- * 部门选项（工单卡的责任部门筛选用）：读一次 R-012 的部门树，摊平成下拉选项。
- * 调用者没有「查看部门」授权时端点回 403 —— 选项留空、错误放着不弹
- * （选项缺失是可见的，不用再弹一层）。
- */
-export function useDepartmentOptions(
-  client: QualityClient,
-  enabled: boolean,
-): {
-  readonly options: readonly DepartmentOption[];
-  readonly failed: boolean;
-} {
-  const [options, setOptions] = useState<readonly DepartmentOption[]>([]);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!enabled) return;
-    let active = true;
-    client
-      .listDepartmentTree()
-      .then((tree) => {
-        if (!active) return;
-        const next: DepartmentOption[] = [];
-        flattenTree(tree, next);
-        setOptions(next);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [client, enabled]);
-  return { options, failed };
 }
 
 /**

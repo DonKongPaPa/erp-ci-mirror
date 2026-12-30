@@ -1,17 +1,24 @@
 import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
-import { errorText, lineFieldErrors, serverMessage, type Translate } from '#components/erp/messages';
+import {
+  errorText, lineFieldErrors, localizedErrorText, serverMessage, type Translate,
+} from '#components/erp/messages';
 import { parseNumber } from '#lib/number-parse';
 
 import { parseDate, today } from '../orders/model.js';
 import type { DocRecord, ReconRecord } from './client.js';
-import type { DocKind, ReconKind } from './kinds.js';
+import { INCOME, type DocKind, type ReconKind } from './kinds.js';
 
 /** 与服务端 reconciliation.ts 一致：大于 0、最多两位小数，多出的小数位拒绝而不是取整。 */
 function money(text: string): number | undefined {
   const amount = parseNumber(text, { min: 0, decimals: 2 });
   return amount !== undefined && amount > 0 ? amount : undefined;
+}
+
+/** 逐单核销金额允许 0：非负数、最多两位小数（与服务端 assertSettledAmounts 一致）。 */
+function settledMoney(text: string): number | undefined {
+  return parseNumber(text, { min: 0, decimals: 2 });
 }
 
 function text(value: string): string | undefined {
@@ -53,6 +60,10 @@ export interface DocFormValues {
   readonly handlerUserId: string;
   readonly remark: string;
   readonly fileIds: readonly string[];
+  /** R-138：收入记录可标记为退款并关联一张已过账的销售退货单。 */
+  readonly isRefund: boolean;
+  readonly salesReturnId: string;
+  readonly salesReturnNo: string;
 }
 
 export function emptyDocForm(): DocFormValues {
@@ -60,7 +71,7 @@ export function emptyDocForm(): DocFormValues {
     date: today(), typeCode: '', fundAccountCode: '', payerName: '',
     invoiceToName: '', invoiceNo: '', customerId: '', bindMode: 'sales_order',
     amount: '', lines: [emptyLine()], projectCode: '', handlerUserId: '',
-    remark: '', fileIds: [],
+    remark: '', fileIds: [], isRefund: false, salesReturnId: '', salesReturnNo: '',
   };
 }
 
@@ -113,13 +124,22 @@ export function docFormOf(record: DocRecord): DocFormValues {
     handlerUserId: record.handler?.userId ?? '',
     remark: record.remark,
     fileIds: (record.files ?? []).map((file) => file.id),
+    isRefund: record.isRefund ?? false,
+    salesReturnId: record.salesReturnId ?? '',
+    salesReturnNo: record.salesReturnNo ?? '',
   };
 }
 
-export function validateDoc(values: DocFormValues, t: Translate): FieldErrors {
+export function validateDoc(
+  values: DocFormValues, t: Translate, kind: DocKind = INCOME,
+): FieldErrors {
   const errors: Record<string, string | undefined> = {};
   if (!values.date.trim()) errors.date = t('reconciliation.errors.dateRequired');
   else if (!parseDate(values.date)) errors.date = t('reconciliation.errors.dateInvalid');
+  if (kind.id === 'income' && !values.typeCode.trim())
+    errors.typeCode = t('reconciliation.errors.incomeTypeRequired');
+  if (kind.id === 'income' && values.isRefund && values.bindMode === 'none')
+    errors.bindMode = t('reconciliation.errors.refundNeedsBinding');
   if (values.bindMode === 'none') {
     if (money(values.amount) === undefined) errors.amount = t('reconciliation.errors.amountInvalid');
     return errors;
@@ -141,7 +161,7 @@ export function validateDoc(values: DocFormValues, t: Translate): FieldErrors {
 export function docInputOf(values: DocFormValues, kind: DocKind, register = false): Record<string, unknown> {
   return {
     [kind.dateField]: values.date.trim(),
-    [kind.typeField]: values.typeCode,
+    ...(values.typeCode.trim() ? { [kind.typeField]: values.typeCode.trim() } : {}),
     bindMode: values.bindMode,
     ...(values.bindMode === 'none'
       ? { amount: money(values.amount) ?? 0 }
@@ -169,6 +189,12 @@ export function docInputOf(values: DocFormValues, kind: DocKind, register = fals
     ...(text(values.handlerUserId) ? { handlerUserId: text(values.handlerUserId) } : {}),
     ...(text(values.remark) ? { remark: text(values.remark) } : {}),
     ...(values.fileIds.length > 0 ? { fileIds: [...values.fileIds] } : {}),
+    ...(kind.id === 'income'
+      ? {
+          isRefund: values.isRefund,
+          salesReturnId: values.isRefund ? text(values.salesReturnId) ?? null : null,
+        }
+      : {}),
     ...(register ? { confirm: true } : {}),
   };
 }
@@ -188,7 +214,12 @@ export function docFieldErrors(error: unknown, _lines?: unknown, t?: Translate):
     case 'FINANCE_LINE_DUPLICATED':
     case 'FINANCE_RECON_NOT_OPEN':
     case 'FINANCE_CUSTOMER_MIXED':
+    case 'FINANCE_REFUND_EXCEEDS_RECEIVED':
       return { lines: message };
+    case 'FINANCE_REFUND_UNBOUND':
+    case 'FINANCE_REFUND_UNMAPPED':
+    case 'RECON_NOT_CONFIRMED':
+      return { bindMode: message };
     case 'FINANCE_DICT_CODE_INVALID':
       return { typeCode: message };
     case 'FINANCE_PERSON_INVALID':
@@ -211,15 +242,24 @@ const FINANCE_ERROR_HINTS: Readonly<Record<string, string>> = {
   RECON_NOT_FOUND: 'reconciliation.errors.notFound',
   FINANCE_NOT_DRAFT: 'reconciliation.errors.notDraft',
   RECON_NOT_DRAFT: 'reconciliation.errors.notDraft',
+  FINANCE_REFUND_UNMAPPED: 'reconciliation.errors.refundUnmapped',
 };
 
 export function financeErrorText(error: unknown, t: Translate): string {
   if (error instanceof ApiClientError && error.reason !== undefined) {
     const key = FINANCE_ERROR_HINTS[error.reason];
     if (key !== undefined) return t(key);
-    if (/^(FINANCE|RECON)_/u.test(error.reason)) return t('reconciliation.errors.generic');
+    if (/^(FINANCE|RECON)_/u.test(error.reason)) {
+      return localizedErrorText(error) ?? t('reconciliation.errors.generic');
+    }
   }
   return errorText(error, t);
+}
+
+export interface SourceMeta {
+  readonly docNo: string;
+  readonly amount: number | null;
+  readonly side: 'out' | 'return' | 'in';
 }
 
 export interface ReconFormValues {
@@ -230,7 +270,12 @@ export interface ReconFormValues {
   readonly contactName: string;
   readonly phone: string;
   readonly invoiceTypeCode: string;
+  /** 销售出库单（应收）或采购入库单（应付）。 */
   readonly sourceIds: readonly string[];
+  /** R-138：应收对账单的退货入库单（side=return）。 */
+  readonly returnDocIds: readonly string[];
+  /** 选过的来源单据信息：用于自动带出本期金额净额与显示单号（不随请求体发送）。 */
+  readonly sourceMeta: Readonly<Record<string, SourceMeta>>;
   /** 来源单据 id → 逐单明示核销金额（数字字符串；空串表示不填）。 */
   readonly settledAmounts: Readonly<Record<string, string>>;
   readonly handlerUserId: string;
@@ -242,7 +287,8 @@ export interface ReconFormValues {
 export function emptyReconForm(): ReconFormValues {
   return {
     reconDate: today(), expectedPayDate: '', periodAmount: '', partnerId: '',
-    contactName: '', phone: '', invoiceTypeCode: '', sourceIds: [], settledAmounts: {},
+    contactName: '', phone: '', invoiceTypeCode: '', sourceIds: [], returnDocIds: [],
+    sourceMeta: {}, settledAmounts: {},
     handlerUserId: '', projectCode: '', remark: '', fileIds: [],
   };
 }
@@ -258,6 +304,24 @@ function settledOf(record: ReconRecord): Record<string, string> {
 }
 
 export function reconFormOf(record: ReconRecord, kind: ReconKind): ReconFormValues {
+  const sourceIds: string[] = [];
+  const returnDocIds: string[] = [];
+  const sourceMeta: Record<string, SourceMeta> = {};
+  for (const line of record.snapshotLines) {
+    const list = line.side === 'return' ? returnDocIds : sourceIds;
+    if (!list.includes(line.sourceDocId)) list.push(line.sourceDocId);
+    const existing = sourceMeta[line.sourceDocId];
+    const amount = line.taxIncludedAmount;
+    if (existing === undefined) {
+      sourceMeta[line.sourceDocId] = {
+        docNo: line.sourceDocNo ?? '', amount, side: line.side,
+      };
+    } else if (existing.amount !== null && amount !== null && amount !== undefined) {
+      sourceMeta[line.sourceDocId] = {
+        ...existing, amount: Math.round((existing.amount + amount) * 100) / 100,
+      };
+    }
+  }
   return {
     reconDate: record.reconDate,
     expectedPayDate: record.expectedPayDate ?? '',
@@ -266,13 +330,35 @@ export function reconFormOf(record: ReconRecord, kind: ReconKind): ReconFormValu
     contactName: record.contactName ?? '',
     phone: record.phone ?? '',
     invoiceTypeCode: record.invoiceTypeCode ?? '',
-    sourceIds: record.snapshotLines.map((line) => line.sourceDocId),
+    sourceIds,
+    returnDocIds,
+    sourceMeta,
     settledAmounts: settledOf(record),
     handlerUserId: record.handler?.userId ?? '',
     projectCode: record.projectCode ?? '',
     remark: record.remark,
     fileIds: (record.files ?? []).map((file) => file.id),
   };
+}
+
+/** 按已选来源单据算本期净额（出库合计 − 退货合计）；任一单据缺金额时返回 undefined（不覆盖手填）。 */
+export function netPeriodOf(
+  sourceIds: readonly string[],
+  returnDocIds: readonly string[],
+  meta: Readonly<Record<string, SourceMeta>>,
+): string | undefined {
+  let net = 0;
+  for (const id of sourceIds) {
+    const amount = meta[id]?.amount;
+    if (typeof amount !== 'number') return undefined;
+    net += amount;
+  }
+  for (const id of returnDocIds) {
+    const amount = meta[id]?.amount;
+    if (typeof amount !== 'number') return undefined;
+    net -= amount;
+  }
+  return String(Math.round(net * 100) / 100);
 }
 
 export function validateRecon(values: ReconFormValues, t: Translate): FieldErrors {
@@ -282,10 +368,12 @@ export function validateRecon(values: ReconFormValues, t: Translate): FieldError
   if (!values.partnerId) errors.partnerId = t('reconciliation.errors.partnerRequired');
   if (money(values.periodAmount) === undefined)
     errors.periodAmount = t('reconciliation.errors.amountInvalid');
-  if (values.sourceIds.length === 0) errors.sourceIds = t('reconciliation.errors.sourceRequired');
+  if (values.sourceIds.length === 0 && values.returnDocIds.length === 0) {
+    errors.sourceIds = t('reconciliation.errors.sourceRequired');
+  }
   for (const [sourceDocId, raw] of Object.entries(values.settledAmounts)) {
     if (raw.trim() === '') continue;
-    if (money(raw) === undefined || money(raw)! < 0)
+    if (settledMoney(raw) === undefined)
       errors[`settled-${sourceDocId}`] = t('reconciliation.errors.settledAmountInvalid');
   }
   return errors;
@@ -297,10 +385,11 @@ export function reconInputOf(values: ReconFormValues, kind: ReconKind): Record<s
     periodAmount: money(values.periodAmount) ?? 0,
     [kind.partnerKey]: values.partnerId,
     [kind.sourceIdsKey]: [...values.sourceIds],
+    ...(kind.id === 'receivable' ? { returnDocIds: [...values.returnDocIds] } : {}),
     settledAmounts: Object.fromEntries(
       Object.entries(values.settledAmounts)
         .filter(([, raw]) => raw.trim() !== '')
-        .map(([sourceDocId, raw]) => [sourceDocId, money(raw) ?? 0]),
+        .map(([sourceDocId, raw]) => [sourceDocId, settledMoney(raw) ?? 0]),
     ),
     ...(values.expectedPayDate ? { expectedPayDate: values.expectedPayDate } : {}),
     ...(text(values.contactName) ? { contactName: text(values.contactName) } : {}),

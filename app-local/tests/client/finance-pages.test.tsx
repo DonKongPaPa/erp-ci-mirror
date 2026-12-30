@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -505,6 +505,239 @@ describe('R-065 finance pages', () => {
       confirm: true,
     });
   });
+  it('R-146：支出「保存并登记」同步连点两次只发一次 POST', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'expenses')
+        return gate.then(() => record({ status: 'confirmed', confirmedAt: at }));
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/new', finance());
+    await screen.findByRole('heading', { name: 'New expense record' }, WAIT);
+    await user.click(
+      await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Select order CG-20261127-0001' }, WAIT),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Expense amount' }, WAIT),
+      '50',
+    );
+    const saveAndRegister = await screen.findByRole('button', {
+      name: 'Save and register',
+    }, WAIT);
+    await waitFor(() => expect(saveAndRegister).toBeEnabled(), WAIT);
+    await act(async () => {
+      saveAndRegister.click();
+      expect(
+        saveAndRegister.disabled ||
+          saveAndRegister.getAttribute('aria-busy') === 'true',
+      ).toBe(true);
+      saveAndRegister.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const postCalls = () =>
+      api.mock.calls
+        .map(([call]) => call)
+        .filter((call) => call.method === 'POST' && call.path === 'expenses');
+    expect(postCalls()).toHaveLength(1);
+    expect(postCalls()[0]?.json).toMatchObject({ confirm: true });
+    await act(async () => release());
+    await waitFor(() => expect(postCalls()).toHaveLength(1), WAIT);
+  });
+
+  it('R-146：到票「保存并登记」同步连点两次只发一次 POST', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'invoice-receipts')
+        return gate.then(() =>
+          record({
+            docNo: 'RCV-20261128-0001',
+            invoiceDate: '2026-11-28',
+            status: 'confirmed',
+            confirmedAt: at,
+          }),
+        );
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/invoice-receipts/new', finance());
+    await screen.findByRole('heading', { name: 'New invoice receipt record' }, WAIT);
+    await user.click(await screen.findByRole('combobox', { name: 'Binding mode' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'No document' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Issuer' }, WAIT), 'Sample Issuer');
+    const invoiceNo = await screen.findByRole('textbox', { name: 'Invoice number' }, WAIT);
+    await user.type(invoiceNo, 'INV-001');
+    await user.click(within(invoiceNo.parentElement!).getByRole('button', { name: 'Add' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT), '88');
+    const saveAndRegister = await screen.findByRole('button', {
+      name: 'Save and register',
+    }, WAIT);
+    await waitFor(() => expect(saveAndRegister).toBeEnabled(), WAIT);
+    await act(async () => {
+      saveAndRegister.click();
+      expect(
+        saveAndRegister.disabled ||
+          saveAndRegister.getAttribute('aria-busy') === 'true',
+      ).toBe(true);
+      saveAndRegister.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const postCalls = () =>
+      api.mock.calls
+        .map(([call]) => call)
+        .filter(
+          (call) => call.method === 'POST' && call.path === 'invoice-receipts',
+        );
+    expect(postCalls()).toHaveLength(1);
+    expect(postCalls()[0]?.json).toMatchObject({ confirm: true });
+    await act(async () => release());
+    await waitFor(() => expect(postCalls()).toHaveLength(1), WAIT);
+  });
+
+  it('R-146：同一任务点「保存并登记」再点「保存草稿」只发一次 POST，第二键已置忙', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'invoice-receipts')
+        return gate.then(() =>
+          record({
+            docNo: 'RCV-20261128-0001',
+            invoiceDate: '2026-11-28',
+            status: 'confirmed',
+            confirmedAt: at,
+          }),
+        );
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/invoice-receipts/new', finance());
+    await screen.findByRole('heading', { name: 'New invoice receipt record' }, WAIT);
+    await user.click(await screen.findByRole('combobox', { name: 'Binding mode' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: 'No document' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Issuer' }, WAIT), 'Sample Issuer');
+    const invoiceNo = await screen.findByRole('textbox', { name: 'Invoice number' }, WAIT);
+    await user.type(invoiceNo, 'INV-001');
+    await user.click(within(invoiceNo.parentElement!).getByRole('button', { name: 'Add' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Total amount' }, WAIT), '88');
+    const saveAndRegister = await screen.findByRole('button', {
+      name: 'Save and register',
+    }, WAIT);
+    const saveDraft = await screen.findByRole('button', { name: 'Save draft' }, WAIT);
+    await waitFor(() => expect(saveAndRegister).toBeEnabled(), WAIT);
+    await waitFor(() => expect(saveDraft).toBeEnabled(), WAIT);
+    await act(async () => {
+      saveAndRegister.click();
+      expect(
+        saveDraft.disabled || saveDraft.getAttribute('aria-busy') === 'true',
+      ).toBe(true);
+      saveDraft.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const postCalls = () =>
+      api.mock.calls
+        .map(([call]) => call)
+        .filter(
+          (call) => call.method === 'POST' && call.path === 'invoice-receipts',
+        );
+    expect(postCalls()).toHaveLength(1);
+    expect(postCalls()[0]?.json).toMatchObject({ confirm: true });
+    await act(async () => release());
+    await waitFor(() => expect(postCalls()).toHaveLength(1), WAIT);
+  });
+
+
+  it('R-152：编辑支出草稿点「保存并登记」先 PATCH 草稿再 POST 登记，成功后提示已登记', async () => {
+    const sequence: string[] = [];
+    let patched: unknown;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'expenses/f1') return record();
+      if (call.method === 'PATCH' && call.path === 'expenses/f1') {
+        sequence.push('PATCH');
+        patched = call.json;
+        return record();
+      }
+      if (call.method === 'POST' && call.path === 'expenses/f1/confirm') {
+        sequence.push('POST confirm');
+        return record({ status: 'confirmed', confirmedAt: at });
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    const view = await renderAt('/expenses/f1/edit', finance());
+    await screen.findByRole('heading', { name: 'Edit expense record' }, WAIT);
+    await user.click(
+      await screen.findByRole('button', { name: 'Save and register' }, WAIT),
+    );
+    await waitFor(() => expect(sequence).toEqual(['PATCH', 'POST confirm']), WAIT);
+    expect(patched).not.toHaveProperty('confirm');
+    await waitFor(
+      () => expect(view.toasts()).toContainEqual(expect.objectContaining({
+        type: 'success',
+        title: 'Registered expense record "EXP-20261128-0001"',
+      })),
+      WAIT,
+    );
+    expect(
+      view.toasts().some((toast) =>
+        String(toast.title).includes('Saved expense record'),
+      ),
+    ).toBe(false);
+  });
+
+  it('R-152：编辑支出草稿登记失败时提示已保存草稿与原因，不提示已登记且留在草稿页', async () => {
+    const sequence: string[] = [];
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'expenses/f1') return record();
+      if (call.method === 'PATCH' && call.path === 'expenses/f1') {
+        sequence.push('PATCH');
+        return record();
+      }
+      if (call.method === 'POST' && call.path === 'expenses/f1/confirm') {
+        sequence.push('POST confirm');
+        return Response.json(
+          {
+            error: {
+              reason: 'FINANCE_CONFIRM_FAILED',
+              message: 'raw',
+              localizedMessage: {
+                locale: 'en-US',
+                message: 'Sample registration lock',
+              },
+            },
+          },
+          { status: 422 },
+        );
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    const view = await renderAt('/expenses/f1/edit', finance());
+    await screen.findByRole('heading', { name: 'Edit expense record' }, WAIT);
+    await user.click(
+      await screen.findByRole('button', { name: 'Save and register' }, WAIT),
+    );
+    await waitFor(() => expect(sequence).toEqual(['PATCH', 'POST confirm']), WAIT);
+    expect(
+      await screen.findByText(
+        'Draft saved, registration failed: Sample registration lock',
+        {},
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(view.toasts()).toEqual([]);
+    expect(screen.getByTestId('location')).toHaveTextContent('/expenses/f1/edit');
+  });
 });
 
 describe('finance option lookups and rule messages', () => {
@@ -985,5 +1218,143 @@ describe('RS-FIN-008：到票记录列表的开票方与发票号码', () => {
     expect(await screen.findByRole('columnheader', { name: 'Expense number' }, WAIT)).toBeVisible();
     expect(screen.queryByRole('columnheader', { name: 'Issuer' })).toBeNull();
     expect(screen.queryByRole('columnheader', { name: 'Invoice number' })).toBeNull();
+  });
+});
+
+/** B3-F02 / B1-F06：财务单据提示按单据类型区分，弹窗筛选不触发主表单校验。 */
+describe('财务表单小修（B3-F02 / B1-F06）', () => {
+  it('B3-F02：支出与到票表单各自提示未付 / 未到票金额', async () => {
+    const expenseView = await renderAt('/expenses/new', finance());
+    expect(await screen.findByText(enUS.finance.linesHintExpense, {}, WAIT)).toBeVisible();
+    expect(screen.queryByText(enUS.finance.linesHintInvoiceReceipt)).not.toBeInTheDocument();
+    expenseView.unmount();
+
+    await renderAt('/invoice-receipts/new', finance());
+    expect(await screen.findByText(enUS.finance.linesHintInvoiceReceipt, {}, WAIT)).toBeVisible();
+    expect(screen.queryByText(enUS.finance.linesHintExpense)).not.toBeInTheDocument();
+  });
+
+  it('条目 11：支出预填销售订单时不把 UUID 显示在选择器上', async () => {
+    const uuid = '3f21c7a8-4e6b-4f9d-8b2e-1a7c5d9e0f12';
+    await renderAt(`/expenses/new?salesOrderId=${uuid}&customerId=c1`, finance());
+    await screen.findByRole('heading', { name: enUS.expenses.newTitle }, WAIT);
+    expect(
+      await screen.findByRole('combobox', { name: enUS.finance.bindSalesOrder }, WAIT),
+    ).toBeVisible();
+    expect(document.body.textContent ?? '').not.toContain(uuid);
+  });
+
+  it('B1-F06：支出表单的采购订单弹窗点「筛选」不触发主表单校验', async () => {
+    const calls: ApiCall[] = [];
+    answer = (call) => {
+      if (call.path === 'purchase-orders/payable') {
+        calls.push(call);
+        return pageOf([payable]);
+      }
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/expenses/new', finance());
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT), 'CG');
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+    await waitFor(() => expect(calls.some((call) => call.query?.q === 'CG')).toBe(true), WAIT);
+    expect(screen.queryByText(enUS.finance.errors.orderRequired)).not.toBeInTheDocument();
+    expect(screen.queryByText(enUS.finance.errors.amountRequired)).not.toBeInTheDocument();
+  });
+});
+
+describe('R-150：采购订单选单弹窗点「筛选」不提交外层表单', () => {
+  const payableCalls = (q: string) =>
+    api.mock.calls.some(
+      ([call]) =>
+        call.method === 'GET' &&
+        call.path === 'purchase-orders/payable' &&
+        call.query?.q === q,
+    );
+  const writes = (path: string) =>
+    api.mock.calls.filter(
+      ([call]) => call.method === 'POST' && call.path === path,
+    );
+
+  it('支出新建空表单：点「筛选」不触发外层校验，也不保存', async () => {
+    const user = userEvent.setup();
+    await renderAt('/expenses/new', finance());
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT), 'CG');
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+    await waitFor(() => expect(payableCalls('CG')).toBe(true), WAIT);
+    expect(screen.queryByText(enUS.finance.errors.orderRequired)).not.toBeInTheDocument();
+    expect(screen.queryByText(enUS.finance.errors.amountRequired)).not.toBeInTheDocument();
+    expect(writes('expenses')).toEqual([]);
+  });
+
+  it('支出新建已填：点「筛选」不提交外层表单，已填内容不丢', async () => {
+    const user = userEvent.setup();
+    await renderAt('/expenses/new', finance());
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: 'Select order CG-20261127-0001' }, WAIT),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Expense amount' }, WAIT),
+      '50',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT), 'CG');
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+    await waitFor(() => expect(payableCalls('CG')).toBe(true), WAIT);
+    expect(screen.queryByText(enUS.finance.errors.orderRequired)).not.toBeInTheDocument();
+    expect(screen.queryByText(enUS.finance.errors.amountRequired)).not.toBeInTheDocument();
+    expect(writes('expenses')).toEqual([]);
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(
+      await screen.findByRole('textbox', { name: 'Expense amount' }, WAIT),
+    ).toHaveValue('50.00');
+    expect(await screen.findByText(/CG-20261127-0001/u, {}, WAIT)).toBeVisible();
+  });
+
+  it('到票新建空表单与已填：点「筛选」都不提交外层表单', async () => {
+    const user = userEvent.setup();
+    await renderAt('/invoice-receipts/new', finance());
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT), 'CG');
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+    await waitFor(() => expect(payableCalls('CG')).toBe(true), WAIT);
+    expect(writes('invoice-receipts')).toEqual([]);
+    expect(screen.queryByText(enUS.finance.errors.orderRequired)).not.toBeInTheDocument();
+    expect(screen.queryByText(enUS.finance.errors.amountRequired)).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: 'Select order CG-20261127-0001' }, WAIT),
+    );
+    const amount = await screen.findByRole('textbox', {
+      name: enUS.finance.invoiceAmount,
+    }, WAIT);
+    await user.type(amount, '50');
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.type(await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT), 'CG');
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.filter(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'purchase-orders/payable' &&
+              call.query?.q === 'CG',
+          ).length,
+        ).toBeGreaterThan(1),
+      WAIT,
+    );
+    expect(writes('invoice-receipts')).toEqual([]);
+    expect(screen.queryByText(enUS.finance.errors.orderRequired)).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(
+      await screen.findByRole('textbox', { name: enUS.finance.invoiceAmount }, WAIT),
+    ).toHaveValue('50.00');
+    expect(await screen.findByText(/CG-20261127-0001/u, {}, WAIT)).toBeVisible();
   });
 });

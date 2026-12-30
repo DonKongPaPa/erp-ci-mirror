@@ -72,6 +72,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['DELETE', '/api/mail/templates/:templateId'],
   ['DELETE', '/api/notificationInApp/messages/:messageId'],
   ['DELETE', '/api/reports/:key/favorite'],
+  ['DELETE', '/api/sales-orders/:id/customer-confirmation'],
   ['DELETE', '/api/suppliers/:id/contacts/:contactId'],
   ['DELETE', '/api/users/:userId'],
   ['DELETE', '/api/users/invitations/:invitationId'],
@@ -130,6 +131,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['PATCH', '/api/purchase-requests/:id'],
   ['PATCH', '/api/purchase-returns/:id'],
   ['PATCH', '/api/quality/feedbacks/:feedbackId'],
+  ['PATCH', '/api/quality/wechat-groups/:id'],
   ['PATCH', '/api/quotation-formulas/:id'],
   ['PATCH', '/api/quotation-params/:id'],
   ['PATCH', '/api/quotations/:id'],
@@ -138,6 +140,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['PATCH', '/api/settings/notification-rules/:id'],
   ['PATCH', '/api/settings/precision'],
   ['PATCH', '/api/settings/reminder-days'],
+  ['PATCH', '/api/settings/company-info'],
   ['PATCH', '/api/sale-invoice-records/:id'],
   ['PATCH', '/api/sales-flow-stages/:id'],
   ['PATCH', '/api/sales-orders/:id'],
@@ -282,6 +285,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/income-records/:id/void'],
   ['POST', '/api/inspections'],
   ['POST', '/api/inspections/:id/complete'],
+  ['POST', '/api/inspections/:id/revoke-complete'],
   ['POST', '/api/inspections/:id/void'],
   ['POST', '/api/internal-production-orders'],
   ['POST', '/api/internal-production-orders/:id/complete'],
@@ -380,6 +384,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/quality/ask'],
   ['POST', '/api/quality/feedback-files'],
   ['POST', '/api/quality/feedbacks'],
+  ['POST', '/api/quality/wechat-groups'],
   ['POST', '/api/quality/feedbacks/:feedbackId/discard'],
   ['POST', '/api/quality/intake'],
   ['POST', '/api/quality/screenings/:screeningId/dispatch'],
@@ -394,6 +399,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/quotations/:id/create-sales-order'],
   ['POST', '/api/quotations/:id/void'],
   ['POST', '/api/receivable-recons'],
+  ['POST', '/api/receivable-recons/:id/append-returns'],
   ['POST', '/api/receivable-recons/:id/confirm'],
   ['POST', '/api/receivable-recons/:id/void'],
   ['POST', '/api/reports/:key/export'],
@@ -408,7 +414,9 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/sales-orders/:id/cancel'],
   ['POST', '/api/sales-orders/:id/copy'],
   ['POST', '/api/sales-orders/:id/create-issue'],
+  ['POST', '/api/sales-orders/:id/customer-confirmation'],
   ['POST', '/api/sales-orders/:id/submit'],
+  ['POST', '/api/sales-orders/:id/withdraw-submit'],
   ['POST', '/api/sales-returns'],
   ['POST', '/api/sales-returns/:id/post'],
   ['POST', '/api/sales-returns/:id/void'],
@@ -422,6 +430,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/stock-docs'],
   ['POST', '/api/stock-docs/:id/oqc-waive'],
   ['POST', '/api/stock-docs/:id/post'],
+  ['POST', '/api/stock-docs/:id/submit-approval'],
   ['POST', '/api/stock-docs/:id/void'],
   ['POST', '/api/stocktakings'],
   ['POST', '/api/stocktakings/:id/finish'],
@@ -449,6 +458,7 @@ const RAW_ENDPOINTS: readonly (readonly [WriteMethod, string])[] = [
   ['POST', '/api/work-orders/:id/close'],
   ['POST', '/api/work-orders/:id/complete'],
   ['POST', '/api/work-orders/:id/copy'],
+  ['POST', '/api/work-orders/:id/fqc-and-receive'],
   ['POST', '/api/work-orders/:id/online'],
   ['POST', '/api/work-orders/:id/operations/:operationId/reopen'],
   ['POST', '/api/work-orders/:id/product-units'],
@@ -507,7 +517,7 @@ const RECON_WHITE_FIELDS = ['reconDate', 'expectedPayDate', 'periodAmount', 'rem
 const RECON_SENSITIVE_FIELDS = ['contactName', 'phone', 'handlerUserId'] as const;
 const REPORT_WHITE_FIELDS = ['reportKey', 'favorite', 'rowCount'] as const;
 
-/** 接入批次④（财务类）：28 行。其他批次各建各的表，不要往这张里加。 */
+/** 接入批次④（财务类）：29 行（R-138 加 append-returns）。其他批次各建各的表，不要往这张里加。 */
 const FINANCE_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['DELETE /api/reports/:key/favorite', wiredRow('reports', 'unfavorite', REPORT_WHITE_FIELDS, [])],
   ['PATCH /api/expenses/:id', wiredRow('expenses', 'update', FINANCE_DOC_WHITELIST, EXPENSE_SENSITIVE_FIELDS)],
@@ -529,6 +539,7 @@ const FINANCE_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['POST /api/payable-recons/:id/confirm', wiredRow('payableRecons', 'confirm', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
   ['POST /api/payable-recons/:id/void', wiredRow('payableRecons', 'void', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
   ['POST /api/receivable-recons', wiredRow('receivableRecons', 'create', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
+  ['POST /api/receivable-recons/:id/append-returns', wiredRow('receivableRecons', 'append-return', [...RECON_WHITE_FIELDS, 'returnDocNos', 'returnAmount'], RECON_SENSITIVE_FIELDS)],
   ['POST /api/receivable-recons/:id/confirm', wiredRow('receivableRecons', 'confirm', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
   ['POST /api/receivable-recons/:id/void', wiredRow('receivableRecons', 'void', RECON_WHITE_FIELDS, RECON_SENSITIVE_FIELDS)],
   ['POST /api/reports/:key/export', wiredRow('reports', 'export', REPORT_WHITE_FIELDS, [])],
@@ -550,6 +561,16 @@ const ORDER_HEADER_WHITELIST = [
   'settlementCode', 'customerOrderNo', 'discountAmount',
 ] as const;
 const ORDER_CREATE_WHITELIST = [...ORDER_HEADER_WHITELIST, 'lineCount'] as const;
+/** G21：订单修改记录明细行改动与重算后的合计；价格列仍按读取时的价格动作裁剪。 */
+const ORDER_UPDATE_LINE_WHITELIST = [
+  'lineCount',
+  'lines',
+  'totalQty',
+  'taxIncludedTotal',
+  'taxExcludedTotal',
+  'taxTotal',
+  'payableTotal',
+] as const;
 const ORDER_SENSITIVE_FIELDS = [
   'contactPhone', 'deliveryAddress', 'contactName', 'handlerUserId',
 ] as const;
@@ -568,10 +589,10 @@ const REVIEW_WHITELIST = ['status', 'confirmedDeliveryDate', 'note'] as const;
 const ORDERS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['PATCH /api/quotations/:id', wiredRow('quotations', 'update', ORDERS_DOC_WHITELIST, ORDER_SENSITIVE_FIELDS)],
   ['POST /api/quotations', wiredRow('quotations', 'create', ORDERS_LINE_WHITELIST, ORDER_SENSITIVE_FIELDS)],
-  ['POST /api/quotations/:id/confirm', wiredRow('quotations', 'confirm', STATUS_WHITELIST, [])],
+  ['POST /api/quotations/:id/confirm', wiredRow('quotations', 'confirm', ['status', 'lineCosts'], [])],
   ['POST /api/quotations/:id/create-sales-order', wiredRow('quotations', 'convert', ['status', 'convertedOrderId'], [])],
   ['POST /api/quotations/:id/void', wiredRow('quotations', 'void', STATUS_WHITELIST, [])],
-  ['PATCH /api/purchase-orders/:id', wiredRow('purchaseOrders', 'update', [...ORDER_HEADER_WHITELIST, 'supplierId'], ORDER_SENSITIVE_FIELDS)],
+  ['PATCH /api/purchase-orders/:id', wiredRow('purchaseOrders', 'update', [...ORDER_HEADER_WHITELIST, ...ORDER_UPDATE_LINE_WHITELIST, 'supplierId'], ORDER_SENSITIVE_FIELDS)],
   ['POST /api/purchase-orders', wiredRow('purchaseOrders', 'create', [...ORDER_CREATE_WHITELIST, 'supplierId'], ORDER_SENSITIVE_FIELDS)],
   // 草稿放弃走 abandonDraft（不要求原因）；这里登记的是已提交订单取消的终态动作。
   ['POST /api/purchase-orders/:id/cancel', wiredRow('purchaseOrders', 'cancel', STATUS_WHITELIST, [])],
@@ -579,7 +600,7 @@ const ORDERS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   // RS-PUR-023（#805）：只改 printStatus 一列，不接任何打印功能。
   ['POST /api/purchase-orders/:id/mark-printed', wiredRow('purchaseOrders', 'update', ['printStatus'], [])],
   ['POST /api/purchase-orders/:id/submit', wiredRow('purchaseOrders', 'submit', SUBMIT_WHITELIST, [])],
-  ['PATCH /api/sales-orders/:id', wiredRow('salesOrders', 'update', [...ORDER_HEADER_WHITELIST, 'customerId'], ORDER_SENSITIVE_FIELDS)],
+  ['PATCH /api/sales-orders/:id', wiredRow('salesOrders', 'update', [...ORDER_HEADER_WHITELIST, ...ORDER_UPDATE_LINE_WHITELIST, 'customerId'], ORDER_SENSITIVE_FIELDS)],
   ['POST /api/sales-orders', wiredRow('salesOrders', 'create', [...ORDER_CREATE_WHITELIST, 'customerId'], ORDER_SENSITIVE_FIELDS)],
   // 草稿放弃走 abandonDraft（不要求原因）；这里登记的是已提交订单取消的终态动作。
   ['POST /api/sales-orders/:id/cancel', wiredRow('salesOrders', 'cancel', STATUS_WHITELIST, [])],
@@ -895,7 +916,7 @@ const FALLBACK_WIRED: ReadonlyMap<string, WiredRow> = new Map([
 // R-109：requesterUserId 是审批必需信息，改记真实前后值；deptName 是部门名旁证。
 // departmentId 仍由 record-operation 的全局 /department/ 兜底裁成「已修改」。
 const REQUEST_FIELDS = [
-  'requestDate', 'requesterUserId', 'projectCode', 'customText1', 'customText2',
+  'requestDate', 'requiredDate', 'requesterUserId', 'projectCode', 'customText1', 'customText2',
   'description', 'deptName',
 ] as const;
 const REQUEST_SENSITIVE = [] as const;
@@ -943,16 +964,17 @@ const MES_OPERATION_UPDATE_WHITE = [
   'displayStatus', 'active',
 ] as const;
 
-/** 接入批次⑥a（质量与 MES 设置）：28 行。动作码按业务语义，作废类理由由端点透传或固定串。 */
+/** 接入批次⑥a（质量与 MES 设置）：29 行。动作码按业务语义，作废类理由由端点透传或固定串。 */
 const QUALITY_MES_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['PATCH /api/inspections/:id', wiredRow('inspectionOrders', 'update', ['inspectionDate', 'verdict', 'remark', 'lineCount'], [])],
   ['PATCH /api/operations/:id', wiredRow('operations', 'update', MES_OPERATION_UPDATE_WHITE, ['unitHourlyCapacity'])],
   ['PATCH /api/process-routes/:id', wiredRow('processRoutes', 'update', ['name', 'productId', 'active'], [])],
   ['PATCH /api/process-routes/:routeId/steps', wiredRow('processRouteSteps', 'replace', ['stepCount', 'steps'], [])],
-  ['PATCH /api/quality/feedbacks/:feedbackId', wiredRow('fqc', 'update', ['customerName', 'productName', 'model', 'batchNo', 'note'], [])],
+  ['PATCH /api/quality/feedbacks/:feedbackId', wiredRow('fqc', 'update', ['customerName', 'productName', 'model', 'batchNo', 'bizDocType', 'bizDocNo', 'note'], [])],
   ['PATCH /api/work-centers/:id', wiredRow('workCenters', 'update', ['name', 'workerCount', 'active'], ['managerUserId'])],
   ['POST /api/inspections', wiredRow('inspectionOrders', 'create', ['scene', 'inspectionDate', 'remark', 'verdict', 'lineCount'], [])],
   ['POST /api/inspections/:id/complete', wiredRow('inspectionOrders', 'complete', ['status', 'verdict'], [])],
+  ['POST /api/inspections/:id/revoke-complete', wiredRow('inspectionOrders', 'revokeComplete', ['status', 'verdict'], [])],
   ['POST /api/inspections/:id/void', wiredRow('inspectionOrders', 'void', ['status'], [])],
   ['POST /api/operation-prices', wiredRow('operationPrices', 'upsert', ['itemId', 'operationId', 'note'], ['unitPrice'])],
   ['POST /api/operations', wiredRow('operations', 'create', MES_OPERATION_WHITE, ['unitHourlyCapacity'])],
@@ -966,9 +988,9 @@ const QUALITY_MES_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['POST /api/process-documents/:id/disable', wiredRow('processDocuments', 'disable', ['status'], [])],
   ['POST /api/process-routes', wiredRow('processRoutes', 'create', ['docNo', 'name', 'productId'], [])],
   ['POST /api/quality/feedback-files', wiredRow('fqc', 'upload', ['filename', 'mimeType', 'size'], [])],
-  ['POST /api/quality/feedbacks', wiredRow('fqc', 'submit', ['channel', 'customerName', 'productName', 'model', 'batchNo', 'content'], FQC_CONTACT_SENSITIVE)],
+  ['POST /api/quality/feedbacks', wiredRow('fqc', 'submit', ['channel', 'customerName', 'productName', 'model', 'batchNo', 'bizDocType', 'bizDocNo', 'content'], FQC_CONTACT_SENSITIVE)],
   ['POST /api/quality/feedbacks/:feedbackId/discard', wiredRow('fqc', 'discard', ['status', 'reason'], [])],
-  ['POST /api/quality/intake', wiredRow('fqc', 'intake', ['channel', 'externalId', 'content', 'customerName', 'productName', 'model', 'batchNo'], FQC_CONTACT_SENSITIVE)],
+  ['POST /api/quality/intake', wiredRow('fqc', 'intake', ['channel', 'externalId', 'content', 'customerName', 'productName', 'model', 'batchNo', 'bizDocType', 'bizDocNo'], FQC_CONTACT_SENSITIVE)],
   ['POST /api/quality/screenings/:screeningId/dispatch', wiredRow('fqc', 'dispatch', FQC_DISPATCH_WHITE, [])],
   ['POST /api/quality/screenings/:screeningId/review', wiredRow('fqc', 'review', ['kind', 'category', 'severity', 'departmentId'], [])],
   ['POST /api/quality/tickets/:ticketId/assignee', wiredRow('fqc', 'assign', ['assigneeId'], [])],
@@ -1229,6 +1251,57 @@ const LABEL_TEMPLATE_WIRED: ReadonlyMap<string, WiredRow> = new Map([
   ['POST /api/label-templates/:id/default', wiredRow('labelTemplate', 'setDefault', ['isDefault'], [])],
 ]);
 
+/** R-134 一片一张表：客户确认的登记 / 清除与撤回提交。凭据文件名不算敏感。 */
+const SALES_ORDER_CUSTOMER_CONFIRM_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['DELETE /api/sales-orders/:id/customer-confirmation', wiredRow(
+    'salesOrders', 'clearCustomerConfirm',
+    ['customerConfirmedAt', 'customerConfirmMethod', 'customerConfirmNote', 'customerConfirmFiles'],
+    [],
+  )],
+  ['POST /api/sales-orders/:id/customer-confirmation', wiredRow(
+    'salesOrders', 'registerCustomerConfirm',
+    ['customerConfirmedAt', 'customerConfirmMethod', 'customerConfirmNote', 'customerConfirmFiles'],
+    [],
+  )],
+  ['POST /api/sales-orders/:id/withdraw-submit', wiredRow(
+    'salesOrders', 'withdrawSubmit', ['status', 'submittedAt'], [],
+  )],
+]);
+
+/** R-132：公司信息设置写端点，与其余设置项同口径（字段白名单，没有人员与客户信息）。 */
+const COMPANY_INFO_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/settings/company-info', wiredRow(
+    'appSettings', 'updateCompanyInfo',
+    ['name', 'address', 'phone', 'bankName', 'accountNo'], [],
+  )],
+]);
+
+/** R-119 第二片：手工其他出库提交审批；只记审批单标识，没有人员与客户信息。 */
+const R119B_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/stock-docs/:id/submit-approval', wiredRow(
+    'stockDocs', 'submit-approval', ['approvalId'], [],
+  )],
+]);
+
+/** R-099：一步完工检验并入库。显式写两条记录（FQC 创建、入库过账），登记行按首个动作记。 */
+const R099_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['POST /api/work-orders/:id/fqc-and-receive', wiredRow(
+    'inspectionOrders', 'create',
+    ['scene', 'inspectionDate', 'remark', 'verdict', 'lineCount'], [],
+  )],
+]);
+
+/** R-001 S1 一片一张表：群客户对应表的两个写端点（新建、改客户名 / 备注 / 停用）。 */
+const WECHAT_GROUPS_WIRED: ReadonlyMap<string, WiredRow> = new Map([
+  ['PATCH /api/quality/wechat-groups/:id', wiredRow(
+    'wechatGroups', 'update', ['customerName', 'note', 'status'], [],
+  )],
+  ['POST /api/quality/wechat-groups', wiredRow(
+    'wechatGroups', 'create',
+    ['channel', 'groupExternalId', 'customerName', 'status', 'note'], [],
+  )],
+]);
+
 const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   FINANCE_WIRED,
   STOCK_WIRED,
@@ -1257,6 +1330,11 @@ const WIRED_BATCHES: readonly ReadonlyMap<string, WiredRow>[] = [
   R117_WIRED,
   MAIN_20261204_SETTINGS_WIRED,
   LABEL_TEMPLATE_WIRED,
+  COMPANY_INFO_WIRED,
+  SALES_ORDER_CUSTOMER_CONFIRM_WIRED,
+  R119B_WIRED,
+  R099_WIRED,
+  WECHAT_GROUPS_WIRED,
 ];
 
 /** 各批次表的行数，顺序同 WIRED_BATCHES；守门测试用它查同一个端点被两批接入。 */

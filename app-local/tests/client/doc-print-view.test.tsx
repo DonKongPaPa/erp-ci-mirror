@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import {
   AuthenticationProvider,
   authenticationClientToken,
@@ -13,7 +16,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -243,4 +246,64 @@ it('旧的双前缀地址跳到单层前缀的新地址', async () => {
   expect(
     await screen.findByTestId('doc-print-destination', {}, WAIT),
   ).toHaveTextContent(`/doc-print/internal-use/${docNo}`);
+});
+
+
+it('R-132：销售出库单落款改成公司信息 + 发货人；内部领用仍是旧落款', async () => {
+  const company = {
+    name: 'Sample Company', address: 'Sample Address', phone: '555-0100',
+    bankName: 'Sample Bank', accountNo: 'ACC-0001',
+  };
+  const salesIssue = {
+    ...printData,
+    docType: 'sales_issue',
+    company,
+    header: { ...printData.header, handlerName: 'Sample Handler' },
+    preparedBy: { id: 'u1', name: 'Sample Handler' },
+  };
+  answer = (call: ApiCall) => {
+    if (call.method === 'GET' && call.path === `doc-print/sales-issue/${docNo}`) return salesIssue;
+    if (call.method === 'GET' && call.path === `doc-print/internal-use/${docNo}`) return printData;
+    return new Response(null, { status: 404 });
+  };
+  await renderAt(pathOf('sales-issue'), snapshot(permission('docPrintSalesIssue', ['print'])));
+  const signoff = await screen.findByTestId('doc-print-signoff-1', {}, WAIT);
+  expect(signoff).toHaveTextContent('Sample Company');
+  expect(signoff).toHaveTextContent('Sample Address');
+  expect(signoff).toHaveTextContent('Sample Bank');
+  expect(signoff).toHaveTextContent('ACC-0001');
+  expect(signoff).toHaveTextContent('Sender：Sample Handler');
+  expect(signoff.textContent).not.toContain('Taker');
+  expect(signoff.textContent).not.toContain('Keeper');
+
+  cleanup();
+  await renderAt(pathOf('internal-use'), snapshot(permission('docPrintInternalIssue', ['print'])));
+  await screen.findByTestId('doc-print-lines-3', {}, WAIT);
+  expect(screen.queryByTestId('doc-print-signoff-1')).toBeNull();
+  expect((document.body.textContent ?? '').split('Machine:   Keeper:   Taker:   Reviewer:').length - 1)
+    .toBe(3);
+});
+
+it('G25：打印样式隐藏应用外壳，并按一页两联 / 第三联换页分页', () => {
+  const css = readFileSync(
+    path.resolve(import.meta.dirname, '../../client/pages/doc-print/print.css'),
+    'utf8',
+  );
+  // 一页两联：第 2 联之后强制换页，第三联落到第二页。
+  expect(css).toMatch(
+    /\.doc-print-copy\[data-copy='2'\][\s\S]*?break-after:\s*page/u,
+  );
+  const printBlock = css.slice(css.indexOf('@media print'));
+  // 打印时收起应用外壳（侧栏 / 顶栏 / 水印）并解除外壳固定高度与滚动裁剪。
+  expect(printBlock).toContain(
+    "body:has(.doc-print-page) [data-slot='sidebar']",
+  );
+  expect(printBlock).toContain(
+    'body:has(.doc-print-page) header:not(.customer-print-header)',
+  );
+  expect(printBlock).toContain(
+    "body:has(.doc-print-page) [data-testid='app-main-scroll']",
+  );
+  expect(printBlock).toMatch(/height:\s*auto\s*!important/u);
+  expect(printBlock).toMatch(/overflow:\s*visible\s*!important/u);
 });

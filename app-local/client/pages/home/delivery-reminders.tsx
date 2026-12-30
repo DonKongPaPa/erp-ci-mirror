@@ -13,6 +13,7 @@ import {
   canAddIgnoredReminder,
   reminderKey,
 } from './dashboard-config.js';
+import { useHomeReminderAccess } from './reminder-links.js';
 
 const DAYS = [7, 14, 30] as const;
 /** RS-SET-026：设置端点读不到时的兜底，与服务端默认交付天数一致。 */
@@ -48,6 +49,8 @@ export function DeliveryReminders({
     resource: { type: 'composite', id: 'purchaseOrders' },
     action: 'ledgerView',
   });
+  // D-217：没有订单查看权时提醒行只显示编号与文字，不出打不开的详情链接。
+  const linkAccess = useHomeReminderAccess();
   const kind =
     kindChoice ??
     (purchaseAccess.can && !salesAccess.can ? 'purchase' : 'sales');
@@ -247,16 +250,12 @@ export function DeliveryReminders({
             {t('homeDelivery.allIgnored')}
           </li>
         ) : null}
-        {visibleItems.map((row) => (
-          <li
-            key={`${kind}-${reminderOrderId(row)}-${row.scope}`}
-            className='flex flex-wrap items-center justify-between gap-2 py-2'
-          >
-            <Link
-              to={`/${kind === 'purchase' ? 'purchase-orders' : 'sales-orders'}/${encodeURIComponent(reminderOrderId(row))}`}
-              aria-label={`${t('homeDelivery.open')} ${row.orderNo}`}
-              className='flex flex-wrap items-center gap-2 text-sm hover:underline'
-            >
+        {visibleItems.map((row) => {
+          const linkable = kind === 'purchase'
+            ? linkAccess.purchaseOrders
+            : linkAccess.salesOrders;
+          const body = (
+            <>
               <span className='font-medium'>{row.orderNo}</span>
               <span className='text-muted-foreground'>
                 {kind === 'purchase' ? (row.supplier ?? '') : (row.customer?.name ?? '')}
@@ -270,18 +269,38 @@ export function DeliveryReminders({
                     ? t('homeDelivery.dueToday')
                     : t('homeDelivery.overdueDays', { days: row.overdueDays })}
               </span>
-            </Link>
-            {canIgnore ? (
-              <Button
-                size='sm'
-                variant='ghost'
-                onClick={() => ignoreOne(row)}
-              >
-                {t('homeDelivery.ignore')}
-              </Button>
-            ) : null}
-          </li>
-        ))}
+            </>
+          );
+          return (
+            <li
+              key={`${kind}-${reminderOrderId(row)}-${row.scope}`}
+              className='flex flex-wrap items-center justify-between gap-2 py-2'
+            >
+              {linkable ? (
+                <Link
+                  to={`/${kind === 'purchase' ? 'purchase-orders' : 'sales-orders'}/${encodeURIComponent(reminderOrderId(row))}`}
+                  aria-label={`${t('homeDelivery.open')} ${row.orderNo}`}
+                  className='flex flex-wrap items-center gap-2 text-sm hover:underline'
+                >
+                  {body}
+                </Link>
+              ) : (
+                <span className='flex flex-wrap items-center gap-2 text-sm'>
+                  {body}
+                </span>
+              )}
+              {canIgnore ? (
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  onClick={() => ignoreOne(row)}
+                >
+                  {t('homeDelivery.ignore')}
+                </Button>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
       {canIgnore && ignoredReminders.length > 0 ? (
         <div className='flex flex-col gap-1 border-t border-border pt-2'>

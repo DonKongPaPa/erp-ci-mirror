@@ -112,6 +112,20 @@ export const APPROVAL_WORKFLOWS: Readonly<Record<string, ApprovalWorkflow>> = {
     }],
     amountField: 'amount',
   },
+  /**
+   * R-119 第二片：手工新建的其他出库先审批后过账。单节点、无阈值；审批人由库存片
+   * 按申请人部门主管链解析（无部门回落 root）后放进提交快照的 `approvers`。
+   */
+  stock_doc_other_out: {
+    key: 'stock_doc_other_out',
+    nodes: [{
+      key: 'manager',
+      labelKey: 'approvals.node.manager',
+      negotiation: 'all',
+      reviewers: [CONTEXT('approvers')],
+    }],
+    amountField: 'amount',
+  },
 };
 
 export function workflowOf(key: string): ApprovalWorkflow | undefined {

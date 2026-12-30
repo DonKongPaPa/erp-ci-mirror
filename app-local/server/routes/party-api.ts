@@ -53,8 +53,17 @@ export const objectResponse = (
   content: { 'application/json': { schema: resolver(schema) } },
 });
 
-/** 客户与供应商资源上的动作；financeLedgerView 只有客户有（R-096 第二批）。 */
-export type PartyAction = 'view' | 'create' | 'update' | 'options' | 'financeLedgerView';
+/** 客户与供应商资源上的动作；financeLedgerView 与 viewContacts 只有客户有。 */
+export type PartyAction =
+  | 'view'
+  | 'create'
+  | 'update'
+  | 'options'
+  | 'financeLedgerView'
+  | 'viewContacts';
+
+/** 客户读模式：view 拿全份，只持 viewContacts 时拿裁剪后的联系方式。 */
+export type CustomerReadMode = 'full' | 'contacts';
 
 /**
  * 授权只问本侧资源；没有动作的人 403，回包不含内容。
@@ -82,6 +91,30 @@ export async function authorizeParty(
     throw new AuthorizationDeniedError(alternate);
   }
   throw new AuthorizationDeniedError(decision);
+}
+
+
+/**
+ * R-028 售后加片：客户列表与详情共用的读授权。
+ *
+ * 先问 customers.view：放行就是全份（老角色不变）；被拒再问 customers.viewContacts：
+ * 放行就是只读联系方式的窄模式；两把都被拒时按 view 的拒绝抛出，保持原来的 403。
+ */
+export async function authorizeCustomerRead(
+  context: PartyContext,
+): Promise<CustomerReadMode> {
+  const authz = context.get('authz');
+  const view = await authz.authorize({
+    resource: { type: 'composite', id: 'customers' },
+    action: 'view',
+  });
+  if (view.effect !== 'deny') return 'full';
+  const contacts = await authz.authorize({
+    resource: { type: 'composite', id: 'customers' },
+    action: 'viewContacts',
+  });
+  if (contacts.effect !== 'deny') return 'contacts';
+  throw new AuthorizationDeniedError(view);
 }
 
 /** 规则码翻成 404 / 409 / 422，带本地化文案；不是 PartyRuleError 的原样抛。 */

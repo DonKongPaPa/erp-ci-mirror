@@ -188,6 +188,7 @@ test('R-019 验收6: 资源声明只登记读/建/改，不登记删除；业务
   }
   for (const action of [
     'view',
+    'create',
     'manage',
     'viewPurchasePrice',
     'viewSalesPrice',
@@ -226,7 +227,8 @@ test('R-019 验收6: 资源声明只登记读/建/改，不登记删除；业务
     ).toEqual([]);
   }
 
-  // 审计补片给近期变更的四个读者只加了 items.view：没有价格、没有写动作。
+  // 审计补片给近期变更的四个读者只加了 items.view；craft 另由 202612220001 新种子拿到
+  // items.create（只能新建、不带价格），别的角色仍只有 items.view。
   for (const key of ['craft', 'planning', 'quality_manager', 'quality_inspector'] as const) {
     const set = await authz.permissionSets.get(key);
     expect(set, `${key} 权限集不存在`).toBeDefined();
@@ -235,8 +237,10 @@ test('R-019 验收6: 资源声明只登记读/建/改，不登记删除；业务
       actions: { action: string }[];
     }[])
       .filter((grant) => grant.resource.type === 'composite' && grant.resource.id === 'items')
-      .flatMap((grant) => grant.actions.map((entry) => entry.action));
-    expect(actions, `${key} 只该拿到 items.view`).toEqual(['view']);
+      .flatMap((grant) => grant.actions.map((entry) => entry.action))
+      .sort();
+    const expected = key === 'craft' ? ['create', 'view'] : ['view'];
+    expect(actions, `${key} 只该拿到 ${expected.join(' / ')}`).toEqual(expected);
   }
 });
 

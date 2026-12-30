@@ -9,11 +9,12 @@ import {
  *
  * units、itemCategories、items 三张表没有账号、姓名、邮箱、部门等人员信息，
  * `items.createdById` 只是建单人的账号 id，不参与授权，也不在响应里展开成人员信息。
- * 它们合成一个 `items` 业务资源，view 读三张表、manage 建改三张表。
- * 注册在 providers/authorization-resources.ts；本片不给任何业务角色授权（默认只有 root）。
+ * 它们合成一个 `items` 业务资源，view 读三张表、create 只能新建物料、manage 建改三张表。
+ * 注册在 providers/authorization-resources.ts；业务角色的授权由种子与升级命令另给。
  *
  * 授权没有字段这一层，写权限只能限定到端点会写的列（同 shift-resources.ts）：
  * - `view` 读三张表的全部响应列；
+ * - `create` 只能新建物料，数据库权限只含新建会写的列且不含两个基准价（价格由采购 / 计划填）；
  * - `manage` 读同样的列，建、改只写端点会收的列（编码与时间戳由服务端写）。
  *
  * 动作清单写全，不登记删除：物料只停用不删除，也没有删除端点。
@@ -93,6 +94,27 @@ const ITEM_CREATE_FIELDS = [
   'description',
   'imageFileIds',
 ] as const;
+/** items.create 的窄建权限：只含新建会写的列，不含两个基准价（价格由采购 / 计划填）。 */
+const ITEM_CREATE_ONLY_FIELDS = [
+  'name',
+  'spec',
+  'itemType',
+  'categoryCode',
+  'unitCode',
+  'legacyCode',
+  'note',
+  'englishName',
+  'stockMin',
+  'stockMax',
+  'barcode',
+  'brand',
+  'manufacturerModel',
+  'auxUnitCode',
+  'unitRatio',
+  'purchaseLeadDays',
+  'description',
+  'imageFileIds',
+] as const;
 const ITEM_UPDATE_FIELDS = [
   'name',
   'spec',
@@ -142,6 +164,9 @@ const CATEGORY_UPDATE_FIELDS = ['name', 'parentId', 'status'] as const;
 
 const readItems = defineDatabasePermission((permission) =>
   permission.collection('items').title(itemsTitle).read(ITEM_READ_FIELDS),
+);
+const createItems = defineDatabasePermission((permission) =>
+  permission.collection('items').title(itemsTitle).create(ITEM_CREATE_ONLY_FIELDS),
 );
 const manageItems = defineDatabasePermission((permission) =>
   permission
@@ -217,6 +242,11 @@ export const items = defineCompositeResource('items', (resource) =>
         .grant('items', readItems)
         .grant('units', readUnits)
         .grant('itemCategories', readCategories),
+    )
+    .action('create', (action) =>
+      action
+        .title({ key: 'authorization.items.actions.create', ns: NAMESPACE })
+        .grant('items', createItems),
     )
     .action('manage', (action) =>
       action

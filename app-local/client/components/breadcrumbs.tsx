@@ -197,7 +197,7 @@ export function Breadcrumbs({
               {index === last ? (
                 <BreadcrumbPage
                   title={level.label}
-                  className='truncate font-medium'
+                  className='min-w-0 wrap-anywhere font-medium'
                 >
                   {level.label}
                 </BreadcrumbPage>

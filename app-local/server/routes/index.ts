@@ -51,6 +51,7 @@ import { apiRoutes as itemCategoryRoutes } from './item-categories.js';
 import { apiRoutes as importRoutes } from './import-tool.js';
 import { apiRoutes as operationLogRoutes } from './operation-logs.js';
 import { apiRoutes as documentCorrectionRoutes } from './document-corrections.js';
+import { apiRoutes as wechatGroupRoutes } from './wechat-groups.js';
 
 const routes: readonly AppRouteContribution<Application>[] = [
   // R-017 M3：静态段（mine / tasks / :id/candidates）要在 /approvals/:id 之前。
@@ -131,6 +132,8 @@ const routes: readonly AppRouteContribution<Application>[] = [
   operationLogRoutes,
   // R-080 一期第二片：更正申请四条端点；路径不与其它模块冲突。
   documentCorrectionRoutes,
+  // R-001 S1：群客户对应表的增改查与变更记录；路径独立，不与质量反馈冲突。
+  wechatGroupRoutes,
   applicationApiKeyRoutes,
 ];
 

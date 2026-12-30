@@ -57,10 +57,12 @@ async function preauthorizeReminderTab(
     await may(context, 'purchaseOrders', 'ledgerView');
   }
   if (tab === 'production') await may(context, 'internalProductionOrders', 'view');
-  if (tab === 'workOrders') await may(context, 'workOrders', 'view');
+  if (tab === 'workOrders' || tab === 'operations') {
+    await may(context, 'workOrders', 'view');
+  }
   if (tab === 'returns') {
-    await may(context, 'purchaseReturns', 'view');
-    await may(context, 'salesReturns', 'view');
+    await mayReadReturns(context, 'purchaseReturns');
+    await mayReadReturns(context, 'salesReturns');
   }
   await next();
 }
@@ -75,6 +77,18 @@ async function may(
     action,
   });
   return decision.effect !== 'deny';
+}
+
+/**
+ * 退货单的读授权：采购 / 销售持 view 读全部，仓管只有 postView 窄读待过账的草稿。
+ * D-218：退还提醒只列待过账（draft）的单，仓管的 postView 与它的口径一致，不能只认 view。
+ */
+async function mayReadReturns(
+  context: HomeContext,
+  resource: 'purchaseReturns' | 'salesReturns',
+): Promise<boolean> {
+  return (await may(context, resource, 'view')) ||
+    (await may(context, resource, 'postView'));
 }
 
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
@@ -139,9 +153,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
      * R-086 复刻补齐（RS-HOM-007）：八个提醒页签的窄读端点。
      * 每个来源各自授权，没授权的那一份回空数组，不借别的资源的授权；
      * 只回编号、名称、对方、基准日、超期天数与详情页链接，没有明细、单价、备注与联系方式。
-     * 生产交付 / 工单 / 退货接真实数据源，分别按自己的资源授权；口径按主会话裁决：
-     * 基准日不晚于今天 + days，未完结才算提醒。工序没有计划日期列，临期 / 到期没有
-     * 合同证照资质类到期日主数据 —— 这三页签显式回 noDataSource，不与「今天没数据」混同。
+     * 生产交付 / 工单 / 工序 / 退货接真实数据源，分别按自己的资源授权；口径按主会话裁决：
+     * 基准日不晚于今天 + days，未完结才算提醒。工序没有计划日期列，按父工单的计划结束时间
+     * 派生，授权沿用工单的查看权。临期 / 到期没有合同证照资质类到期日主数据 ——
+     * 这两页签显式回 noDataSource，不与「今天没数据」混同。
      */
     router.get(
       '/home/reminders',
@@ -215,9 +230,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           return context.json({ items, total: items.length });
         }
         // 没有口径所需的数据源：显式标记，前端不把「没有这种数据」画成「今天没数据」。
-        if (
-          tab === 'operations' || tab === 'expiring' || tab === 'expired'
-        ) {
+        if (tab === 'expiring' || tab === 'expired') {
           return context.json({ items: [], total: 0, noDataSource: true });
         }
         if (tab === 'production') {
@@ -234,9 +247,16 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           const items = await reader.workOrderReminders(days, new Date());
           return context.json({ items, total: items.length, noDataSource: false });
         }
+        if (tab === 'operations') {
+          if (!(await may(context, 'workOrders', 'view'))) {
+            return context.json({ items: [], total: 0, noDataSource: false });
+          }
+          const items = await reader.operationReminders(days, new Date());
+          return context.json({ items, total: items.length, noDataSource: false });
+        }
         if (tab === 'returns') {
-          const purchase = await may(context, 'purchaseReturns', 'view');
-          const sales = await may(context, 'salesReturns', 'view');
+          const purchase = await mayReadReturns(context, 'purchaseReturns');
+          const sales = await mayReadReturns(context, 'salesReturns');
           const items = await reader.returnReminders(new Date(), { purchase, sales });
           return context.json({ items, total: items.length, noDataSource: false });
         }

@@ -191,7 +191,8 @@ async function renderDetail(snapshot: AuthorizationSnapshot) {
 }
 
 beforeEach(() => {
-  api.mockClear();
+  api.mockReset();
+  api.mockImplementation((call: ApiCall) => originalApi(call));
   getSession.mockClear();
   reviews = [REVIEW_OWN, REVIEW_FOREIGN];
   createdReviews = [];
@@ -240,6 +241,29 @@ describe('RS-SAL-022 销售订单详情六个台账页签', () => {
       // 一行数据 + 表头行；夹具回包多带一行别家订单时这条会红。
       expect(within(table).getAllByRole('row')).toHaveLength(2);
     }
+  });
+
+  it('收款台账把退款显示为负数并带「退款」标识', async () => {
+    api.mockImplementation((call: ApiCall) => {
+      if (call.method === 'GET' && call.path === 'income-records') {
+        const row = {
+          ...rowOf('income', 'income-refund', 'SK-R-0001', 'o1'),
+          isRefund: true,
+          totalAmount: 200,
+        };
+        return pageOf([row]);
+      }
+      return originalApi(call);
+    });
+    await renderDetail(allGrants);
+    expect(await screen.findByText(ORDER.orderNo, {}, WAIT)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('tab', {
+      name: enUS.salesOrders.ledger.income,
+    }, WAIT));
+    const panel = await screen.findByTestId('sales-ledger-panel-income', {}, WAIT);
+    expect(await within(panel).findByText('SK-R-0001', {}, WAIT)).toBeVisible();
+    expect(within(panel).getByText(enUS.reconciliation.refund)).toBeVisible();
+    expect(within(panel).getByText('-¥200.00')).toBeVisible();
   });
 
   it('没有对应读动作的会话看不到那五个页签，也不发那条请求', async () => {

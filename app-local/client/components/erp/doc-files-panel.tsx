@@ -10,6 +10,7 @@ import { errorText } from '#components/erp/messages';
 
 import {
   acceptDocFiles,
+  docFileCategoryLabel,
   docFileImage,
   docFileLabels,
   DocFilesClient,
@@ -26,11 +27,14 @@ export function DocFilesPanel({
   ids,
   onChange,
   disabled = false,
+  uploadCategory,
 }: {
   readonly files: readonly DocFile[];
   readonly ids: readonly string[];
   readonly onChange: (ids: readonly string[]) => void;
   readonly disabled?: boolean;
+  /** R-134：新上传的附件带上这个类别（如 customer_confirmation）；不传为通用附件。 */
+  readonly uploadCategory?: string;
 }): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
@@ -57,6 +61,7 @@ export function DocFilesPanel({
       contentType: '',
       size: 0,
     };
+    const badge = docFileCategoryLabel(t, file.category);
     return {
       id: file.id,
       name: file.name,
@@ -66,6 +71,7 @@ export function DocFilesPanel({
       downloadUrl: client.contentUrl(file.id),
       // 有 onRemove 时才画删除按钮；disabled 的面板不给 onRemove。
       canRemove: !disabled,
+      ...(badge === undefined ? {} : { badge }),
     };
   });
 
@@ -80,7 +86,7 @@ export function DocFilesPanel({
     setUploading(accepted.map((file) => file.name));
     try {
       const received = await Promise.all(
-        accepted.map((file) => client.upload(file)),
+        accepted.map((file) => client.upload(file, uploadCategory)),
       );
       setUploaded((old) => [...old, ...received]);
       onChange([...ids, ...received.map((file) => file.id)]);

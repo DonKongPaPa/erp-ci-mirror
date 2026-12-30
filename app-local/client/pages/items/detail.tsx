@@ -24,6 +24,7 @@ import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
 
+import { dayText } from '#lib/format';
 import { PROCESS_DOC_RESOURCE } from '#lib/process-documents';
 
 import { PURCHASE_ORDERS_RESOURCE } from '../purchase-orders/page-id.js';
@@ -547,7 +548,7 @@ function StockList({
           className='grid gap-1 py-2 text-sm sm:grid-cols-4'
         >
           <span className='font-medium tabular-nums'>{row.docNo}</span>
-          <span>{row.at.slice(0, 10)}</span>
+          <span>{dayText(row.at) || '—'}</span>
           <span className='tabular-nums'>{numberText(locale, row.qtyDelta)}</span>
           <span className='tabular-nums'>{numberText(locale, row.balanceAfter)}</span>
         </li>

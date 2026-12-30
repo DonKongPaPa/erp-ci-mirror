@@ -9,6 +9,7 @@ import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -29,11 +30,19 @@ import {
 import { AmountField } from '#components/erp/amount-field';
 import { ContinueCreate } from '#components/erp/continue-create';
 import { DateField } from '#components/erp/date-field';
-import { DataSelectDialog, type DataSelectColumn } from '#components/erp/data-select-dialog';
+import {
+  DataSelectDialog,
+  type DataSelectColumn,
+  type DataSelectPage,
+  type DataSelectQuery,
+} from '#components/erp/data-select-dialog';
+import type { ItemOption } from '#components/erp/item-picker-dialog';
+import { PartnerPickerDialog } from '#components/erp/partner-picker-dialog';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
+import { useValidationFocus } from '#components/erp/use-validation-focus';
 import { ImportFileButton } from '#components/erp/import-file-button';
 import { errorText } from '#components/erp/messages';
 import { PersonSelectField } from '#components/erp/page-fields';
@@ -70,11 +79,14 @@ import { LinesEditor } from './lines-editor.js';
 import { PurchaseFromSalesDialog } from './purchase-from-sales-picker.js';
 import {
   emptyOrderForm,
+  hasPriceWithoutTaxRate,
   newLine,
   orderFieldErrors,
   orderFormOf,
   orderInputOf,
-  validateOrderForm,
+  validateOrderDraft,
+  validateOrderForSubmit,
+  withDefaultTaxRate,
   type LineDraft,
   type OrderFormValues,
 } from './model.js';
@@ -238,7 +250,7 @@ export function OrderFormPage({
       prefillItem={prefillItem}
       initial={
         order
-          ? orderFormOf(order)
+          ? orderFormOf(order, defaultTaxRate)
           : copyRecord.data
             // 复制只搬表头与明细的原始输入；原单的附件不跟到新草稿。
             ? { ...orderFormOf(copyRecord.data), fileIds: [] }
@@ -407,6 +419,22 @@ function OrderForm({
         : old,
     );
   }, [defaultTaxRate, order, prefillItem]);
+  // 小修片 A 第 1 条：字典默认税率可能比订单晚到；请购转来的草稿空税率在它到位后补一次。
+  const defaultTaxAppliedRef = useRef(false);
+  useEffect(() => {
+    if (
+      order === undefined ||
+      !order.purchaseRequestId ||
+      defaultTaxRate === '' ||
+      defaultTaxAppliedRef.current
+    )
+      return;
+    defaultTaxAppliedRef.current = true;
+    setValues((old) => {
+      const lines = withDefaultTaxRate(old.lines, defaultTaxRate);
+      return lines === old.lines ? old : { ...old, lines };
+    });
+  }, [defaultTaxRate, order]);
   // 从物料选择器新选的、不在档案列表里的项要并进明细显示，单位和名称才不会画成横线。
   const [pickedItems, setPickedItems] = useState<readonly Item[]>([]);
   // 列表未必含这一件（只翻十页），把查到的它并进下拉，编号、名称与行内单位才对得出来。
@@ -435,8 +463,11 @@ function OrderForm({
   const [pickingFromSales, setPickingFromSales] = useState(false);
   // RS-PUR-023：新建/编辑都能绑定上游销售订单；只记 id 与该单号，不带明细。
   const [pickingUpstream, setPickingUpstream] = useState(false);
-  // 会增长的档案字段改用模态选择器：搜索词经 useOptionPage 发到服务端 q。
+  // 会增长的档案字段改用模态选择器：搜索词经 fetchPage 发到服务端 q。
   const [pickingPartner, setPickingPartner] = useState(false);
+  const [pickedPartner, setPickedPartner] = useState<PartnerOption | undefined>(
+    order?.partner ?? undefined,
+  );
   const [pickingWarehouse, setPickingWarehouse] = useState(false);
   const [pickingProject, setPickingProject] = useState(false);
   const [partnerContacts, setPartnerContacts] = useState<readonly PartnerContact[]>([]);
@@ -450,19 +481,19 @@ function OrderForm({
   });
   const canPickFromSales =
     def.id === 'purchase' && order === undefined && salesPurchaseOptions.can;
-  // 提交校验没过时把光标落到第一项；带一个时间戳，连着提交两次也会再落一次。
-  const [focus, setFocus] = useState<{
-    readonly key: string;
-    readonly at: number;
-  }>();
+  // 提交校验没过时把光标落到第一项；带一个序号，连着提交两次也会再落一次。
+  const { focusErrors, focusKey } = useValidationFocus(
+    formId,
+    (key) => (key === 'lines' ? `${formId}-add-line` : undefined),
+  );
   // 做了没保存就想离开（取消、面包屑、浏览器后退）会先问一句。
   const leave = usePageLeave(touched && !saved, busy);
-  // 失焦即校验：与对话框表单共用一份逻辑；提交仍走下面 onSubmit 的全量校验。
+  // 失焦即校验：草稿只挡存不了的字段（类型 / 长度 / 日期格式 / 数值范围 / 重复物料）。
   const { onBlur } = useBlurValidation({
     formId,
     values,
     validate: (current) =>
-      validateOrderForm(current, t(`${def.l}.partnerLabel`), t),
+      validateOrderDraft(current, t(`${def.l}.partnerLabel`), t),
     setErrors,
     skipComboboxBlur: true,
   });
@@ -470,6 +501,47 @@ function OrderForm({
   // 选往来单位后带出档案里本来就存在这张单据上的三列。只认「带出来且没被用户改过」的值，
   // 用户填过的（含清空）都不动；换单位时只有带出的值跟着换。详情端点只读自身档案，够用。
   const api = useApiClient();
+  const fetchWarehousePage = useCallback(
+    async (
+      query: DataSelectQuery,
+      signal: AbortSignal,
+    ): Promise<DataSelectPage<WarehouseOption>> => {
+      const search = new URLSearchParams({
+        status: 'active',
+        page: String(query.page),
+        pageSize: String(query.pageSize),
+      });
+      if (query.q.trim() !== '') search.set('q', query.q.trim());
+      const page = await api.request<{
+        readonly items?: readonly WarehouseOption[];
+        readonly total?: number;
+      }>({ path: `warehouses?${search.toString()}`, signal });
+      const items = page.items ?? [];
+      return { items, total: page.total ?? items.length };
+    },
+    [api],
+  );
+  const fetchProjectPage = useCallback(
+    async (
+      query: DataSelectQuery,
+      signal: AbortSignal,
+    ): Promise<DataSelectPage<DictEntry>> => {
+      const search = new URLSearchParams({
+        dictType: 'project',
+        status: 'active',
+        page: String(query.page),
+        pageSize: String(query.pageSize),
+      });
+      if (query.q.trim() !== '') search.set('q', query.q.trim());
+      const page = await api.request<{
+        readonly items?: readonly DictEntry[];
+        readonly total?: number;
+      }>({ path: `biz-dict/entries?${search.toString()}`, signal });
+      const items = page.items ?? [];
+      return { items, total: page.total ?? items.length };
+    },
+    [api],
+  );
   const partnerView = useCan({
     resource: def.partnerResource,
     action: 'view',
@@ -592,11 +664,16 @@ function OrderForm({
       if (!line.qty.trim() || !Number.isFinite(qty)) return '';
       return String(Math.round((qty * ratio + Number.EPSILON) * 10_000) / 10_000);
     };
+    // 清空税率时把同一行上次算出的未税单价一起清掉：服务端不接受无税率的未税单价。
+    const clearsTax =
+      patch.taxRate !== undefined && patch.taxRate.trim() === '';
     setValues((old) => ({
       ...old,
       lines: old.lines.map((line) => {
         if (line.key !== key) return line;
-        const next = { ...line, ...patch };
+        const next = clearsTax
+          ? { ...line, ...patch, taxExcludedPrice: '' }
+          : { ...line, ...patch };
         return patch.qty === undefined && patch.itemId === undefined
           ? next
           : { ...next, baseQty: baseQtyOf(next) };
@@ -606,15 +683,22 @@ function OrderForm({
     setErrors((old) => {
       const next = { ...old };
       for (const field of Object.keys(patch)) delete next[`${field}-${key}`];
+      if (clearsTax) delete next[`taxExcludedPrice-${key}`];
       return next;
     });
   };
-  const addLine = (): void => {
+  const addItems = (picked: readonly ItemOption[]): void => {
+    if (picked.length === 0) return;
     setTouched(true);
     setErrors((old) =>
       old.lines === undefined ? old : { ...old, lines: undefined },
     );
-    setValues((old) => ({ ...old, lines: [...old.lines, newLine(defaultTaxRate)] }));
+    const lines = picked.map((item) => ({
+      ...newLine(defaultTaxRate),
+      itemId: item.id,
+      qty: '',
+    }));
+    setValues((old) => ({ ...old, lines: [...old.lines, ...lines] }));
   };
   /**
    * RS-SAL-003：扫码按条码 / 编码精确查物品；命中加一行，已有该物品就数量 +1，
@@ -749,25 +833,53 @@ function OrderForm({
     }));
   };
 
-  useEffect(() => {
-    if (!focus) return;
-    document.getElementById(`${formId}-${focus.key}`)?.focus();
-  }, [focus, formId]);
+  // R-120 第一片：完整性提示用提交校验的结果渲染「还差 N 项才能下单」，只提示不挡保存。
+  const partnerLabel = t(`${def.l}.partnerLabel`);
+  const readiness = validateOrderForSubmit(values, partnerLabel, t);
+  const rowOfLine = new Map(
+    values.lines.map((line, index) => [line.key, index + 1] as const),
+  );
+  const readinessItems = Object.entries(readiness)
+    .filter((entry): entry is [string, string] => Boolean(entry[1]))
+    .map(([key, message]) => {
+      const lineMatch =
+        /^(?:item|qty|price|deliveryDate|taxRate|taxExcludedPrice|note|unitRelation|auxUnit|baseQty)-(.+)$/u
+          .exec(key);
+      if (lineMatch) {
+        const row = rowOfLine.get(lineMatch[1] ?? '') ?? 1;
+        return {
+          key,
+          text: t('orderDocs.readiness.lineItem', { row, message }),
+        };
+      }
+      const fieldLabels: Readonly<Record<string, string>> = {
+        partnerId: partnerLabel,
+        lines: t('orderDocs.fields.lines'),
+        orderDate: t('orderDocs.fields.orderDate'),
+        discountAmount: t('orderDocs.fields.discountAmount'),
+      };
+      const field = fieldLabels[key];
+      return {
+        key,
+        text: field === undefined
+          ? message
+          : t('orderDocs.readiness.itemLabel', { field, message }),
+      };
+    });
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy) return;
-    const found = validateOrderForm(values, t(`${def.l}.partnerLabel`), t);
+    const found = validateOrderDraft(values, partnerLabel, t);
     setErrors(() => found);
-    const first = Object.entries(found).find(([, message]) => message)?.[0];
-    if (first !== undefined) {
-      setFocus({ key: first, at: Date.now() });
+    if (Object.values(found).some(Boolean)) {
+      focusErrors(found);
       return;
     }
     setBusy(true);
     setError(undefined);
     try {
-      const input = orderInputOf(values);
+      const input = orderInputOf(values, order !== undefined);
       // 新建：经办人由服务端按当前登录人缺省，客户端不送这个键（非员工的账号也不会被
       // 自己的 id 撞成 422）。编辑：只有持有 proxyEntry 且真的改了经办人时才送。
       const handlerChanged = values.handlerUserId !== (order?.handlerUserId ?? '');
@@ -807,6 +919,7 @@ function OrderForm({
         setUpstreamOrderNo('');
         if (def.id === 'sales') {
           setAutofillPartnerId('');
+          setPickedPartner(undefined);
           setAddressCustomerId('');
           setAddressAutofillCustomerId('');
           setCustomerAddresses([]);
@@ -833,7 +946,9 @@ function OrderForm({
       );
     } catch (next) {
       setError(errorText(next, t));
-      setErrors(orderFieldErrors(next, values.lines, t));
+      const fieldErrors = orderFieldErrors(next, values.lines, t);
+      setErrors(fieldErrors);
+      focusErrors(fieldErrors);
       // 已经不是草稿了：重新读一遍，这一页换成一句说明。
       if (next instanceof ApiClientError && next.reason === 'ORDER_NOT_DRAFT')
         onNotDraft();
@@ -857,19 +972,6 @@ function OrderForm({
   const choices = (entries: readonly DictEntry[] | undefined): Choice[] =>
     dictChoices(entries);
 
-  // 会增长的字段共用同一个模态选择器外壳；列与右侧摘要都由这里给出。
-  const partnerDialogColumns = useMemo<readonly DataSelectColumn<PartnerOption>[]>(
-    () => [
-      { id: 'code', header: t('erp.fields.code'), cell: (row) => row.code },
-      { id: 'name', header: t('erp.fields.name'), cell: (row) => row.name },
-      {
-        id: 'status',
-        header: t('erp.fields.status'),
-        cell: (row) => t(row.status === 'inactive' ? 'erp.status.inactive' : 'erp.status.active'),
-      },
-    ],
-    [t],
-  );
   const warehouseDialogColumns = useMemo<readonly DataSelectColumn<WarehouseOption>[]>(
     () => [
       { id: 'code', header: t('erp.fields.code'), cell: (row) => row.code },
@@ -884,7 +986,10 @@ function OrderForm({
     ],
     [t],
   );
-  const currentPartner = inactivePartner ?? partners?.find((one) => one.id === values.partnerId);
+  const currentPartner =
+    inactivePartner ??
+    pickedPartner ??
+    partners?.find((one) => one.id === values.partnerId);
   const currentWarehouse = warehouses?.find((one) => one.id === values.warehouseId);
   // 项目字段存的是字典 code（与原内联下拉一致），不是字典项的 id。
   const currentProject = projects?.find((one) => one.code === values.projectCode);
@@ -1304,7 +1409,7 @@ function OrderForm({
             disabled={busy}
             // RS-SAL-005：图片列只复刻销售订单；采购清单 :134 不含图片列。
             showImageColumn={def.id === 'sales'}
-            onAdd={addLine}
+            onAddItems={addItems}
             onChange={setLine}
             onRemove={removeLine}
             importControls={
@@ -1345,6 +1450,44 @@ function OrderForm({
               )
             }
           />
+          {hasPriceWithoutTaxRate(values.lines) ? (
+            <p
+              data-testid='order-tax-hint'
+              role='status'
+              className='text-sm text-muted-foreground'
+            >
+              {t('orderDocs.missingTaxRateHint')}
+            </p>
+          ) : null}
+          <DetailSection
+            title={
+              readinessItems.length === 0
+                ? t('orderDocs.readiness.ready')
+                : t('orderDocs.readiness.missing', {
+                    count: readinessItems.length,
+                  })
+            }
+          >
+            {readinessItems.length === 0 ? null : (
+              <ul data-testid='order-readiness' className='flex flex-col gap-1'>
+                {readinessItems.map((item) => (
+                  <li key={item.key}>
+                    <Button
+                      type='button'
+                      variant='link'
+                      size='sm'
+                      className='h-auto justify-start p-0 text-start text-muted-foreground'
+                      onClick={() =>
+                        focusKey(item.key)
+                      }
+                    >
+                      {item.text}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </DetailSection>
           {canPickFromSales ? (
             <PurchaseFromSalesDialog
               open={pickingFromSales}
@@ -1359,18 +1502,13 @@ function OrderForm({
               onPick={pickUpstream}
             />
           ) : null}
-          <DataSelectDialog<PartnerOption>
+          <PartnerPickerDialog
             open={pickingPartner}
             onOpenChange={setPickingPartner}
-            title={t(def.partnerKind === 'supplier' ? 'erp.partyPick.titleSupplier' : 'erp.partyPick.titleCustomer')}
-            path={partyOptionsPath(def.partnerKind)}
-            columns={partnerDialogColumns}
-            getRowId={(row) => row.id}
-            rowLabel={(row) => `${row.code} ${row.name}`}
+            kind={def.partnerKind}
             known={currentPartner ?? null}
-            searchLabel={t('erp.partyPick.search')}
-            emptyMessage={t('erp.archiveSelect.empty')}
             onPick={(partner) => {
+              setPickedPartner(partner);
               set('partnerId', partner.id);
               setAutofillPartnerId(partner.id);
               setAddressCustomerId(partner.id);
@@ -1384,11 +1522,21 @@ function OrderForm({
             open={pickingWarehouse}
             onOpenChange={setPickingWarehouse}
             title={t('erp.partyPick.titleWarehouse')}
-            path='warehouses?status=active'
             columns={warehouseDialogColumns}
             getRowId={(row) => row.id}
-            rowLabel={(row) => `${row.code} ${row.name}`}
-            known={currentWarehouse ?? null}
+            detail={(row) => (
+              <dl className='flex flex-col gap-2 text-sm'>
+                <div className='flex flex-col gap-0.5'>
+                  <dt className='text-xs text-muted-foreground'>{t('erp.fields.code')}</dt>
+                  <dd>{row.code}</dd>
+                </div>
+                <div className='flex flex-col gap-0.5'>
+                  <dt className='text-xs text-muted-foreground'>{t('erp.fields.name')}</dt>
+                  <dd className='break-words'>{row.name}</dd>
+                </div>
+              </dl>
+            )}
+            fetchPage={fetchWarehousePage}
             searchLabel={t('erp.partyPick.search')}
             emptyMessage={t('erp.archiveSelect.empty')}
             onPick={(warehouse) => set('warehouseId', warehouse.id)}
@@ -1397,11 +1545,21 @@ function OrderForm({
             open={pickingProject}
             onOpenChange={setPickingProject}
             title={t('erp.partyPick.titleProject')}
-            path='biz-dict/entries?dictType=project&status=active'
             columns={projectDialogColumns}
             getRowId={(row) => row.id}
-            rowLabel={(row) => `${row.code} ${row.name}`}
-            known={currentProject ?? null}
+            detail={(row) => (
+              <dl className='flex flex-col gap-2 text-sm'>
+                <div className='flex flex-col gap-0.5'>
+                  <dt className='text-xs text-muted-foreground'>{t('erp.fields.code')}</dt>
+                  <dd>{row.code}</dd>
+                </div>
+                <div className='flex flex-col gap-0.5'>
+                  <dt className='text-xs text-muted-foreground'>{t('erp.fields.name')}</dt>
+                  <dd className='break-words'>{row.name}</dd>
+                </div>
+              </dl>
+            )}
+            fetchPage={fetchProjectPage}
             searchLabel={t('erp.partyPick.search')}
             emptyMessage={t('erp.archiveSelect.empty')}
             onPick={(project) => set('projectCode', project.code)}

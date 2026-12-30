@@ -1,11 +1,14 @@
-import { useTranslation } from '@nocobase/i18n/client';
+import { useApiClient, useToaster } from '@nocobase/app-client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
 import { format } from 'date-fns';
 import { CalendarDaysIcon, PlusIcon, XIcon } from 'lucide-react';
 import {
   createContext,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent,
   type ReactElement,
@@ -29,6 +32,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '#components/ui/popover';
+import { parseNumber } from '#lib/number-parse';
+import { UNIT_COST_MESSAGE_KEYS, type UnitCost } from '#lib/unit-cost';
 import {
   categoryPathName,
   unitName,
@@ -38,7 +43,7 @@ import {
 import { ItemImageThumb } from '../items/item-media.js';
 
 import { CellField } from './fields.js';
-import type { LineDraft } from './model.js';
+import { formatAmount, type LineDraft } from './model.js';
 import type { Item } from './reference.js';
 
 /**
@@ -58,6 +63,11 @@ interface EditorContextValue {
   readonly dictionaries: ItemDictionaries | undefined;
   readonly taxRateChoices: readonly OptionChoice[];
   readonly disabled: boolean;
+  /** R-135：只有报价单打开「待定行」——物料格下面多一个品名说明输入框；默认关闭。 */
+  readonly allowPendingItem: boolean;
+  /** R-133：只有报价单打开「显示单件成本」——多一列现查的成本与低价提示；默认关闭。 */
+  readonly showUnitCost: boolean;
+  readonly unitCostDate: string;
   readonly lines: readonly LineDraft[];
   readonly onChange: (key: string, patch: Readonly<Partial<LineDraft>>) => void;
   readonly onRemove: (key: string) => void;
@@ -242,29 +252,152 @@ const numberFieldCell = (
   };
 
 function ItemLineCell({ line, index }: Line): ReactElement {
-  const { formId, itemsById, errors, disabled, onOpenItemPicker } = useEditor();
+  const { formId, itemsById, errors, disabled, onOpenItemPicker, allowPendingItem, onChange } = useEditor();
   const { t } = useTranslation();
   const error = errors[`item-${line.key}`];
+  const pendingError = errors[`pendingItemName-${line.key}`];
   const item = itemsById.get(line.itemId);
   const label = item ? `${item.code} ${item.name}` : t('orderDocs.form.choose');
   return (
-    <div className='flex min-w-56 flex-col gap-1'>
+    <div data-slot='item-line-cell' className='flex w-full min-w-0 flex-col gap-1 sm:min-w-56'>
       <CellField invalid={Boolean(error)} error={error}>
         <Button
           type='button'
           id={`${formId}-item-${line.key}`}
           variant='outline'
           size='sm'
-          className='min-w-48 justify-start text-left'
+          // 三行物料文字按内容撑开按钮高度；不能沿用 size='sm' 的固定 h-7，否则会压到下一行 / 被滚动条裁掉。
+          // 宽度跟随单元格收缩（min-w-0 + w-full），手机卡片里不会越过物料格盖住「单位」；
+          // 桌面从 sm 起保留原来的最小列宽。
+          className='h-auto min-h-7 w-full min-w-0 justify-start whitespace-normal py-1 text-left'
           aria-label={t('orderDocs.fields.itemInLine', { row: index + 1 })}
           aria-haspopup='dialog'
+          title={t('orderDocs.fields.changeItem')}
           disabled={disabled}
           onClick={() => onOpenItemPicker(line.key)}
         >
-          <span className='min-w-0 truncate'>{label}</span>
+          {item ? (
+            <span className='flex min-w-0 flex-col'>
+              <span className='font-medium tabular-nums'>{item.code}</span>{' '}
+              <span className='wrap-anywhere'>{item.name}</span>
+              {item.spec ? (
+                <>
+                  {' '}
+                  <span className='wrap-anywhere text-muted-foreground'>{item.spec}</span>
+                </>
+              ) : null}
+              {item.status === 'inactive' ? (
+                <>
+                  {' '}
+                  <span className='text-muted-foreground'>
+                    {t('orderDocs.form.inactiveItem')}
+                  </span>
+                </>
+              ) : null}
+            </span>
+          ) : (
+            <span className='min-w-0 truncate'>{label}</span>
+          )}
         </Button>
       </CellField>
+      {allowPendingItem ? (
+        <CellField invalid={Boolean(pendingError)} error={pendingError}>
+          <Input
+            id={`${formId}-pendingItemName-${line.key}`}
+            autoComplete='off'
+            maxLength={100}
+            aria-label={t('orderDocs.fields.pendingItemNameInLine', { row: index + 1 })}
+            aria-invalid={pendingError ? true : undefined}
+            placeholder={t('orderDocs.fields.pendingItemNamePlaceholder')}
+            disabled={disabled}
+            value={line.pendingItemName ?? ''}
+            onChange={(event) =>
+              onChange(line.key, { pendingItemName: event.target.value })
+            }
+          />
+        </CellField>
+      ) : null}
     </div>
+  );
+}
+
+/** R-133：报价编辑行里的单件估算成本；选了物料就现查一次，单价低于它时给一句提示（不拦）。 */
+function UnitCostCell({ line }: Line): ReactElement {
+  const { showUnitCost, unitCostDate } = useEditor();
+  const api = useApiClient();
+  const { t } = useTranslation();
+  const { locale } = useLocale();
+  const itemId = line.itemId.trim();
+  const [loaded, setLoaded] = useState<{
+    readonly itemId: string;
+    readonly date: string;
+    readonly unitCost: UnitCost | null;
+  }>();
+  useEffect(() => {
+    if (!showUnitCost || !itemId) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ itemId });
+    if (unitCostDate) query.set('date', unitCostDate);
+    void api
+      .request<{ readonly unitCost: UnitCost | null }>({
+        path: `quotations/unit-cost?${query.toString()}`,
+        signal: controller.signal,
+      })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setLoaded({ itemId, date: unitCostDate, unitCost: result?.unitCost ?? null });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setLoaded({ itemId, date: unitCostDate, unitCost: null });
+      });
+    return () => controller.abort();
+  }, [api, showUnitCost, itemId, unitCostDate]);
+
+  if (!showUnitCost || !itemId) return <span className='text-muted-foreground'>—</span>;
+  const current = loaded !== undefined &&
+    loaded.itemId === itemId &&
+    loaded.date === unitCostDate
+    ? loaded.unitCost
+    : undefined;
+  if (current === undefined) return <span className='text-muted-foreground'>—</span>;
+  if (current === null) return <span className='text-muted-foreground'>—</span>;
+  const messages = current.messages.map((message) =>
+    t(`quotations.unitCost.messages.${UNIT_COST_MESSAGE_KEYS[message]}`));
+  const price = line.price.trim() === ''
+    ? undefined
+    : parseNumber(line.price, { min: 0, decimals: 4 });
+  // G15：成本不完整时不按偏低的估算值提示「低于估算成本」。
+  const belowCost = current.complete === true &&
+    price !== undefined &&
+    current.totalCost !== null &&
+    price < current.totalCost;
+  if (current.totalCost === null) {
+    return (
+      <span className='flex min-w-0 flex-col text-xs text-muted-foreground'>
+        {messages.length === 0 ? '—' : messages.map((message) => (
+          <span key={message}>{message}</span>
+        ))}
+      </span>
+    );
+  }
+  return (
+    <span className='flex min-w-0 flex-col'>
+      <span className='tabular-nums'>{formatAmount(current.totalCost, locale)}</span>
+      {!current.complete ? (
+        <>
+          <span className='text-xs text-destructive'>
+            {t('quotations.unitCost.incomplete')}
+          </span>
+          {messages.map((message) => (
+            <span key={message} className='text-xs text-destructive'>{message}</span>
+          ))}
+        </>
+      ) : null}
+      {belowCost ? (
+        <span className='text-xs text-destructive'>{t('quotations.unitCost.belowCost')}</span>
+      ) : null}
+    </span>
   );
 }
 
@@ -399,6 +532,9 @@ const CELLS = {
     <TextLineCell {...line(context)} field='auxUnit' name='auxUnit' />
   ),
   price: numberFieldCell('price', 'price', 4, { money: true }),
+  unitCost: (context: CellContext<LineDraft, unknown>): ReactElement => (
+    <UnitCostCell {...line(context)} />
+  ),
   taxExcludedPrice: numberFieldCell('taxExcludedPrice', 'taxExcludedPrice', 4, { money: true }),
   taxRate: TaxRateColumnCell,
   deliveryDate: DeliveryDateColumnCell,
@@ -527,12 +663,15 @@ export function LinesEditor({
   items,
   taxRateChoices,
   disabled,
-  onAdd,
+  onAddItems,
   onChange,
   onRemove,
   onItemPicked,
   importControls,
   showImageColumn,
+  allowPendingItem = false,
+  showUnitCost = false,
+  unitCostDate = '',
 }: {
   readonly formId: string;
   readonly lines: readonly LineDraft[];
@@ -540,7 +679,8 @@ export function LinesEditor({
   readonly items: readonly Item[] | undefined;
   readonly taxRateChoices: readonly OptionChoice[];
   readonly disabled: boolean;
-  readonly onAdd: () => void;
+  /** 两步录入：选择器里选中的物料交给父级追加成新行（已在单里的物料由本组件直接 +1）。 */
+  readonly onAddItems: (items: readonly ItemOption[]) => void;
   readonly onChange: (key: string, patch: Readonly<Partial<LineDraft>>) => void;
   readonly onRemove: (key: string) => void;
   readonly onItemPicked?: (item: ItemOption) => void;
@@ -551,17 +691,45 @@ export function LinesEditor({
    * 采购清单（复刻功能语义清单 :134）与报价清单（:103「少图片列」）都不含图片列。
    */
   readonly showImageColumn: boolean;
+  /** R-135：报价单打开「待定行」（品名说明输入框在物料格）；销售 / 采购订单默认关闭。 */
+  readonly allowPendingItem?: boolean;
+  /** R-133：报价单打开「显示单件成本」；销售 / 采购订单默认关闭，行为不变。 */
+  readonly showUnitCost?: boolean;
+  /** R-133：现查成本用的日期（报价日期）；省略时服务端按当天。 */
+  readonly unitCostDate?: string;
 }): ReactElement {
   const { t } = useTranslation();
+  const toaster = useToaster();
   const dictionaries = useItemDictionaries(true);
-  const [pickingItemKey, setPickingItemKey] = useState('');
+  const [picking, setPicking] = useState<
+    | { readonly mode: 'add' }
+    | { readonly mode: 'change'; readonly key: string }
+    | null
+  >(null);
   const itemsById = useMemo(
     () => new Map((items ?? []).map((item) => [item.id, item] as const)),
     [items],
   );
-  const knownItem = pickingItemKey
-    ? itemsById.get(lines.find((row) => row.key === pickingItemKey)?.itemId ?? '')
-    : undefined;
+  const knownLine =
+    picking?.mode === 'change'
+      ? lines.find((row) => row.key === picking.key)
+      : undefined;
+  const knownItem = knownLine ? itemsById.get(knownLine.itemId) : undefined;
+  const pendingFocusRef = useRef<{ readonly key?: string; readonly itemId?: string } | null>(null);
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (pending === null) return;
+    let key = pending.key;
+    if (key === undefined && pending.itemId !== undefined) {
+      key = lines.find((line) => line.itemId === pending.itemId)?.key;
+    }
+    if (key === undefined) return;
+    pendingFocusRef.current = null;
+    const timer = window.setTimeout(() => {
+      document.getElementById(`${formId}-qty-${key}`)?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [lines, formId]);
   const columns = useMemo<ColumnDef<LineDraft>[]>(
     () => [
       { id: 'index', header: '#', cell: CELLS.index },
@@ -574,20 +742,29 @@ export function LinesEditor({
               id: 'image',
               header: t('orderDocs.fields.image'),
               cell: CELLS.image,
+              meta: { card: 'drop' as const },
             },
           ]
         : []),
       // RS-SAL-005：五列物品主档属性只读展示，随选中的物料更新。
-      { id: 'brand', header: t('orderDocs.fields.brand'), cell: CELLS.brand },
+      // R-101：图片与物品主档四列在手机卡片上不占位置，桌面表格照常显示。
+      {
+        id: 'brand',
+        header: t('orderDocs.fields.brand'),
+        cell: CELLS.brand,
+        meta: { card: 'drop' as const },
+      },
       {
         id: 'manufacturerModel',
         header: t('orderDocs.fields.manufacturerModel'),
         cell: CELLS.manufacturerModel,
+        meta: { card: 'drop' as const },
       },
       {
         id: 'englishName',
         header: t('orderDocs.fields.englishName'),
         cell: CELLS.englishName,
+        meta: { card: 'drop' as const },
       },
       {
         id: 'category',
@@ -604,6 +781,19 @@ export function LinesEditor({
       { id: 'baseQty', header: t('orderDocs.fields.baseQty'), cell: CELLS.baseQty },
       { id: 'auxUnit', header: t('orderDocs.fields.auxUnit'), cell: CELLS.auxUnit },
       { id: 'price', header: t('orderDocs.fields.price'), cell: CELLS.price },
+      ...(showUnitCost
+        ? [
+            {
+              id: 'unitCost',
+              header: t('orderDocs.fields.unitCost'),
+              cell: CELLS.unitCost,
+              meta: {
+                cardLabel: t('orderDocs.fields.unitCost'),
+                card: 'keep' as const,
+              },
+            },
+          ]
+        : []),
       {
         id: 'taxExcludedPrice',
         header: t('orderDocs.fields.taxExcludedPrice'),
@@ -614,11 +804,17 @@ export function LinesEditor({
         id: 'deliveryDate',
         header: () => <DeliveryDateHeader />,
         cell: CELLS.deliveryDate,
+        meta: { cardLabel: t('orderDocs.fields.deliveryDate') },
       },
       { id: 'note', header: t('erp.fields.note'), cell: CELLS.note },
-      { id: 'remove', header: REMOVE_HEADER, cell: CELLS.remove },
+      {
+        id: 'remove',
+        header: REMOVE_HEADER,
+        cell: CELLS.remove,
+        meta: { cardLabel: '' },
+      },
     ],
-    [t, showImageColumn],
+    [t, showImageColumn, showUnitCost],
   );
 
   const stopEnter = (event: KeyboardEvent<HTMLElement>): void => {
@@ -627,12 +823,36 @@ export function LinesEditor({
   };
 
   const pickItem = (item: ItemOption): void => {
-    const key = pickingItemKey;
-    setPickingItemKey('');
-    if (key) {
-      onChange(key, { itemId: item.id });
-      onItemPicked?.(item);
+    const current = picking;
+    if (current === null) return;
+    setPicking(null);
+    onItemPicked?.(item);
+    if (current.mode === 'change') {
+      onChange(current.key, allowPendingItem
+        ? { itemId: item.id, pendingItemName: '' }
+        : { itemId: item.id });
+      return;
     }
+    const existing = lines.find((line) => line.itemId === item.id);
+    if (existing !== undefined) {
+      pendingFocusRef.current = { key: existing.key };
+      onChange(existing.key, {
+        qty: String((Number(existing.qty) || 0) + 1),
+      });
+      toaster.show({ type: 'success', title: t('orderDocs.itemAlreadyAdded') });
+      return;
+    }
+    pendingFocusRef.current = { itemId: item.id };
+    onAddItems([item]);
+  };
+
+  const openAddPicker = (): void => {
+    // 报价单的待定行：仍按原路径加一行空行（品名说明在行里填）；订单走两步选择。
+    if (allowPendingItem) {
+      onAddItems([]);
+      return;
+    }
+    setPicking({ mode: 'add' });
   };
 
   return (
@@ -644,10 +864,13 @@ export function LinesEditor({
         dictionaries: dictionaries.data,
         taxRateChoices,
         disabled,
+        allowPendingItem,
+        showUnitCost,
+        unitCostDate,
         lines,
         onChange,
         onRemove,
-        onOpenItemPicker: setPickingItemKey,
+        onOpenItemPicker: (key) => setPicking({ mode: 'change', key }),
         onItemPicked: pickItem,
       }}
     >
@@ -663,7 +886,13 @@ export function LinesEditor({
         actions={
           <div className='flex flex-wrap items-center gap-2'>
             {importControls}
-            <Button size='sm' variant='outline' disabled={disabled} onClick={onAdd}>
+            <Button
+              id={`${formId}-add-line`}
+              size='sm'
+              variant='outline'
+              disabled={disabled}
+              onClick={openAddPicker}
+            >
               <PlusIcon aria-hidden='true' />
               {t('orderDocs.actions.addLine')}
             </Button>
@@ -682,7 +911,7 @@ export function LinesEditor({
           />
         </div>
         {errors.lines ? (
-          <p role='alert' className='text-sm text-destructive'>
+          <p id={`${formId}-lines-error`} tabIndex={-1} role='alert' className='text-sm text-destructive'>
             {errors.lines}
           </p>
         ) : null}
@@ -698,10 +927,15 @@ export function LinesEditor({
         ) : null}
       </DetailSection>
       <ItemPickerDialog
-        open={pickingItemKey !== ''}
+        open={picking !== null}
         onOpenChange={(next) => {
-          if (!next) setPickingItemKey('');
+          if (!next) setPicking(null);
         }}
+        title={
+          picking?.mode === 'change'
+            ? t('orderDocs.fields.changeItem')
+            : t('erp.partyPick.titleItem')
+        }
         known={
           knownItem
             ? {
@@ -710,6 +944,7 @@ export function LinesEditor({
                 name: knownItem.name,
                 spec: knownItem.spec,
                 unit: knownItem.unitCode,
+                status: knownItem.status,
               }
             : null
         }

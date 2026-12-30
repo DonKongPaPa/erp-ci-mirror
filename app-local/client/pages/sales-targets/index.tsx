@@ -14,7 +14,12 @@ import {
   toCsv,
   type ExportColumn,
 } from '#components/erp/list-import-export-csv';
-import { ListPage, NewButton } from '#components/erp/list-page';
+import {
+  ActiveFilterChips,
+  ListPage,
+  NewButton,
+  type FilterChip,
+} from '#components/erp/list-page';
 import {
   departmentChoices,
   useDepartmentOptions,
@@ -124,11 +129,6 @@ export default function SalesTargetsPage(): ReactElement {
     () => departmentChoices(departments.items),
     [departments.items],
   );
-  const applied =
-    (departmentId === '' ? 0 : 1) +
-    (userId === '' ? 0 : 1) +
-    (params.get('metric') === 'qty' ? 1 : 0);
-  const filtered = applied > 0;
   const pageOptions = useMemo(
     () => [...new Set([year, ...yearOptions])]
       .sort((left, right) => Number(right) - Number(left))
@@ -146,8 +146,56 @@ export default function SalesTargetsPage(): ReactElement {
     next.delete('departmentId');
     next.delete('userId');
     next.delete('metric');
+    next.delete('year');
     setParams(next, { replace: true });
   };
+  const metricParam = params.get('metric') ?? '';
+  const yearParam = params.get('year') ?? '';
+  const filterChips: FilterChip[] = [
+    ...(/^\d{4}$/u.test(yearParam)
+      ? [
+          {
+            id: 'year',
+            label: yearParam,
+            remove: () => setParam('year', ''),
+          },
+        ]
+      : []),
+    ...(metricParam
+      ? [
+          {
+            id: 'metric',
+            label: t(
+              `salesTargets.metric.${metricParam === 'qty' ? 'qty' : 'amount'}`,
+            ),
+            remove: () => setParam('metric', ''),
+          },
+        ]
+      : []),
+    ...(departmentId
+      ? [
+          {
+            id: 'departmentId',
+            label:
+              departmentOptions.find((option) => option.value === departmentId)
+                ?.label ?? departmentId,
+            remove: () => setParam('departmentId', ''),
+          },
+        ]
+      : []),
+    ...(userId
+      ? [
+          {
+            id: 'userId',
+            label:
+              employeeOptions.find((option) => option.value === userId)
+                ?.label ?? userId,
+            remove: () => setParam('userId', ''),
+          },
+        ]
+      : []),
+  ];
+  const filtered = filterChips.length > 0;
   const display = useCallback(
     (value: number | null): string => {
       if (value === null) return DASH;
@@ -433,7 +481,15 @@ export default function SalesTargetsPage(): ReactElement {
               </DataTableFilter>
             </>
           }
-          filterCount={applied}
+          filterCount={filterChips.length}
+          filterPanel={
+            filterChips.length > 0 ? (
+              <ActiveFilterChips
+                chips={filterChips}
+                onClear={clearFilters}
+              />
+            ) : undefined
+          }
           pagination={false}
           emptyMessage={t('salesTargets.empty')}
           renderCard={(row) => (

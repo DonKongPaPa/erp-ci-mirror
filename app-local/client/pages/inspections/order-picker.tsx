@@ -113,6 +113,7 @@ export function InspectionOrderPickerDialog({
         <FeedbackForm
           onSubmit={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             setQuery(q.trim());
           }}
           className='flex gap-2'

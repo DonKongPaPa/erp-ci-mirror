@@ -13,11 +13,11 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import InspectionsPage from '../../client/pages/inspections/index.js';
@@ -232,5 +232,78 @@ describe('检验单详情场景与挂点', () => {
     ).toBeVisible();
     expect(screen.getByTestId('detail-loss-0')).toHaveTextContent('1');
     expect(screen.getByTestId('detail-retained-0')).toHaveTextContent('0.5');
+  });
+});
+
+describe('G02 手机检验单详情明细卡保留全部数量列与标签', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const quantityPairs = [
+    ['purchaseQty', '12'],
+    ['receivedQty', '11'],
+    ['inspectionQty', '10'],
+    ['qualifiedQty', '9'],
+    ['unqualifiedQty', '1'],
+    ['returnQty', '1'],
+    ['samplingQty', '2'],
+    ['samplingQualifiedQty', '2'],
+    ['lossQty', '0.5'],
+    ['retainedQty', '0.25'],
+    ['releasableQty', '9'],
+  ] as const;
+  const fullLine = (extra: Record<string, unknown> = {}) => line({
+    purchaseQty: 12,
+    receivedQty: 11,
+    inspectionQty: 10,
+    qualifiedQty: 9,
+    unqualifiedQty: 1,
+    releasableQty: 9,
+    returnQty: 1,
+    samplingQty: 2,
+    samplingQualifiedQty: 2,
+    lossQty: 0.5,
+    retainedQty: 0.25,
+    ...extra,
+  });
+
+  it('手机口径下 11 个数量列都带列名且值可见', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    handlers = {
+      ...handlers,
+      'GET inspections/ins-iqc': () => ({
+        ...iqc, lines: [fullLine()], files: [],
+      }),
+    };
+    const view = await renderAt('/inspections/ins-iqc', unrestricted);
+    expect(await screen.findByText('JY-IQC-0001', {}, WAIT)).toBeVisible();
+    await waitFor(
+      () => expect(view.container.querySelector('[data-slot="data-table-card-body"]')).not.toBeNull(),
+      WAIT,
+    );
+    const card = view.container.querySelector('[data-slot="data-table-card-body"]') as HTMLElement;
+    for (const [key, value] of quantityPairs) {
+      const term = within(card).getByText(text(`inspections.fields.${key}`));
+      expect(term.parentElement).toHaveTextContent(value);
+    }
+  });
+
+  it('桌面口径下明细表格仍显示全部数量列', async () => {
+    handlers = {
+      ...handlers,
+      'GET inspections/ins-iqc': () => ({
+        ...iqc, lines: [fullLine()], files: [],
+      }),
+    };
+    await renderAt('/inspections/ins-iqc', unrestricted);
+    expect(await screen.findByText('JY-IQC-0001', {}, WAIT)).toBeVisible();
+    for (const [key] of quantityPairs) {
+      expect(await screen.findByRole(
+        'columnheader', { name: text(`inspections.fields.${key}`) }, WAIT,
+      )).toBeVisible();
+    }
   });
 });

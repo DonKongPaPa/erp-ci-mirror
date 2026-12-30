@@ -105,6 +105,7 @@ import { apiRoutes as orderReviewRoutes } from '../../server/routes/order-review
 import { apiRoutes as productionDashboardRoutes } from '../../server/routes/production-dashboard.js';
 import BomsProvider from '../../server/providers/boms.js';
 import BomExplodeProvider from '../../server/providers/bom-explode.js';
+import UnitCostProvider from '../../server/providers/unit-cost.js';
 import { apiRoutes as iqcRoutes } from '../../server/routes/iqc.js';
 import ApprovalsProvider from '../../server/approvals-service.js';
 import ApprovalNotificationsProvider from '../../server/providers/approval-notifications.js';
@@ -117,6 +118,7 @@ import OrderReviewsProvider from '../../server/providers/order-reviews.js';
 import OrderLedgerProvider from '../../server/providers/order-ledger.js';
 import IqcProvider from '../../server/providers/iqc.js';
 import ProductionDashboardProvider from '../../server/providers/production-dashboard.js';
+import WorkOrderFqcReceiveProvider from '../../server/providers/fqc-receive.js';
 import serverPlugins from '../../server/plugins.ts';
 import {
   createStandaloneServer,
@@ -352,6 +354,7 @@ describe('app server', () => {
     const expectedProviders = [
       BomsProvider,
       BomExplodeProvider,
+      UnitCostProvider,
       ApprovalsProvider,
       ApprovalNotificationsProvider,
       ApprovalTimeoutProvider,
@@ -363,6 +366,7 @@ describe('app server', () => {
       OperationLogProvider,
       IqcProvider,
       ProductionDashboardProvider,
+      WorkOrderFqcReceiveProvider,
     ];
     for (const provider of expectedProviders) {
       expect(appRuntime.serviceProviders).toContain(provider);

@@ -53,10 +53,13 @@ export function LinkedFieldError({
     const control = document.getElementById(controlId);
     if (!control) return;
     const previous = control.getAttribute('aria-describedby');
+    const previousInvalid = control.getAttribute('aria-invalid');
     const ids = (previous?.split(/\s+/u) ?? []).filter(Boolean);
     if (!ids.includes(errorId)) {
       control.setAttribute('aria-describedby', [...ids, errorId].join(' '));
     }
+    // 出错字段同时标成无效：读屏与视觉都靠这一个状态，不再要求每个调用点逐个传 invalid。
+    if (previousInvalid !== 'true') control.setAttribute('aria-invalid', 'true');
     return () => {
       const current = control.getAttribute('aria-describedby');
       const remaining = (current?.split(/\s+/u) ?? []).filter(
@@ -65,6 +68,13 @@ export function LinkedFieldError({
       if (remaining.length)
         control.setAttribute('aria-describedby', remaining.join(' '));
       else control.removeAttribute('aria-describedby');
+      if (
+        previousInvalid !== 'true' &&
+        control.getAttribute('aria-invalid') === 'true'
+      ) {
+        if (previousInvalid === null) control.removeAttribute('aria-invalid');
+        else control.setAttribute('aria-invalid', previousInvalid);
+      }
     };
   }, [controlId, errorId]);
 
@@ -74,16 +84,18 @@ export function LinkedFieldError({
 /** Table-cell variant: the control is passed in rather than rendered here. */
 export function LinkedCellError({
   control,
+  controlId,
   error,
 }: {
   readonly control: ReactNode;
+  readonly controlId?: string;
   readonly error?: string;
 }): ReactElement | null {
   if (!error) return null;
-  const controlId = isValidElement(control)
+  const id = controlId ?? (isValidElement(control)
     ? (control.props as { id?: string }).id
-    : undefined;
-  return <LinkedFieldError controlId={controlId}>{error}</LinkedFieldError>;
+    : undefined);
+  return <LinkedFieldError controlId={id}>{error}</LinkedFieldError>;
 }
 
 /** 空值占位：不把服务端没有的码当成 0 或空串显示。 */
@@ -146,10 +158,13 @@ export function PageField({
 export function CellField({
   invalid,
   error,
+  controlId,
   children,
 }: {
   readonly invalid: boolean;
   readonly error?: string;
+  /** 控件自身没有 id 时（例如组合控件）由调用方指名要关联的控件 id。 */
+  readonly controlId?: string;
   readonly children: ReactNode;
 }): ReactElement {
   return (
@@ -158,7 +173,7 @@ export function CellField({
       data-invalid={invalid || error ? true : undefined}
     >
       {children}
-      <LinkedCellError control={children} error={error} />
+      <LinkedCellError control={children} controlId={controlId} error={error} />
     </Field>
   );
 }

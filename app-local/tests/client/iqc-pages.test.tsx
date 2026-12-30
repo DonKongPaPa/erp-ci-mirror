@@ -278,20 +278,19 @@ describe('R-070 来料检验页面', () => {
       await screen.findByRole('button', { name: L.pickOrder.replace('{{orderNo}}', ORDER.orderNo) }, WAIT),
     );
 
-    // 从订单带出一行，收货默认填尚可收货数量 8；三个算列页面回显。
+    // 从订单带出一行，收货与检验默认填尚可收货数量 8，合格留空；填了合格后算列照旧回显。
     expect(await screen.findByRole('textbox', { name: L.fields.receivedQtyLine.replace('{{n}}', '1') }, WAIT)).toHaveValue('8');
-    expect(screen.getByTestId('unqualified-0')).toHaveTextContent('0');
-    expect(screen.getByTestId('releasable-0')).toHaveTextContent('8');
-    expect(screen.getByTestId('return-0')).toHaveTextContent('0');
+    expect(screen.getByRole('textbox', { name: L.fields.inspectionQtyLine.replace('{{n}}', '1') })).toHaveValue('8');
+    expect(screen.getByRole('textbox', { name: L.fields.qualifiedQtyLine.replace('{{n}}', '1') })).toHaveValue('');
 
     // 改合格数量为 7、抽检为 2：提交体里没有 unqualified/releasable/return/purchaseQty。
-    await user.clear(
-      screen.getByRole('textbox', { name: L.fields.qualifiedQtyLine.replace('{{n}}', '1') }),
-    );
     await user.type(
       screen.getByRole('textbox', { name: L.fields.qualifiedQtyLine.replace('{{n}}', '1') }),
       '7',
     );
+    expect(await screen.findByTestId('unqualified-0', {}, WAIT)).toHaveTextContent('1');
+    expect(screen.getByTestId('releasable-0')).toHaveTextContent('7');
+    expect(screen.getByTestId('return-0')).toHaveTextContent('1');
     await user.clear(
       screen.getByRole('textbox', { name: L.fields.samplingQtyLine.replace('{{n}}', '1') }),
     );
@@ -345,6 +344,10 @@ describe('R-070 来料检验页面', () => {
       await screen.findByRole('button', { name: L.pickOrder.replace('{{orderNo}}', ORDER.orderNo) }, WAIT),
     );
 
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.qualifiedQtyLine.replace('{{n}}', '1') }, WAIT),
+      '8',
+    );
     const lossName = L.fields.lossQtyLine.replace('{{n}}', '1');
     const retainedName = L.fields.retainedQtyLine.replace('{{n}}', '1');
     const loss = () => screen.findByRole('textbox', { name: lossName }, WAIT);
@@ -405,6 +408,10 @@ describe('R-070 来料检验页面', () => {
     expect(stored.created).toBeUndefined();
     expect(await screen.findByText(L.errors.qtyPositive, {}, WAIT)).toBeVisible();
 
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.qualifiedQtyLine.replace('{{n}}', '1') }, WAIT),
+      '8',
+    );
     fireEvent.change(await qty(), { target: { value: '8.5' } });
     await user.click(await screen.findByRole('button', { name: L.actions.save }));
     await waitFor(() => expect(stored.created).toBeDefined(), WAIT);
@@ -466,12 +473,12 @@ describe('R-070 来料检验页面', () => {
     expect(screen.queryByRole('button', { name: L.actions.void })).not.toBeInTheDocument();
   });
 
-  it('点完成检验发 POST /complete 并重读这一张', async () => {
+  it('点完成检验先弹确认框，写明判定与可入库数，确认后才发 POST', async () => {
     const user = userEvent.setup();
     handlers = {
       ...handlers,
       'POST inspections/ins1/complete': () =>
-        rawInspection({ status: 'passed' }),
+        rawInspection({ status: 'partial' }),
     };
     await renderAt('/inspections/ins1', inspector);
 
@@ -481,6 +488,28 @@ describe('R-070 来料检验页面', () => {
       WAIT,
     );
     await user.click(button);
+    const dialog = await screen.findByRole('alertdialog', {}, WAIT);
+    expect(dialog).toHaveTextContent(
+      L.completeConfirm.title.replace('{{name}}', 'JY-20261128-0001'),
+    );
+    expect(dialog).toHaveTextContent(
+      L.completeConfirm.description
+        .replace('{{verdict}}', L.status.partial)
+        .replace('{{qty}}', '7'),
+    );
+    expect(calls('POST', 'inspections/ins1/complete')).toHaveLength(0);
+
+    await user.click(
+      within(dialog).getByRole('button', { name: enUS.settings.cancel }),
+    );
+    await waitFor(
+      () => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+      WAIT,
+    );
+    expect(calls('POST', 'inspections/ins1/complete')).toHaveLength(0);
+    await user.click(button);
+    const reopened = await screen.findByRole('alertdialog', {}, WAIT);
+    await user.click(within(reopened).getByRole('button', { name: L.actions.complete }));
     await waitFor(
       () => expect(calls('POST', 'inspections/ins1/complete')).toHaveLength(1),
       WAIT,
@@ -562,5 +591,237 @@ describe('R-070 来料检验页面', () => {
         ),
       ),
     ).toEqual([]);
+  });
+
+  it('R-070 默认数量：从订单带出时合格数量留空、收货提示可见，保存前必须填合格数量', async () => {
+    const user = userEvent.setup();
+    await renderAt('/inspections/new', inspector);
+    await user.click(await screen.findByRole('button', { name: L.actions.pickOrder }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: L.pickOrder.replace('{{orderNo}}', ORDER.orderNo) }, WAIT),
+    );
+
+    expect(await screen.findByRole('textbox', {
+      name: L.fields.receivedQtyLine.replace('{{n}}', '1'),
+    }, WAIT)).toHaveValue('8');
+    expect(screen.getByRole('textbox', {
+      name: L.fields.inspectionQtyLine.replace('{{n}}', '1'),
+    })).toHaveValue('8');
+    expect(screen.getByRole('textbox', {
+      name: L.fields.qualifiedQtyLine.replace('{{n}}', '1'),
+    })).toHaveValue('');
+    expect(await screen.findByText(L.form.receivedQtyHint, {}, WAIT)).toBeVisible();
+
+    await user.click(await screen.findByRole('button', { name: L.actions.save }, WAIT));
+    expect(await screen.findByText(
+      L.errors.qtyRequired
+        .replace('{{line}}', '1')
+        .replace('{{field}}', L.fields.qualifiedQty),
+      {},
+      WAIT,
+    )).toBeVisible();
+    expect(calls('POST', 'inspections')).toHaveLength(0);
+  });
+
+  it('R-070 手工加行：三个数量留空，保存时提示第几行的哪一项必填', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET items/options': () => page({
+        id: ITEM.id, code: ITEM.code, name: ITEM.name, spec: null, unit: ITEM.unitCode,
+      }),
+    };
+    await renderAt('/inspections/new?scene=free', inspector);
+    await user.click(await screen.findByRole('combobox', { name: L.fields.item }, WAIT));
+    await user.click(await screen.findByRole('option', { name: new RegExp(ITEM.code, 'u') }, WAIT));
+    await user.click(await screen.findByRole('button', { name: L.actions.addLine }, WAIT));
+
+    expect(await screen.findByRole('textbox', {
+      name: L.fields.receivedQtyLine.replace('{{n}}', '1'),
+    }, WAIT)).toHaveValue('');
+    expect(screen.getByRole('textbox', {
+      name: L.fields.inspectionQtyLine.replace('{{n}}', '1'),
+    })).toHaveValue('');
+    expect(screen.getByRole('textbox', {
+      name: L.fields.qualifiedQtyLine.replace('{{n}}', '1'),
+    })).toHaveValue('');
+
+    await user.click(screen.getByRole('button', { name: L.actions.save }));
+    for (const field of [L.fields.receivedQty, L.fields.inspectionQty, L.fields.qualifiedQty]) {
+      expect(await screen.findByText(
+        L.errors.qtyRequired.replace('{{line}}', '1').replace('{{field}}', field),
+        {},
+        WAIT,
+      )).toBeVisible();
+    }
+    expect(calls('POST', 'inspections')).toHaveLength(0);
+  });
+
+  it('R-070 撤回完成：已完成且有权限才出现入口，必须填原因并重读', async () => {
+    const user = userEvent.setup();
+    let revoked = false;
+    handlers = {
+      ...handlers,
+      'GET inspections/ins1': () => rawInspection({
+        status: revoked ? 'pending' : 'passed',
+        verdict: revoked ? null : 'pass',
+      }),
+      'POST inspections/ins1/revoke-complete': () => {
+        revoked = true;
+        return rawInspection({ status: 'pending', verdict: null });
+      },
+    };
+    await renderAt('/inspections/ins1', manager);
+
+    const button = await screen.findByRole(
+      'button', { name: L.actions.revokeComplete }, WAIT,
+    );
+    await user.click(button);
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(dialog).toHaveTextContent(
+      enUS.revokeCompleteReason.title.replace('{{summary}}', 'JY-20261128-0001'),
+    );
+    expect(within(dialog).getByTestId('void-reason-confirm')).toBeDisabled();
+    await user.click(within(dialog).getByTestId('void-reason-quick-typo'));
+    await user.click(within(dialog).getByTestId('void-reason-confirm'));
+    await waitFor(
+      () => expect(calls('POST', 'inspections/ins1/revoke-complete')).toHaveLength(1),
+      WAIT,
+    );
+    expect(calls('POST', 'inspections/ins1/revoke-complete')[0]?.json).toEqual({
+      reason: enUS.voidReason.quick.typo,
+    });
+    await waitFor(
+      () => expect(calls('GET', 'inspections/ins1')).toHaveLength(2),
+      WAIT,
+    );
+    await waitFor(
+      () => expect(screen.queryByRole('button', { name: L.actions.revokeComplete }))
+        .not.toBeInTheDocument(),
+      WAIT,
+    );
+  });
+
+  it('R-070 撤回完成：没有 void 权限或单据还是待检验时不出入口', async () => {
+    handlers = {
+      ...handlers,
+      'GET inspections/ins1': () => rawInspection({ status: 'passed', verdict: 'pass' }),
+    };
+    const first = await renderAt('/inspections/ins1', inspector);
+    // 先等当前渲染稳定，再核对无撤回完成按钮。
+    await screen.findByText('JY-20261128-0001', {}, WAIT);
+    expect(screen.queryByRole('button', { name: L.actions.revokeComplete }))
+      .not.toBeInTheDocument();
+    first.unmount();
+
+    handlers = {
+      ...handlers,
+      'GET inspections/ins1': () => rawInspection({ status: 'pending' }),
+    };
+    await renderAt('/inspections/ins1', manager);
+    await screen.findByText('JY-20261128-0001', {}, WAIT);
+    expect(screen.queryByRole('button', { name: L.actions.revokeComplete }))
+      .not.toBeInTheDocument();
+  });
+
+  it('R-070 详情不再有申请更正入口', async () => {
+    const grants: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        grant('inspectionOrders', ['view', 'void']),
+        grant('documentCorrections', ['view', 'request']),
+      ],
+    };
+    handlers = {
+      ...handlers,
+      'GET inspections/ins1': () => rawInspection({ status: 'passed', verdict: 'pass' }),
+    };
+    await renderAt('/inspections/ins1', grants);
+    expect(await screen.findByText('JY-20261128-0001', {}, WAIT)).toBeVisible();
+    expect(screen.queryByTestId('correction-request-button')).not.toBeInTheDocument();
+    const correctionCalls = api.mock.calls
+      .map(([call]) => call)
+      .filter((call) => call.path.startsWith('document-corrections'));
+    expect(correctionCalls).toHaveLength(0);
+  });
+
+});
+
+
+describe('小修片 A：检验单数量校验、完成确认与时间显示', () => {
+  it('合格数量大于检验数量时立即提示、不合格不为负且保存被拦', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET inspections/order-options': () => page({
+        ...orderOption,
+        lines: [{ ...orderOption.lines[0]!, receivedRemainQty: 10 }],
+      }),
+    };
+    await renderAt('/inspections/new?purchaseOrderId=po1', inspector);
+
+    const qualified = await screen.findByRole(
+      'textbox',
+      { name: L.fields.qualifiedQtyLine.replace('{{n}}', '1') },
+      WAIT,
+    );
+    const inspection = (): HTMLElement => screen.getByRole('textbox', {
+      name: L.fields.inspectionQtyLine.replace('{{n}}', '1'),
+    });
+    expect(inspection()).toBeInTheDocument();
+    expect(screen.queryByText(L.errors.qualifiedExceed)).not.toBeInTheDocument();
+    fireEvent.change(qualified, { target: { value: '9' } });
+    expect(
+      await screen.findByRole(
+        'textbox',
+        { name: L.fields.qualifiedQtyLine.replace('{{n}}', '1') },
+        WAIT,
+      ),
+    ).toHaveValue('9');
+    expect(screen.queryByText(L.errors.qualifiedExceed)).not.toBeInTheDocument();
+    fireEvent.change(inspection(), { target: { value: '8' } });
+    expect(await screen.findByText(L.errors.qualifiedExceed, {}, WAIT)).toBeVisible();
+    expect(await screen.findByTestId('unqualified-0', {}, WAIT)).toHaveTextContent('0');
+
+    await user.click(await screen.findByRole('button', { name: L.actions.save }, WAIT));
+    expect(calls('POST', 'inspections')).toHaveLength(0);
+  });
+
+  it('详情创建时间按固定时区显示，不回显 UTC ISO 串', async () => {
+    handlers = {
+      ...handlers,
+      'GET inspections/ins1': () => rawInspection({ createdAt: '2026-12-21T12:39:37.404Z' }),
+    };
+    await renderAt('/inspections/ins1', inspector);
+    expect(await screen.findByText('Dec 21, 2026, 8:39 PM', {}, WAIT)).toBeVisible();
+    expect(screen.queryByText('2026-12-21T12:39:37.404Z')).not.toBeInTheDocument();
+  });
+
+  it('列表行完成检验同样先弹确认框', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET inspections': () => page(summary({ status: 'pending' })),
+      'GET inspections/ins1': () => rawInspection(),
+      'POST inspections/ins1/complete': () => rawInspection({ status: 'partial' }),
+    };
+    await renderAt('/inspections', inspector);
+    expect(await screen.findByText('JY-20261128-0001', {}, WAIT)).toBeVisible();
+    await user.click(screen.getByRole('button', {
+      name: L.actionsFor.replace('{{name}}', 'JY-20261128-0001'),
+    }));
+    await user.click(await screen.findByRole('menuitem', { name: L.actions.complete }, WAIT));
+    const dialog = await screen.findByRole('alertdialog', {}, WAIT);
+    expect(dialog).toHaveTextContent(
+      L.completeConfirm.description
+        .replace('{{verdict}}', L.status.partial)
+        .replace('{{qty}}', '7'),
+    );
+    expect(calls('POST', 'inspections/ins1/complete')).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', { name: L.actions.complete }));
+    await waitFor(
+      () => expect(calls('POST', 'inspections/ins1/complete')).toHaveLength(1),
+      WAIT,
+    );
   });
 });

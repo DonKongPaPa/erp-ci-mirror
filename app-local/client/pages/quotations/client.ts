@@ -3,12 +3,15 @@ import type { ApiClient } from '@nocobase/app-client';
 import type { DocFile } from '#components/erp/doc-files';
 import type { EntityPage } from '#components/erp/list-state';
 
+import type { UnitCost } from '#lib/unit-cost';
+
 import type { LineInput } from '../orders/client.js';
 
 /**
  * 报价单端点客户端（R-022 波 1 的七条端点）。形状照 `quotation-schemas.ts`：
  * 列表行不带明细，详情带；客户只回编码与名称，经办人只回标识与姓名。
  * 六个合计由服务端算，表单只录原始输入，页面不另算一套、也不把合计塞进请求体。
+ * 明细行输入沿用订单行的列，只把 itemId 改为可选并加待定品名。
  */
 export type QuotationStatus = 'draft' | 'confirmed' | 'converted' | 'void';
 
@@ -23,7 +26,8 @@ export interface QuotationItem {
 export interface QuotationLine {
   readonly id: string;
   readonly quotationId: string;
-  readonly itemId: string;
+  readonly itemId: string | null;
+  readonly pendingItemName: string | null;
   readonly qty: number;
   readonly price: number | null;
   readonly deliveryDate: string | null;
@@ -33,7 +37,19 @@ export interface QuotationLine {
   readonly taxAmount: number | null;
   readonly taxIncludedAmount: number | null;
   readonly note: string | null;
-  readonly item: QuotationItem;
+  readonly item: QuotationItem | null;
+  /** R-133：只有持有 quotations.viewCost 的会话才拿到；服务端裁列后键不存在。 */
+  readonly unitCost?: UnitCost | null;
+}
+
+export interface UnitCostResult {
+  readonly unitCost: UnitCost | null;
+}
+
+/** R-135：报价明细的输入行，itemId 与 pendingItemName 二选一。 */
+export interface QuotationLineInput extends Omit<LineInput, 'itemId'> {
+  readonly itemId?: string | null;
+  readonly pendingItemName?: string | null;
 }
 
 export interface Quotation {
@@ -109,12 +125,12 @@ export interface QuotationWriteFields {
 }
 
 export interface CreateQuotationInput extends QuotationWriteFields {
-  readonly lines: readonly LineInput[];
+  readonly lines: readonly QuotationLineInput[];
 }
 
 /** 至少一项；改草稿时把可改的字段全带上。 */
 export interface UpdateQuotationInput extends QuotationWriteFields {
-  readonly lines?: readonly LineInput[];
+  readonly lines?: readonly QuotationLineInput[];
 }
 
 export interface ConvertResult {
@@ -145,9 +161,11 @@ function writeFields(input: QuotationWriteFields): Record<string, unknown> {
   );
 }
 
-function lineFields(line: LineInput): Record<string, unknown> {
+function lineFields(line: QuotationLineInput): Record<string, unknown> {
   return {
-    itemId: line.itemId,
+    // 待定行没有物料：不送空 itemId，否则被服务端的 id 形状校验挡下。
+    ...(line.itemId ? { itemId: line.itemId } : {}),
+    ...(line.pendingItemName ? { pendingItemName: line.pendingItemName } : {}),
     qty: line.qty,
     ...Object.fromEntries(
       Object.entries({

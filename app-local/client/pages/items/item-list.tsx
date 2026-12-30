@@ -469,6 +469,7 @@ export function ItemList({
   return (
     <>
       <EntityTable
+        rowLink={(row) => (list.skeleton ? undefined : detailLink(row.original, location.search))}
         list={list}
         columns={visibleColumns}
         canManage={canManage}

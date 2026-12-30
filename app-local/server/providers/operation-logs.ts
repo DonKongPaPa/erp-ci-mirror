@@ -11,7 +11,11 @@ import {
 } from '@nocobase/service-provider';
 import type { Knex } from 'knex';
 
-import type { OperationLogDocType } from '../operation-logs-resources.js';
+import { WRITE_ENDPOINT_REGISTRY } from '../operation-log-registry.js';
+import {
+  OPERATION_LOG_DOC_TYPES,
+  type OperationLogDocType,
+} from '../operation-logs-resources.js';
 
 /**
  * R-079 两个读端点的查询服务。只查 operation_logs，先授权（在路由上做）后读内容；
@@ -46,6 +50,70 @@ export interface OperationLogQuery {
   readonly to?: string;
   readonly docType?: string;
   readonly action?: string;
+  readonly q?: string;
+  readonly order?: 'asc' | 'desc';
+}
+
+export interface OperationLogOptions {
+  readonly docTypes: readonly string[];
+  readonly actions: readonly string[];
+}
+
+/**
+ * 时间筛选值的换算：`YYYY-MM-DD` 按 Asia/Shanghai 自然日（与 party-profiles 的日界同一写法）
+ * 取当天 00:00:00 与次日 00:00:00 前 1 毫秒；带时区偏移、精确到秒的 ISO 时刻止点含该秒全部
+ * 记录（+999 毫秒）。格式不对返回 undefined。
+ */
+const DAY_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/u;
+const ISO_SECOND =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:?\d{2})$/u;
+
+function validUtcDay(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day
+  );
+}
+
+export interface OperationLogTimeBound {
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
+export function parseOperationLogTimeBound(
+  value: string,
+): OperationLogTimeBound | undefined {
+  const day = DAY_ONLY.exec(value);
+  if (day) {
+    const year = Number(day[1]);
+    const month = Number(day[2]);
+    const date = Number(day[3]);
+    if (!validUtcDay(year, month, date)) return undefined;
+    const startMs = Date.parse(`${value}T00:00:00+08:00`);
+    if (Number.isNaN(startMs)) return undefined;
+    return { startMs, endMs: startMs + 86_400_000 - 1 };
+  }
+  const instant = ISO_SECOND.exec(value);
+  if (!instant) return undefined;
+  const year = Number(instant[1]);
+  const month = Number(instant[2]);
+  const dayOfMonth = Number(instant[3]);
+  const hour = Number(instant[4]);
+  const minute = Number(instant[5]);
+  const second = Number(instant[6]);
+  if (
+    !validUtcDay(year, month, dayOfMonth) ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  )
+    return undefined;
+  const startMs = Date.parse(value);
+  if (Number.isNaN(startMs)) return undefined;
+  return { startMs, endMs: startMs + 999 };
 }
 
 interface LogRow {
@@ -106,6 +174,7 @@ export interface OperationLogService {
     legacyDocType?: string,
   ): Promise<OperationLogPage>;
   query(query: OperationLogQuery, page: number, pageSize: number): Promise<OperationLogPage>;
+  options(): OperationLogOptions;
 }
 
 export class DatabaseOperationLogService implements OperationLogService {
@@ -160,6 +229,13 @@ export class DatabaseOperationLogService implements OperationLogService {
     return await this.pageOf(base, page, pageSize);
   }
 
+  public options(): OperationLogOptions {
+    return {
+      docTypes: Object.keys(OPERATION_LOG_DOC_TYPES).sort(),
+      actions: [...new Set(WRITE_ENDPOINT_REGISTRY.map((row) => row.action))].sort(),
+    };
+  }
+
   public async query(
     query: OperationLogQuery,
     page: number,
@@ -170,15 +246,34 @@ export class DatabaseOperationLogService implements OperationLogService {
     if (query.actorId !== undefined) base = base.where('actor_id', query.actorId);
     if (query.docType !== undefined) base = base.where('doc_type', query.docType);
     if (query.action !== undefined) base = base.where('action', query.action);
-    if (query.from !== undefined) base = base.where('at', '>=', query.from);
-    if (query.to !== undefined) base = base.where('at', '<=', query.to);
-    return await this.pageOf(base, page, pageSize);
+    if (query.from !== undefined) {
+      const bound = parseOperationLogTimeBound(query.from);
+      if (bound !== undefined)
+        base = base.where('at', '>=', new Date(bound.startMs).toISOString());
+    }
+    if (query.to !== undefined) {
+      const bound = parseOperationLogTimeBound(query.to);
+      if (bound !== undefined)
+        base = base.where('at', '<=', new Date(bound.endMs).toISOString());
+    }
+    const q = query.q?.trim() ?? '';
+    if (q !== '') {
+      const needle = q.toLowerCase();
+      base = base.where((builder) => {
+        builder
+          .whereRaw("STRPOS(LOWER(COALESCE(doc_no, '')), ?) > 0", [needle])
+          .orWhereRaw("STRPOS(LOWER(COALESCE(reason, '')), ?) > 0", [needle])
+          .orWhereRaw("STRPOS(LOWER(COALESCE(actor_name, '')), ?) > 0", [needle]);
+      });
+    }
+    return await this.pageOf(base, page, pageSize, query.order ?? 'desc');
   }
 
   private async pageOf(
     base: Knex.QueryBuilder,
     page: number,
     pageSize: number,
+    order: 'asc' | 'desc' = 'desc',
   ): Promise<OperationLogPage> {
     const countRow = (await base
       .clone()
@@ -188,8 +283,8 @@ export class DatabaseOperationLogService implements OperationLogService {
     const total = Number(countRow?.count ?? 0);
     const rows = (await base
       .clone()
-      .orderBy('at', 'desc')
-      .orderBy('id', 'desc')
+      .orderBy('at', order)
+      .orderBy('id', order)
       .limit(pageSize)
       .offset((page - 1) * pageSize)) as LogRow[];
     return {

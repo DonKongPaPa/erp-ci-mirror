@@ -1,4 +1,4 @@
-import { useApiClient, useToaster } from '@nocobase/app-client';
+import { ApiClientError, useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { AlertTriangle } from 'lucide-react';
@@ -97,13 +97,20 @@ export default function ApprovalDetailPage(): ReactElement {
     const next = new URLSearchParams(searchParams);
     next.delete('task');
     next.delete('from');
+    next.delete('fromId');
     const text = next.toString();
     return text ? `?${text}` : '';
   }, [searchParams]);
+  const from = searchParams.get('from');
+  const fromId = searchParams.get('fromId') ?? '';
   const backTo =
-    searchParams.get('from') === 'tasks'
+    from === 'tasks'
       ? '/approvals/tasks'
-      : '/approvals/mine';
+      : from === 'purchaseRequests' && fromId !== ''
+        ? `/purchase-requests/${encodeURIComponent(fromId)}`
+        : from === 'financeRequests' && fromId !== ''
+          ? `/finance-requests/${encodeURIComponent(fromId)}`
+          : '/approvals/mine';
   const available = new Set(detail?.available ?? []);
   // 兼容 lifecycle 的转移名（sendBack / addSign），服务端给的是写端点同名动作。
   const hasReview = (name: (typeof REVIEW_AVAILABLE)[number] | 'addSign') =>
@@ -149,6 +156,29 @@ export default function ApprovalDetailPage(): ReactElement {
     };
   }, [canReview, client, detailId, urlTaskMatches]);
 
+  const toastTitle = (kind: SimpleAction | Picker): string => {
+    switch (kind) {
+      case 'approve':
+        return t('approvals.actions.approveSaved');
+      case 'reject':
+        return t('approvals.actions.rejectSaved');
+      case 'return':
+        return t('approvals.actions.returnSaved');
+      case 'delegate':
+        return t('approvals.actions.delegateSaved');
+      case 'add':
+        return t('approvals.actions.addSignSaved');
+      case 'withdraw':
+        return t('approvals.actions.withdrawSaved');
+      case 'abort':
+        return t('approvals.actions.abortSaved');
+      case 'resubmit':
+        return t('approvals.actions.resubmitSaved');
+      default:
+        return t('approvals.actions.saved');
+    }
+  };
+
   const run = async (
     kind: SimpleAction | Picker,
     body: ActionBody & {
@@ -189,7 +219,7 @@ export default function ApprovalDetailPage(): ReactElement {
       }
       setAction(undefined);
       setPicker(undefined);
-      toaster.show({ type: 'success', title: t('approvals.actions.saved') });
+      toaster.show({ type: 'success', title: toastTitle(kind) });
       request.reload();
     } catch (next) {
       setError(errorText(next, t));
@@ -205,7 +235,7 @@ export default function ApprovalDetailPage(): ReactElement {
     try {
       await client.assign(detail.id, { toUserId, reason });
       setAssignOpen(false);
-      toaster.show({ type: 'success', title: t('approvals.actions.saved') });
+      toaster.show({ type: 'success', title: t('approvals.actions.assignSaved') });
       request.reload();
     } catch (next) {
       setError(errorText(next, t));
@@ -369,12 +399,20 @@ export default function ApprovalDetailPage(): ReactElement {
             <Card>
               <CardContent className='text-sm text-muted-foreground'>
                 {request.error
-                  ? errorText(request.error, t)
+                  ? request.error instanceof ApiClientError &&
+                    request.error.status === 404
+                    ? t('approvals.detail.outOfScope')
+                    : errorText(request.error, t)
                   : t('approvals.detail.notFound')}
               </CardContent>
             </Card>
           ) : (
             <div className='flex flex-col gap-4'>
+              {detail.status === 'approved' ? (
+                <p role='status' className='text-sm text-muted-foreground'>
+                  {t('approvals.detail.approvedNotice')}
+                </p>
+              ) : null}
               {!canSubmit && !canReview && !canAssign ? (
                 <p role='status' className='text-sm text-muted-foreground'>
                   {t('approvals.detail.noAccess')}

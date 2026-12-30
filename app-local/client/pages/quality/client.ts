@@ -8,10 +8,13 @@ export interface QualityMessage {
   externalId: string | null;
   senderName: string | null;
   senderContact: string | null;
+  senderGroupId?: string | null;
   content: string;
   rawContentType: string;
   receivedAt: string;
   status: string;
+  bizDocType?: string | null;
+  bizDocNo?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -140,14 +143,20 @@ export interface TicketReviewRecord {
   createdAt: string;
 }
 
+/**
+ * 流转日志的一行，形状照服务端 lifecycle 的 TransitionEntry（G28 对齐字段名）：
+ * `transition/from/to/actorId/at/input`，服务端另解析出 `actorName`。
+ */
 export interface TicketTransitionRecord {
   id: string;
-  name: string;
-  fromState: string | null;
-  toState: string;
-  /** 服务端解析好的操作人姓名；解析不到为 null。 */
-  actorName: string | null;
-  createdAt: string;
+  transition: string;
+  from: string | null;
+  to: string;
+  actorId: string;
+  /** 服务端解析好的操作人姓名；解析不到是中性占位 `—`。 */
+  actorName?: string | null;
+  at: string;
+  input?: Record<string, unknown> | null;
 }
 
 export interface TicketDetail {
@@ -157,8 +166,67 @@ export interface TicketDetail {
   transitions: readonly TicketTransitionRecord[];
 }
 
+/** R-003：工单只读来源单据的三种类型（采购订单本片不做查询）。 */
+export type QualitySourceDocType =
+  | 'sales_order'
+  | 'receivable_recon'
+  | 'sales_return';
+
+export interface QualitySourceOrderLine {
+  itemCode: string;
+  itemName: string;
+  qty: number;
+  shippedQty: number;
+  returnedQty: number;
+}
+
+export interface QualitySourceOrderSummary {
+  type: 'sales_order';
+  docNo: string;
+  orderDate: string;
+  status: string;
+  customerName: string | null;
+  lines: readonly QualitySourceOrderLine[];
+}
+
+export interface QualitySourceReconSummary {
+  type: 'receivable_recon';
+  docNo: string;
+  reconDate: string;
+  status: string;
+  customerName: string | null;
+  outDocNos: readonly string[];
+  returnDocNos: readonly string[];
+}
+
+export interface QualitySourceReturnLine {
+  itemCode: string;
+  itemName: string;
+  returnQty: number;
+}
+
+export interface QualitySourceReturnSummary {
+  type: 'sales_return';
+  docNo: string;
+  returnDate: string;
+  status: string;
+  customerName: string | null;
+  lines: readonly QualitySourceReturnLine[];
+}
+
+export type QualitySourceDoc =
+  | QualitySourceOrderSummary
+  | QualitySourceReconSummary
+  | QualitySourceReturnSummary;
+
+export interface FeedbackSourceDoc {
+  bizDocType: string | null;
+  bizDocNo: string | null;
+}
+
 /** 帮手里的相似工单：只回六列，不回描述（那里面是客户的正文）。 */
 export interface SimilarTicket {
+  id: string;
   code: string;
   title: string;
   category: string | null;
@@ -167,14 +235,21 @@ export interface SimilarTicket {
   closedAt: string | null;
 }
 
+/** 处理建议：服务端给对象形状（text 是正文，source 以后用）；没有建议时 text 是空串。 */
+export interface TicketSuggestion {
+  text: string;
+  source: string | null;
+}
+
 /**
  * 帮手的返回：相似的工单，外加一段处理建议。处理建议要等模型接入，
- * 开关关着时 `suggestion` 是空的、`engine` 是 `none` —— 页面如实显示「等模型接入」。
+ * 开关关着时服务端回 `{ text: '', source: null }`、`engine` 是 `none` ——
+ * 页面如实显示「等模型接入」。`suggestion` 也容忍 null。
  */
 export interface TicketAssist {
   similar: readonly SimilarTicket[];
-  suggestion: string | null;
-  engine: string;
+  suggestion: TicketSuggestion | null;
+  engine: 'none' | 'model';
 }
 
 /** 搜同事的一行：标识、姓名、用户名三列；没有邮箱、手机号。 */
@@ -206,13 +281,6 @@ export interface ListResult<T> {
 }
 
 /** 部门树节点的页面用子集：只取标识、显示名与停用标记，其余字段不进页面。 */
-export interface DepartmentOptionNode {
-  id: string;
-  title: string;
-  active: boolean;
-  children: readonly DepartmentOptionNode[];
-}
-
 /** 在用部门的窄清单里的一行：只有标识与显示名。 */
 export interface TicketDepartmentOption {
   id: string;
@@ -246,19 +314,6 @@ export class QualityClient {
   }
 
   /**
-   * 部门树（R-012）：工单卡的责任部门筛选从这里来（筛选是对持「查看」的人开放）。
-   * 调用者没有「查看部门」授权时端点回 403，调用方按空选项处理。
-   */
-  async listDepartmentTree(): Promise<readonly DepartmentOptionNode[]> {
-    const { data } = await this.api.request<{
-      data: readonly DepartmentOptionNode[];
-    }>({
-      path: 'departments/tree',
-    });
-    return data;
-  }
-
-  /**
    * 在用部门的窄清单：只回标识与显示名两列。派单、转派与派单规则的部门下拉
    * 从这里来；持「处理」或「处理工单」即可调，读不到时页面给一句说明。
    */
@@ -275,6 +330,39 @@ export class QualityClient {
   async getTicket(ticketId: string): Promise<TicketDetail> {
     const { data } = await this.api.request<{ data: TicketDetail }>({
       path: `quality/tickets/${encodeURIComponent(ticketId)}`,
+    });
+    return data;
+  }
+
+  /**
+   * R-003：读一张反馈单的业务单据类型与业务单号两列。
+   * 走已有的反馈维护端点（持「维护反馈单」即可），只把这两列带回页面。
+   */
+  async feedbackSourceDoc(feedbackId: string): Promise<FeedbackSourceDoc> {
+    const { data } = await this.api.request<{
+      data: { bizDocType?: string | null; bizDocNo?: string | null };
+    }>({
+      path: `quality/feedbacks/${encodeURIComponent(feedbackId)}`,
+    });
+    return {
+      bizDocType: data.bizDocType ?? null,
+      bizDocNo: data.bizDocNo ?? null,
+    };
+  }
+
+  /**
+   * R-003：按类型与单号精确查来源单据的最小摘要；查不到是 null。
+   * 端点外层要 fqc.ticket，内层按类型要对应资源的 qualitySourceView。
+   */
+  async sourceDoc(
+    type: QualitySourceDocType,
+    no: string,
+  ): Promise<QualitySourceDoc | null> {
+    const { data } = await this.api.request<{
+      data: QualitySourceDoc | null;
+    }>({
+      path: 'quality/tickets/source-doc',
+      query: { type, no },
     });
     return data;
   }

@@ -265,6 +265,7 @@ export default function QualityPage(): ReactElement {
 
         <ScreeningsCard
           screenings={screenings}
+          messages={messages}
           error={screeningsError}
           canHandle={handleAccess.can}
           handlePending={handleAccess.isPending}

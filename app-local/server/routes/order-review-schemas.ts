@@ -95,6 +95,9 @@ const OrderReview = z.object({
 const LedgerSegment = z.object({
   status: z.string().nullable(), qty: z.number().nullable(), total: z.number().nullable(),
 });
+const ShippingSegment = LedgerSegment.extend({
+  shippedQty: z.number(), returnedQty: z.number(), netShippedQty: z.number(),
+});
 const LedgerRow = z.object({
   salesOrderId: z.string(), orderNo: z.string(), orderDate: z.string(), status: z.string(),
   customer: CustomerRef.nullable(),
@@ -105,7 +108,7 @@ const LedgerRow = z.object({
     confirmedDeliveryDate: z.string().nullable(), reviewer: PersonRef.nullable(),
   }),
   purchase: LedgerSegment, production: LedgerSegment, receipt: LedgerSegment,
-  shipping: LedgerSegment, payment: LedgerSegment,
+  shipping: ShippingSegment, payment: LedgerSegment,
   overdue: z.boolean(), overdueDays: z.number().nullable(), upcoming: z.boolean(),
 });
 const ReminderRow = z.object({

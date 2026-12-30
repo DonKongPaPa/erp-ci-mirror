@@ -12,6 +12,7 @@
  */
 import { useMemo } from 'react';
 
+import { ArchivePickerFilter } from './filter-panel.js';
 import { useOptionPage } from './options.js';
 import {
   SearchSelect,
@@ -27,13 +28,10 @@ interface WorkCenterRow {
 
 export type WorkCenterSelectProps = ArchiveSelectProps;
 
-export function WorkCenterSelect({
-  error: validationError,
-  ...props
-}: WorkCenterSelectProps) {
+function useWorkCenterChoices(enabled: boolean) {
   const { items, error, loading, reload } = useOptionPage<WorkCenterRow>(
     'work-centers?active=active',
-    true,
+    enabled,
   );
   const choices = useMemo<SearchChoice[]>(
     () =>
@@ -43,6 +41,14 @@ export function WorkCenterSelect({
       }),
     [items],
   );
+  return { choices, error, loading, reload };
+}
+
+export function WorkCenterSelect({
+  error: validationError,
+  ...props
+}: WorkCenterSelectProps) {
+  const { choices, error, loading, reload } = useWorkCenterChoices(true);
   return (
     <SearchSelect
       {...props}
@@ -51,6 +57,35 @@ export function WorkCenterSelect({
       loading={loading}
       loadError={error}
       onRetry={reload}
+    />
+  );
+}
+
+/** 筛选面板里的工作中心多选：选项来自同一份窄端点，控件是 ArchivePicker。 */
+export function WorkCenterPickerFilter({
+  id = 'work-center-picker',
+  label,
+  values,
+  unit,
+  onChange,
+  enabled = true,
+}: {
+  readonly id?: string;
+  readonly label: string;
+  readonly values: readonly string[];
+  readonly unit: string;
+  readonly onChange: (values: readonly string[]) => void;
+  readonly enabled?: boolean;
+}) {
+  const { choices } = useWorkCenterChoices(enabled);
+  return (
+    <ArchivePickerFilter
+      id={id}
+      label={label}
+      values={values}
+      choices={choices}
+      unit={unit}
+      onChange={onChange}
     />
   );
 }

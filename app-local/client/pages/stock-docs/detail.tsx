@@ -26,6 +26,7 @@ import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { LegacyDocLinks, LegacySourceBadge } from '#components/erp/legacy-docs';
 import { errorText, type Translate } from '#components/erp/messages';
+import { PendingButton } from '#components/pending-button';
 import { StatusBadge } from '#components/status-badge';
 import { useRecord } from '#components/erp/record';
 import { Button } from '#components/ui/button';
@@ -37,10 +38,18 @@ import { useAncestorSearch } from '../../routing/route-context.js';
 import { DOC_PRINT_PATHS, DOC_PRINT_REASON_PATHS } from '../doc-print/model.js';
 import { readPrintTrace } from '../doc-print/trace.js';
 
+import { partnerSideOfReason } from '../../../shared/partner-sides.js';
 import { StockDocsClient, type StockDoc, type StockDocLine } from './client.js';
 import type { StockKind } from './kind.js';
 import { stockKey, useLineStock } from './line-stock.js';
-import { isNotDraft, needsSource, STOCK_DOC_LIST_KEYS } from './model.js';
+import {
+  isManualOtherOut,
+  isNotDraft,
+  needsSource,
+  STOCK_DOC_LIST_KEYS,
+  stockDocErrorText,
+} from './model.js';
+import { APPROVAL_RESOURCE } from '../approvals/model.js';
 
 /** 详情交给盖在它上面的编辑子页的东西：面包屑的层级与重新取数。 */
 export interface StockDocDetailContext {
@@ -79,6 +88,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
   const write = useCan({ resource: INVENTORY_RESOURCE, action: 'stockWrite' });
   const posting = useCan({ resource: INVENTORY_RESOURCE, action: 'stockPost' });
   const voiding = useCan({ resource: INVENTORY_RESOURCE, action: 'stockVoid' });
+  const review = useCan({ resource: APPROVAL_RESOURCE, action: 'review' });
   const priceView = useCan({
     resource: INVENTORY_RESOURCE,
     action: 'stockPriceView',
@@ -116,8 +126,9 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
     reloadedForRef.current = traceKey;
     record.reload();
   }, [traceKey, record]);
-  // 出库草稿每一行旁边带现存量；入库单与其余状态不带。
-  const showHand = doc?.status === 'draft' && def.kind === 'out';
+  // 出库单（含已过账）每一行旁边带现存量：过账后仓管仍能在单据上直接核对库存变化；入库单不带。
+  const showHand = doc !== undefined && def.kind === 'out';
+  const stockCheck = doc?.status === 'draft';
   const hand = useLineStock(
     doc?.lines ?? NO_LINES,
     Boolean(showHand) && view.can,
@@ -188,9 +199,9 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
         // 单据已不是草稿（别处刚过账或作废）：按最新的一张重画，确认框关掉。
         setConfirm(undefined);
         record.reload();
-        toaster.show({ type: 'error', title: errorText(error, t) });
+        toaster.show({ type: 'error', title: stockDocErrorText(error, t) });
       } else {
-        setActionError(errorText(error, t));
+        setActionError(stockDocErrorText(error, t));
       }
     } finally {
       setBusy(false);
@@ -201,14 +212,36 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
     runRef.current = run;
   });
 
+  /** R-119 第二片：手工其他出库提交审批；成功后按最新一张重画。 */
+  const submitApproval = async (target: StockDoc): Promise<void> => {
+    setBusy(true);
+    try {
+      const saved = await client.submitApproval(target.id);
+      record.replaceData(saved);
+      toaster.show({
+        type: 'success',
+        title: t('stockDocs.approval.submittedToast'),
+      });
+    } catch (error) {
+      if (isNotDraft(error)) {
+        record.reload();
+      }
+      toaster.show({ type: 'error', title: errorText(error, t) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const stockOf = (line: StockDocLine): number =>
     hand.stock?.[stockKey(line)] ?? 0;
   // 超过现存量的行：标红，过账按钮不能用。现存量没读出来之前先不下结论。
-  const over = doc?.lines.filter((line) => line.qty > stockOf(line)) ?? [];
+  const over = stockCheck
+    ? doc.lines.filter((line) => line.qty > stockOf(line))
+    : [];
   // R1：销售出库过账必须有来源销售订单；R3：内部领用必须有领用部门与领用人。
   const needsTaker = doc?.reason === 'internal_use' && !(doc.takerDepartmentId && doc.takerUserId);
   const blocked =
-    (Boolean(showHand) && hand.stock !== undefined && over.length > 0) ||
+    (stockCheck && hand.stock !== undefined && over.length > 0) ||
     Boolean(doc && needsSource(doc)) ||
     needsTaker;
 
@@ -253,6 +286,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
       {
         id: 'qty',
         header: t('stockDocs.columns.qty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           <span className={NUMBER}>
             {formatQty(row.original.qty, locale)}
@@ -267,6 +301,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
       {
         id: 'baseQty',
         header: t('stockDocs.columns.baseQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           row.original.baseQty === null || row.original.baseQty === undefined
             ? DASH
@@ -289,26 +324,31 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
         {
           id: 'taxIncludedPrice',
           header: t('stockDocs.columns.taxIncludedPrice'),
+          meta: { card: 'keep' as const },
           cell: ({ row }) => money(row.original.taxIncludedPrice, locale, t),
         },
         {
           id: 'taxExcludedPrice',
           header: t('stockDocs.columns.taxExcludedPrice'),
+          meta: { card: 'keep' as const },
           cell: ({ row }) => money(row.original.taxExcludedPrice, locale, t),
         },
         {
           id: 'taxExcludedAmount',
           header: t('stockDocs.columns.taxExcludedAmount'),
+          meta: { card: 'keep' as const },
           cell: ({ row }) => money(row.original.taxExcludedAmount, locale, t),
         },
         {
           id: 'taxAmount',
           header: t('stockDocs.columns.taxAmount'),
+          meta: { card: 'keep' as const },
           cell: ({ row }) => money(row.original.taxAmount, locale, t),
         },
         {
           id: 'taxIncludedAmount',
           header: t('stockDocs.columns.taxIncludedAmount'),
+          meta: { card: 'keep' as const },
           cell: ({ row }) => money(row.original.taxIncludedAmount, locale, t),
         },
         {
@@ -334,6 +374,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
       {
         id: 'onHand',
         header: t('stockDocs.columns.onHand'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => {
           if (hand.stock === undefined)
             return (
@@ -342,15 +383,16 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
               </span>
             );
           const stock = hand.stock?.[stockKey(row.original)] ?? 0;
+          const overStock = stockCheck && row.original.qty > stock;
           return (
             <span
               className={
-                row.original.qty > stock
+                overStock
                   ? `${NUMBER} text-destructive`
                   : NUMBER
               }
             >
-              {row.original.qty > stock
+              {overStock
                 ? t('stockDocs.overBy', {
                     onHand: formatQty(stock, locale),
                     over: formatQty(row.original.qty - stock, locale),
@@ -362,7 +404,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
       },
     ];
     // stockOf 只读 hand.stock；lookup 的两个查找函数引用是稳定的。
-  }, [t, locale, lookup, showHand, hand.stock, priceView.can]);
+  }, [t, locale, lookup, showHand, stockCheck, hand.stock, priceView.can]);
 
   // 权限没落定、单据还没读到：先画页头与一句「加载中」。没有读的权限、读不到时各自说明。
   if (!doc)
@@ -400,7 +442,26 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
     );
 
   const draft = doc.status === 'draft';
-  const editing = draft && write.can;
+  const partnerSide = partnerSideOfReason(doc.reason);
+  const partnerLabel = partnerSide === 'suppliers'
+    ? t('partners.kind.supplier')
+    : partnerSide === 'customers'
+      ? t('partners.kind.customer')
+      : t('stockDocs.fields.partner');
+  const manualOtherOut = isManualOtherOut(doc);
+  const approvalPending =
+    doc.approvalStatus === 'submitted' || doc.approvalStatus === 'processing';
+  const approvalApproved = doc.approvalStatus === 'approved';
+  const approvalRejected =
+    doc.approvalStatus === 'rejected' || doc.approvalStatus === 'returned';
+  const approvalLocked = manualOtherOut && (approvalPending || approvalApproved);
+  const canSubmitApproval =
+    manualOtherOut &&
+    draft &&
+    posting.can &&
+    !approvalPending &&
+    !approvalApproved;
+  const editing = draft && write.can && !approvalLocked;
   const search = location.search;
   const fields: (DetailField | false)[] = [
     {
@@ -418,7 +479,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
       value: doc.docDate ?? formatDateTime(doc.createdAt, locale),
     },
     {
-      label: t(`stockDocs.${def.words}.partner`),
+      label: partnerLabel,
       value: doc.partner?.name ?? doc.partnerId,
     },
     {
@@ -559,8 +620,19 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
             {t('erp.actions.edit')}
           </Button>
         ) : null}
+        {canSubmitApproval ? (
+          <PendingButton
+            variant={approvalRejected ? 'outline' : 'default'}
+            busy={busy}
+            action='submit'
+            onClick={() => void submitApproval(doc)}
+          >
+            {t('stockDocs.approval.submit')}
+          </PendingButton>
+        ) : null}
         {posting.can ? (
           <Button
+            variant={canSubmitApproval && !approvalRejected ? 'outline' : 'default'}
             disabled={busy || blocked}
             onClick={() => setConfirm('post')}
             title={blocked ? t('stockDocs.shortage', { lines: over.length }) : undefined}
@@ -581,6 +653,7 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
       correction={{
         docType: 'stockDocs',
         docId: doc.id,
+        status: doc.status,
         editable: doc.status === 'draft',
         fields,
       }}
@@ -606,6 +679,26 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
           </DocumentStatusBar>
         ) : doc.status === 'void' ? (
           <DocumentStatusBar>{t('stockDocs.voidStatus')}</DocumentStatusBar>
+        ) : approvalPending ? (
+          <DocumentStatusBar tone='info'>
+            <span>{t('stockDocs.approval.pending')}</span>
+            {review.can && doc.approvalId ? (
+              <Link
+                to={`/approvals/${encodeURIComponent(doc.approvalId)}`}
+                className='font-medium underline-offset-4 hover:underline'
+              >
+                {t('stockDocs.approval.goApprove')}
+              </Link>
+            ) : null}
+          </DocumentStatusBar>
+        ) : approvalApproved ? (
+          <DocumentStatusBar tone='info'>
+            <span>{t('stockDocs.approval.approved')}</span>
+          </DocumentStatusBar>
+        ) : approvalRejected ? (
+          <DocumentStatusBar tone='warning'>
+            <span>{t('stockDocs.approval.rejected')}</span>
+          </DocumentStatusBar>
         ) : blocked ? (
           <DocumentStatusBar tone='destructive'>
             <span>
@@ -626,6 +719,10 @@ export function StockDocDetailPage({ def }: { readonly def: StockKind }): ReactE
                 {t('erp.actions.edit')}
               </Link>
             ) : null}
+          </DocumentStatusBar>
+        ) : manualOtherOut ? (
+          <DocumentStatusBar>
+            {t('stockDocs.approval.requiredHint')}
           </DocumentStatusBar>
         ) : (
           <DocumentStatusBar>{t(`stockDocs.${def.words}.draftStatus`)}</DocumentStatusBar>

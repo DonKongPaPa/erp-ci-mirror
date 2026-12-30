@@ -62,8 +62,10 @@ test('R-023 W3-3/4: 三个资源的动作与六角色授权逐条在，禁止的
     authz.compositeResources.list().find((entry) => entry.name === name)
       ?.actions.map((action) => action.name).sort();
   expect(byResource('internalProductionOrders')).toEqual(['complete', 'create', 'issue', 'update', 'view']);
-  // R-020 复刻波 3：工单上追加了仓管用的窄读动作。
-  expect(byResource('workOrders')).toEqual(['create', 'operate', 'receiptView', 'view']);
+  // R-020 复刻波 3：工单上追加了仓管用的窄读动作；R-099 设计更正追加一步完工检验并入库窄动作。
+  expect(byResource('workOrders')).toEqual([
+    'create', 'fqcAndReceive', 'operate', 'receiptView', 'view',
+  ]);
   expect(byResource('workReports')).toEqual(['create', 'post', 'view']);
 
   const sets = await authz.permissionSets.list();
@@ -75,10 +77,19 @@ test('R-023 W3-3/4: 三个资源的动作与六角色授权逐条在，禁止的
   expect(actions('planning', 'workOrders')).toEqual(['create', 'view']);
   expect(actions('production', 'workOrders')).toEqual(['operate', 'view']);
   expect(actions('production', 'workReports')).toEqual(['create', 'post', 'view']);
-  // R-020 复刻波 3：仓管另拿 workOrders.receiptView 窄读。
-  expect(actions('warehouse', 'workOrders')).toEqual(['receiptView', 'view']);
+  // R-020 复刻波 3：仓管另拿 workOrders.receiptView 窄读；R-099 设计更正：仓管再拿一步完工检验并入库的窄动作。
+  expect(actions('warehouse', 'workOrders')).toEqual([
+    'fqcAndReceive', 'receiptView', 'view',
+  ]);
   expect(actions('craft', 'workOrders')).toEqual(['view']);
   expect(actions('quality_inspector', 'workOrders')).toEqual(['view']);
+  for (const role of [
+    'planning', 'production', 'craft', 'quality_inspector', 'quality_manager',
+    'purchase', 'sales', 'staff', 'dept_manager',
+  ]) {
+    expect(actions(role, 'workOrders'), `${role} 不该拿到 workOrders.fqcAndReceive`)
+      .not.toContain('fqcAndReceive');
+  }
   expect(actions('quality_inspector', 'workReports')).toEqual(['view']);
   expect(actions('quality_manager', 'workReports')).toEqual(['view']);
   for (const role of ['purchase', 'sales', 'staff', 'dept_manager']) {

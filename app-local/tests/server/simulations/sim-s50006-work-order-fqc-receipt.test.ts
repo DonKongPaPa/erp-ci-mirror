@@ -8,7 +8,7 @@ import {
 } from '@nocobase/app-plugin-authentication/testing';
 import type { DatabaseConnection } from '@nocobase/db';
 import type { Knex } from 'knex';
-import { expect, it, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 
 import { createAppTest } from '../../helpers/test-app.js';
 import { createItem } from '../../helpers/inventory.js';
@@ -279,8 +279,8 @@ test('第2步 FQC 完成后按可入库数量生成并过账入库单，成品�
 // SIM-F1：见合并请求正文『模拟发现』。能力缺口：工单详情没有「已入库数量」，做完入库也无法回查进度。
 test.todo('SIM-F1：S-50-006 第3步 完工入库后工单已入库数量随库存同步更新');
 
-// SIM-F2：见合并请求正文『模拟发现』。FQC 只认已过账的完工入库单，不能按故事顺序从已完工工单直接检验。
-it.fails('SIM-F2：S-50-006 第2步 FQC 应能从已完工工单直接建成品检验', async ({
+// SIM-F2（R-099 已修）：从完工工单直接建成品检验；来源放开到末道工序已有过账报工的工单。
+test('SIM-F2：S-50-006 第2步 FQC 应能从已完工工单直接建成品检验', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -302,7 +302,7 @@ it.fails('SIM-F2：S-50-006 第2步 FQC 应能从已完工工单直接建成品�
       samplingQualifiedQty: 0,
     }],
   }));
-  expect(created.status, '从工单建 FQC 应可用（当前会 422）').toBe(201);
+  expect(created.status, '从工单建 FQC 应可用').toBe(201);
 });
 
 test('第4步 入库超过末道工序累计良品数被拦，数据不变', async ({

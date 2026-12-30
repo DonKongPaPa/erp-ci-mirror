@@ -31,7 +31,10 @@ import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { LegacyDocLinks, LegacySourceBadge } from '#components/erp/legacy-docs';
 import { OperationLogPanel } from '#components/erp/operation-log-panel';
 import { errorText } from '#components/erp/messages';
+import { LongText } from '#components/long-text';
 import { PendingButton } from '#components/pending-button';
+import { StatusBadge } from '#components/status-badge';
+import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { TableCell } from '#components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
@@ -47,18 +50,42 @@ import {
 import { PurchaseOrderLedgerPanel } from '../purchase-orders/ledger.js';
 import {
   SALES_LEDGER_TABS,
+  useSalesIssueDoc,
   type SalesLedgerTab,
 } from '../sales-orders/ledger-model.js';
 import { SalesOrderLedgerPanel } from '../sales-orders/ledger.js';
-import { OrdersClient, type Order, type OrderLine, type PurchaseOption } from './client.js';
+import { CustomerDocActions } from '../doc-print/customer-actions.js';
+import {
+  OrdersClient,
+  type CustomerConfirmationInput,
+  type Order,
+  type OrderLine,
+  type PurchaseOption,
+} from './client.js';
+import {
+  ClearCustomerConfirmDialog,
+  CustomerConfirmDialog,
+} from './customer-confirm-dialog.js';
+import { confirmMethodLabel, confirmMethodOf } from './customer-confirm.js';
 import { PurchaseFromSalesDialog } from './purchase-from-sales-picker.js';
+import { OrderPurchaseRequestsPanel } from './purchase-requests-panel.js';
 import { OrderReviewPanel } from './order-review-panel.js';
 import { SalesTodoPanel } from './sales-todo-panel.js';
 import { useReviewAccess } from './review-access.js';
 import { useOrder } from './record.js';
 import { Dash, ItemCell, OrderStatusBadge } from './fields.js';
 import { ORDER_LIST_KEYS, SALES, type OrderKindDef } from './kinds.js';
-import { formatAmount, formatDateTime, formatNumber } from './model.js';
+import {
+  countItemLines,
+  formatAmount,
+  formatDateTime,
+  formatNumber,
+  hasPriceWithoutTaxRate,
+  isAllWarehouses,
+  round4,
+  validateOrderStructure,
+} from './model.js';
+import { OnHandQtyCell, StockSatisfactionCell } from './stock-satisfaction.js';
 import {
   useReferencePage,
   type Item,
@@ -130,6 +157,7 @@ export function OrderDetailPage({
   const {
     view,
     priceView,
+    stockBalanceView,
     update,
     submit,
     cancel,
@@ -139,6 +167,8 @@ export function OrderDetailPage({
     // SIMU-F06（D-077）：来源请购单回链只给持请购单窄读的会话；没有动作的只画
     // 一句不带编号的「请购单」。链接只做导航，目标页面的授权由服务端把守。
     requestView,
+    // R-130 第一片：订单详情与评审面板的「提请购」入口按请购单建单动作显隐。
+    requestCreate,
     // RS-PUR-023：绑定上游要同时有采购写权限和销售订单窄读权限，按最窄范围。
     salesPurchaseOptions,
     // R-021 条目 11：五个台账页签各自复用调用者已有的读动作，没有动作就没有页签；
@@ -149,6 +179,8 @@ export function OrderDetailPage({
     inspectionOrdersView,
     purchaseReturnsView,
     printPurchase,
+    printSalesIssue,
+    printSalesOrder,
     // 下游动作按钮按对应的建单动作显隐。
     returnCreate,
     inspectionCreate,
@@ -169,6 +201,11 @@ export function OrderDetailPage({
   } = useCanAll([
     { key: 'view', resource: def.resource, action: 'view' },
     { key: 'priceView', resource: def.resource, action: 'viewPrice' },
+    {
+      key: 'stockBalanceView',
+      resource: { type: 'composite', id: 'inventory' },
+      action: 'balanceView',
+    },
     { key: 'update', resource: def.resource, action: 'update' },
     { key: 'submit', resource: def.resource, action: 'submit' },
     { key: 'cancel', resource: def.resource, action: 'cancel' },
@@ -184,6 +221,7 @@ export function OrderDetailPage({
       action: 'warehouseView',
     },
     { key: 'requestView', resource: PURCHASE_REQUESTS_RESOURCE, action: 'view' },
+    { key: 'requestCreate', resource: PURCHASE_REQUESTS_RESOURCE, action: 'create' },
     { key: 'salesPurchaseOptions', resource: SALES.resource, action: 'purchaseOptions' },
     {
       key: 'stockDocsView',
@@ -213,6 +251,16 @@ export function OrderDetailPage({
     {
       key: 'printPurchase',
       resource: { type: 'composite', id: 'docPrintPurchaseReceipt' },
+      action: 'print',
+    },
+    {
+      key: 'printSalesIssue',
+      resource: { type: 'composite', id: 'docPrintSalesIssue' },
+      action: 'print',
+    },
+    {
+      key: 'printSalesOrder',
+      resource: { type: 'composite', id: 'docPrintSalesOrder' },
       action: 'print',
     },
     {
@@ -338,6 +386,11 @@ export function OrderDetailPage({
     def.id === 'purchase' && printPurchase.can && stockDocsView.can && orderId !== '',
   );
   const printDocNo = receiptDocs.rows[0]?.docNo;
+  // 小修片 A 第 5 条：销售没有库存单据读授权，按订单 id 走一个只回 docNo 的窄读端点。
+  const salesIssueDocNo = useSalesIssueDoc(
+    orderId,
+    def.id === 'sales' && printSalesIssue.can && orderId !== '',
+  );
 
   const owner = useResolvedPath('..').pathname;
   const listLevel = {
@@ -356,8 +409,29 @@ export function OrderDetailPage({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  // R-120 第一片：详情页提交前的本地结构检查（往来单位、行数、数量、无重复）。
+  // 草稿被补齐保存后记录版本变化：上一次被拦留下的缺项红框按当前版本不再显示。
+  const orderVersion = `${order?.id ?? ''}:${order?.updatedAt ?? ''}`;
+  const [submitCheck, setSubmitCheck] = useState<{
+    readonly version: string;
+    readonly issues: readonly string[];
+  }>();
+  const submitIssues = submitCheck?.version === orderVersion ? submitCheck.issues : [];
   const [filesBusy, setFilesBusy] = useState(false);
   const [fileError, setFileError] = useState<string>();
+  // R-134：提交时的确认框（采购订单下单 / 销售订单的客户确认）、登记 / 修改 / 清除，以及撤回提交。
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
+  const [submitDialogOpen, setSubmitDialogOpen] = useState(false);
+  const [submitDialogError, setSubmitDialogError] = useState<string>();
+  const [confirmDialog, setConfirmDialog] = useState<'register' | 'edit' | null>(null);
+  const [confirmDialogBusy, setConfirmDialogBusy] = useState(false);
+  const [confirmDialogError, setConfirmDialogError] = useState<string>();
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const [clearError, setClearError] = useState<string>();
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [withdrawBusy, setWithdrawBusy] = useState(false);
+  const [withdrawError, setWithdrawError] = useState<string>();
   // RS-PUR-023：上游销售订单的绑定与打印状态都只改记录本身，不改订单明细。
   const [pickingUpstream, setPickingUpstream] = useState(false);
   const [upstreamBusy, setUpstreamBusy] = useState(false);
@@ -415,9 +489,21 @@ export function OrderDetailPage({
     }
   };
 
+  const checkSubmitStructure = (): boolean => {
+    if (!order) return false;
+    const issues = validateOrderStructure(
+      order,
+      t(`${def.l}.partnerLabel`),
+      t,
+    );
+    setSubmitCheck({ version: orderVersion, issues });
+    return issues.length === 0;
+  };
+
   /** 提交（下单 / 确认）与取消订单。草稿取消直接确认、已提交必填原因；错写在框里。 */
   const act = async (action: 'submit' | 'cancel', reason?: string): Promise<void> => {
     if (!order) return;
+    if (action === 'submit' && !checkSubmitStructure()) return;
     setBusy(true);
     setActionError(undefined);
     try {
@@ -442,9 +528,117 @@ export function OrderDetailPage({
     }
   };
 
+  /** R-134：销售确认的提交；选「还没确认，先提交」时 confirmation 为 undefined。 */
+  const submitWithConfirmation = async (
+    confirmation: CustomerConfirmationInput | undefined,
+  ): Promise<void> => {
+    if (!order) return;
+    if (!checkSubmitStructure()) return;
+    setBusy(true);
+    setSubmitDialogError(undefined);
+    try {
+      await client.submit(order.id, confirmation);
+      toaster.show({
+        type: 'success',
+        title: t(`${def.l}.submittedToast`, { name: order.orderNo }),
+      });
+      setSubmitDialogOpen(false);
+    } catch (next) {
+      setSubmitDialogError(errorText(next, t));
+    } finally {
+      setBusy(false);
+      record.reload();
+    }
+  };
+
+  /** R-134：详情里的登记 / 修改客户确认。 */
+  const saveConfirmation = async (
+    confirmation: CustomerConfirmationInput | undefined,
+  ): Promise<void> => {
+    if (!order || confirmation === undefined) return;
+    setConfirmDialogBusy(true);
+    setConfirmDialogError(undefined);
+    try {
+      await client.recordCustomerConfirmation(order.id, confirmation);
+      toaster.show({
+        type: 'success',
+        title: t(
+          confirmDialog === 'edit'
+            ? 'salesOrders.customerConfirm.updatedToast'
+            : 'salesOrders.customerConfirm.registeredToast',
+        ),
+      });
+      setConfirmDialog(null);
+    } catch (next) {
+      setConfirmDialogError(errorText(next, t));
+    } finally {
+      setConfirmDialogBusy(false);
+      record.reload();
+    }
+  };
+
+  const clearConfirmation = async (reason: string): Promise<void> => {
+    if (!order) return;
+    setClearBusy(true);
+    setClearError(undefined);
+    try {
+      await client.clearCustomerConfirmation(order.id, reason);
+      toaster.show({
+        type: 'success',
+        title: t('salesOrders.customerConfirm.clearedToast'),
+      });
+      setClearOpen(false);
+    } catch (next) {
+      setClearError(errorText(next, t));
+    } finally {
+      setClearBusy(false);
+      record.reload();
+    }
+  };
+
+  const withdrawSubmission = async (reason: string): Promise<void> => {
+    if (!order) return;
+    setWithdrawBusy(true);
+    setWithdrawError(undefined);
+    try {
+      await client.withdrawSubmit(order.id, reason);
+      toaster.show({
+        type: 'success',
+        title: t('salesOrders.customerConfirm.withdrawnToast', {
+          name: order.orderNo,
+        }),
+      });
+      setWithdrawOpen(false);
+    } catch (next) {
+      setWithdrawError(errorText(next, t));
+    } finally {
+      setWithdrawBusy(false);
+      record.reload();
+    }
+  };
+
+  const confirmFiles = useMemo(
+    () => (order?.files ?? []).filter((file) => file.category === 'customer_confirmation'),
+    [order?.files],
+  );
+  const confirmationInitial =
+    order?.customerConfirmedAt
+      ? {
+          method: confirmMethodOf(order.customerConfirmMethod),
+          confirmedAt: order.customerConfirmedAt,
+          note: order.customerConfirmNote,
+          files: confirmFiles,
+        }
+      : undefined;
+
   const itemsById = useMemo(
     () => new Map((items.items ?? []).map((item) => [item.id, item] as const)),
     [items.items],
+  );
+  const stockAllWarehouses = isAllWarehouses(order?.lines ?? []);
+  const itemLineCounts = useMemo(
+    () => countItemLines(order?.lines ?? []),
+    [order?.lines],
   );
   const columns = useMemo<ColumnDef<OrderLine>[]>(() => {
     // RS-SAL-005：销售明细画只读图片列（复刻清单），采购清单 :134 不含图片列。
@@ -522,8 +716,44 @@ export function OrderDetailPage({
       {
         id: 'qty',
         header: t('orderDocs.fields.qty'),
+        // G02：手机明细卡保留数量，不占默认字段名额。
+        meta: { card: 'keep' as const },
         cell: ({ row }) => number(row.original.qty, locale),
       },
+      ...(def.id === 'sales'
+        ? [{
+            id: 'stockSatisfaction',
+            header: stockAllWarehouses
+              ? t('orderDocs.fields.stockSatisfactionAllWarehouses')
+              : t('orderDocs.fields.stockSatisfaction'),
+            meta: {
+              card: 'keep' as const,
+              // G02：完整列头在 375 宽的两列卡格里会把值挤出去，手机卡用短标签。
+              cardLabel: t(
+                stockAllWarehouses
+                  ? 'orderDocs.fields.stockSatisfactionAllWarehousesCard'
+                  : 'orderDocs.fields.stockSatisfactionCard',
+              ),
+            },
+            cell: ({ row }: { readonly row: { readonly original: OrderLine } }) => (
+              <StockSatisfactionCell
+                value={row.original.stockSatisfaction}
+                sameItemLines={itemLineCounts.get(row.original.itemId) ?? 1}
+                purchaseRequestedQty={row.original.purchaseRequestedQty}
+              />
+            ),
+          }]
+        : []),
+      ...(def.id === 'sales' && stockBalanceView.can
+        ? [{
+            id: 'onHandQty',
+            header: t('orderDocs.fields.onHandQty'),
+            meta: { card: 'keep' as const },
+            cell: ({ row }: { readonly row: { readonly original: OrderLine } }) => (
+              <OnHandQtyCell value={row.original.onHandQty} />
+            ),
+          }]
+        : []),
       // RS-SAL-005：三列只记录，不参与数量与金额；老单据没有值时画横线。
       {
         id: 'unitRelation',
@@ -533,6 +763,7 @@ export function OrderDetailPage({
       {
         id: 'baseQty',
         header: t('orderDocs.fields.baseQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => number(row.original.baseQty, locale),
       },
       {
@@ -550,16 +781,52 @@ export function OrderDetailPage({
         header: t('orderDocs.fields.deliveryDate'),
         cell: ({ row }) => row.original.deliveryDate ?? <Dash />,
       },
-      {
-        id: 'done',
-        header: t(`${def.l}.actions.done`),
-        cell: ({ row }) => number(row.original.doneQty, locale),
-      },
-      {
-        id: 'remaining',
-        header: t(`${def.l}.actions.remaining`),
-        cell: ({ row }) => number(row.original.remainingQty, locale),
-      },
+      ...(def.id === 'sales'
+        ? [
+            {
+              id: 'shippedQty',
+              header: t('orderDocs.fields.shippedQty'),
+              // R-022 补记：手机/窄屏的明细卡片也保留这三个数（不占默认六字段名额）。
+              meta: { card: 'keep' as const },
+              cell: ({ row }: { readonly row: { readonly original: OrderLine } }) =>
+                number(row.original.doneQty, locale),
+            },
+            {
+              id: 'returnedQty',
+              header: t('orderDocs.fields.returnedQty'),
+              meta: { card: 'keep' as const },
+              cell: ({ row }: { readonly row: { readonly original: OrderLine } }) =>
+                number(row.original.returnedQty, locale),
+            },
+            {
+              id: 'netShippedQty',
+              header: t('orderDocs.fields.netShippedQty'),
+              meta: { card: 'keep' as const },
+              cell: ({ row }: { readonly row: { readonly original: OrderLine } }) =>
+                number(round4(row.original.doneQty - row.original.returnedQty), locale),
+            },
+            {
+              id: 'unshippedQty',
+              header: t('orderDocs.fields.unshippedQty'),
+              meta: { card: 'keep' as const },
+              cell: ({ row }: { readonly row: { readonly original: OrderLine } }) =>
+                number(row.original.remainingQty, locale),
+            },
+          ]
+        : [
+            {
+              id: 'done',
+              header: t(`${def.l}.actions.done`),
+              cell: ({ row }: { readonly row: { readonly original: OrderLine } }) =>
+                number(row.original.doneQty, locale),
+            },
+            {
+              id: 'remaining',
+              header: t(`${def.l}.actions.remaining`),
+              cell: ({ row }: { readonly row: { readonly original: OrderLine } }) =>
+                number(row.original.remainingQty, locale),
+            },
+          ]),
     ];
     // 没有 viewPrice 的会话响应里根本没有这些键：整列不画，不画「—」占位。
     if (priceView.can)
@@ -567,31 +834,40 @@ export function OrderDetailPage({
         {
           id: 'price',
           header: t('orderDocs.fields.price'),
+          // G02：手机明细卡保留单价与金额列，不占默认字段名额。
+          meta: { card: 'keep' as const },
           cell: ({ row }) => unitPrice(row.original.price, locale),
         },
         {
           id: 'taxExcludedPrice',
           header: t('orderDocs.fields.taxExcludedPrice'),
+          meta: { card: 'keep' as const },
           cell: ({ row }) => unitPrice(row.original.taxExcludedPrice, locale),
         },
         {
           id: 'taxExcludedAmount',
           header: t('orderDocs.fields.taxExcludedAmount'),
+          meta: { card: 'keep' as const },
           cell: ({ row }) => money(row.original.taxExcludedAmount, locale),
         },
         {
           id: 'taxAmount',
           header: t('orderDocs.fields.taxAmount'),
+          meta: { card: 'keep' as const },
           cell: ({ row }) => money(row.original.taxAmount, locale),
         },
         {
           id: 'taxIncludedAmount',
           header: t('orderDocs.fields.taxIncludedAmount'),
+          meta: { card: 'keep' as const },
           cell: ({ row }) => money(row.original.taxIncludedAmount, locale),
         },
       );
     return cols;
-  }, [ t, def.l, def.id, itemsById, locale, priceView.can, dictionaries.data ]);
+  }, [
+    t, def.l, def.id, itemsById, locale, priceView.can, stockBalanceView.can,
+    dictionaries.data, stockAllWarehouses, itemLineCounts,
+  ]);
 
   const statusBar = (
     tone: 'neutral' | 'info' | 'destructive',
@@ -684,7 +960,8 @@ export function OrderDetailPage({
         },
         {
           label: t('orderDocs.fields.warehouse'),
-          value: warehouseName ?? order.warehouseId,
+          // 读不到仓库名称（例如没有仓库查看权）不把内部编号摆到页面上。
+          value: warehouseName,
           fieldKey: 'warehouseId',
           fieldType: 'select' as const,
           rawValue: order.warehouseId,
@@ -855,6 +1132,18 @@ export function OrderDetailPage({
                 label: t(`${def.l}.paidLabel`),
                 value: money(def.id === 'sales' ? order.receivedAmount ?? 0 : order.paidAmount, locale),
               },
+              ...(def.id === 'sales' && order.refundedAmount !== undefined && order.refundedAmount > 0
+                ? [
+                    {
+                      label: t('salesOrders.receiptTotalLabel'),
+                      value: money((order.receivedAmount ?? 0) + order.refundedAmount, locale),
+                    },
+                    {
+                      label: t('salesOrders.refundLabel'),
+                      value: money(order.refundedAmount, locale),
+                    },
+                  ]
+                : []),
               {
                 label: t(`${def.l}.invoicedLabel`),
                 value: money(order.invoicedAmount, locale),
@@ -874,6 +1163,7 @@ export function OrderDetailPage({
             ? {
                 docType: def.id === 'sales' ? 'salesOrders' : 'purchaseOrders',
                 docId: order.id,
+                status: order.apiStatus,
                 editable: order.status === 'draft',
                 fields,
               }
@@ -894,9 +1184,46 @@ export function OrderDetailPage({
                 </Button>
               ) : null}
               {order.status === 'draft' && submit.can ? (
-                <PendingButton busy={busy} action='submit' onClick={() => void act('submit')}>
-                  {t(`${def.l}.actions.submit`)}
-                </PendingButton>
+                def.id === 'sales' ? (
+                  <PendingButton
+                    busy={busy}
+                    action='submit'
+                    onClick={() => {
+                      if (!checkSubmitStructure()) return;
+                      setSubmitDialogError(undefined);
+                      setSubmitDialogOpen(true);
+                    }}
+                  >
+                    {t(`${def.l}.actions.submit`)}
+                  </PendingButton>
+                ) : (
+                  <PendingButton
+                    busy={busy}
+                    action='submit'
+                    onClick={() => {
+                      if (!checkSubmitStructure()) return;
+                      setSubmitConfirmOpen(true);
+                    }}
+                  >
+                    {t(`${def.l}.actions.submit`)}
+                  </PendingButton>
+                )
+              ) : null}
+              {def.id === 'sales' &&
+              order.status === 'ordered' &&
+              submit.can &&
+              order.withdrawable !== false ? (
+                <Button
+                  variant='outline'
+                  disabled={withdrawBusy}
+                  onClick={() => {
+                    setWithdrawError(undefined);
+                    setWithdrawOpen(true);
+                  }}
+                >
+                  <ActionGlyph action='cancel' />
+                  {t('salesOrders.customerConfirm.withdraw')}
+                </Button>
               ) : null}
               {(order.status === 'ordered' || order.status === 'partial') &&
               make.can ? (
@@ -909,6 +1236,24 @@ export function OrderDetailPage({
                   }
                 >
                   {t(`${def.l}.actions.make`)}
+                </Button>
+              ) : null}
+              {/* R-130 第一片：销售订单提请购。按请购单建单动作显隐；订单已取消或
+                  已全部发货不出现。不加授权：只有计划同时看得到订单与这个动作。 */}
+              {def.id === 'sales' &&
+              requestCreate.can &&
+              order.status !== 'cancelled' &&
+              order.status !== 'done' ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/purchase-requests/new?sourceType=order&sourceId=${docId}`}
+                    />
+                  }
+                >
+                  {t('salesOrders.actions.requestPurchase')}
                 </Button>
               ) : null}
               {/* RS-SAL-021 销售侧五个下游动作：开票 / 收款 / 支出 / 请款 / 退货。
@@ -1069,6 +1414,25 @@ export function OrderDetailPage({
                   {t('docPrint.print')}
                 </Button>
               ) : null}
+              {def.id === 'sales' &&
+              printSalesIssue.can &&
+              salesIssueDocNo !== undefined ? (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to={`/doc-print/sales-issue/${encodeURIComponent(salesIssueDocNo)}`}
+                    />
+                  }
+                >
+                  <ActionGlyph action='print' />
+                  {t('salesOrders.actions.printIssue')}
+                </Button>
+              ) : null}
+              {def.id === 'sales' && printSalesOrder.can ? (
+                <CustomerDocActions kind='sales-order' id={order.id} />
+              ) : null}
             </>
           ) : undefined
         }
@@ -1076,6 +1440,18 @@ export function OrderDetailPage({
       >
         {order ? (
           <>
+            {submitIssues.length > 0 ? (
+              <Alert variant='destructive'>
+                <AlertDescription>
+                  {t('orderDocs.readiness.blocked', {
+                    count: submitIssues.length,
+                    issues: submitIssues.join(
+                      t('orderDocs.readiness.separator'),
+                    ),
+                  })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {def.id === 'sales' && !review.pending ? (
               // 九个页签在窄屏横向滚动，不撑破详情容器。
               <div className='flex overflow-x-auto'>
@@ -1094,6 +1470,15 @@ export function OrderDetailPage({
                         {t(`salesOrders.ledger.${tab.id}`)}
                       </TabsTrigger>
                     ))}
+                    {requestView.can ? (
+                      <TabsTrigger
+                        value='purchaseRequests'
+                        className='px-3'
+                        data-testid='sales-purchase-requests-tab-trigger'
+                      >
+                        {t('salesOrders.purchaseRequests.tab')}
+                      </TabsTrigger>
+                    ) : null}
                     {review.view ? (
                       <TabsTrigger value='reviews' className='px-3' data-testid='order-review-tab-trigger'>
                         {t('orderReviews.tab')}
@@ -1137,7 +1522,19 @@ export function OrderDetailPage({
             ) : def.id === 'purchase' && detailTab === 'todo' && review.view ? (
               <SalesTodoPanel orderId={order.id} kind='purchase' access={review} />
             ) : def.id === 'sales' && detailTab === 'reviews' && review.view ? (
-              <OrderReviewPanel salesOrderId={order.id} access={review} />
+              <OrderReviewPanel
+                salesOrderId={order.id}
+                access={review}
+                lines={order.lines}
+                itemsById={itemsById}
+                canRequestPurchase={
+                  requestCreate.can &&
+                  order.status !== 'cancelled' &&
+                  order.status !== 'done'
+                }
+              />
+            ) : def.id === 'sales' && detailTab === 'purchaseRequests' && requestView.can ? (
+              <OrderPurchaseRequestsPanel salesOrderId={order.id} />
             ) : def.id === 'sales' && salesLedgerTab !== undefined ? (
               <SalesOrderLedgerPanel tab={salesLedgerTab.id} orderId={order.id} />
             ) : def.id === 'purchase' && ledgerTab !== undefined ? (
@@ -1146,7 +1543,124 @@ export function OrderDetailPage({
               <>
             <DocumentSection title={t('orderDocs.form.header')}>
               <DocumentHeaderFields fields={fields} />
+              {priceView.can && hasPriceWithoutTaxRate(order.lines) ? (
+                <p
+                  data-testid='order-tax-hint'
+                  className='text-sm text-muted-foreground'
+                >
+                  {t('orderDocs.missingTaxRateHint')}
+                </p>
+              ) : null}
             </DocumentSection>
+            {def.id === 'sales' ? (
+              <DocumentSection title={t('salesOrders.customerConfirm.title')}>
+                <div
+                  data-testid='customer-confirm-section'
+                  className='flex flex-col gap-3'
+                >
+                  <div className='flex flex-wrap items-center justify-between gap-2'>
+                    {order.customerConfirmedAt ? (
+                      <StatusBadge size='sm' tone='success'>
+                        {t('salesOrders.customerConfirm.confirmed')}
+                      </StatusBadge>
+                    ) : (
+                      <span className='text-sm text-muted-foreground'>
+                        {t('salesOrders.customerConfirm.unregistered')}
+                      </span>
+                    )}
+                    {submit.can ? (
+                      <div className='flex flex-wrap items-center gap-2'>
+                        {order.customerConfirmedAt ? (
+                          <>
+                            <Button
+                              type='button'
+                              variant='outline'
+                              size='sm'
+                              onClick={() => {
+                                setConfirmDialogError(undefined);
+                                setConfirmDialog('edit');
+                              }}
+                            >
+                              <ActionGlyph action='edit' />
+                              {t('salesOrders.customerConfirm.edit')}
+                            </Button>
+                            <Button
+                              type='button'
+                              variant='outline'
+                              size='sm'
+                              onClick={() => {
+                                setClearError(undefined);
+                                setClearOpen(true);
+                              }}
+                            >
+                              <ActionGlyph action='void' />
+                              {t('salesOrders.customerConfirm.clear')}
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            onClick={() => {
+                              setConfirmDialogError(undefined);
+                              setConfirmDialog('register');
+                            }}
+                          >
+                            <ActionGlyph action='create' />
+                            {t('salesOrders.customerConfirm.register')}
+                          </Button>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                  {order.customerConfirmedAt ? (
+                    <>
+                      <DocumentHeaderFields
+                        fields={[
+                          {
+                            label: t('salesOrders.customerConfirm.method'),
+                            value: confirmMethodLabel(t, order.customerConfirmMethod),
+                          },
+                          {
+                            label: t('salesOrders.customerConfirm.time'),
+                            value: formatDateTime(order.customerConfirmedAt, locale),
+                          },
+                          {
+                            label: t('salesOrders.customerConfirm.registeredBy'),
+                            value:
+                              order.customerConfirmedBy?.name ??
+                              order.customerConfirmedById,
+                          },
+                          {
+                            label: t('erp.fields.note'),
+                            value: order.customerConfirmNote ? (
+                              <LongText lines={3}>{order.customerConfirmNote}</LongText>
+                            ) : undefined,
+                            wide: true,
+                          },
+                        ]}
+                      />
+                      <div className='flex flex-col gap-2'>
+                        <span className='text-sm font-medium'>
+                          {t('salesOrders.customerConfirm.credentials')}
+                        </span>
+                        {confirmFiles.length === 0 ? (
+                          <span className='text-sm text-muted-foreground'>—</span>
+                        ) : (
+                          <DocFilesPanel
+                            files={confirmFiles}
+                            ids={confirmFiles.map((file) => file.id)}
+                            onChange={() => {}}
+                            disabled
+                          />
+                        )}
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+              </DocumentSection>
+            ) : null}
             <DocumentSection title={t('orderDocs.fields.lines')}>
               <LinesTable<OrderLine>
                 columns={columns}
@@ -1236,7 +1750,20 @@ export function OrderDetailPage({
       <ConfirmDialog
         open={confirming && order?.status === 'draft'}
         title={t(`${def.l}.cancelTitle`, { name: order?.orderNo ?? '' })}
-        description={t(`${def.l}.cancelDescription`)}
+        description={
+          order?.purchaseRequestId ? (
+            <>
+              <span>{t(`${def.l}.cancelDescription`)}</span>
+              <span className='block'>
+                {t('purchaseOrders.cancelRequestNote', {
+                  docNo: order.purchaseRequestDocNo ?? order.purchaseRequestId,
+                })}
+              </span>
+            </>
+          ) : (
+            t(`${def.l}.cancelDescription`)
+          )
+        }
         confirmLabel={t('orderDocs.actions.cancelOrder')}
         error={
           actionError ? <span role='alert'>{actionError}</span> : undefined
@@ -1247,7 +1774,15 @@ export function OrderDetailPage({
       />
       <VoidReasonDialog
         open={confirming && order !== undefined && order.status !== 'draft'}
+        reasonKind='cancel-order'
         summary={order?.orderNo ?? ''}
+        note={
+          order?.purchaseRequestId
+            ? t('purchaseOrders.cancelRequestNote', {
+                docNo: order.purchaseRequestDocNo ?? order.purchaseRequestId,
+              })
+            : undefined
+        }
         busy={busy}
         error={
           actionError ? <span role='alert'>{actionError}</span> : undefined
@@ -1255,6 +1790,76 @@ export function OrderDetailPage({
         onCancel={() => setConfirming(false)}
         onConfirm={(reason) => void act('cancel', reason)}
       />
+      {def.id === 'purchase' ? (
+        <ConfirmDialog
+          open={submitConfirmOpen}
+          title={t(`${def.l}.submitConfirm.title`, {
+            name: order?.orderNo ?? '',
+          })}
+          description={t(`${def.l}.submitConfirm.description`)}
+          confirmLabel={t(`${def.l}.actions.submit`)}
+          busy={busy}
+          onCancel={() => setSubmitConfirmOpen(false)}
+          onConfirm={() => {
+            setSubmitConfirmOpen(false);
+            void act('submit');
+          }}
+        />
+      ) : null}
+      {def.id === 'sales' && order && submitDialogOpen ? (
+        <CustomerConfirmDialog
+          key={`submit:${order.id}`}
+          open
+          mode='submit'
+          orderNo={order.orderNo}
+          initial={confirmationInitial}
+          busy={busy}
+          error={
+            submitDialogError ? <span role='alert'>{submitDialogError}</span> : undefined
+          }
+          onCancel={() => setSubmitDialogOpen(false)}
+          onSubmit={submitWithConfirmation}
+        />
+      ) : null}
+      {def.id === 'sales' && order && confirmDialog !== null ? (
+        <CustomerConfirmDialog
+          key={`${confirmDialog}:${order.id}`}
+          open
+          mode={confirmDialog}
+          orderNo={order.orderNo}
+          initial={confirmDialog === 'edit' ? confirmationInitial : undefined}
+          busy={confirmDialogBusy}
+          error={
+            confirmDialogError ? <span role='alert'>{confirmDialogError}</span> : undefined
+          }
+          onCancel={() => setConfirmDialog(null)}
+          onSubmit={saveConfirmation}
+        />
+      ) : null}
+      {def.id === 'sales' && order && clearOpen ? (
+        <ClearCustomerConfirmDialog
+          open
+          summary={order.orderNo}
+          busy={clearBusy}
+          error={clearError ? <span role='alert'>{clearError}</span> : undefined}
+          onCancel={() => setClearOpen(false)}
+          onConfirm={clearConfirmation}
+        />
+      ) : null}
+      {def.id === 'sales' && order && withdrawOpen ? (
+        <VoidReasonDialog
+          open
+          summary={order.orderNo}
+          reasonKind='withdraw'
+          note={t('salesOrders.customerConfirm.withdrawNote')}
+          busy={withdrawBusy}
+          error={
+            withdrawError ? <span role='alert'>{withdrawError}</span> : undefined
+          }
+          onCancel={() => setWithdrawOpen(false)}
+          onConfirm={(reason) => void withdrawSubmission(reason)}
+        />
+      ) : null}
       {/* 编辑的子页与生成出入库单的对话框从这里出来：放在子页旁边，下一层盖住这一层。 */}
       <Outlet
         context={{ listLevel, recordLevel } satisfies OrderOutletContext}

@@ -14,8 +14,10 @@ import { DataTable, DataTableFilter } from '#components/data-table';
 import { ConfirmDialog } from '#components/erp/confirm';
 import { ActiveBadge } from '#components/erp/detail';
 import {
+  ActiveFilterChips,
   IncludeInactiveFilter,
   ListSearch,
+  type FilterChip,
 } from '#components/erp/list-page';
 import {
   SKELETON_ROW_COUNT,
@@ -263,10 +265,31 @@ export function DictList({
   }, [list.requestPath, list.rows, columns]);
 
   const skeleton = list.skeleton;
+  const filterChips: FilterChip[] = [
+    ...(filterType
+      ? [
+          {
+            id: 'dictType',
+            label: labelOf(filterType),
+            remove: () => list.setFilter('dictType', ''),
+          },
+        ]
+      : []),
+    ...(list.includeInactive
+      ? [
+          {
+            id: 'includeInactive',
+            label: t('erp.list.includeInactive'),
+            remove: () => list.setIncludeInactive(false),
+          },
+        ]
+      : []),
+  ];
   return (
     <>
       <div ref={tableHostRef}>
         <DataTable<Entry>
+          rowLink={(row) => (skeleton ? undefined : detailLink(row.original))}
           className='[&>div.overflow-hidden]:overflow-x-auto'
           columns={
             skeleton
@@ -381,7 +404,15 @@ export function DictList({
               </Select>
             </DataTableFilter>
           }
-          filterCount={filterType === '' ? 0 : 1}
+          filterCount={filterChips.length}
+          filterPanel={
+            filterChips.length > 0 ? (
+              <ActiveFilterChips
+                chips={filterChips}
+                onClear={list.clearFilters}
+              />
+            ) : undefined
+          }
           toolbar={() => (
             <IncludeInactiveFilter
               checked={list.includeInactive}

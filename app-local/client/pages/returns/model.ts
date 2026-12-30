@@ -1,7 +1,7 @@
 import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
-import { errorText, type Translate } from '#components/erp/messages';
+import { errorText, localizedErrorText, type Translate } from '#components/erp/messages';
 
 import type {
   CreateReturnInput,
@@ -24,6 +24,9 @@ export interface LineDraft {
   readonly qty: number;
   /** 服务端给的尚可退数量，页面不自行推算。 */
   readonly remainQty: number;
+  /** 已收 / 已发数量（毛数）与已退数量（已过账 + 草稿），只用于超限提示。 */
+  readonly doneQty: number;
+  readonly returnedQty: number;
   readonly returnQty: string;
   readonly note: string;
 }
@@ -54,7 +57,7 @@ export function returnFormOf(doc: ReturnDoc): ReturnFormValues {
   return {
     sourceType: doc.sourceType,
     sourceId: doc.sourceId,
-    sourceLabel: doc.docNo,
+    sourceLabel: doc.sourceDocNo ?? '',
     handlerUserId: doc.handler?.userId ?? '',
     remark: doc.remark,
     fileIds: (doc.files ?? []).map((file) => file.id),
@@ -68,6 +71,8 @@ export function returnFormOf(doc: ReturnDoc): ReturnFormValues {
       batchNo: line.batchNo,
       qty: line.qty,
       remainQty: line.remainQty,
+      doneQty: line.qty,
+      returnedQty: Math.max(0, line.qty - line.remainQty),
       returnQty: String(line.returnQty),
       note: line.note ?? '',
     })),
@@ -88,6 +93,7 @@ const MAX = { remark: 1000, note: 500 } as const;
 export function validateReturnForm(
   values: ReturnFormValues,
   t: Translate,
+  kind: 'purchase' | 'sales',
 ): FieldErrors {
   const errors: Record<string, string | undefined> = {};
   const required = t('erp.form.required');
@@ -103,7 +109,10 @@ export function validateReturnForm(
       const qty = parseQty(line.returnQty);
       if (qty === undefined) errors[`return-${line.key}`] = t('returns.errors.qtyInvalid');
       else if (qty > line.remainQty)
-        errors[`return-${line.key}`] = t('returns.errors.qtyExceed');
+        errors[`return-${line.key}`] = t(
+          kind === 'purchase' ? 'returns.errors.qtyExceedReceived' : 'returns.errors.qtyExceedShipped',
+          { max: line.remainQty, sourceQty: line.doneQty, returnedQty: line.returnedQty },
+        );
     }
     if ([...(line.note ?? '').trim()].length > MAX.note)
       errors[`note-${line.key}`] = t('returns.errors.noteTooLong');
@@ -158,6 +167,11 @@ const RULE_HINTS: Readonly<Record<string, string>> = {
 
 export function errorHint(error: unknown, t: Translate): string {
   if (error instanceof ApiClientError && error.reason !== undefined) {
+    // 数量超限的服务端提示带着上限与已发/已收、已退数，不能被通用规则文案盖掉。
+    if (error.reason === 'RETURN_QTY_EXCEED') {
+      const localized = localizedErrorText(error);
+      if (localized) return localized;
+    }
     const key = RULE_HINTS[error.reason];
     if (key !== undefined) return t(key);
   }

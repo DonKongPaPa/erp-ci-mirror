@@ -209,11 +209,40 @@ export const CustomerDetailSchema = z.object({
   alsoSupplier: z.boolean(),
 });
 
+
+/** R-028 售后加片：只持 customers.viewContacts 时的窄形状（列表每行与详情共用）。 */
+export const CustomerNarrowContactSchema = z.object({
+  name: z.string(),
+  title: z.string().nullable(),
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+});
+
+export const CustomerNarrowAddressSchema = z.object({
+  address: z.string(),
+});
+
+export const CustomerNarrowRowSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  name: z.string(),
+  contacts: z.array(CustomerNarrowContactSchema),
+  addresses: z.array(CustomerNarrowAddressSchema),
+});
+
+export const CustomerNarrowListSchema = paged(CustomerNarrowRowSchema);
+export const CustomerNarrowDetailSchema = CustomerNarrowRowSchema;
+export const CustomerListResponseSchema = z.union([CustomerListSchema, CustomerNarrowListSchema]);
+export const CustomerDetailResponseSchema = z.union([
+  CustomerDetailSchema,
+  CustomerNarrowDetailSchema,
+]);
+
 export const CustomerOptionsSchema = paged(partyOption);
 
 /**
- * R-096 第二批：客户详情的开票 / 收款窄读。一行恰好四列 —— 没有标识，所以不能拿它去读单据详情；
- * 也没有经办人、客户摘要、付款方与类型。
+ * R-096 第二批 / R-138 补记 A：客户详情的开票 / 收款窄读。一行是单号、日期、金额、是否退款、备注
+ * 五列（出库行仍是四键 + 仓库）—— 没有单据标识，不能拿它去读单据详情；也没有经办人、客户摘要、付款方与类型。
  */
 export const CustomerLedgerQuery = z.object({
   kind: z.enum(['income', 'invoice', 'out']),
@@ -225,6 +254,8 @@ export const CustomerLedgerEntrySchema = z.object({
   docNo: z.string(),
   date: z.string(),
   amount: z.number(),
+  /** R-138 补记 A：收款 / 开票窄读的退款标识；出库窄读没有这一列。 */
+  isRefund: z.boolean().optional(),
   remark: z.string(),
   /** 出库窄读才有：该单明细涉及的仓库（去重）。 */
   warehouses: z.array(z.object({ id: z.string(), name: z.string() })).optional(),

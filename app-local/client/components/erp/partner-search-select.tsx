@@ -7,6 +7,7 @@
  */
 import { useMemo } from 'react';
 
+import { ArchivePickerFilter } from './filter-panel.js';
 import { useOptionPage } from './options.js';
 import {
   SearchSelect,
@@ -25,34 +26,45 @@ export interface PartnerSearchSelectProps extends ArchiveSelectProps {
   readonly kind?: 'customer' | 'supplier';
 }
 
-export function PartnerSearchSelect({
-  kind,
-  error: validationError,
-  ...props
-}: PartnerSearchSelectProps) {
-  const customers = useOptionPage<PartnerRow>('customers/options', kind !== 'supplier');
-  const suppliers = useOptionPage<PartnerRow>('suppliers/options', kind !== 'customer');
+function usePartnerChoices(
+  kind: 'customer' | 'supplier' | undefined,
+  enabled: boolean,
+) {
+  const customers = useOptionPage<PartnerRow>(
+    'customers/options',
+    enabled && kind !== 'supplier',
+  );
+  const suppliers = useOptionPage<PartnerRow>(
+    'suppliers/options',
+    enabled && kind !== 'customer',
+  );
   const items = useMemo<PartnerRow[]>(() => {
     if (kind === 'customer') return [...(customers.items ?? [])];
     if (kind === 'supplier') return [...(suppliers.items ?? [])];
     const seen = new Set<string>();
-    return [...(customers.items ?? []), ...(suppliers.items ?? [])].filter((row) => {
-      if (seen.has(row.id)) return false;
-      seen.add(row.id);
-      return true;
-    });
+    return [...(customers.items ?? []), ...(suppliers.items ?? [])].filter(
+      (row) => {
+        if (seen.has(row.id)) return false;
+        seen.add(row.id);
+        return true;
+      },
+    );
   }, [kind, customers.items, suppliers.items]);
   const empty = items.length === 0;
-  const error = kind === 'customer'
-    ? customers.error
-    : kind === 'supplier'
-      ? suppliers.error
-      : empty ? (customers.error ?? suppliers.error) : undefined;
-  const loading = kind === 'customer'
-    ? customers.loading
-    : kind === 'supplier'
-      ? suppliers.loading
-      : customers.loading || suppliers.loading;
+  const error =
+    kind === 'customer'
+      ? customers.error
+      : kind === 'supplier'
+        ? suppliers.error
+        : empty
+          ? (customers.error ?? suppliers.error)
+          : undefined;
+  const loading =
+    kind === 'customer'
+      ? customers.loading
+      : kind === 'supplier'
+        ? suppliers.loading
+        : customers.loading || suppliers.loading;
   const reload = () => {
     customers.reload();
     suppliers.reload();
@@ -65,6 +77,15 @@ export function PartnerSearchSelect({
       }),
     [items],
   );
+  return { choices, loading, error, reload };
+}
+
+export function PartnerSearchSelect({
+  kind,
+  error: validationError,
+  ...props
+}: PartnerSearchSelectProps) {
+  const { choices, loading, error, reload } = usePartnerChoices(kind, true);
   return (
     <SearchSelect
       {...props}
@@ -73,6 +94,37 @@ export function PartnerSearchSelect({
       loading={loading}
       loadError={error}
       onRetry={reload}
+    />
+  );
+}
+
+/** 筛选面板里的往来单位多选：选项来自同一份窄端点，控件是 ArchivePicker。 */
+export function PartnerPickerFilter({
+  id = 'partner-picker',
+  label,
+  values,
+  unit,
+  onChange,
+  kind,
+  enabled = true,
+}: {
+  readonly id?: string;
+  readonly label: string;
+  readonly values: readonly string[];
+  readonly unit: string;
+  readonly onChange: (values: readonly string[]) => void;
+  readonly kind?: 'customer' | 'supplier';
+  readonly enabled?: boolean;
+}) {
+  const { choices } = usePartnerChoices(kind, enabled);
+  return (
+    <ArchivePickerFilter
+      id={id}
+      label={label}
+      values={values}
+      choices={choices}
+      unit={unit}
+      onChange={onChange}
     />
   );
 }

@@ -51,6 +51,8 @@ export function AssistSection({
     };
   }, [client, ticketId, t]);
 
+  const suggestionText = assist?.suggestion?.text ?? '';
+
   return (
     <section data-testid='assist-section' className='flex flex-col gap-2'>
       <h4 className='text-sm font-medium'>{t('quality.assist.title')}</h4>
@@ -121,8 +123,8 @@ export function AssistSection({
             <p className='text-xs font-medium text-muted-foreground'>
               {t('quality.assist.suggestion')}
             </p>
-            {assist.suggestion ? (
-              <p className='text-sm leading-6'>{assist.suggestion}</p>
+            {suggestionText ? (
+              <p className='text-sm leading-6'>{suggestionText}</p>
             ) : (
               <p className='text-xs text-muted-foreground'>
                 {t('quality.assist.suggestionPending')}

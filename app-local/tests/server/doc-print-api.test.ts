@@ -11,7 +11,7 @@ import { expect } from 'vitest';
 
 import { createAppTest } from '../helpers/test-app.js';
 import { createItem } from '../helpers/inventory.js';
-import { createWarehouse } from '../helpers/orders.js';
+import { createOrder, createWarehouse } from '../helpers/orders.js';
 import { createStandaloneServer } from '../../server/standalone.js';
 
 /**
@@ -197,3 +197,41 @@ test('非法的 docType 与不存在的单据回 404 且不回内容', async ({ 
   expect(missing.status).toBe(404);
   expect((await jsonOf(missing)).error?.reason).toBe('PRINT_DOC_NOT_FOUND');
 });
+
+
+test('小修片 A 5：按销售订单窄查最新过账出库单号，只回 docNo；无单为 null，无 print 403', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const { itemId, warehouseId } = await baseDocs(connection, admin);
+  const sales = await makeUser(admin, testApp, 'r076lookup', ['sales']);
+  const staff = await makeUser(admin, testApp, 'r076lookupstaff', ['staff']);
+
+  const order = await createOrder(admin, 'sales', { lines: [{ itemId, qty: 10 }] });
+  const orderId = String(order.id);
+  const draftOrder = await createOrder(admin, 'sales', { lines: [{ itemId, qty: 10 }] });
+  const draftOrderId = String(draftOrder.id);
+
+  const posted = await createDoc(admin, 'sales_issue', 'out', itemId, warehouseId);
+  const draft = await createDoc(admin, 'sales_issue', 'out', itemId, warehouseId);
+  await connection.query.updateTable('stock_docs')
+    .set({ source_type: 'sales_order', source_id: orderId, status: 'posted' })
+    .where('id', '=', String(posted.id))
+    .execute();
+  await connection.query.updateTable('stock_docs')
+    .set({ source_type: 'sales_order', source_id: orderId, status: 'draft' })
+    .where('id', '=', String(draft.id))
+    .execute();
+
+  const found = await sales.session.fetch(`/doc-print/sales-issue-doc/${encodeURIComponent(orderId)}`, get());
+  expect(found.status, `窄查失败：${await found.clone().text()}`).toBe(200);
+  expect(await jsonOf(found)).toEqual({ docNo: posted.docNo });
+
+  const missing = await sales.session.fetch(`/doc-print/sales-issue-doc/${encodeURIComponent(draftOrderId)}`, get());
+  expect(missing.status).toBe(200);
+  expect(await jsonOf(missing)).toEqual({ docNo: null });
+
+  const denied = await staff.session.fetch(`/doc-print/sales-issue-doc/${encodeURIComponent(orderId)}`, get());
+  expect(denied.status).toBe(403);
+  expect((await jsonOf(denied)).error?.reason).toBe('NO_PERMISSION');
+}, 30_000);

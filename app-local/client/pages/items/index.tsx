@@ -44,13 +44,15 @@ const TAB_RESET_KEYS = [
 
 /**
  * 物料（`/items`，R-019）：物料清单、计量单位、物料分类三个标签，当前标签记在地址栏的 `view` 上；
- * 换标签时页头的主按钮也跟着换。三个标签都靠 items.view 读、items.manage 写，不另设授权。
+ * 换标签时页头的主按钮也跟着换。读要 items.view；物料清单的「新建」给 items.create 或
+ * items.manage，其余写（单位与分类的新建、编辑等）仍只要 items.manage。
  */
 export default function ItemsPage(): ReactElement {
   const { t } = useTranslation();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const view = useCan({ resource: ITEMS_RESOURCE, action: 'view' });
+  const create = useCan({ resource: ITEMS_RESOURCE, action: 'create' });
   const manage = useCan({ resource: ITEMS_RESOURCE, action: 'manage' });
   // 导入页只在系统设置露出，授权按页面判定；没有页面权限的人看不到这个入口。
   const importAccess = useCan({
@@ -144,6 +146,8 @@ export default function ItemsPage(): ReactElement {
       : current === 'categories'
         ? ['/items/categories/new', t('items.categories.newTitle')]
         : ['/items/new', t('items.form.newTitle')];
+  const canOpenNew =
+    current === 'list' ? create.can || manage.can : manage.can;
 
   return (
     <ListPage
@@ -151,7 +155,7 @@ export default function ItemsPage(): ReactElement {
       description={t('items.description')}
       actions={
         <div className='flex flex-wrap items-center gap-2'>
-          {manage.can ? (
+          {canOpenNew ? (
             <NewButton to={`${newLink}${location.search}`} label={newLabel} />
           ) : null}
           {view.can ? (

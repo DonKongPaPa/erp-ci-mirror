@@ -133,6 +133,7 @@ test('财务角色能上传附件并绑定到支出记录，响应不回内部�
   const body = await jsonOf(created);
   expect(body.files).toEqual([{
     id: file.id, name: 'f.pdf', contentType: 'application/pdf', size: 21,
+    category: null,
   }]);
   const text = await (await finance.fetch(`/doc-files/${String(file.id)}/content`, get())).text();
   expect(text).toBe('%PDF-1.4\n财务附件');

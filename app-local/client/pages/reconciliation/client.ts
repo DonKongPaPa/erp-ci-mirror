@@ -1,4 +1,4 @@
-import type { ApiClient } from '@nocobase/app-client';
+import { createUuid, type ApiClient } from '@nocobase/app-client';
 
 import type { DocFile } from '#components/erp/doc-files';
 import type { EntityPage } from '#components/erp/list-state';
@@ -15,7 +15,9 @@ export interface ReconciliationLine {
   readonly id: string;
   readonly recordId: string;
   readonly salesOrderId: string | null;
+  readonly salesOrderNo: string | null;
   readonly receivableReconId: string | null;
+  readonly receivableReconNo: string | null;
   readonly amount: number;
   readonly orderPayableAmount: number;
   readonly receivedBefore?: number;
@@ -46,6 +48,9 @@ export interface DocRecord {
   readonly projectLabel: string | null;
   readonly remark: string;
   readonly totalAmount: number;
+  readonly isRefund?: boolean;
+  readonly salesReturnId?: string | null;
+  readonly salesReturnNo?: string | null;
   readonly confirmedAt: string | null;
   readonly voidedAt: string | null;
   readonly createdAt: string;
@@ -73,6 +78,16 @@ export interface SnapshotLine {
   readonly note: string | null;
 }
 
+export type SettlementSourceKind = 'income' | 'saleInvoice' | 'expense' | 'invoiceReceipt';
+
+export interface SettlementSource {
+  readonly id: string;
+  readonly docNo: string;
+  readonly kind: SettlementSourceKind;
+  readonly date: string;
+  readonly amount: number;
+}
+
 export interface ReconRecord {
   readonly id: string;
   readonly docNo: string;
@@ -88,6 +103,7 @@ export interface ReconRecord {
   readonly reconciledIncomeAmount?: number;
   readonly reconciledInvoiceAmount?: number;
   readonly reconciledPaidAmount?: number;
+  readonly refundedAmount?: number;
   readonly customer: PartnerRef | null;
   readonly supplier: PartnerRef | null;
   readonly contactName: string | null;
@@ -101,6 +117,7 @@ export interface ReconRecord {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly snapshotLines: readonly SnapshotLine[];
+  readonly settlementSources?: readonly SettlementSource[];
   readonly files?: readonly DocFile[];
 }
 
@@ -114,6 +131,7 @@ export interface ReceivableOrder {
   readonly payableTotal: number | null;
   readonly receivedAmount: number;
   readonly invoicedAmount: number;
+  readonly refundedAmount?: number;
   readonly customer: PartnerRef | null;
 }
 
@@ -140,6 +158,27 @@ export interface SourceDoc {
   readonly reason: string;
   readonly status: string;
   readonly totalQty: number | null;
+  readonly amount?: number;
+}
+
+/** R-138：财务退款登记时的销售退货单选单窄形状。 */
+export interface SalesReturnOption {
+  readonly id: string;
+  readonly docNo: string;
+  readonly returnDate: string | null;
+  readonly status: string;
+  readonly customerId: string | null;
+  readonly amount?: number;
+  readonly lines: readonly { readonly itemId: string; readonly qty: number }[];
+}
+
+export interface VoidPreviewTarget {
+  readonly docType: string;
+  readonly docNo: string;
+  readonly field: string;
+  readonly label: string;
+  readonly before: number | string;
+  readonly after: number | string;
 }
 
 export interface ListQuery {
@@ -167,6 +206,8 @@ function searchOf(query: object): string {
   return search.toString();
 }
 
+const idempotencyOf = (): string => `${Date.now()}.${createUuid()}`;
+
 export class ReconciliationClient {
   constructor(private readonly api: ApiClient) {}
 
@@ -185,18 +226,21 @@ export class ReconciliationClient {
   create(kind: string, input: unknown): Promise<DocRecord | ReconRecord> {
     return this.api.request<DocRecord | ReconRecord>({
       path: kind, method: 'POST', json: input,
+      headers: { 'Idempotency-Key': idempotencyOf() },
     });
   }
 
   update(kind: string, id: string, input: unknown): Promise<DocRecord | ReconRecord> {
     return this.api.request<DocRecord | ReconRecord>({
       path: `${kind}/${encodeURIComponent(id)}`, method: 'PATCH', json: input,
+      headers: { 'Idempotency-Key': idempotencyOf() },
     });
   }
 
   async confirm(kind: string, id: string): Promise<DocRecord | ReconRecord> {
     return this.api.request<DocRecord | ReconRecord>({
       path: `${kind}/${encodeURIComponent(id)}/confirm`, method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyOf() },
     });
   }
 
@@ -204,6 +248,23 @@ export class ReconciliationClient {
     return this.api.request<DocRecord | ReconRecord>({
       path: `${kind}/${encodeURIComponent(id)}/void`, method: 'POST',
       json: { reason },
+      headers: { 'Idempotency-Key': idempotencyOf() },
+    });
+  }
+
+  /** R-138：向已确认的应收对账单追加退货入库单。 */
+  async appendReturns(id: string, returnDocIds: readonly string[]): Promise<ReconRecord> {
+    return this.api.request<ReconRecord>({
+      path: `receivable-recons/${encodeURIComponent(id)}/append-returns`,
+      method: 'POST',
+      json: { returnDocIds: [...returnDocIds] },
+    });
+  }
+
+  /** R-138：作废前金额后果预览（只读干算）。 */
+  async voidPreview(docType: string, docId: string): Promise<{ targets: readonly VoidPreviewTarget[] }> {
+    return this.api.request<{ targets: readonly VoidPreviewTarget[] }>({
+      path: `finance/void-preview?${searchOf({ docType, docId })}`,
     });
   }
 
@@ -221,10 +282,17 @@ export class ReconciliationClient {
     });
   }
 
-  /** 财务专用窄读：已过账的销售出库单（out）或采购入库单（in）。 */
-  sourceDocs(kind: 'out' | 'in', query: { q?: string; page?: number; pageSize?: number } = {}): Promise<EntityPage<SourceDoc>> {
+  /** 财务专用窄读：已过账的销售出库单（out）、采购入库单（in）或销售退货入库单（return）。 */
+  sourceDocs(kind: 'out' | 'in' | 'return', query: { q?: string; partnerId?: string; page?: number; pageSize?: number } = {}): Promise<EntityPage<SourceDoc>> {
     return this.api.request<EntityPage<SourceDoc>>({
       path: `reconciliation/source-docs?${searchOf({ kind, ...query })}`,
+    });
+  }
+
+  /** R-138：财务已有的 salesReturns.financeView 窄读，退款登记选关联退货单。 */
+  salesReturnOptions(query: { customerId?: string; salesOrderId?: string; q?: string; page?: number; pageSize?: number } = {}): Promise<EntityPage<SalesReturnOption>> {
+    return this.api.request<EntityPage<SalesReturnOption>>({
+      path: `sales-returns/finance-options?${searchOf(query)}`,
     });
   }
 

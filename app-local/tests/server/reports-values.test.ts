@@ -264,7 +264,8 @@ test('销9：退货数量取已过账的销售退货单，草稿不计、多张�
   });
   const item = rowsOf(result)[0]!;
   expect(one(item.salesQty)).toBe(10);
-  expect(one(item.shippedQty)).toBe(7);
+  // #1083 后「已发」按已过账出库数量记、不扣退货；实际 = 已发 − 退货，未发 = 销售 − 实际。
+  expect(one(item.shippedQty)).toBe(10);
   expect(one(item.returnQty)).toBe(3);
   expect(one(item.actualQty)).toBe(7);
   expect(one(item.pendingQty)).toBe(3);
@@ -276,7 +277,7 @@ test('销9：退货数量取已过账的销售退货单，草稿不计、多张�
     dimensions: [],
     measures: ['shippedQty', 'returnQty'],
   });
-  expect(one(rowsOf(after)[0]!.shippedQty)).toBe(5);
+  expect(one(rowsOf(after)[0]!.shippedQty)).toBe(10);
   expect(one(rowsOf(after)[0]!.returnQty)).toBe(5);
 });
 

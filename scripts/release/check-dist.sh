@@ -184,6 +184,7 @@ DEV_TOOLS_SERVER_MARKERS=(
   demo.warehouse
   demo.purchase
   demo.sales
+  demo.after_sales
   demo.finance
   demo.planning
   demo.craft

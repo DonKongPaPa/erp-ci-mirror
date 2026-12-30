@@ -26,6 +26,7 @@ import { Readable } from 'node:stream';
 
 import {
   DOC_FILE_BODY_SLACK,
+  DOC_FILE_CATEGORIES,
   DOC_FILE_MAX_BYTES,
   DocFileRuleError,
   docFilesToken,
@@ -54,17 +55,27 @@ const WRITE_CHECKS: readonly Check[] = [
   { resource: 'financeRequests', actions: ['create', 'update'] },
   // R-070 第三批复刻：检验单的附件随建/改动作上传。
   { resource: 'inspectionOrders', actions: ['create', 'update'] },
-  // RS-ITM-011：物品图片与附件随物品的建/改动作上传。items 资源没有 create/update
-  // 两个动作：`manage` 就是「建/改物品」（items-resources.ts 的 manage 授予 items 的
-  // create/update 列），与 customers / suppliers 用各自 create/update 的判断同一口径。
+  // RS-ITM-011：物品图片与附件随物品的建/改动作上传。`items.create` 是只能新建物料的
+  // 窄动作（数据库权限不含两个基准价），2026-12-22 R133-02 明确本片不放开上传；
+  // 物品写仍走 `manage`（items-resources.ts 的 manage 授予 items 的 create/update 列），
+  // 与 customers / suppliers 用各自 create/update 的判断同一口径。
   // 上传只是拿到未绑定文件；随物品保存时 docFiles.bind 还要求文件是本人上传的。
   { resource: 'items', actions: ['manage'] },
+  // R-067：工艺文件上传先用维护动作拿到未绑定文件；只有持有 maintain 的工艺（craft）
+  // 走这一步，版本行仍由 POST /process-documents 的 maintain + items.view 把守。
+  { resource: 'processDocuments', actions: ['maintain'] },
 ];
 // 往来单位附件随它自己的片来做，读取要按侧裁（客户/供应商不能互相放行）。
 const READ_CHECKS: Readonly<Record<string, readonly Check[]>> = {
   purchase_order: [{ resource: 'purchaseOrders', actions: ['view', 'receive', 'financeView'] }],
   purchase_request: [{ resource: 'purchaseRequests', actions: ['view', 'convert'] }],
   sales_order: [{ resource: 'salesOrders', actions: ['view', 'ship'] }],
+  // R-022：报价单与报价公式附件分别按各自的查看动作放行，不互相借资源。
+  quotation: [{ resource: 'quotations', actions: ['view'] }],
+  quotation_formula: [{ resource: 'quotationConfigs', actions: ['view'] }],
+  // R-019：BOM 表头与工序行附件都按 BOM 的查看动作放行。
+  bom: [{ resource: 'boms', actions: ['view'] }],
+  bom_operation: [{ resource: 'boms', actions: ['view'] }],
   stock_doc: [{ resource: 'inventory', actions: ['stockView'] }],
   expense: [{ resource: 'expenses', actions: ['view'] }],
   invoice_receipt: [{ resource: 'invoiceReceipts', actions: ['view'] }],
@@ -139,6 +150,7 @@ function fileError(error: unknown): never {
 
 const fileSchema = z.object({
   id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
+  category: z.string().nullable(),
 });
 
 /** 取内容时照插件那套响应头：不嗅探、不缓存、只作附件下载。 */
@@ -182,7 +194,10 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
             schema: {
               type: 'object',
               required: ['file'],
-              properties: { file: { type: 'string', format: 'binary' } },
+              properties: {
+                file: { type: 'string', format: 'binary' },
+                category: { type: 'string', description: 'Optional attachment category.' },
+              },
             },
           },
         },
@@ -255,8 +270,25 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           message: 'Exactly one `file` is required.', httpStatus: 422,
         });
       }
+      const rawCategory = body.category;
+      if (rawCategory !== undefined && (typeof rawCategory !== 'string' || Array.isArray(rawCategory))) {
+        throw new ApiError({
+          status: 'INVALID_ARGUMENT', reason: 'FILE_UNAVAILABLE', domain: 'docFiles',
+          message: 'The attachment category must be a string.', httpStatus: 422,
+        });
+      }
+      const trimmedCategory = typeof rawCategory === 'string' ? rawCategory.trim() : '';
+      const category = trimmedCategory === '' ? null : trimmedCategory;
+      if (category !== null && !(DOC_FILE_CATEGORIES as readonly string[]).includes(category)) {
+        throw new ApiError({
+          status: 'INVALID_ARGUMENT', reason: 'FILE_UNAVAILABLE', domain: 'docFiles',
+          message: 'Unknown attachment category.', httpStatus: 422,
+        });
+      }
       try {
-        const view = await docFiles.upload(file, actorId, operationLogCallOf(context));
+        const view = await docFiles.upload(
+          file, actorId, operationLogCallOf(context), category,
+        );
         return context.json(view, 201);
       } catch (error) {
         return fileError(error);

@@ -5,7 +5,7 @@ import { serverMessage, type Translate } from '#components/erp/messages';
 import { parseNumber } from '#lib/number-parse';
 
 import type { LineDraft } from '../orders/model.js';
-import type { CreateQuotationInput, Quotation } from './client.js';
+import type { CreateQuotationInput, Quotation, QuotationLine } from './client.js';
 
 /**
  * 报价单页面的纯逻辑：表单值、提交时才跑的校验、发给端点的形状、规则码落到哪一项。
@@ -79,7 +79,8 @@ export const quotationFormOf = (quotation: Quotation): QuotationFormValues => ({
   fileIds: (quotation.files ?? []).map((file) => file.id),
   lines: quotation.lines.map((line) => ({
     key: line.id,
-    itemId: line.itemId,
+    itemId: line.itemId ?? '',
+    pendingItemName: line.pendingItemName ?? '',
     qty: String(line.qty),
     price: line.price === null || line.price === undefined ? '' : String(line.price),
     deliveryDate: line.deliveryDate ?? '',
@@ -116,13 +117,24 @@ export function validateQuotationForm(
   }
   if (values.lines.length === 0) errors.lines = t('quotations.errors.linesRequired');
   const uses = new Map<string, number>();
-  for (const line of values.lines)
-    uses.set(line.itemId, (uses.get(line.itemId) ?? 0) + 1);
   for (const line of values.lines) {
-    if (!line.itemId)
-      errors[`item-${line.key}`] = t('quotations.errors.itemRequired');
-    else if ((uses.get(line.itemId) ?? 0) > 1)
-      errors[`item-${line.key}`] = t('quotations.errors.itemDuplicated');
+    const itemId = line.itemId.trim();
+    if (itemId) uses.set(itemId, (uses.get(itemId) ?? 0) + 1);
+  }
+  for (const [index, line] of values.lines.entries()) {
+    const row = index + 1;
+    const itemId = line.itemId.trim();
+    const pendingItemName = (line.pendingItemName ?? '').trim();
+    if (itemId && pendingItemName) {
+      errors[`item-${line.key}`] = t('quotations.errors.itemConflict', { row });
+    } else if (!itemId && !pendingItemName) {
+      errors[`item-${line.key}`] = t('quotations.errors.itemRequired', { row });
+    } else {
+      if (itemId && (uses.get(itemId) ?? 0) > 1)
+        errors[`item-${line.key}`] = t('quotations.errors.itemDuplicated');
+      if (pendingItemName && [...pendingItemName].length > 100)
+        errors[`pendingItemName-${line.key}`] = t('quotations.errors.pendingItemNameTooLong');
+    }
     if (!line.qty.trim()) errors[`qty-${line.key}`] = t('quotations.errors.qtyRequired');
     else {
       const qty = parseDecimal(line.qty);
@@ -194,22 +206,72 @@ export function quotationInputOf(values: QuotationFormValues): CreateQuotationIn
       ? { discountAmount: Number(values.discountAmount) }
       : {}),
     fileIds: [...(values.fileIds ?? [])],
-    lines: values.lines.map((line) => ({
-      itemId: line.itemId,
-      qty: Number(line.qty),
-      ...(line.price.trim() ? { price: Number(line.price) } : {}),
-      ...((line.deliveryDate ?? '').trim()
-        ? { deliveryDate: (line.deliveryDate ?? '').trim() }
-        : clear ? { deliveryDate: null } : {}),
-      ...((line.taxRate ?? '').trim()
-        ? { taxRate: Number(line.taxRate) }
-        : clear ? { taxRate: null } : {}),
-      ...((line.taxExcludedPrice ?? '').trim()
-        ? { taxExcludedPrice: Number(line.taxExcludedPrice) }
-        : clear ? { taxExcludedPrice: null } : {}),
-      ...((line.note ?? '').trim() || clear ? { note: (line.note ?? '').trim() || null } : {}),
-    })),
+    lines: values.lines.map((line) => {
+      const itemId = line.itemId.trim();
+      const pendingItemName = (line.pendingItemName ?? '').trim();
+      return {
+        ...(itemId ? { itemId } : {}),
+        ...(pendingItemName ? { pendingItemName } : {}),
+        qty: Number(line.qty),
+        ...(line.price.trim() ? { price: Number(line.price) } : {}),
+        ...((line.deliveryDate ?? '').trim()
+          ? { deliveryDate: (line.deliveryDate ?? '').trim() }
+          : clear ? { deliveryDate: null } : {}),
+        ...((line.taxRate ?? '').trim()
+          ? { taxRate: Number(line.taxRate) }
+          : clear ? { taxRate: null } : {}),
+        ...((line.taxExcludedPrice ?? '').trim()
+          ? { taxExcludedPrice: Number(line.taxExcludedPrice) }
+          : clear ? { taxExcludedPrice: null } : {}),
+        ...((line.note ?? '').trim() || clear ? { note: (line.note ?? '').trim() || null } : {}),
+      };
+    }),
   };
+}
+
+/** 待定行（还没选物料）在第几行，行号从 1 数；全部选了物料返回 undefined。 */
+export function firstPendingLineRow(
+  lines: readonly { readonly itemId: string | null }[],
+): number | undefined {
+  const index = lines.findIndex((line) => (line.itemId ?? '').trim() === '');
+  return index === -1 ? undefined : index + 1;
+}
+
+/** R-133：确认前要提醒的行——单价低于单件估算成本；没有成本 / 没有单价的行不参与比较。 */
+export interface LowCostLine {
+  readonly row: number;
+  readonly itemLabel: string;
+  readonly price: number;
+  readonly cost: number;
+}
+
+export function belowCostLines(lines: readonly QuotationLine[]): readonly LowCostLine[] {
+  const result: LowCostLine[] = [];
+  for (const [index, line] of lines.entries()) {
+    const unitCost = line.unitCost;
+    const totalCost = unitCost?.totalCost;
+    if (
+      // G15：成本不完整（缺采购价 / 缺工序加工单价）时不按这个偏低的数做低价提醒。
+      unitCost?.complete !== true ||
+      line.price === null ||
+      line.price === undefined ||
+      totalCost === null ||
+      totalCost === undefined ||
+      line.price >= totalCost
+    ) {
+      continue;
+    }
+    const itemLabel = line.item
+      ? `${line.item.code} ${line.item.name}`.trim()
+      : (line.pendingItemName ?? '').trim();
+    result.push({
+      row: index + 1,
+      itemLabel,
+      price: line.price,
+      cost: totalCost,
+    });
+  }
+  return result;
 }
 
 /** 服务端的规则码落到哪一项下面；提示用服务端翻好的那句话。 */
@@ -228,6 +290,8 @@ export function quotationFieldErrors(error: unknown): FieldErrors {
     case 'QUOTATION_DISCOUNT_INVALID':
       return { discountAmount: message };
     case 'QUOTATION_LINE_INVALID':
+    case 'QUOTATION_LINE_ITEM_CONFLICT':
+    case 'QUOTATION_LINE_ITEM_PENDING':
     case 'QUOTATION_EMPTY':
       return { lines: message };
     default:

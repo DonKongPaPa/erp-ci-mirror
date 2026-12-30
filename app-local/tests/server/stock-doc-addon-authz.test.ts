@@ -90,6 +90,7 @@ test('仓管可建改读作废与过账，但不能结束盘点；财务可监�
   const detail = await jsonOf(await keeper.session.fetch(`/stocktakings/${String(created.id)}`, get()));
   expect(detail.files).toEqual([{
     id: uploaded.id, name: 'probe.pdf', contentType: 'application/pdf', size: 12,
+    category: null,
   }]);
   for (const key of ['createdById', 'storageKey', 'uploadedById', 'uploadedBy']) {
     expect(Object.keys(detail)).not.toContain(key);

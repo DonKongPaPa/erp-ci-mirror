@@ -15,11 +15,13 @@ import {
 export interface QualityConfig {
   readonly drafting?: {
     readonly modelEnabled?: boolean;
+    /** R-001 S4：连续多少次降级后把草稿标 needs-review；默认 3。 */
+    readonly degradeThreshold?: number;
   };
 }
 
 const quality: AppConfigFactory<QualityConfig> = defineAppConfig({
-  defaults: { drafting: { modelEnabled: false } },
+  defaults: { drafting: { modelEnabled: false, degradeThreshold: 3 } },
 });
 
 export default quality;

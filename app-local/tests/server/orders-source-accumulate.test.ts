@@ -66,9 +66,10 @@ test('采购：同一物料两行各 10，全量生成到货入库回 201 且数
   const order = await createOrder(admin, 'purchase', {
     lines: [{ itemId: item, qty: 10 }],
   });
-  await addDuplicateLine(connection, 'purchase_order_lines', String(order.id), item, 10);
+  // R-120 第一片：原生提交校验拒绝同一物料两行；迁移来的重复行只能直插库绕过提交。
   expect((await admin.fetch(`/purchase-orders/${String(order.id)}/submit`, write())).status)
     .toBe(200);
+  await addDuplicateLine(connection, 'purchase_order_lines', String(order.id), item, 10);
 
   const receipt = await admin.fetch(
     `/purchase-orders/${String(order.id)}/create-receipt`,
@@ -90,9 +91,10 @@ test('销售：同一物料两行各 10，全量生成出库单回 201 且数量
   const order = await createOrder(admin, 'sales', {
     lines: [{ itemId: item, qty: 10 }],
   });
-  await addDuplicateLine(connection, 'sales_order_lines', String(order.id), item, 10);
+  // R-120 第一片：原生提交校验拒绝同一物料两行；迁移来的重复行只能直插库绕过提交。
   expect((await admin.fetch(`/sales-orders/${String(order.id)}/submit`, write())).status)
     .toBe(200);
+  await addDuplicateLine(connection, 'sales_order_lines', String(order.id), item, 10);
 
   const issue = await admin.fetch(
     `/sales-orders/${String(order.id)}/create-issue`,
@@ -116,9 +118,10 @@ test('超过剩余量：库存路由用同一张重复行订单回 422，不是 
     supplierId: supplier.id,
     lines: [{ itemId: item, qty: 10 }],
   });
-  await addDuplicateLine(connection, 'purchase_order_lines', String(order.id), item, 10);
+  // R-120 第一片：原生提交校验拒绝同一物料两行；迁移来的重复行只能直插库绕过提交。
   expect((await admin.fetch(`/purchase-orders/${String(order.id)}/submit`, write())).status)
     .toBe(200);
+  await addDuplicateLine(connection, 'purchase_order_lines', String(order.id), item, 10);
 
   const refused = await admin.fetch('/stock-docs', write({
     docType: 'in',

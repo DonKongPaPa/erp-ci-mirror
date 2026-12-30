@@ -930,6 +930,81 @@ describe('R-096 第三片 客户页', () => {
   });
 });
 
+describe('R-028 售后窄读（customers.viewContacts）', () => {
+  const afterSales = customerGrant('viewContacts');
+  const narrowRow = (overrides: Record<string, unknown> = {}) => ({
+    id: 'c1',
+    code: 'CU-20261101-0001',
+    name: 'Sample Buyer Co.',
+    contacts: [
+      {
+        name: 'Sample Contact Person',
+        title: 'Buyer',
+        phone: '0000',
+        email: 'buyer@example.test',
+      },
+    ],
+    addresses: [{ address: 'Sample Street 1' }],
+    ...overrides,
+  });
+  const narrowPage = (...items: ReturnType<typeof narrowRow>[]) => ({
+    items,
+    total: items.length,
+    page: 1,
+    pageSize: 20,
+  });
+
+  it('列表只渲染编码/名称/联系人/地址，不出现被裁列、筛选、字典请求与新建/行末入口', async () => {
+    viewport(1440);
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'customers'
+        ? narrowPage(narrowRow())
+        : notFound();
+    await renderAt('/customers', afterSales);
+    expect(await screen.findByText('Sample Buyer Co.', {}, WAIT)).toBeVisible();
+    for (const visible of [
+      'CU-20261101-0001', 'Sample Contact Person', 'Buyer', '0000',
+      'buyer@example.test', 'Sample Street 1',
+    ]) expect(screen.getByText(visible)).toBeVisible();
+    for (const header of ['Code', 'Name', 'Contacts', 'Delivery addresses'])
+      expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument();
+    for (const header of [
+      'Salesperson', 'Customer group', 'Source', 'Level', 'Follow-up status',
+      'Contact record', 'Related orders',
+    ]) expect(screen.queryByRole('columnheader', { name: header })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'New customer' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Actions for/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Filters/ })).toBeNull();
+    expect(
+      api.mock.calls.map(([call]) => call.path).filter((path) => path.startsWith('biz-dict')),
+    ).toEqual([]);
+  });
+
+  it('详情只渲染名称/编码/联系人/地址，没有编辑、添加联系人、附件与往来页签', async () => {
+    viewport(1440);
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'customers/c1'
+        ? narrowRow({ name: 'Sample Buyer Co.', code: 'CU-20261101-0001' })
+        : notFound();
+    await renderAt('/customers/c1', afterSales);
+    const drawer = await screen.findByRole('dialog', { name: /Sample Buyer Co\./ }, WAIT);
+    expect(await within(drawer).findByText('Sample Contact Person', {}, WAIT)).toBeVisible();
+    for (const visible of ['Buyer', '0000', 'buyer@example.test', 'Sample Street 1'])
+      expect(within(drawer).getByText(visible)).toBeVisible();
+    expect(within(drawer).getByText('Contacts')).toBeVisible();
+    expect(within(drawer).getByText('Delivery addresses')).toBeVisible();
+    expect(within(drawer).queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: 'Add contact' })).toBeNull();
+    expect(within(drawer).queryByText('Customer profile')).toBeNull();
+    expect(within(drawer).queryByText('Entity information')).toBeNull();
+    expect(within(drawer).queryByText('Customer attachments')).toBeNull();
+    expect(within(drawer).queryByRole('tab')).toBeNull();
+    expect(within(drawer).queryByText('Salesperson')).toBeNull();
+    expect(within(drawer).queryByText('Customer group')).toBeNull();
+    expect(within(drawer).queryByText('Follow-up status')).toBeNull();
+  });
+});
+
 /** RS-CUS-022：详情「详细信息」分区按旧系统顺序显示，新建人只显示姓名。 */
 describe('RS-CUS-022 详情详细信息分区', () => {
   it('shows website, company address, legal person, bound account, credit code, delivery address, note, creator and modified time in order', async () => {

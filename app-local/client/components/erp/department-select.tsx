@@ -11,6 +11,7 @@
  */
 import { useMemo } from 'react';
 
+import { ArchivePickerFilter } from './filter-panel.js';
 import { departmentChoices, useDepartmentOptions } from './options.js';
 import {
   SearchSelect,
@@ -20,11 +21,8 @@ import {
 
 export type DepartmentSelectProps = ArchiveSelectProps;
 
-export function DepartmentSelect({
-  error: validationError,
-  ...props
-}: DepartmentSelectProps) {
-  const { items, error, loading, reload } = useDepartmentOptions(true);
+function useDepartmentChoices(enabled: boolean) {
+  const { items, error, loading, reload } = useDepartmentOptions(enabled);
   const choices = useMemo<SearchChoice[]>(
     () =>
       departmentChoices(items).map((choice) => ({
@@ -34,6 +32,14 @@ export function DepartmentSelect({
       })),
     [items],
   );
+  return { choices, error, loading, reload };
+}
+
+export function DepartmentSelect({
+  error: validationError,
+  ...props
+}: DepartmentSelectProps) {
+  const { choices, error, loading, reload } = useDepartmentChoices(true);
   return (
     <SearchSelect
       {...props}
@@ -42,6 +48,35 @@ export function DepartmentSelect({
       loading={loading}
       loadError={error}
       onRetry={reload}
+    />
+  );
+}
+
+/** 筛选面板里的部门多选：选项来自同一份窄端点，控件是 ArchivePicker。 */
+export function DepartmentPickerFilter({
+  id = 'department-picker',
+  label,
+  values,
+  unit,
+  onChange,
+  enabled = true,
+}: {
+  readonly id?: string;
+  readonly label: string;
+  readonly values: readonly string[];
+  readonly unit: string;
+  readonly onChange: (values: readonly string[]) => void;
+  readonly enabled?: boolean;
+}) {
+  const { choices } = useDepartmentChoices(enabled);
+  return (
+    <ArchivePickerFilter
+      id={id}
+      label={label}
+      values={values}
+      choices={choices}
+      unit={unit}
+      onChange={onChange}
     />
   );
 }

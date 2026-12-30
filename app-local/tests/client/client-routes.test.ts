@@ -32,6 +32,9 @@ describe('app client routes', () => {
     );
     // 路由不写 /main：basename 已经负责这一层，再写就是 /main/main/…。
     expect(byPath.get('/doc-print/:docType/:docNo')).toBe('docPrintView');
+    // R-132：两张客户单据的打印视图路径独立、同样不写 base path。
+    expect(byPath.get('/doc-print/quotation/:quotationId')).toBe('docPrintQuotationView');
+    expect(byPath.get('/doc-print/sales-order/:salesOrderId')).toBe('docPrintSalesOrderView');
     // R019-07：标签打印视图同样不写部署的 base path。
     expect(byPath.get('/label-print/:itemId')).toBe('labelPrintView');
     expect(byPath.get('/main/doc-print/:docType/:docNo')).toBe(
@@ -373,6 +376,11 @@ describe('app client routes', () => {
       { name: 'quality', authorizedAs: 'quality' },
       // R-004：独立问答页有自己的页面授权，不挂在质量页之下。
       { name: 'qualityAsk', authorizedAs: 'qualityAsk' },
+      // R-001 S1：微信接入设置页，页面授权 id 固定为 wechatSettings；新建、修改与变更记录继承它。
+      { name: 'wechatSettings', authorizedAs: 'wechatSettings' },
+      { name: 'wechatSettingsNew', authorizedAs: 'wechatSettings' },
+      { name: 'wechatSettingsEdit', authorizedAs: 'wechatSettings' },
+      { name: 'wechatSettingsChanges', authorizedAs: 'wechatSettings' },
       { name: 'feedbacks', authorizedAs: 'feedback' },
       { name: 'feedbackNew', authorizedAs: 'feedback' },
       { name: 'feedbackDetail', authorizedAs: 'feedback' },
@@ -442,6 +450,8 @@ describe('app client routes', () => {
       { name: 'accountSecurity', authorizedAs: null },
       { name: 'apiKeysManagement', authorizedAs: null },
       // R-076：打印视图不登记页面授权，进入时按 docType 检查 print 动作。
+      { name: 'docPrintQuotationView', authorizedAs: null },
+      { name: 'docPrintSalesOrderView', authorizedAs: null },
       { name: 'docPrintView', authorizedAs: null },
       // 旧的双前缀打印地址只做重定向，同样不登记页面授权。
       { name: 'docPrintLegacyRedirect', authorizedAs: null },
@@ -500,6 +510,8 @@ describe('app client routes', () => {
       { name: 'labelTemplates', authorizedAs: 'labelTemplates' },
       { name: 'labelTemplateNew', authorizedAs: 'labelTemplates' },
       { name: 'labelTemplateEdit', authorizedAs: 'labelTemplates' },
+      // R-132：公司信息设置页，页面授权默认只有 root。
+      { name: 'companyInfo', authorizedAs: 'companyInfo' },
       { name: 'downloadCenter', authorizedAs: 'composite:reports' },
       { name: 'notificationLogs', authorizedAs: 'notification.logs' },
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },
@@ -547,6 +559,7 @@ describe('app client routes', () => {
       '/settings/label-templates',
       '/settings/label-templates/new',
       '/settings/label-templates/:templateId/edit',
+      '/settings/company-info',
       '/settings/download-center',
       '/settings/notifications/logs',
       '/settings/notifications/templates',
@@ -724,6 +737,11 @@ describe('app client routes', () => {
       { name: 'quality', authorizedAs: 'quality' },
       // R-004：独立问答页有自己的页面授权，不挂在质量页之下。
       { name: 'qualityAsk', authorizedAs: 'qualityAsk' },
+      // R-001 S1：微信接入设置页，页面授权 id 固定为 wechatSettings；新建、修改与变更记录继承它。
+      { name: 'wechatSettings', authorizedAs: 'wechatSettings' },
+      { name: 'wechatSettingsNew', authorizedAs: 'wechatSettings' },
+      { name: 'wechatSettingsEdit', authorizedAs: 'wechatSettings' },
+      { name: 'wechatSettingsChanges', authorizedAs: 'wechatSettings' },
       { name: 'feedbacks', authorizedAs: 'feedback' },
       { name: 'feedbackNew', authorizedAs: 'feedback' },
       { name: 'feedbackDetail', authorizedAs: 'feedback' },
@@ -793,6 +811,8 @@ describe('app client routes', () => {
       { name: 'accountSecurity', authorizedAs: null },
       { name: 'apiKeysManagement', authorizedAs: null },
       // R-076：打印视图不登记页面授权，进入时按 docType 检查 print 动作。
+      { name: 'docPrintQuotationView', authorizedAs: null },
+      { name: 'docPrintSalesOrderView', authorizedAs: null },
       { name: 'docPrintView', authorizedAs: null },
       // 旧的双前缀打印地址只做重定向，同样不登记页面授权。
       { name: 'docPrintLegacyRedirect', authorizedAs: null },
@@ -849,6 +869,8 @@ describe('app client routes', () => {
       { name: 'labelTemplates', authorizedAs: 'labelTemplates' },
       { name: 'labelTemplateNew', authorizedAs: 'labelTemplates' },
       { name: 'labelTemplateEdit', authorizedAs: 'labelTemplates' },
+      // R-132：公司信息设置页，页面授权默认只有 root。
+      { name: 'companyInfo', authorizedAs: 'companyInfo' },
       { name: 'downloadCenter', authorizedAs: 'composite:reports' },
       { name: 'notificationLogs', authorizedAs: 'notification.logs' },
       { name: 'notificationTemplates', authorizedAs: 'notification.templates' },

@@ -289,6 +289,30 @@ export async function assertActiveCodes(
   }
 }
 
+/**
+ * 草稿语义（R-120 第一片）：给定码只要在该类型里存在即可，停用的也放行。
+ * 引用不存在仍用同一个 code-inactive，调用方照旧映射成 *_DICT_CODE_INVALID。
+ */
+export async function assertKnownCodes(
+  tx: DatabaseConnection,
+  dictType: string,
+  codes: readonly string[],
+): Promise<void> {
+  const wanted = [...new Set(codes)];
+  if (wanted.length === 0) {
+    return;
+  }
+  const all = await tx
+    .repository<BizDictEntry>('bizDictEntries')
+    .findMany({ filter: { dictType } });
+  const known = new Set(all.map((entry) => entry.code));
+  for (const code of wanted) {
+    if (!known.has(code)) {
+      fail('code-inactive', code);
+    }
+  }
+}
+
 interface StoredEntry {
   readonly id: string;
   readonly dictType: string;

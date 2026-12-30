@@ -1,4 +1,9 @@
-import { useApiClient, useSubmission, useToaster } from '@nocobase/app-client';
+import {
+  deriveSubmissionKey,
+  useApiClient,
+  useSubmission,
+  useToaster,
+} from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import { Upload } from 'lucide-react';
@@ -36,7 +41,8 @@ import {
 
 /**
  * 上传工艺文件的路由对话框：先上传得到未绑定的 fileId，再追加版本行，最后写变更记录。
- * 三次写各带派生自同一次投递的幂等键；中途失败不关框，用户能改完再提交。
+ * 版本行与变更记录各用 deriveSubmissionKey 从同一次投递的操作键派生（格式仍是 13 位毫秒时间戳 + UUIDv4），
+ * 两个提交的键互不相同；中途失败不关框，用户能改完再提交。
  *
  * 收件人下拉只列 person-options 回的标识与姓名；服务端的角色指派解析是收件人的真正来源，
  * 这里选中的人随变更请求一起发出，服务端按设计忽略客户端收件人、只记通知时刻的快照。
@@ -93,12 +99,12 @@ function UploadForm({ docKey }: { readonly docKey: string }): ReactElement {
               fileId: uploaded.id,
               ...(docKey === '' ? {} : { docKey }),
             },
-            `${key}:version`,
+            deriveSubmissionKey(key, 'version'),
           );
           await client.appendChange(
             created.id,
             { reason: snapshot.reason, recipients: snapshot.recipients },
-            `${key}:change`,
+            deriveSubmissionKey(key, 'change'),
           );
           return created;
         },

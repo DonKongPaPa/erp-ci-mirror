@@ -57,6 +57,8 @@ export interface ReturnDoc {
   readonly docType: 'purchase' | 'sales';
   readonly sourceType: ReturnSourceType;
   readonly sourceId: string;
+  /** 来源单据的单号（订单号 / 出入库单号）；页面显示与链接只用它。 */
+  readonly sourceDocNo?: string | null;
   readonly status: ReturnStatus;
   readonly partner: Partner | null;
   readonly handler: Person | null;
@@ -83,19 +85,38 @@ export interface ReturnListQuery {
   readonly pageSize?: number;
 }
 
-/** 新建时可选的来源单据，明细行带仓库、批次与尚可退数量。 */
+/** 新建时可选的来源单据，明细行带物料摘要、仓库、批次与数量口径。 */
 export interface SourceLineOption {
   readonly sourceLineId: string;
   readonly itemId: string;
+  readonly itemCode: string;
+  readonly itemName: string;
+  readonly unitCode: string;
   readonly warehouseId: string;
   readonly batchNo: string;
+  /** 来源单据上的来源数量（毛数）。 */
+  readonly qty: number;
+  /** 尚可退数量：与服务端建单校验同一个上限。 */
   readonly remainQty: number;
+  /** 已收 / 已发数量（毛数）。 */
+  readonly doneQty: number;
+  /** 已退数量（已过账 + 未作废草稿）。 */
+  readonly returnedQty: number;
 }
 export interface SourceOption {
   readonly id: string;
   readonly docNo: string;
   readonly docDate: string | null;
   readonly partner: Partner | null;
+  readonly lines: readonly SourceLineOption[];
+}
+/** 订单来源选项（与出入库来源同一套明细形状），来源弹窗与订单预填共用。 */
+export interface OrderSourceOption {
+  readonly id: string;
+  readonly orderNo: string;
+  readonly orderDate: string;
+  readonly warehouseId: string | null;
+  readonly updatedAt: string;
   readonly lines: readonly SourceLineOption[];
 }
 
@@ -173,6 +194,13 @@ export class ReturnsClient {
   sourceOptions(query: { q?: string; partnerId?: string; page?: number; pageSize?: number } = {}): Promise<EntityPage<SourceOption>> {
     return this.api.request<EntityPage<SourceOption>>({
       path: `${this.def.api}/source-options?${searchOf(query)}`,
+    });
+  }
+
+  /** 订单来源选项：列表与预填共用这一份（含扣草稿后的尚可退与已收 / 已发）。 */
+  orderOptions(query: { q?: string; orderId?: string; page?: number; pageSize?: number } = {}): Promise<EntityPage<OrderSourceOption>> {
+    return this.api.request<EntityPage<OrderSourceOption>>({
+      path: `${this.def.api}/order-options?${searchOf(query)}`,
     });
   }
 

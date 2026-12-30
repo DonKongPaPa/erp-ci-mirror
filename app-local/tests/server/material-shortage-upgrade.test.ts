@@ -28,7 +28,11 @@ type Grants = readonly {
 
 const actionsOf = (grants: Grants): readonly string[] =>
   grants
-    .filter((grant) => grant.resource.id === 'materialShortages')
+    .filter(
+      (grant) =>
+        grant.resource.type === 'composite' &&
+        grant.resource.id === 'materialShortages',
+    )
     .flatMap((grant) => grant.actions.map((action) => action.action).sort());
 
 const TARGETS = ['planning', 'staff', 'craft', 'purchase'] as const;
@@ -54,7 +58,10 @@ test('R-019 加片二 验收12: 旧环境缺授权逐条补齐，重跑不写；
   for (const key of TARGETS) {
     const set = (await authz.permissionSets.get(key))!;
     const trimmed = ((set.grants as unknown as Grants)).filter(
-      (grant) => grant.resource.id !== 'materialShortages',
+      (grant) => !(
+        grant.resource.type === 'composite' &&
+        grant.resource.id === 'materialShortages'
+      ),
     );
     expect(trimmed.length).toBeLessThan((set.grants as unknown as Grants).length);
     await authz.permissionSets.update(key, { key, grants: trimmed as never }, set.revision!);

@@ -1,7 +1,6 @@
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
-import { Loader2 } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -11,6 +10,7 @@ import {
 } from 'react';
 
 import { DetailFields } from '#components/erp/detail';
+import { PendingButton } from '#components/pending-button';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { Dialog, DialogContent } from '#components/ui/dialog';
@@ -41,6 +41,22 @@ import {
 } from './TicketActions.js';
 import { ticketErrorText } from './ticket-errors.js';
 import { FQC_RESOURCE } from './page-id.js';
+import { SourceDocSection } from './SourceDocSection.js';
+
+/** G28：关闭备注、处理说明、重开原因都只落在流转日志的 input 里，按可读标签列出来。 */
+const TRANSITION_INPUT_KEYS = ['note', 'resolution', 'reason'] as const;
+
+function transitionInputLines(
+  input: Record<string, unknown> | null | undefined,
+): readonly { readonly key: (typeof TRANSITION_INPUT_KEYS)[number]; readonly value: string }[] {
+  if (input === null || input === undefined) return [];
+  return TRANSITION_INPUT_KEYS.flatMap((key) => {
+    const value = input[key];
+    return typeof value === 'string' && value.trim() !== ''
+      ? [{ key, value }]
+      : [];
+  });
+}
 
 /**
  * 工单详情：工单字段、确认记录、流转历史，以及按权限出现的动作。
@@ -197,6 +213,14 @@ export function TicketDetailDialog({
               </div>
             ) : null}
 
+            {ticketAccess.can && ticket ? (
+              <SourceDocSection
+                key={ticket.sourceMessageId ?? 'manual'}
+                ticket={ticket}
+                client={client}
+              />
+            ) : null}
+
             <div className='flex flex-wrap items-center gap-2'>
               {canTransition.includes('accept') ? (
                 <Button
@@ -324,20 +348,35 @@ export function TicketDetailDialog({
                         className='text-xs text-muted-foreground'
                       >
                         {t('quality.tickets.transitionLine', {
-                          name: t(`quality.tickets.actions.${transition.name}`, {
-                            defaultValue: transition.name,
-                          }),
-                          from: transition.fromState
-                            ? t(`quality.states.${transition.fromState}`, {
-                                defaultValue: transition.fromState,
+                          name: t(
+                            `quality.tickets.actions.${transition.transition}`,
+                            { defaultValue: transition.transition },
+                          ),
+                          from: transition.from
+                            ? t(`quality.states.${transition.from}`, {
+                                defaultValue: transition.from,
                               })
                             : '-',
-                          to: t(`quality.states.${transition.toState}`, {
-                            defaultValue: transition.toState,
+                          to: t(`quality.states.${transition.to}`, {
+                            defaultValue: transition.to,
                           }),
                           actor: transition.actorName ?? '-',
-                          time: formatTime(transition.createdAt, locale),
+                          time: formatTime(transition.at, locale),
                         })}
+                        {transitionInputLines(transition.input).map((line) => (
+                          <p
+                            key={line.key}
+                            data-testid='ticket-transition-input'
+                            className='pl-2'
+                          >
+                            {t('quality.tickets.transitionInputLine', {
+                              label: t(
+                                `quality.tickets.transitionInput.${line.key}`,
+                              ),
+                              value: line.value,
+                            })}
+                          </p>
+                        ))}
                       </li>
                     ))}
                   </ul>
@@ -476,10 +515,9 @@ function AssigneeDialog({
             <Button variant='outline' onClick={onClose} disabled={saving}>
               {t('actions.cancel')}
             </Button>
-            <Button onClick={() => void submit()} disabled={saving}>
-              {saving ? <Loader2 className='size-4 animate-spin' /> : null}
+            <PendingButton onClick={() => void submit()} busy={saving}>
               {t('quality.changeAssignee.submit')}
-            </Button>
+            </PendingButton>
           </div>
         </div>
       </DialogContent>
@@ -592,10 +630,9 @@ function RejudgeDialog({
             <Button variant='outline' onClick={onClose} disabled={saving}>
               {t('actions.cancel')}
             </Button>
-            <Button onClick={() => void submit()} disabled={saving}>
-              {saving ? <Loader2 className='size-4 animate-spin' /> : null}
+            <PendingButton onClick={() => void submit()} busy={saving}>
               {t('quality.rejudge.submit')}
-            </Button>
+            </PendingButton>
           </div>
         </div>
       </DialogContent>

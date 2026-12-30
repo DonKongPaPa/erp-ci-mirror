@@ -255,6 +255,7 @@ test('公式附件：随公式保存、详情可读、响应没有 storageKey �
     name: '拍到的公式说明.pdf',
     contentType: 'application/pdf',
     size: PDF_BYTES.byteLength,
+    category: null,
   }]);
   const owner = await connection.repository<Row>('docFiles').findOne({
     filter: { id: file.id },

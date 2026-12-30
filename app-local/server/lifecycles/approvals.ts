@@ -92,6 +92,18 @@ export interface ApprovalServices {
     readonly status: 'approved' | 'rejected' | 'returned';
     readonly transactionHandle: unknown;
   }): Promise<void>;
+  /**
+   * R-119 第二片：手工其他出库单的审批终态留痕；业务表不加状态，只在转移事务里
+   * 给业务单追加一条审批通过 / 驳回的操作记录。
+   */
+  syncStockDocApproval?(event: {
+    readonly approvalId: string;
+    readonly collectionName: string;
+    readonly dataKey: string;
+    readonly status: 'approved' | 'rejected' | 'returned';
+    readonly actorId: string;
+    readonly transactionHandle: unknown;
+  }): Promise<void>;
 }
 
 export interface ApprovalTypes {
@@ -215,6 +227,33 @@ const writeBackDocumentCorrection = (
     });
   };
 
+/**
+ * R-119 第二片：手工新建的其他出库审批终态。只认 stock_doc_other_out 工作流；
+ * 库存单据表不加状态，业务侧在审批转移的同一事务里补一条操作记录。
+ */
+const writeBackStockDocApproval = (
+  approvalStatus: 'approved' | 'rejected' | 'returned',
+): EnterStateHook<ApprovalTypes> =>
+  async ({ record, services, tx, actor }) => {
+    if (record.status !== approvalStatus) return;
+    if (
+      record.workflowKey !== 'stock_doc_other_out' ||
+      record.collectionName !== 'stockDocs'
+    ) {
+      return;
+    }
+    const sync = (services as Partial<ApprovalServices> | undefined)?.syncStockDocApproval;
+    if (sync === undefined) return;
+    await sync({
+      approvalId: String(record.id),
+      collectionName: String(record.collectionName),
+      dataKey: String(record.dataKey),
+      status: approvalStatus,
+      actorId: String(actor.id),
+      transactionHandle: tx.handle,
+    });
+  };
+
 export const approvalsLifecycle: Lifecycle<ApprovalTypes> =
   defineLifecycle<ApprovalTypes>({
     name: 'approvals',
@@ -290,23 +329,26 @@ export const approvalsLifecycle: Lifecycle<ApprovalTypes> =
       withdraw: { from: 'submitted', to: 'draft' },
       abort: { from: ['draft', 'submitted', 'processing'], to: 'aborted' },
     },
-    // 三处应用回调（R-021 请购单、R-066 请款单、R-080 更正申请）：终态在转移事务里写回。
+    // 四处应用回调（R-021 请购单、R-066 请款单、R-080 更正申请、R-119 其他出库）：终态在转移事务里写回。
     onEnterState: {
       approved: [
         writeBackBusinessState('approved', 'approved'),
         writeBackFinanceRequest('approved', 'approved'),
         writeBackDocumentCorrection('approved'),
+        writeBackStockDocApproval('approved'),
       ],
       rejected: [
         writeBackBusinessState('rejected', 'rejected'),
         writeBackFinanceRequest('rejected', 'rejected'),
         writeBackDocumentCorrection('rejected'),
+        writeBackStockDocApproval('rejected'),
       ],
       // 退回是可改后重提的驳回：请购/请款业务单据进 rejected；更正申请保留 returned。
       returned: [
         writeBackBusinessState('returned', 'rejected'),
         writeBackFinanceRequest('returned', 'rejected'),
         writeBackDocumentCorrection('returned'),
+        writeBackStockDocApproval('returned'),
       ],
     },
     // 触发器由定时 sweep 执行；只找在 submitted/processing 停留够久的单。

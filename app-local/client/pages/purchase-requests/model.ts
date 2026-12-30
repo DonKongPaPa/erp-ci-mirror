@@ -9,6 +9,7 @@ import {
   parseDecimal,
   today,
 } from '../orders/model.js';
+import type { Order } from '../orders/client.js';
 import type {
   CreateRequestInput,
   LineInput,
@@ -25,10 +26,14 @@ export interface LineDraft {
   readonly itemId: string;
   readonly qty: string;
   readonly expectedPrice: string;
+  /** R-130 第一片：这一行对应的来源销售订单行；空串表示没有来源。 */
+  readonly salesOrderLineId: string;
 }
 
 export interface RequestFormValues {
   readonly requestDate: string;
+  /** R-130 补记：需求日期；空串表示未填。 */
+  readonly requiredDate: string;
   readonly departmentId: string;
   readonly requesterUserId: string;
   readonly projectCode: string;
@@ -37,11 +42,14 @@ export interface RequestFormValues {
   readonly description: string;
   readonly fileIds: readonly string[];
   readonly lines: readonly LineDraft[];
+  /** R-130 第一片：来源销售订单 id；空串表示没有来源。 */
+  readonly salesOrderId: string;
 }
 
 export function emptyRequestForm(): RequestFormValues {
   return {
     requestDate: today(),
+    requiredDate: '',
     departmentId: '',
     requesterUserId: '',
     projectCode: '',
@@ -50,6 +58,7 @@ export function emptyRequestForm(): RequestFormValues {
     description: '',
     fileIds: [],
     lines: [],
+    salesOrderId: '',
   };
 }
 
@@ -59,12 +68,14 @@ export function newLine(): LineDraft {
     itemId: '',
     qty: '',
     expectedPrice: '',
+    salesOrderLineId: '',
   };
 }
 
 export function requestFormOf(request: PurchaseRequest): RequestFormValues {
   return {
     requestDate: request.requestDate,
+    requiredDate: request.requiredDate ?? '',
     departmentId: request.department.id,
     requesterUserId: request.requester.userId,
     projectCode: request.projectCode ?? '',
@@ -77,7 +88,76 @@ export function requestFormOf(request: PurchaseRequest): RequestFormValues {
       itemId: line.itemId,
       qty: String(line.qty),
       expectedPrice: line.expectedPrice === null ? '' : String(line.expectedPrice),
+      salesOrderLineId: line.salesOrderLineId ?? '',
     })),
+    salesOrderId: request.salesOrderId ?? '',
+  };
+}
+
+const round4 = (value: number): number =>
+  Math.round((value + Number.EPSILON) * 10000) / 10000;
+
+/**
+ * R-130 第一片：从销售订单详情预填请购单（`?sourceType=order&sourceId=`）。
+ * 每个「库存满足情况 = 缺料」的物料一行，数量 = max(0, 缺口 − 该物料的订单行在途请购数量)，
+ * 算出来是 0 的不带；表头写请购日期当天、请购人当前账号、说明「销售订单 <单号> 缺料」。
+ * 同一物料在本单有多行时合并计算缺口与在途数量，来源行取第一条缺料行（服务端要求明细不重复物品）。
+ */
+export function prefillRequestFromOrder(
+  order: Order,
+  self: { readonly userId: string },
+  t: Translate,
+  /** R-130 补记：页面可读评审时显示「确认交期 ?? 最迟到货日」；读不到时留空，默认值由服务端落。 */
+  requiredDate = '',
+): { readonly values: RequestFormValues; readonly noShortage: boolean } {
+  interface MaterialShortage {
+    readonly lineId: string;
+    readonly shortageQty: number;
+    requested: number;
+  }
+  const shortages = new Map<string, MaterialShortage>();
+  let hasShortage = false;
+  for (const line of order.lines) {
+    if (line.stockSatisfaction?.status !== 'shortage') continue;
+    hasShortage = true;
+    const existing = shortages.get(line.itemId);
+    if (existing === undefined) {
+      shortages.set(line.itemId, {
+        lineId: line.id,
+        shortageQty: line.stockSatisfaction.shortageQty ?? 0,
+        requested: line.purchaseRequestedQty ?? 0,
+      });
+    } else {
+      existing.requested += line.purchaseRequestedQty ?? 0;
+    }
+  }
+  const lines: LineDraft[] = [];
+  for (const [itemId, shortage] of shortages) {
+    const qty = round4(Math.max(0, shortage.shortageQty - shortage.requested));
+    if (qty <= 0) continue;
+    lines.push({
+      key: `source-${shortage.lineId}`,
+      itemId,
+      qty: String(qty),
+      expectedPrice: '',
+      salesOrderLineId: shortage.lineId,
+    });
+  }
+  return {
+    values: {
+      requestDate: today(),
+      requiredDate,
+      departmentId: '',
+      requesterUserId: self.userId,
+      projectCode: '',
+      customText1: '',
+      customText2: '',
+      description: t('purchaseRequests.prefill.description', { docNo: order.orderNo }),
+      fileIds: [],
+      lines,
+      salesOrderId: order.id,
+    },
+    noShortage: !hasShortage,
   };
 }
 
@@ -94,6 +174,8 @@ export function validateRequestForm(
     errors.requestDate = t('purchaseRequests.errors.dateRequired');
   else if (!parseDate(values.requestDate))
     errors.requestDate = t('purchaseRequests.errors.dateInvalid');
+  if (values.requiredDate.trim() && !parseDate(values.requiredDate))
+    errors.requiredDate = t('purchaseRequests.errors.dateInvalid');
   if (values.lines.length === 0)
     errors.lines = t('purchaseRequests.errors.linesRequired');
   const uses = new Map<string, number>();
@@ -128,17 +210,28 @@ function text(value: string): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-/** 发给端点的形状：明细行只送原始输入，金额与合计交给服务端。 */
-export function requestInputOf(values: RequestFormValues): {
+/**
+ * 发给端点的形状：明细行只送原始输入，金额与合计交给服务端。
+ * 需求日期只有用户亲手改过才提交；未改动时不带这个键，带来源的新建由服务端算默认值落库。
+ */
+export function requestInputOf(
+  values: RequestFormValues,
+  options: { readonly requiredDateTouched?: boolean } = {},
+): {
   readonly header: CreateRequestInput;
   readonly lines: readonly LineInput[];
 } {
+  const requiredDate = options.requiredDateTouched === true
+    ? (text(values.requiredDate) ?? null)
+    : undefined;
   const header: CreateRequestInput = {
     requestDate: values.requestDate.trim(),
+    ...(requiredDate === undefined ? {} : { requiredDate }),
     departmentId: values.departmentId,
     requesterUserId: values.requesterUserId,
     description: values.description.trim(),
     fileIds: [...values.fileIds],
+    ...(text(values.salesOrderId) ? { salesOrderId: text(values.salesOrderId) } : {}),
     ...(text(values.projectCode) ? { projectCode: text(values.projectCode) } : {}),
     ...(text(values.customText1)
       ? { customText1: text(values.customText1) }
@@ -152,6 +245,9 @@ export function requestInputOf(values: RequestFormValues): {
     qty: Number(line.qty),
     ...(line.expectedPrice.trim()
       ? { expectedPrice: Number(line.expectedPrice) }
+      : {}),
+    ...(text(line.salesOrderLineId)
+      ? { salesOrderLineId: text(line.salesOrderLineId) }
       : {}),
   }));
   return { header, lines };

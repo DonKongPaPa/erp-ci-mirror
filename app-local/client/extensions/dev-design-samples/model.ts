@@ -1,3 +1,8 @@
+import {
+  readListParam,
+  writeListParam,
+} from '#hooks/use-table-url-state';
+
 /**
  * R-101 列表搜索、筛选与移动端密度打样页的模型：样例数据、模糊匹配、区间与 URL 契约。
  *
@@ -702,14 +707,7 @@ export function readIdList(
   key: string,
   legacyKey?: string,
 ): readonly string[] {
-  const raw = params.get(key) ?? (legacyKey ? params.get(legacyKey) : null);
-  if (raw === null) return [];
-  const seen = new Set<string>();
-  for (const part of raw.split(',')) {
-    const value = part.trim();
-    if (value) seen.add(value);
-  }
-  return [...seen];
+  return readListParam(params, key, legacyKey);
 }
 
 /** 多值 id 写回 URL；空数组不写（默认值不写进 URL）。 */
@@ -718,7 +716,7 @@ export function writeIdList(
   key: string,
   values: readonly string[],
 ): void {
-  if (values.length > 0) params.set(key, values.join(','));
+  writeListParam(params, key, values);
 }
 
 export function readSampleQuery(params: URLSearchParams): SampleQuery {

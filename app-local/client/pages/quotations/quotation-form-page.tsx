@@ -98,6 +98,8 @@ export default function QuotationFormPage({
   const view = useCan({ resource: QUOTATIONS_RESOURCE, action: 'view' });
   const create = useCan({ resource: QUOTATIONS_RESOURCE, action: 'create' });
   const update = useCan({ resource: QUOTATIONS_RESOURCE, action: 'update' });
+  // R-133：只有持 viewCost 的会话才现查并显示单件成本。
+  const viewCost = useCan({ resource: QUOTATIONS_RESOURCE, action: 'viewCost' });
   const allowed = editing ? update.can : create.can;
   const pending = editing ? update.isPending || view.isPending : create.isPending;
   const itemsView = useCan({ resource: { type: 'composite', id: 'items' }, action: 'view' });
@@ -230,6 +232,7 @@ export default function QuotationFormPage({
       projects={projects.items}
       defaultTaxRate={defaultTaxRate}
       taxRateChoices={taxRateChoices(taxRates.items)}
+      showUnitCost={viewCost.can}
       onNotDraft={request.reload}
     />
   );
@@ -269,6 +272,8 @@ interface FormProps {
   readonly defaultTaxRate: string;
   /** 明细税率的档位：value 是字典 rate、label 是名称。 */
   readonly taxRateChoices: readonly OptionChoice[];
+  /** R-133：持有 quotations.viewCost 时在明细里显示单件估算成本。 */
+  readonly showUnitCost: boolean;
   readonly onNotDraft: () => void;
 }
 
@@ -285,6 +290,7 @@ function QuotationForm({
   personOptionsEnabled,
   defaultTaxRate,
   taxRateChoices,
+  showUnitCost,
   onNotDraft,
 }: FormProps): ReactElement {
   const { t } = useTranslation();
@@ -369,7 +375,10 @@ function QuotationForm({
   const addLine = (): void => {
     setTouched(true);
     setErrors((old) => (old.lines === undefined ? old : { ...old, lines: undefined }));
-    setValues((old) => ({ ...old, lines: [...old.lines, newLine(defaultTaxRate)] }));
+    setValues((old) => ({
+      ...old,
+      lines: [...old.lines, { ...newLine(defaultTaxRate), pendingItemName: '' }],
+    }));
   };
   /** 删的是没保存的行，不是删单据。 */
   const removeLine = (key: string): void => {
@@ -649,7 +658,15 @@ function QuotationForm({
             disabled={busy}
             // RS-SAL-029：报价明细没有图片列（R-022 验收 7、复刻功能语义清单 :103）。
             showImageColumn={false}
-            onAdd={addLine}
+            // R-135：报价单允许先记需求——明细行可以不选物料，只填品名说明。
+            allowPendingItem
+            // R-133：报价单打开单件估算成本列，按报价日期现查。
+            showUnitCost={showUnitCost}
+            unitCostDate={values.quoteDate}
+            // 报价单仍用待定行：LinesEditor 在 allowPendingItem 下回调空数组表示「加一行空行」。
+            onAddItems={(items) => {
+              if (items.length === 0) addLine();
+            }}
             onChange={setLine}
             onRemove={removeLine}
           />

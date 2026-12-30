@@ -337,6 +337,29 @@ describe('工单进度板（R-091 页面片）', () => {
       });
     }, WAIT);
 
+    const chips = await screen.findByTestId('active-filter-chips', {}, WAIT);
+    expect(
+      within(chips).getByRole('button', {
+        name: 'Remove filter: WC-01 Assembly line',
+      }),
+    ).toBeVisible();
+    expect(
+      within(chips).getByRole('button', { name: 'Remove filter: SO-0001' }),
+    ).toBeVisible();
+    await user.click(
+      within(chips).getByRole('button', {
+        name: 'Remove filter: WC-01 Assembly line',
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('board-location')).not.toHaveTextContent(
+        'workCenterId',
+      );
+      const call = calls.filter((item) => item.path === 'production/board').at(-1);
+      expect(call?.query.workCenterId).toBeUndefined();
+      expect(call?.query.salesOrderId).toBe('so1');
+    }, WAIT);
+
     // 清空回「全部」：该筛选从地址栏与请求里消失，另一个筛选不受影响。
     await user.click(screen.getByRole('combobox', { name: 'Work center ID' }));
     await user.click(await screen.findByRole('option', { name: 'All' }, WAIT));

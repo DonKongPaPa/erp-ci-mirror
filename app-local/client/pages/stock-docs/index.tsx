@@ -197,6 +197,8 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
       {
         id: 'source',
         header: t('legacyDocs.archive'),
+        // 空来源按普通列规则在手机卡上省略；有旧档案时才显示徽标。
+        accessorFn: (row) => row.sourceSystem ?? '',
         cell: ({ row }) => <LegacySourceBadge sourceSystem={row.original.sourceSystem} />,
       },
       {
@@ -247,6 +249,8 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
         ? [{
             id: 'payableTotal',
             header: t(`${def.kind === 'in' ? 'purchaseOrders' : 'salesOrders'}.payableLabel`),
+            // 金额在手机卡上必须带列名，不能落进无标签的 key 槽位（D-249）。
+            meta: { mobile: 'field' as const },
             cell: ({ row }: CellContext<StockDocSummary, unknown>) => (
               <span className='tabular-nums'>
                 {row.original.payableTotal === null || row.original.payableTotal === undefined
@@ -329,6 +333,7 @@ export function StockDocsPage({ def }: { readonly def: StockKind }): ReactElemen
       }
     >
       <DataTable<StockDocSummary>
+        rowLink={(row) => (skeleton ? undefined : `${detailLink(def, row.original)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(

@@ -6,7 +6,7 @@ import type { CellContext, ColumnDef, Row } from '@tanstack/react-table';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Outlet, useLocation } from 'react-router';
 
-import { DataTable } from '#components/data-table';
+import { DataTable, type DataTableCardParts } from '#components/data-table';
 import {
   FilterRow,
   FilterToggle,
@@ -23,6 +23,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
+import { RecordCard, RecordCardDetails } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
@@ -235,28 +236,47 @@ export function ReturnsListPage({ def }: { readonly def: ReturnKindDef }): React
 
   const title = t(`navigation.${def.kind === 'purchase' ? 'purchaseReturns' : 'salesReturns'}`);
   const showingFinance = financeOnly;
-  const returnCard = (row: Row<ReturnSummary>) => {
+  const returnCard = (row: Row<ReturnSummary>, card: DataTableCardParts) => {
     const doc = row.original;
     return (
-      <article aria-label={doc.docNo} className='flex flex-col gap-1 text-sm'>
-        <RecordLink to={{ pathname: detailLink(def, doc), search: location.search }}>
-          {doc.docNo}
-        </RecordLink>
-        <span className='text-muted-foreground'>{doc.partner?.name ?? '—'}</span>
-        {view.can ? <span>{doc.remark || '—'}</span> : null}
-        <ReturnStatusBadge status={doc.status} />
-      </article>
+      <RecordCard
+        to={{ pathname: detailLink(def, doc), search: location.search }}
+        title={doc.docNo}
+        status={<ReturnStatusBadge status={doc.status} />}
+        fields={[
+          {
+            label: t(def.kind === 'purchase' ? 'returns.columns.supplier' : 'returns.columns.customer'),
+            value: doc.partner?.name ?? '—',
+          },
+          ...(view.can
+            ? [{ label: t('returns.columns.remark'), value: doc.remark || '—' }]
+            : []),
+        ]}
+        actions={card.actions}
+        aria-label={doc.docNo}
+      />
     );
   };
   const financeCard = (row: Row<FinanceOption>) => {
     const doc = row.original;
     return (
-      <article aria-label={doc.docNo} className='flex flex-col gap-1 text-sm'>
+      <article aria-label={doc.docNo} className='flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-4 text-sm'>
         <span className='font-medium'>{doc.docNo}</span>
-        <span className='text-muted-foreground'>{doc.returnDate ?? '—'}</span>
-        <span>{labelOrDash(doc.customerId)}</span>
-        <span className='tabular-nums'>{doc.lines.reduce((sum, line) => sum + line.qty, 0)}</span>
-        <ReturnStatusBadge status={doc.status} />
+        <RecordCardDetails
+          fields={[
+            { label: t('returns.columns.returnDate'), value: doc.returnDate ?? '—' },
+            { label: t('returns.columns.customer'), value: labelOrDash(doc.customerId) },
+            {
+              label: t('returns.columns.returnedQty'),
+              value: (
+                <span className='tabular-nums'>
+                  {doc.lines.reduce((sum, line) => sum + line.qty, 0)}
+                </span>
+              ),
+            },
+            { label: t('erp.fields.status'), value: <ReturnStatusBadge status={doc.status} /> },
+          ]}
+        />
       </article>
     );
   };
@@ -310,6 +330,7 @@ export function ReturnsListPage({ def }: { readonly def: ReturnKindDef }): React
         />
       ) : (
         <DataTable<ReturnSummary>
+          rowLink={(row) => (list.skeleton ? undefined : `${detailLink(def, row.original)}${location.search}`)}
           columns={list.skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), posting.can || voiding.can)
             : columns}

@@ -130,6 +130,21 @@ async function createOrderReturn(
   return { status: response.status, body: await jsonOf(response) };
 }
 
+function writeAsLocale(body: unknown, locale: string): RequestInit {
+  const init = write(body);
+  return {
+    ...init,
+    headers: {
+      ...(init.headers as Record<string, string>),
+      'accept-language': locale,
+    },
+  };
+}
+
+function errorOf(body: Row): Row {
+  return (body.error ?? {}) as Row;
+}
+
 test('采购退货：过账生成出库单、库存与流水减少、订单已收数量冲减', async ({
   testApp, connection,
 }) => {
@@ -175,7 +190,7 @@ test('采购退货：过账生成出库单、库存与流水减少、订单已�
   expect(Number(orderLine?.receivedQty)).toBe(7);
 }, 60_000);
 
-test('销售退货：过账生成入库单、库存与流水增加、订单已发数量冲减', async ({
+test('销售退货：过账生成入库单、库存与流水增加、已发不冲减、退货记 returnedQty', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -212,7 +227,8 @@ test('销售退货：过账生成入库单、库存与流水增加、订单已�
   const orderLine = await connection.repository<Row>('salesOrderLines').findOne({
     filter: { id: source.orderLineId },
   });
-  expect(Number(orderLine?.shippedQty)).toBe(7);
+  expect(Number(orderLine?.shippedQty)).toBe(10);
+  expect(Number(orderLine?.returnedQty)).toBe(3);
 }, 60_000);
 
 test('数量上限、作废后重退、重复过账与已过账不许作废', async ({ testApp, connection }) => {
@@ -326,7 +342,8 @@ test('来源选项与财务窄形状：只回声明的列', async ({ testApp, co
   expect(option).toMatchObject({ id: purchase.docId, docNo: expect.any(String) });
   expect(Object.keys(option ?? {})).toEqual(['id', 'docNo', 'docDate', 'partner', 'lines']);
   expect(Object.keys(((option?.lines as Row[])[0] ?? {}))).toEqual([
-    'sourceLineId', 'itemId', 'warehouseId', 'batchNo', 'remainQty',
+    'sourceLineId', 'itemId', 'itemCode', 'itemName', 'unitCode',
+    'warehouseId', 'batchNo', 'qty', 'remainQty', 'doneQty', 'returnedQty',
   ]);
 
   const saleReturn = await createReturn(seller, 'sales', sales.docId, sales.sourceLineId, 4);
@@ -339,7 +356,7 @@ test('来源选项与财务窄形状：只回声明的列', async ({ testApp, co
   const narrow = (financeBody.items as Row[]).find((row) => row.id === saleReturn.body.id);
   expect(narrow).toBeDefined();
   expect(Object.keys(narrow ?? {}).sort()).toEqual([
-    'customerId', 'docNo', 'id', 'lines', 'returnDate', 'status',
+    'amount', 'customerId', 'docNo', 'id', 'lines', 'returnDate', 'status',
   ]);
   expect(Object.keys(((narrow?.lines as Row[])[0] ?? {})).sort()).toEqual(['itemId', 'qty']);
 
@@ -459,17 +476,21 @@ async function orderReturnSequence(
   }
   const source = await postedSource(admin, kind, itemId, warehouseId, 10);
   const table = kind === 'purchase' ? 'purchaseOrderLines' : 'salesOrderLines';
-  const column = kind === 'purchase' ? 'receivedQty' : 'shippedQty';
-  const readProgress = async (): Promise<number> => {
+  const expectProgress = async (done: number, returned: number): Promise<void> => {
     const row = await connection.repository<Row>(table).findOne({ filter: { id: source.orderLineId } });
-    return Number(row?.[column]);
+    if (kind === 'purchase') {
+      expect(Number(row?.receivedQty)).toBe(done);
+    } else {
+      expect(Number(row?.shippedQty)).toBe(done);
+      expect(Number(row?.returnedQty)).toBe(returned);
+    }
   };
-  expect(await readProgress()).toBe(10);
+  await expectProgress(10, 0);
 
   const first = await createOrderReturn(initiator, kind, source.orderId, source.orderLineId, warehouseId, 3);
   expect(first.status, `首单失败：${JSON.stringify(first.body)}`).toBe(201);
   expect((await keeper.fetch(`/${kind}-returns/${String(first.body.id)}/post`, write())).status).toBe(200);
-  expect(await readProgress()).toBe(7);
+  await expectProgress(kind === 'purchase' ? 7 : 10, 3);
 
   const seven = await createOrderReturn(initiator, kind, source.orderId, source.orderLineId, warehouseId, 7);
   expect(seven.status, `退 7 应成功：${JSON.stringify(seven.body)}`).toBe(201);
@@ -477,7 +498,7 @@ async function orderReturnSequence(
   expect(eight.status, '净值 7 时退 8 应被拒').toBe(422);
   expect((eight.body.error as Row)?.reason).toBe('RETURN_QTY_EXCEED');
   expect((await keeper.fetch(`/${kind}-returns/${String(seven.body.id)}/post`, write())).status).toBe(200);
-  expect(await readProgress()).toBe(0);
+  await expectProgress(kind === 'purchase' ? 0 : 10, 10);
 
   const more = await createOrderReturn(initiator, kind, source.orderId, source.orderLineId, warehouseId, 1);
   expect(more.status, '净值 0 时退 1 应被拒').toBe(422);
@@ -571,4 +592,168 @@ test('并发：两张从订单发起的退货草稿同时过账，只有一张�
     filter: { id: source.orderLineId },
   });
   expect(Number(orderLine?.receivedQty)).toBe(4);
+}, 60_000);
+
+
+test('D-219 退货详情生成的入库单按 returnDocId 过滤：只回这张退货单生成的那一张', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const seller = await makeRoleUser(admin, testApp, 'r020d219seller', 'sales', connection);
+  const keeper = await makeRoleUser(admin, testApp, 'r020d219keeper', 'warehouse', connection);
+  const warehouseId = String((await jsonOf(await admin.fetch('/warehouses', write({
+    code: unique('WH'), name: 'D219 仓库',
+  })))).id);
+  const itemId = await createItem(connection);
+  const inbound = await admin.fetch('/stock-docs', write({
+    docType: 'in', reason: 'purchase_receipt', lines: [{ itemId, warehouseId, qty: 10 }],
+  }));
+  expect(inbound.status).toBe(201);
+  const inboundId = String((await jsonOf(inbound)).id);
+  expect((await admin.fetch(`/stock-docs/${inboundId}/post`, write())).status).toBe(200);
+  const source = await postedSource(admin, 'sales', itemId, warehouseId, 10);
+
+  const created = await createOrderReturn(seller, 'sales', source.orderId, source.orderLineId, warehouseId, 2);
+  expect(created.status, `建退货单失败：${JSON.stringify(created.body)}`).toBe(201);
+  const returnId = String(created.body.id);
+  const posted = await keeper.fetch(`/sales-returns/${returnId}/post`, write());
+  expect(posted.status, `过账失败：${await posted.clone().text()}`).toBe(200);
+  const stockDocId = String((await jsonOf(posted)).stockDocId);
+
+  const filtered = await jsonOf(await admin.fetch(
+    `/stock-docs?returnDocId=${returnId}&docType=in&pageSize=100`, get(),
+  ));
+  expect((filtered.items as Row[]).map((row) => row.id)).toEqual([stockDocId]);
+  // 对照：不带过滤时能查到别的入库单（否则上面的唯一断言可能是空集巧合）。
+  const all = await jsonOf(await admin.fetch('/stock-docs?docType=in&pageSize=100', get()));
+  expect((all.items as Row[]).length).toBeGreaterThan(1);
+}, 60_000);
+
+test('D-220 退货数量口径与提示：订单与出入库来源都扣草稿，422 带上限与已发/已退数字，详情回单据号', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const seller = await makeRoleUser(admin, testApp, 'r020d220seller', 'sales', connection);
+  const warehouseId = String((await jsonOf(await admin.fetch('/warehouses', write({
+    code: unique('WH'), name: 'D220 仓库',
+  })))).id);
+  const itemId = await createItem(connection);
+  const inbound = await admin.fetch('/stock-docs', write({
+    docType: 'in', reason: 'purchase_receipt', lines: [{ itemId, warehouseId, qty: 10 }],
+  }));
+  expect(inbound.status).toBe(201);
+  const inboundId = String((await jsonOf(inbound)).id);
+  expect((await admin.fetch(`/stock-docs/${inboundId}/post`, write())).status).toBe(200);
+  const source = await postedSource(admin, 'sales', itemId, warehouseId, 10);
+
+  // 1) 订单来源：已有一张草稿占 2，订单来源选项里的尚可退要扣掉它。
+  const orderDraft = await createOrderReturn(seller, 'sales', source.orderId, source.orderLineId, warehouseId, 2);
+  expect(orderDraft.status, `订单草稿失败：${JSON.stringify(orderDraft.body)}`).toBe(201);
+  const orderId = String(orderDraft.body.id);
+  const orderOptions = await jsonOf(await seller.fetch(
+    `/sales-returns/order-options?orderId=${source.orderId}`, get(),
+  ));
+  expect(orderOptions.items).toHaveLength(1);
+  const orderOption = (orderOptions.items as Row[])[0]!;
+  expect(orderOption).toMatchObject({
+    id: source.orderId,
+    orderNo: expect.any(String),
+    orderDate: expect.any(String),
+    // postedSource 造的订单头没填仓库：订单没有仓库时留空让页面选。
+    warehouseId: null,
+    updatedAt: expect.any(String),
+  });
+  const orderLine = (orderOption.lines as Row[])[0]!;
+  expect(orderLine).toMatchObject({
+    sourceLineId: source.orderLineId,
+    itemId,
+    itemCode: expect.any(String),
+    itemName: expect.any(String),
+    unitCode: expect.any(String),
+    warehouseId: '',
+    batchNo: '',
+    qty: 10,
+    remainQty: 8,
+    doneQty: 10,
+    returnedQty: 2,
+  });
+  // 过账后已退 2：来源数量仍是来源单据的 10，尚可退仍是 8。
+  expect((await admin.fetch(`/sales-returns/${orderId}/post`, write())).status).toBe(200);
+  const orderOptionsPosted = await jsonOf(await seller.fetch(
+    `/sales-returns/order-options?orderId=${source.orderId}`, get(),
+  ));
+  expect(((orderOptionsPosted.items as Row[])[0]?.lines as Row[])[0]).toMatchObject({
+    qty: 10, remainQty: 8, doneQty: 10, returnedQty: 2,
+  });
+
+  // 比尚可退多一件被拦，提示里带上限与算法里的两个数（中英文都走词条）。
+  const overOrder = await seller.fetch('/sales-returns', writeAsLocale({
+    sourceType: 'order', sourceId: source.orderId,
+    lines: [{ sourceLineId: source.orderLineId, returnQty: 9, warehouseId }],
+  }, 'zh-CN'));
+  expect(overOrder.status).toBe(422);
+  const overOrderError = errorOf(await jsonOf(overOrder));
+  expect(overOrderError.reason).toBe('RETURN_QTY_EXCEED');
+  expect((overOrderError.localizedMessage as Row).locale).toBe('zh-CN');
+  expect(String((overOrderError.localizedMessage as Row).message))
+    .toBe('这行最多还能退 8（已发 10，已退 2）。');
+  expect(overOrderError.metadata).toMatchObject({
+    maxReturnQty: 8, sourceQty: 10, returnedQty: 2,
+  });
+  const overOrderEn = await seller.fetch('/sales-returns', writeAsLocale({
+    sourceType: 'order', sourceId: source.orderId,
+    lines: [{ sourceLineId: source.orderLineId, returnQty: 9, warehouseId }],
+  }, 'en-US'));
+  expect(overOrderEn.status).toBe(422);
+  expect(String(((errorOf(await jsonOf(overOrderEn)).localizedMessage as Row)).message))
+    .toBe('This line can return at most 8 (shipped 10, already returned 2).');
+
+  // 显示的数就是服务端放行的上限：8 件放行。
+  const atLimit = await createOrderReturn(seller, 'sales', source.orderId, source.orderLineId, warehouseId, 8);
+  expect(atLimit.status, `退显示的上限 8 应放行：${JSON.stringify(atLimit.body)}`).toBe(201);
+
+  // 2) 出入库单来源：选项同样带物料与数量，草稿占用后尚可退同步扣减。
+  const before = await jsonOf(await seller.fetch('/sales-returns/source-options', get()));
+  const beforeOption = (before.items as Row[]).find((row) => row.id === source.docId);
+  expect(beforeOption).toBeDefined();
+  expect(((beforeOption?.lines as Row[])[0] ?? {})).toMatchObject({
+    sourceLineId: source.sourceLineId,
+    itemCode: expect.any(String),
+    itemName: expect.any(String),
+    unitCode: expect.any(String),
+    qty: 10,
+    remainQty: 10,
+    doneQty: 10,
+    returnedQty: 0,
+  });
+  const stockDraft = await createReturn(seller, 'sales', source.docId, source.sourceLineId, 2);
+  expect(stockDraft.status, `出入库草稿失败：${JSON.stringify(stockDraft.body)}`).toBe(201);
+  const after = await jsonOf(await seller.fetch('/sales-returns/source-options', get()));
+  const afterOption = (after.items as Row[]).find((row) => row.id === source.docId);
+  expect(((afterOption?.lines as Row[])[0] ?? {})).toMatchObject({
+    qty: 10, remainQty: 8, doneQty: 10, returnedQty: 2,
+  });
+  // 过账后已退 2：来源数量仍是出库单的 10，尚可退仍是 8。
+  expect((await admin.fetch(`/sales-returns/${String(stockDraft.body.id)}/post`, write())).status).toBe(200);
+  const afterPosted = await jsonOf(await seller.fetch('/sales-returns/source-options', get()));
+  const afterPostedOption = (afterPosted.items as Row[]).find((row) => row.id === source.docId);
+  expect(((afterPostedOption?.lines as Row[])[0] ?? {})).toMatchObject({
+    qty: 10, remainQty: 8, doneQty: 10, returnedQty: 2,
+  });
+  const overStock = await seller.fetch('/sales-returns', writeAsLocale({
+    sourceType: 'stock_doc', sourceId: source.docId,
+    lines: [{ sourceLineId: source.sourceLineId, returnQty: 9 }],
+  }, 'zh-CN'));
+  expect(overStock.status).toBe(422);
+  expect(String(((errorOf(await jsonOf(overStock)).localizedMessage as Row)).message))
+    .toBe('这行最多还能退 8（已发 10，已退 2）。');
+  const stockAtLimit = await createReturn(seller, 'sales', source.docId, source.sourceLineId, 8);
+  expect(stockAtLimit.status, `退显示的上限 8 应放行：${JSON.stringify(stockAtLimit.body)}`).toBe(201);
+
+  // 3) 详情回来源单据号（不是内部 id），供页面显示链接。
+  const orderDetail = await jsonOf(await admin.fetch(`/sales-orders/${source.orderId}`, get()));
+  const saleReturn = await jsonOf(await seller.fetch(`/sales-returns/${orderId}`, get()));
+  expect(saleReturn.sourceDocNo).toBe(String(orderDetail.orderNo));
+  const stockReturn = await jsonOf(await seller.fetch(`/sales-returns/${String(stockDraft.body.id)}`, get()));
+  expect(stockReturn.sourceDocNo).toBe(String((await jsonOf(await admin.fetch(`/stock-docs/${source.docId}`, get()))).docNo));
 }, 60_000);

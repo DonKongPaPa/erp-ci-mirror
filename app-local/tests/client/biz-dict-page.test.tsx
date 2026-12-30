@@ -210,6 +210,21 @@ describe('R-072 / 整版重做：业务字典页', () => {
       WAIT,
     );
     expect(listCalls().at(-1)?.query?.dictType).toBe('tax_rate');
+
+    const chips = await screen.findByTestId('active-filter-chips', {}, WAIT);
+    const remove = within(chips).getByRole('button', {
+      name: 'Remove filter: Group tax_rate',
+    });
+    expect(remove).toBeVisible();
+    await userEvent.click(remove);
+    await waitFor(
+      () => expect(listCalls().at(-1)?.query?.dictType).toBeUndefined(),
+      WAIT,
+    );
+    expect(
+      await screen.findByText('Sample project value', {}, WAIT),
+    ).toBeVisible();
+    expect(screen.queryByTestId('active-filter-chips')).not.toBeInTheDocument();
   });
 
   it('搜索框把模糊词送到服务端，文案写明码、名称与描述', async () => {

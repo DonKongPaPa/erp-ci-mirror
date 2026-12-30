@@ -10,9 +10,11 @@ import {
   type Correction,
   type CorrectionPage,
   type CorrectionTab,
+  correctionApplicant,
   correctionStatusTone,
   formatCorrectionTime,
 } from '#components/erp/correction-shared';
+import { CorrectionWithdrawButton } from '#components/erp/correction-withdraw';
 import {
   ListPage,
   ListTabs,
@@ -110,10 +112,10 @@ export default function DocumentCorrectionsPage(): ReactElement {
         cell: ({ row }) => (
           <span data-testid='correction-applicant' className='flex min-w-0 flex-col'>
             <span className='font-medium wrap-anywhere'>
-              {row.original.applicant.name}
+              {correctionApplicant(row.original).name}
             </span>
             <span className='text-muted-foreground wrap-anywhere'>
-              {row.original.applicant.userId}
+              {correctionApplicant(row.original).userId}
             </span>
           </span>
         ),
@@ -141,8 +143,18 @@ export default function DocumentCorrectionsPage(): ReactElement {
         header: t('documentCorrections.fields.createdAt'),
         cell: ({ row }) => formatCorrectionTime(row.original.createdAt, locale),
       },
+      {
+        id: 'actions',
+        header: () => <span className='sr-only'>{t('erp.fields.actions')}</span>,
+        cell: ({ row }) => (
+          <CorrectionWithdrawButton
+            correction={row.original}
+            onWithdrawn={list.reload}
+          />
+        ),
+      },
     ],
-    [t, locale, location.search],
+    [t, locale, location.search, list.reload],
   );
 
   return (
@@ -161,6 +173,7 @@ export default function DocumentCorrectionsPage(): ReactElement {
       }
     >
       <DataTable<Correction>
+        rowLink={(row) => `/document-corrections/${encodeURIComponent(row.original.id)}${location.search}`}
         columns={columns}
         data={items}
         getRowId={(row) => row.id}

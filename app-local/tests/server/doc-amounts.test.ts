@@ -87,6 +87,14 @@ describe('doc-amounts', () => {
     });
   });
 
+  it('草稿口径：优惠超过合计时保留原值、应付合计为 null', () => {
+    const line = computeLineAmounts({ qty: 1, price: 113, taxRate: 13 });
+    expect(computeHeaderAmounts([line], 500, { allowInvalidDiscount: true })).toEqual({
+      totalQty: 1, taxIncludedTotal: 113, taxExcludedTotal: 100, taxTotal: 13,
+      discountAmount: 500, payableTotal: null,
+    });
+  });
+
   it('拒绝：只给未税单价不给税率、税率越界、单价为负、优惠越界', () => {
     expect(() => computeLineAmounts({ qty: 1, taxExcludedPrice: 10 }))
       .toThrowError(AmountRuleError);

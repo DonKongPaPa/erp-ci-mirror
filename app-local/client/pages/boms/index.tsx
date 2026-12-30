@@ -23,6 +23,7 @@ import {
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
+import { RecordCardShell } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { Button } from '#components/ui/button';
@@ -224,6 +225,7 @@ export function BomsPage(): ReactElement {
       }
     >
       <DataTable<BomSummary>
+        rowLink={(row) => (skeleton ? undefined : `${detailLink(row.original)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(
@@ -268,7 +270,13 @@ export function BomsPage(): ReactElement {
                 </div>
               )
             : (row, card) => (
-                <article className='flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-sm'>
+                <RecordCardShell
+                  to={{
+                    pathname: detailLink(row.original),
+                    search: location.search,
+                  }}
+                  className='flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-sm'
+                >
                   <div className='flex items-start justify-between gap-2'>
                     <RecordLink
                       to={{
@@ -290,7 +298,7 @@ export function BomsPage(): ReactElement {
                       {row.original.effectiveFrom}
                     </span>
                   </div>
-                </article>
+                </RecordCardShell>
               )
         }
         toolbar={() => (

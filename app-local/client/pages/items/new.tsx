@@ -30,6 +30,8 @@ export default function ItemNewPage(): ReactElement {
   const toaster = useToaster();
   const navigate = useNavigate();
   const client = useMemo(() => new ItemsClient(api), [api]);
+  const view = useCan({ resource: ITEMS_RESOURCE, action: 'view' });
+  const create = useCan({ resource: ITEMS_RESOURCE, action: 'create' });
   const manage = useCan({ resource: ITEMS_RESOURCE, action: 'manage' });
   const purchasePrice = useCan({
     resource: ITEMS_RESOURCE,
@@ -39,12 +41,18 @@ export default function ItemNewPage(): ReactElement {
     resource: ITEMS_RESOURCE,
     action: 'viewSalesPrice',
   });
-  const dictionaries = useItemDictionaries(manage.can, manage.isPending);
+  // 新建页由 items.create 或 items.manage 打开；两本字典接口只要 items.view，按它加载。
+  const canCreate = create.can || manage.can;
+  const dictionaries = useItemDictionaries(view.can, view.isPending);
   // RS-ITM-012：新建默认勾选「连续新建」（旧系统的默认值）。
   const [continuous, setContinuous] = useState(true);
   const title = t('items.form.newTitle');
   return (
-    <FormRoute title={title} pending={manage.isPending} allowed={manage.can}>
+    <FormRoute
+      title={title}
+      pending={create.isPending || manage.isPending}
+      allowed={canCreate}
+    >
       <RecordRoute title={title} record={dictionaries}>
         {(loaded) => (
           <FormDialog

@@ -37,7 +37,12 @@ import {
   DialogTitle,
 } from '#components/ui/dialog';
 
-import { CustomersClient, type CustomerRow } from './client.js';
+import {
+  CustomersClient,
+  type CustomerListItem,
+  type CustomerNarrowRow,
+  type CustomerRow,
+} from './client.js';
 import { PersonSelectFilter } from '#components/erp/person-select';
 
 import { useCustomerDictionaries } from './dictionaries.js';
@@ -55,20 +60,24 @@ export default function CustomersPage(): ReactElement {
   const { locale } = useLocale();
   const location = useLocation();
   const view = useCan({ resource: CUSTOMERS_RESOURCE, action: 'view' });
+  const viewContacts = useCan({ resource: CUSTOMERS_RESOURCE, action: 'viewContacts' });
   const create = useCan({ resource: CUSTOMERS_RESOURCE, action: 'create' });
   const update = useCan({ resource: CUSTOMERS_RESOURCE, action: 'update' });
   const orderView = useCan({ resource: SALES_ORDERS_RESOURCE, action: 'view' });
   // RS-CUS-008：行末「新增联系记录」按 #642 的口径（customerContactRecords.create）裁切。
   const contactCreate = useCan({ resource: CONTACT_RECORDS_RESOURCE, action: 'create' });
-  const pending = view.isPending || orderView.isPending || contactCreate.isPending;
+  const pending = view.isPending || viewContacts.isPending || orderView.isPending || contactCreate.isPending;
+  // R-028 售后加片：只有 viewContacts 时走裁剪形状，不画被裁列、筛选与写入口。
+  const narrow = !pending && !view.can && viewContacts.can;
+  const canRead = view.can || viewContacts.can;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [contactCustomer, setContactCustomer] = useState<CustomerRow | null>(null);
 
-  const list = useEntityList<CustomerRow>({
+  const list = useEntityList<CustomerListItem>({
     path: 'customers',
-    filterKeys: CUSTOMERS_LIST_KEYS,
+    filterKeys: narrow ? [] : CUSTOMERS_LIST_KEYS,
     searchable: true,
-    enabled: view.can,
+    enabled: canRead,
     pending,
   });
   // 复刻补齐第 2 条：筛选项沿用客户表单那本字典与人员选项，不新开端点。
@@ -79,7 +88,7 @@ export default function CustomersPage(): ReactElement {
   const optionOf = (entries: readonly { code: string; name: string }[]) =>
     entries.map((entry) => ({ value: entry.code, label: entry.name }));
   const detailLink = useCallback(
-    (customer: CustomerRow) =>
+    (customer: { readonly id: string }) =>
       `/customers/${encodeURIComponent(customer.id)}${location.search}`,
     [location.search],
   );
@@ -107,6 +116,7 @@ export default function CustomersPage(): ReactElement {
 
   /** RS-CUS-006：导出当前列表的行，列与表格列同源；CSV 拼接走共用导出器。 */
   const exportCsv = useCallback(() => {
+    if (!view.can) return;
     const columns: ExportColumn<CustomerRow>[] = [
       { key: 'code', label: t('erp.fields.code'), value: (row) => row.code },
       { key: 'name', label: t('erp.fields.name'), value: (row) => row.name },
@@ -130,10 +140,10 @@ export default function CustomersPage(): ReactElement {
           }]
         : []),
     ];
-    downloadCsv(`${t('customers.title')}.csv`, toCsv(columns, list.rows));
-  }, [t, orderView.can, list.rows]);
+    downloadCsv(`${t('customers.title')}.csv`, toCsv(columns, list.rows as readonly CustomerRow[]));
+  }, [t, orderView.can, view.can, list.rows]);
 
-  const columns = useMemo<ColumnDef<CustomerRow>[]>(() => {
+  const fullColumns = useMemo<ColumnDef<CustomerRow>[]>(() => {
     const base: ColumnDef<CustomerRow>[] = [
       {
         id: 'code',
@@ -268,6 +278,64 @@ export default function CustomersPage(): ReactElement {
     return base;
   }, [t, locale, orderView.can, update.can, contactCreate.can, detailLink, busyId, setFlag]);
 
+  // R-028 售后加片：窄模式只画编码、名称、联系人与地址，不画销售员/分组/来源/等级/跟进/联系记录/订单/行末。
+  const narrowColumns = useMemo<ColumnDef<CustomerNarrowRow>[]>(() => [
+    {
+      id: 'code',
+      header: t('erp.fields.code'),
+      cell: ({ row }) => (
+        <RecordLink to={detailLink(row.original)}>{row.original.code}</RecordLink>
+      ),
+    },
+    {
+      id: 'name',
+      header: t('erp.fields.name'),
+      cell: ({ row }) => (
+        <span className='min-w-0 truncate'>{row.original.name}</span>
+      ),
+    },
+    {
+      id: 'contacts',
+      header: t('customers.contacts'),
+      cell: ({ row }) =>
+        row.original.contacts.length === 0 ? DASH : (
+          <span className='flex min-w-0 flex-col'>
+            {row.original.contacts.map((contact) => (
+              <span key={`${contact.name}-${contact.email ?? contact.phone ?? contact.title ?? ''}`} className='flex min-w-0 flex-col'>
+                <span className='wrap-anywhere'>{contact.name}</span>
+                <span className='text-muted-foreground flex min-w-0 flex-wrap gap-x-1'>
+                  {contact.title ? <span>{contact.title}</span> : null}
+                  {contact.phone ? <span>{contact.phone}</span> : null}
+                  {contact.email ? <span>{contact.email}</span> : null}
+                </span>
+              </span>
+            ))}
+          </span>
+        ),
+    },
+    {
+      id: 'addresses',
+      header: t('customers.address.title'),
+      cell: ({ row }) =>
+        row.original.addresses.length === 0 ? DASH : (
+          <span className='flex min-w-0 flex-col'>
+            {row.original.addresses.map((address) => (
+              <span key={address.address} className='wrap-anywhere'>
+                {address.address}
+              </span>
+            ))}
+          </span>
+        ),
+    },
+  ], [t, detailLink]);
+
+  const displayColumns = useMemo<ColumnDef<CustomerListItem>[]>(
+    () => (narrow
+      ? (narrowColumns as unknown as ColumnDef<CustomerListItem>[])
+      : (fullColumns as unknown as ColumnDef<CustomerListItem>[])),
+    [narrow, narrowColumns, fullColumns],
+  );
+
   const skeleton = list.skeleton;
   return (
     <ListPage
@@ -289,17 +357,18 @@ export default function CustomersPage(): ReactElement {
         ) : undefined
       }
     >
-      <DataTable<CustomerRow>
+      <DataTable<CustomerListItem>
+        rowLink={(row) => (skeleton ? undefined : detailLink(row.original))}
         columns={
           skeleton
             ? skeletonColumns(
-                columns,
+                displayColumns,
                 (row) => t('erp.list.loadingRow', { row }),
-                orderView.can || update.can || contactCreate.can,
+                narrow ? false : (orderView.can || update.can || contactCreate.can),
               )
-            : columns
+            : displayColumns
         }
-        data={skeleton ? skeletonRows<CustomerRow>(SKELETON_ROW_COUNT) : list.rows}
+        data={skeleton ? skeletonRows<CustomerListItem>(SKELETON_ROW_COUNT) : list.rows}
         getRowId={(row, index) => (skeleton ? `skeleton-${index}` : row.id)}
         manualPagination
         rowCount={list.total}
@@ -317,38 +386,62 @@ export default function CustomersPage(): ReactElement {
         pagination={!skeleton}
         showSelectedCount={false}
         emptyMessage={t('customers.empty')}
-        renderCard={(row, card) =>
-          skeleton ? (
-            <RecordCardSkeleton />
-          ) : (
+        renderCard={(row, card) => {
+          if (skeleton) return <RecordCardSkeleton />;
+          if (narrow) {
+            const item = row.original as CustomerNarrowRow;
+            const contact = item.contacts[0];
+            return (
+              <RecordCard
+                to={detailLink(item)}
+                title={item.name}
+                fields={[
+                  { label: t('erp.fields.code'), value: item.code },
+                  {
+                    label: t('customers.contacts'),
+                    value: contact
+                      ? [contact.name, contact.title, contact.phone, contact.email]
+                        .filter(Boolean).join(' · ')
+                      : DASH,
+                  },
+                  {
+                    label: t('customers.address.title'),
+                    value: item.addresses[0]?.address ?? DASH,
+                  },
+                ]}
+              />
+            );
+          }
+          const item = row.original as CustomerRow;
+          return (
             <RecordCard
-              to={detailLink(row.original)}
-              title={row.original.name}
+              to={detailLink(item)}
+              title={item.name}
               status={
-                row.original.followUpStatus === null ? undefined : (
+                item.followUpStatus === null ? undefined : (
                   <StatusBadge size='sm'>
-                    {row.original.followUpStatus}
+                    {item.followUpStatus}
                   </StatusBadge>
                 )
               }
               fields={[
-                { label: t('erp.fields.code'), value: row.original.code },
+                { label: t('erp.fields.code'), value: item.code },
                 {
                   label: t('customers.fields.group'),
-                  value: row.original.group ?? DASH,
+                  value: item.group ?? DASH,
                 },
                 {
                   label: t('customers.fields.lastContactAt'),
                   value:
-                    row.original.lastContactAt === null
+                    item.lastContactAt === null
                       ? DASH
-                      : formatDateTime(row.original.lastContactAt, locale),
+                      : formatDateTime(item.lastContactAt, locale),
                 },
               ]}
               actions={card.actions}
             />
-          )
-        }
+          );
+        }}
         search={
           <ListSearch
             value={list.q}
@@ -357,7 +450,7 @@ export default function CustomersPage(): ReactElement {
           />
         }
         summary={<ResultCount count={list.total} />}
-        toolbar={() => (
+        toolbar={narrow ? undefined : () => (
           <FilterToggle
             expanded={filtersOpen}
             applied={applied}
@@ -365,7 +458,7 @@ export default function CustomersPage(): ReactElement {
           />
         )}
         filterPanel={
-          filtersOpen ? (
+          narrow || !filtersOpen ? undefined : (
             <FilterRow>
               <SelectFilter
                 label={t('customers.filters.source')}
@@ -438,7 +531,7 @@ export default function CustomersPage(): ReactElement {
                 />
               </div>
             </FilterRow>
-          ) : undefined
+          )
         }
       />
       <Dialog

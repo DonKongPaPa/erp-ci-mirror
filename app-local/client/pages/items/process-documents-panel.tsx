@@ -13,8 +13,13 @@ import {
   skeletonColumns,
   skeletonRows,
 } from '#components/erp/list-skeleton';
+import {
+  ActiveFilterChips,
+  type FilterChip,
+} from '#components/erp/list-page';
 import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
+import { RecordCardSkeleton } from '#components/erp/record-card';
 import { RowActions } from '#components/row-actions';
 import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
@@ -31,6 +36,7 @@ import {
   PROCESS_DOC_CATEGORIES,
   PROCESS_DOC_CATEGORY_LABELS,
   ProcessDocumentsClient,
+  type ProcessDocCategory,
   type ProcessDocumentView,
 } from '#lib/process-documents';
 
@@ -217,6 +223,31 @@ export function ProcessDocumentsPanel({
   );
 
   const skeleton = list.skeleton;
+  const category = list.filters.category ?? '';
+  const filterChips: FilterChip[] = [
+    ...(category
+      ? [
+          {
+            id: 'category',
+            label: (PROCESS_DOC_CATEGORIES as readonly string[]).includes(
+              category,
+            )
+              ? t(PROCESS_DOC_CATEGORY_LABELS[category as ProcessDocCategory])
+              : category,
+            remove: () => list.setFilter('category', ''),
+          },
+        ]
+      : []),
+    ...(list.includeInactive
+      ? [
+          {
+            id: 'history',
+            label: t('processDocs.filters.history'),
+            remove: () => list.setIncludeInactive(false),
+          },
+        ]
+      : []),
+  ];
   return (
     <div className='flex flex-col gap-3'>
       <div className='flex flex-wrap items-center justify-end gap-2'>
@@ -260,25 +291,36 @@ export function ProcessDocumentsPanel({
         onClearFilters={list.clearFilters}
         filtered={list.filtered}
         filters={filters}
-        filterCount={list.filtered ? 1 : 0}
+        filterCount={filterChips.length}
+        filterPanel={
+          filterChips.length > 0 ? (
+            <ActiveFilterChips
+              chips={filterChips}
+              onClear={list.clearFilters}
+            />
+          ) : undefined
+        }
         pagination={!skeleton}
         showSelectedCount={false}
         emptyMessage={t('processDocs.empty')}
         renderCard={
-          (row, card) => (
-            <article className='flex items-start justify-between gap-2 rounded-lg border border-border bg-card p-4 text-sm'>
-              <div className='flex min-w-0 flex-col gap-1'>
-                <span className='min-w-0 break-words font-medium'>
-                  {row.original.name}
-                </span>
-                <span className='text-xs text-muted-foreground'>
-                  {t(PROCESS_DOC_CATEGORY_LABELS[row.original.category])} · v
-                  {row.original.version}
-                </span>
-              </div>
-              {card.actions}
-            </article>
-          )
+          (row, card) =>
+            skeleton ? (
+              <RecordCardSkeleton />
+            ) : (
+              <article className='flex items-start justify-between gap-2 rounded-lg border border-border bg-card p-4 text-sm'>
+                <div className='flex min-w-0 flex-col gap-1'>
+                  <span className='min-w-0 break-words font-medium'>
+                    {row.original.name}
+                  </span>
+                  <span className='text-xs text-muted-foreground'>
+                    {t(PROCESS_DOC_CATEGORY_LABELS[row.original.category])} · v
+                    {row.original.version}
+                  </span>
+                </div>
+                {card.actions}
+              </article>
+            )
         }
       />
       <ConfirmDialog

@@ -578,4 +578,5 @@ export const OPERATION_LOG_READ_EXEMPT_DOC_TYPES: Readonly<Record<string, string
   docPrint: '打印端点按被打印单据判 docPrint*Issue 的 print / printPrice，没有通用 docPrint.view。',
   docFiles: '附件内容端点按 ownerType 判 purchaseOrders.view 等，没有通用 docFiles.view。',
   qualityAsk: 'R-004「问数据」聚合出网问答的留痕，不对应任何单据，没有详情可读；管理员经全局查询可见。',
+  wechatGroups: '群客户对应表是接入设置项，没有单据详情读端点；操作记录只走管理员全局查询。',
 };

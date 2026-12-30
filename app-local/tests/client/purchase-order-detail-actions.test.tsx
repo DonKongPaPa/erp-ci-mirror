@@ -155,6 +155,28 @@ const originalApi = (call: ApiCall): unknown => {
       }],
     }]);
   }
+  if (call.path === 'purchase-returns/order-options') {
+    return pageOf([{
+      id: 'o1',
+      orderNo: ORDER_NO,
+      orderDate: '2026-11-28',
+      warehouseId: 'w1',
+      updatedAt: NOW,
+      lines: [{
+        sourceLineId: 'l1',
+        itemId: ITEM.id,
+        itemCode: ITEM.code,
+        itemName: ITEM.name,
+        unitCode: ITEM.unitCode,
+        warehouseId: 'w1',
+        batchNo: '',
+        qty: 5,
+        remainQty: 5,
+        doneQty: 5,
+        returnedQty: 0,
+      }],
+    }]);
+  }
   if (call.path === 'purchase-orders/payable') return pageOf([PAYABLE_ROW]);
   if (call.path === 'expenses/supplier-options') {
     return pageOf([{

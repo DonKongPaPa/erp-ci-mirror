@@ -168,6 +168,7 @@ export default function StockPage(): ReactElement {
       {
         id: 'qty',
         header: t('stock.columns.qty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           <span className={NUMBER}>
             {formatQty(row.original.qty, locale)}
@@ -261,6 +262,7 @@ export default function StockPage(): ReactElement {
       {
         id: 'balanceAfter',
         header: t('stock.columns.balance'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           <span className={NUMBER}>
             {formatQty(row.original.balanceAfter, locale)}
@@ -322,6 +324,7 @@ export default function StockPage(): ReactElement {
         </p>
       ) : null}
       <DataTable<Balance | Transaction>
+        rowLink={(row) => (view === 'ledger' && !skeleton ? docPath(row.original as Transaction) : undefined)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), false)

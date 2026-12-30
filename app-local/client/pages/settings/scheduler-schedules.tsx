@@ -1,5 +1,6 @@
 import { resolveListState, useApiClient } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
+import { dateTimeSecondsText } from '#lib/format';
 import {
   useEffect,
   useMemo,
@@ -67,22 +68,12 @@ const occurrenceTone: Record<
   triggered: 'info',
 };
 
-function formatTime(value: string | undefined, language: string) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(language, {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).format(date);
+function formatTime(value: string | undefined): string {
+  return value ? dateTimeSecondsText(value) : '';
 }
 
 export default function SchedulerSchedulesPage(): ReactElement {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const api = useApiClient();
   const table = useTableUrlState({
     sortColumns: [],
@@ -194,7 +185,7 @@ export default function SchedulerSchedulesPage(): ReactElement {
         header: t('schedulerSchedules.nextRun'),
         enableSorting: false,
         cell: ({ row }) =>
-          formatTime(row.original.nextRunAt, i18n.language) ||
+          formatTime(row.original.nextRunAt) ||
           t('schedulerSchedules.notAvailable'),
       },
       {
@@ -202,7 +193,7 @@ export default function SchedulerSchedulesPage(): ReactElement {
         header: t('schedulerSchedules.lastRun'),
         enableSorting: false,
         cell: ({ row }) =>
-          formatTime(row.original.lastRunAt, i18n.language) ||
+          formatTime(row.original.lastRunAt) ||
           t('schedulerSchedules.neverRun'),
       },
       {
@@ -244,7 +235,7 @@ export default function SchedulerSchedulesPage(): ReactElement {
         ),
       },
     ],
-    [t, i18n.language, recent],
+    [t, recent],
   );
 
   const recentColumns = useMemo<ColumnDef<RecentRow>[]>(
@@ -262,14 +253,14 @@ export default function SchedulerSchedulesPage(): ReactElement {
         header: t('schedulerSchedules.startedAt'),
         enableSorting: false,
         cell: ({ row }) =>
-          formatTime(row.original.startedAt, i18n.language),
+          formatTime(row.original.startedAt),
       },
       {
         id: 'finishedAt',
         header: t('schedulerSchedules.finishedAt'),
         enableSorting: false,
         cell: ({ row }) =>
-          formatTime(row.original.finishedAt, i18n.language) ||
+          formatTime(row.original.finishedAt) ||
           t('schedulerSchedules.notAvailable'),
       },
       {
@@ -295,7 +286,7 @@ export default function SchedulerSchedulesPage(): ReactElement {
         ),
       },
     ],
-    [t, i18n.language],
+    [t],
   );
 
   const recentState = resolveListState(

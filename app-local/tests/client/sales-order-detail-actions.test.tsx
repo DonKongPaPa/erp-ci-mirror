@@ -88,6 +88,7 @@ const allActions: AuthorizationSnapshot = {
     grant('salesReturns', ['view', 'create']),
     grant('receivableRecons', ['view']),
     grant('bizOptions', ['view']),
+    grant('bizDict', ['view']),
   ],
 };
 
@@ -100,8 +101,37 @@ const originalApi = (call: ApiCall): unknown => {
   if (call.path === 'items') return pageOf([ITEM]);
   if (call.path.startsWith('warehouses')) return pageOf([]);
   if (call.path === 'person-options') return pageOf([]);
-  if (call.path === 'biz-dict/entries') return pageOf([]);
+  if (call.path === 'biz-dict/entries') {
+    if (call.query?.dictType === 'income_type')
+      return pageOf([{
+        id: 'dict-it-01', dictType: 'income_type', code: 'IT-01', name: 'Sample income type',
+        rate: null, isDefault: true, sort: 0,
+      }]);
+    return pageOf([]);
+  }
   if (call.path.startsWith('reconciliation/partners')) return pageOf([CUSTOMER]);
+  if (call.path === 'sales-returns/order-options') {
+    return pageOf([{
+      id: 'o1',
+      orderNo: ORDER_NO,
+      orderDate: '2026-11-28',
+      warehouseId: 'w1',
+      updatedAt: NOW,
+      lines: [{
+        sourceLineId: 'l1',
+        itemId: ITEM.id,
+        itemCode: ITEM.code,
+        itemName: ITEM.name,
+        unitCode: ITEM.unitCode,
+        warehouseId: 'w1',
+        batchNo: '',
+        qty: 5,
+        remainQty: 5,
+        doneQty: 5,
+        returnedQty: 0,
+      }],
+    }]);
+  }
   if (call.method === 'POST' && (call.path === 'sale-invoice-records' || call.path === 'income-records')) {
     createdDocs.push({ path: call.path, body: { ...(call.json as Record<string, unknown>) } });
     return {
@@ -236,6 +266,13 @@ describe('RS-SAL-021 销售订单详情下游动作', () => {
       'combobox', { name: enUS.reconciliation.customer }, WAIT,
     );
     await waitFor(() => expect(customerBox).toHaveTextContent(CUSTOMER.name), WAIT);
+    // #1056 起收入类型是必填项：保存前按表单选择类型，既有断言不变。
+    await userEvent.click(
+      await screen.findByRole('combobox', { name: enUS.reconciliation.incomeType }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Sample income type' }, WAIT),
+    );
     await userEvent.type(
       await screen.findByRole('textbox', { name: enUS.reconciliation.incomeAmount }, WAIT),
       '88',
@@ -246,9 +283,35 @@ describe('RS-SAL-021 销售订单详情下游动作', () => {
     await waitFor(() => expect(createdDocs).toHaveLength(1), WAIT);
     expect(createdDocs[0]?.path).toBe('income-records');
     expect(createdDocs[0]?.body).toMatchObject({
+      incomeTypeCode: 'IT-01',
       customerId: CUSTOMER.id,
       lines: [{ salesOrderId: 'o1', amount: 88 }],
     });
+  });
+
+  it('从订单详情进收款新建页能打开，收入类型留空只在提交时提示必填', async () => {
+    await renderAt('/sales-orders/o1', allActions);
+    expect(await screen.findByText(ORDER_NO, {}, WAIT)).toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole('button', { name: enUS.salesOrders.actions.receive }, WAIT),
+    );
+    const amount = await screen.findByRole(
+      'textbox', { name: enUS.reconciliation.incomeAmount }, WAIT,
+    );
+    // 打开页面不拦：表单已渲染、不提前报收入类型必填。
+    expect(amount).toBeVisible();
+    expect(
+      screen.queryByText(enUS.reconciliation.errors.incomeTypeRequired),
+    ).not.toBeInTheDocument();
+    await userEvent.type(amount, '88');
+    await userEvent.click(
+      await screen.findByRole('button', { name: enUS.reconciliation.saveDraft }, WAIT),
+    );
+    // 留空提交时才提示必填，且不发建单请求。
+    expect(
+      await screen.findByText(enUS.reconciliation.errors.incomeTypeRequired, {}, WAIT),
+    ).toBeVisible();
+    expect(createdDocs).toHaveLength(0);
   });
 
   it('点退货进销售退货新建页，按来源订单带出单号与明细', async () => {

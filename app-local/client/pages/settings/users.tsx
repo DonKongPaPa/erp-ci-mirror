@@ -1,5 +1,6 @@
 import { useListLocation } from '#hooks/use-list-location';
 import { RecordLink } from '#components/record-link';
+import { useRowLinkBlocked } from '#components/row-link';
 import { BackButton } from '#components/back-button';
 import { safeReturnTo } from '../../lib/return-to.js';
 import {
@@ -53,6 +54,7 @@ function UserName({ user }: { readonly user: ManagedUser }): ReactElement {
   const canUpdate = useUserPermission('update', user.id);
   const canAssign = useUserPermission('assign-role', user.id);
   const location = useLocation();
+  useRowLinkBlocked(!(canUpdate || canAssign));
   return canUpdate || canAssign ? (
     <RecordLink to={{ pathname: `${user.id}/edit`, search: location.search }}>
       {user.name}
@@ -543,6 +545,7 @@ export default function UsersPage(): ReactElement {
         )}
         <SettingsError error={options.error} retry={options.reload} />
         <DataTable<ManagedUser>
+          rowLink={(row) => `${row.original.id}/edit${location.search}`}
           columns={columns}
           data={rows}
           getRowId={(row) => row.id}

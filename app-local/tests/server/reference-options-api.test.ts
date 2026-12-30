@@ -85,7 +85,7 @@ async function uploadFile(session: TestSession, name: string): Promise<string> {
 // R-096 第五片之二：旧适配层的窄选项端点已下线；等价断言在 customers-api /
 // suppliers-api 的 options 测试里（只回 id/code/name、无读动作 403）。
 
-test('物料选项：回 id/code/name/spec/unit 与五个明细属性，q 搜编码与名称，无读动作 403', async ({
+test('物料选项：回 id/code/name/spec/unit 与五个明细属性，q 搜编码、名称、规格与条码，无读动作 403', async ({
   testApp,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -101,13 +101,17 @@ test('物料选项：回 id/code/name/spec/unit 与五个明细属性，q 搜编
   const brand = `品牌${tag}`;
   const manufacturerModel = `型号${tag}`;
   const englishName = `English ${tag}`;
-  const barcode = `BC${tag}`;
+  // 规格与条码各自一个独立关键字：既不在名称里也不在编码里，删掉规格 / 条码搜索就会查不到。
+  const specTag = unique('SPEC');
+  const barcodeTag = unique('BC');
+  const spec = `规格${specTag}`;
+  const barcode = `条码${barcodeTag}`;
   const image = await uploadFile(admin, 'tag-grid.png');
   const item = await expectCreated(await admin.fetch('/items', write({
     name: `物料${tag}`,
     itemType: 'material',
     unitCode,
-    spec: `规格${tag}`,
+    spec,
     basePurchasePrice: price,
     brand,
     manufacturerModel,
@@ -167,6 +171,24 @@ test('物料选项：回 id/code/name/spec/unit 与五个明细属性，q 搜编
     get(),
   ));
   expect(byCode.items?.map((row) => String(row.id))).toEqual([String(item.id)]);
+
+  // R-120：q 也匹配规格与条码（大小写不敏感）。
+  const bySpec = await jsonOf(await admin.fetch(
+    `/items/options?q=${encodeURIComponent(specTag.toLowerCase())}`,
+    get(),
+  ));
+  expect(bySpec.items?.map((row) => String(row.id))).toEqual([String(item.id)]);
+  const byBarcode = await jsonOf(await admin.fetch(
+    `/items/options?q=${encodeURIComponent(barcodeTag.toLowerCase())}`,
+    get(),
+  ));
+  expect(byBarcode.items?.map((row) => String(row.id))).toEqual([String(item.id)]);
+  // 对照组：不匹配的规格 / 条码关键字查不到这条物料。
+  const byNothing = await jsonOf(await admin.fetch(
+    `/items/options?q=${encodeURIComponent(unique('NOPE'))}`,
+    get(),
+  ));
+  expect(byNothing.items).toEqual([]);
 
   expect((await outsider.fetch('/items/options', get())).status).toBe(403);
   expect((await admin.fetch('/items/options?pageSize=101', get())).status).toBe(400);

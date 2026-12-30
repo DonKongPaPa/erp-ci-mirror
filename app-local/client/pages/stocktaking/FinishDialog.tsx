@@ -4,6 +4,7 @@ import { useState, type ReactElement } from 'react';
 import { FeedbackForm } from '#components/feedback-form';
 import { PersonSelect } from '#components/erp/person-select';
 import { personSelectLabels } from '#components/erp/select-labels';
+import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import {
   Dialog,
@@ -70,9 +71,9 @@ export function FinishDialog({
             <Button type='button' variant='outline' disabled={busy} onClick={onClose}>
               {t('actions.cancel')}
             </Button>
-            <Button type='submit' disabled={busy || !supervisor}>
+            <PendingButton type='submit' busy={busy} disabled={!supervisor}>
               {t('stocktaking.actions.finish')}
-            </Button>
+            </PendingButton>
           </DialogFooter>
         </FeedbackForm>
       </DialogContent>

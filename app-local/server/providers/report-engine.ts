@@ -661,6 +661,9 @@ export class DatabaseReportEngine {
         for (const line of detail?.lines ?? []) {
           const totalQty = num(line.qty);
           const shipped = num(line.shippedQty);
+          const returned = returnedByLine.get(`${order.id}|${String(line.itemId)}`) ?? 0;
+          // R-022 / R-065：已发与退货分开记，实际 = 已发 − 退货，未发 = 数量 − 实际。
+          const actual = Math.max(0, shipped - returned);
           const info = itemInfo.get(String(line.itemId));
           rows.push({
             orderId: order.id,
@@ -676,9 +679,9 @@ export class DatabaseReportEngine {
             taxIncludedAmount: line.taxIncludedAmount ?? null,
             amount: line.taxIncludedAmount ?? null,
             orderCount: 1,
-            shippedQty: shipped, actualQty: shipped,
-            returnQty: returnedByLine.get(`${order.id}|${String(line.itemId)}`) ?? 0,
-            pendingQty: Math.max(0, totalQty - shipped),
+            shippedQty: shipped, actualQty: actual,
+            returnQty: returned,
+            pendingQty: Math.max(0, totalQty - actual),
             receivedAmount: firstLine ? num(order.receivedAmount) : 0,
             unreceivedAmount: firstLine
               ? Math.max(0, num(order.payableTotal) - num(order.receivedAmount)) : 0,
@@ -1019,19 +1022,23 @@ export class DatabaseReportEngine {
         id: string; docNo: string; date: string; totalAmount: number; customerId: string | null;
         handler: { name: string } | null; projectCode: string | null;
         fundAccountCode: string | null; incomeTypeCode: string | null; payerName: string | null;
-        currencyCode?: string | null;
-      }): SourceRow => ({
-        date: doc.date, incomeExpenseType: doc.incomeTypeCode ?? '',
-        incomeType: doc.incomeTypeCode ?? '', fundAccount: doc.fundAccountCode ?? '',
-        project: doc.projectCode ?? '', handler: doc.handler?.name ?? '',
-        customer: doc.customerId ?? '', supplier: '', payer: doc.payerName ?? '',
-        payee: '', salesOrder: '',
-        docNo: doc.docNo,
-        receivedAmount: doc.totalAmount, incomeAmount: doc.totalAmount,
-        incomeAmountLocal: local(doc.totalAmount, doc.currencyCode),
-        postDiscountAmount: doc.totalAmount, totalIncomeAmount: doc.totalAmount,
-        orderTaxIncludedAmount: doc.totalAmount,
-      });
+        currencyCode?: string | null; isRefund?: boolean;
+      }): SourceRow => {
+        // 退款记录存正数，收入类报表的每个金额列都按 is_refund 取负。
+        const amount = doc.isRefund === true ? -doc.totalAmount : doc.totalAmount;
+        return {
+          date: doc.date, incomeExpenseType: doc.incomeTypeCode ?? '',
+          incomeType: doc.incomeTypeCode ?? '', fundAccount: doc.fundAccountCode ?? '',
+          project: doc.projectCode ?? '', handler: doc.handler?.name ?? '',
+          customer: doc.customerId ?? '', supplier: '', payer: doc.payerName ?? '',
+          payee: '', salesOrder: '',
+          docNo: doc.docNo,
+          receivedAmount: amount, incomeAmount: amount,
+          incomeAmountLocal: local(amount, doc.currencyCode),
+          postDiscountAmount: amount, totalIncomeAmount: amount,
+          orderTaxIncludedAmount: amount,
+        };
+      };
       if (['income_expense_detail', 'sales_income_expense'].includes(definition.key)) {
         const docs = await allPages((page) => reconciliationReader.listDocs('income', { ...query, page }));
         for (const doc of docs) {
@@ -1066,6 +1073,11 @@ export class DatabaseReportEngine {
           const upstream = [...new Set(orderNumbers
             .map((id) => orders.get(id)?.orderNo)
             .filter((no): no is string => no !== undefined && no !== ''))];
+          const sign = doc.isRefund === true ? -1 : 1;
+          const incomeAmount = sign * (lines.length === 0
+            ? doc.totalAmount : totalOf(lines.map((line) => line.amount)));
+          const postDiscountAmount = lines.length === 0
+            ? null : sign * totalOf(lines.map((line) => line.orderPayableAmount));
           rows.push({
             date: doc.date, incomeType: doc.incomeTypeCode ?? '',
             fundAccount: doc.fundAccountCode ?? '', project: doc.projectCode ?? '',
@@ -1074,15 +1086,10 @@ export class DatabaseReportEngine {
             // 一条单据只绑一张上游订单时显示单号；多张时无法在单值列里归到哪一张，给空。
             salesOrder: upstream.length === 1 ? upstream[0] : '',
             incomeRecordNo: doc.docNo,
-            postDiscountAmount: lines.length === 0
-              ? null : totalOf(lines.map((line) => line.orderPayableAmount)),
-            incomeAmount: lines.length === 0
-              ? doc.totalAmount : totalOf(lines.map((line) => line.amount)),
-            incomeAmountLocal: local(
-              lines.length === 0 ? doc.totalAmount : totalOf(lines.map((line) => line.amount)),
-              doc.currencyCode,
-            ),
-            totalIncomeAmount: doc.totalAmount,
+            postDiscountAmount,
+            incomeAmount,
+            incomeAmountLocal: local(incomeAmount, doc.currencyCode),
+            totalIncomeAmount: sign * doc.totalAmount,
           });
         }
       }

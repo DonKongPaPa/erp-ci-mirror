@@ -18,6 +18,7 @@ import {
   apiValidator,
   defineApiRoutes,
   describeRoute,
+  executeIdempotentMutation,
   getRequestId,
   resolver,
   type ApiErrorStatus,
@@ -28,6 +29,7 @@ import {
   getRequestTranslator,
   type Translator,
 } from '@nocobase/i18n/server';
+import { databaseManagerToken } from '@nocobase/db';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
@@ -48,6 +50,7 @@ import {
   type ReconciliationLogCall,
 } from '../providers/reconciliation.js';
 import {
+  AppendReceivableReconReturnsBody,
   CreateIncomeBody, CreatePayableReconBody, CreateReceivableReconBody,
   CreateSaleInvoiceBody, DocListQuery, DocListSchema, DocSchema,
   ReceivableListQuery, ReceivableListSchema,
@@ -80,6 +83,13 @@ const CODE_STATUS: Readonly<Record<ReconciliationRuleCode, { status: ApiErrorSta
   'dict-code-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'partner-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'refund-unbound': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'refund-exceeds-received': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'refund-exceeds-received-on-void': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'refund-unmapped': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'recon-source-pair-required': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'return-amount-zero': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'recon-not-confirmed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 const camelOf = (code: ReconciliationRuleCode): string =>
@@ -186,6 +196,7 @@ interface DocBody {
   customerId?: string | null; bindMode?: CreateDocInput['bindMode'];
   handlerUserId?: string | null; projectCode?: string | null; remark?: string;
   fileIds?: string[]; amount?: number; confirm?: boolean;
+  isRefund?: boolean; salesReturnId?: string | null;
   lines?: { salesOrderId?: string; receivableReconId?: string; amount: number; note?: string }[];
 }
 interface ReconBody {
@@ -216,6 +227,7 @@ function docInput(kind: DocKind, body: DocBody): CreateDocInput {
     customerId: body.customerId, handlerUserId: body.handlerUserId,
     projectCode: body.projectCode, remark: body.remark, fileIds: body.fileIds,
     amount: body.amount, confirm: body.confirm,
+    isRefund: body.isRefund, salesReturnId: body.salesReturnId,
     lines: body.lines?.map((line) => ({
       salesOrderId: line.salesOrderId, receivableReconId: line.receivableReconId,
       amount: line.amount, note: line.note,
@@ -233,6 +245,7 @@ function updateDocInput(kind: DocKind, body: DocBody): UpdateDocInput {
     customerId: body.customerId, handlerUserId: body.handlerUserId,
     projectCode: body.projectCode, remark: body.remark, fileIds: body.fileIds,
     amount: body.amount,
+    isRefund: body.isRefund, salesReturnId: body.salesReturnId,
     lines: body.lines?.map((line) => ({
       salesOrderId: line.salesOrderId, receivableReconId: line.receivableReconId,
       amount: line.amount, note: line.note,
@@ -276,6 +289,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   const authz = app.container.resolve(authorizationToken);
   const reader = app.container.resolve(reconciliationReaderToken);
   const mutations = app.container.resolve(reconciliationMutationsToken);
+  const database = app.container.resolve(databaseManagerToken);
 
   const protectedPaths = [
     '/income-records', '/income-records/*',
@@ -290,7 +304,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   // 页面必需的窄读：沿用财务已经拿到的对账单 view 动作，不新增资源、动作或别的角色授权。
   for (const [path, schema, description, resourceOf] of [
     ['/reconciliation/source-docs', SourceDocsQuery, 'List posted stock documents for reconciliation',
-      (query: Query) => query.kind === 'out' ? 'receivableRecons' : 'payableRecons'],
+      (query: Query) => query.kind === 'in' ? 'payableRecons' : 'receivableRecons'],
     ['/reconciliation/partners', PartnerOptionsQuery, 'List customers or suppliers for reconciliation',
       (query: Query) => query.kind === 'customer' ? 'receivableRecons' : 'payableRecons'],
   ] as const) {
@@ -309,7 +323,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         const query = context.req.valid('query') as Query;
         await authorize(context, resourceOf(query), 'view');
         const result = path.includes('source')
-          ? await reader.sourceDocs(query.kind as 'out' | 'in', query)
+          ? await reader.sourceDocs(query.kind as 'out' | 'in' | 'return', query)
           : await reader.partnerOptions(query.kind as 'customer' | 'supplier', query);
         return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },
@@ -445,10 +459,29 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       authorizeFirst(config.resource, 'create'),
       apiValidator('json', config.createBody),
       async (context) => {
-        const row = await withErrors(context, () => mutations.createDoc(
-          config.kind, docInput(config.kind, context.req.valid('json') as DocBody),
-          actorOf(context), undefined, logCallOf(context),
-        ));
+        const body = context.req.valid('json') as DocBody;
+        const actor = actorOf(context);
+        const idempotencyKey = context.req.header('Idempotency-Key')?.trim();
+        const row = await withErrors(context, async () => {
+          if (idempotencyKey === undefined || idempotencyKey === '') {
+            return await mutations.createDoc(
+              config.kind, docInput(config.kind, body), actor, undefined, logCallOf(context),
+            );
+          }
+          const result = await executeIdempotentMutation({
+            connection: database.connection(),
+            key: idempotencyKey,
+            principal: actor,
+            operation: `createFinanceDoc:${config.kind}`,
+            input: body,
+            authorize: async () => { await authorize(context, config.resource, 'create'); },
+            authorizeReplay: async () => { await authorize(context, config.resource, 'create'); },
+            execute: async (tx) => mutations.createDoc(
+              config.kind, docInput(config.kind, body), actor, tx, logCallOf(context),
+            ),
+          });
+          return result.data;
+        });
         return context.json(row, 201);
       },
     );
@@ -675,6 +708,29 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       },
     );
   }
+
+  router.post(
+    '/receivable-recons/:id/append-returns',
+    describeRoute({
+      tags: ['Receivable reconciliations'], summary: 'Append posted sales-return inbound docs to a confirmed statement',
+      operationId: 'appendReceivableReconReturns',
+      responses: {
+        '200': objectResponse(ReconSchema, 'The statement after appending return lines'),
+        '400': apiErrorResponse(400), '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '422': apiErrorResponse(400), '500': apiErrorResponse(500),
+      },
+    }),
+    authorizeFirst('receivableRecons', 'void'),
+    apiValidator('json', AppendReceivableReconReturnsBody),
+    async (context) => {
+      await authorize(context, 'receivableRecons', 'void');
+      const body: { returnDocIds: string[] } = context.req.valid('json');
+      const row = await withErrors(context, () => mutations.appendReconReturns(
+        context.req.param('id'), body.returnDocIds, logCallOf(context),
+      ));
+      return context.json(row);
+    },
+  );
 
   return new Hono().route('/', router);
 });

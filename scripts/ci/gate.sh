@@ -7,7 +7,8 @@
 #
 # 用法：
 #   scripts/ci/gate.sh fast      # 改动相关的测试 + 组件复用检查（日常迭代，~20-40s）
-#   scripts/ci/gate.sh unit      # lint + typecheck + 组件复用检查 + 全部单测（提交前，~110s）
+#   scripts/ci/gate.sh pr        # 合并前：fast 的选测与固定守门 + tests/project 全量 + 风险组（不占重锁）
+#   scripts/ci/gate.sh unit      # lint + typecheck + 组件复用检查 + 全部单测（全量/批次，不再要求每片提交前跑）
 #   scripts/ci/gate.sh beta      # unit + build + e2e（合入 main 前）
 #   scripts/ci/gate.sh docs      # 文档守门 + evidence + compliance（只改了文档的推送，~2-3min）
 #   scripts/ci/gate.sh all       # beta + evidence + compliance（动过文档时）
@@ -60,7 +61,127 @@ cleanup_test_db_run() {
   esac
   TEST_DB_RUN_DIR=''
 }
-trap cleanup_test_db_run EXIT
+
+# >>> R-148 heavy-lock block（守门测试按这两行标记整段抽取执行）>>>
+# R-148 片 B：重锁只覆盖全量重阶段 —— 哪些档位占重锁只在这里定义一处。
+# unit 是全量单测；beta / all 含全量单测、构建与端到端。fast / pr / docs 不占重锁。
+HEAVY_LOCK_STAGES=(unit beta all)
+stage_takes_heavy_lock() {
+  local stage="$1" item
+  for item in "${HEAVY_LOCK_STAGES[@]}"; do
+    [ "$item" = "$stage" ] && return 0
+  done
+  return 1
+}
+
+# 重锁跨副本串行化：锁绑在文件描述符 9 上，进程退出（含 kill -9）时内核自动释放；
+# 不用自建锁目录（被杀的进程会留下死锁，要人工清理）。
+# R-148 片 B：等锁有上限（默认 300 秒，GATE_HEAVY_LOCK_TIMEOUT 可配），超时判失败并打印持有者；
+# 锁文件里写持有者（PID、副本、阶段、开始时间），拿到时写、释放时清；持有者进程已死的陈旧锁
+# 会被识别并清掉，不让死进程一直占着。等锁时每 30 秒报一次进度（带上持有者）。
+GATE_HEAVY_LOCK="${GATE_HEAVY_LOCK:-/tmp/hs-gate-heavy.lock}"
+GATE_HEAVY_LOCK_TIMEOUT="${GATE_HEAVY_LOCK_TIMEOUT:-300}"
+HEAVY_LOCK_HELD=0
+
+heavy_lock_field() {
+  local key="$1" line
+  [ -f "$GATE_HEAVY_LOCK" ] || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      "$key="*) printf '%s' "${line#"$key="}"; return 0 ;;
+    esac
+  done < "$GATE_HEAVY_LOCK" 2>/dev/null
+  return 0
+}
+
+heavy_lock_holder_pid_dead() {
+  local pid
+  pid="$(heavy_lock_field pid)"
+  case "$pid" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  ! kill -0 "$pid" 2>/dev/null
+}
+
+heavy_lock_holder_summary() {
+  local pid worktree stage started_at started_epoch now held
+  pid="$(heavy_lock_field pid)"
+  worktree="$(heavy_lock_field worktree)"
+  stage="$(heavy_lock_field stage)"
+  started_at="$(heavy_lock_field started_at)"
+  started_epoch="$(heavy_lock_field started_epoch)"
+  if [ -z "$pid" ] && [ -z "$worktree" ] && [ -z "$stage" ]; then
+    printf '持有者未知（锁文件里没有记录）'
+    return 0
+  fi
+  held='未知'
+  case "$started_epoch" in
+    ''|*[!0-9]*) ;;
+    *)
+      now="$(date +%s)"
+      held=$((now - started_epoch))
+      [ "$held" -lt 0 ] && held=0
+      ;;
+  esac
+  printf 'PID=%s，副本=%s，阶段=%s，已持有=%s 秒（开始于 %s）' \
+    "${pid:-未知}" "${worktree:-未知}" "${stage:-未知}" "$held" "${started_at:-未知}"
+}
+
+write_heavy_lock_holder() {
+  printf 'pid=%s\nworktree=%s\nstage=%s\nstarted_at=%s\nstarted_epoch=%s\n' \
+    "$$" "$ROOT" "$STAGE" "$(date -Iseconds)" "$(date +%s)" > "$GATE_HEAVY_LOCK"
+  HEAVY_LOCK_HELD=1
+}
+
+clear_heavy_lock_holder() {
+  # 原地截断，不重命名：flock 绑在 inode 上，换文件会让等锁方盯错 inode。
+  if [ -f "$GATE_HEAVY_LOCK" ]; then
+    : > "$GATE_HEAVY_LOCK" 2>/dev/null || true
+  fi
+  HEAVY_LOCK_HELD=0
+}
+
+acquire_heavy_lock() {
+  case "$GATE_HEAVY_LOCK_TIMEOUT" in
+    ''|*[!0-9]*) fail "GATE_HEAVY_LOCK_TIMEOUT 必须是非负整数，收到：$GATE_HEAVY_LOCK_TIMEOUT" ;;
+  esac
+  # 用 >> 打开而不是 >：等锁方不能用打开动作把持有者信息截断掉。
+  exec 9>>"$GATE_HEAVY_LOCK" || fail "打不开重阶段锁：$GATE_HEAVY_LOCK"
+  local waited=0 stale_noted=0
+  while ! flock -n 9; do
+    if [ "$stale_noted" -eq 0 ] && [ -s "$GATE_HEAVY_LOCK" ] && heavy_lock_holder_pid_dead; then
+      printf '\n\033[33m[gate] 发现陈旧锁（持有者进程已不存在：%s），清掉后继续等\033[0m\n' \
+        "$(heavy_lock_holder_summary)" >&2
+      clear_heavy_lock_holder
+      stale_noted=1
+    fi
+    if [ "$waited" -ge "$GATE_HEAVY_LOCK_TIMEOUT" ]; then
+      printf '\n\033[31m[gate] 等锁超时（%s 秒）：持有者 %s\033[0m\n' \
+        "$GATE_HEAVY_LOCK_TIMEOUT" "$(heavy_lock_holder_summary)" >&2
+      fail "等另一个副本的闸门超过上限 ${GATE_HEAVY_LOCK_TIMEOUT} 秒"
+    fi
+    if [ $((waited % 30)) -eq 0 ]; then
+      printf '\n\033[36m[gate] 在等另一个副本的闸门：已等 %d 秒（持有者：%s）\033[0m\n' \
+        "$waited" "$(heavy_lock_holder_summary)"
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [ -s "$GATE_HEAVY_LOCK" ] && heavy_lock_holder_pid_dead; then
+    printf '\n\033[33m[gate] 发现陈旧锁（持有者 PID 已不存在：%s），已清掉\033[0m\n' \
+      "$(heavy_lock_holder_summary)" >&2
+  fi
+  write_heavy_lock_holder
+}
+
+cleanup_on_exit() {
+  cleanup_test_db_run
+  if [ "${HEAVY_LOCK_HELD:-0}" -eq 1 ]; then
+    clear_heavy_lock_holder
+  fi
+}
+trap cleanup_on_exit EXIT
+# <<< R-148 heavy-lock block <<<
 
 step() {
   printf '\n\033[36m[gate] %s\033[0m\n' "$1"
@@ -105,10 +226,12 @@ if [ ! -d "$APP/node_modules" ]; then
   fail "app-local/node_modules 不存在，先在 app-local 下跑 pnpm install"
 fi
 
-# vitest worker 上限（R-055 / R-058）：本机留 4 核给桌面、至多 8，至少 2；
+# vitest worker 上限（R-055 / R-058 / R-148）：本机留 4 核给桌面、至多 8，至少 2；
 # CI 上不留核 —— 上限直接取核数（4 核 runner 就是 4），下限仍为 2。
-# VITEST_MAX_WORKERS 仍可覆盖。生效值与核数都写进闸门输出与 verdict.json，
-# 以后看一眼判据就知道有没有被钳位。
+# R-148 片 B：合并前档位（pr）不跑全量、占用小，并行进程单独定 —— 默认 4（本机仍留 4 核给桌面、
+# 至多 4、至少 2），只有负载很高（>=12）时才收紧到 2；全量 unit 的本机上限留在 8，不升到 12；
+# fast / docs / unit / beta / all 维持原算法。VITEST_MAX_WORKERS 仍可覆盖。生效值与核数
+# 都写进闸门输出与 verdict.json，以后看一眼判据就知道有没有被钳位。
 compute_vitest_workers() {
   GATE_RUNNER_CORES="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)"
   GATE_VITEST_WORKERS="${VITEST_MAX_WORKERS:-}"
@@ -122,32 +245,51 @@ compute_vitest_workers() {
     GATE_WORKER_MODE="本机留 4 核给桌面、至多 8"
   fi
   if [ -z "$GATE_VITEST_WORKERS" ]; then
-    if [ "$gate_on_ci" -eq 1 ]; then
-      GATE_VITEST_WORKERS="$GATE_RUNNER_CORES"
-    else
-      # 本机留 4 核给桌面（浏览器、IDE、13000 端口的开发服务器）。
-      GATE_VITEST_WORKERS=$((GATE_RUNNER_CORES - 4))
-    fi
-    [ "$GATE_VITEST_WORKERS" -lt 2 ] && GATE_VITEST_WORKERS=2
-    if [ "$gate_on_ci" -eq 0 ]; then
-      [ "$GATE_VITEST_WORKERS" -gt 8 ] && GATE_VITEST_WORKERS=8
-    fi
-    # 2026-12-03：上面「留 4 核给桌面」的假设只在**只有一个 gate 在跑**时成立。
-    # 多路 agent 并行时每路都以为自己是独占的，于是五六个 gate 各开 8 worker = 负载冲到 20–40，
-    # 随机哪个测试撞 30s 阈值就红 —— 2026-12-03 凌晨 #757 两轮 gate 各 6 条超时、**失败文件每轮不同**，
-    # 就是同一个并发模式。这里按当前负载动态收紧：负载越高，worker 越少。
-    if [ "$gate_on_ci" -eq 0 ]; then
-      # HS_GATE_LOAD_OVERRIDE 只给守门测试注入用（假 PATH 里没法伪造 /proc/loadavg）。
-      local load1; load1="${HS_GATE_LOAD_OVERRIDE:-$(cut -d' ' -f1 /proc/loadavg 2>/dev/null | cut -d. -f1)}"
-      case "${load1:-0}" in ''|*[!0-9]*) load1=0 ;; esac
-      local cap=8
-      if [ "$load1" -ge 12 ]; then cap=2
-      elif [ "$load1" -ge 8 ]; then cap=3
-      elif [ "$load1" -ge 4 ]; then cap=4
+    # HS_GATE_LOAD_OVERRIDE 只给守门测试注入用（假 PATH 里没法伪造 /proc/loadavg）。
+    local load1; load1="${HS_GATE_LOAD_OVERRIDE:-$(cut -d' ' -f1 /proc/loadavg 2>/dev/null | cut -d. -f1)}"
+    case "${load1:-0}" in ''|*[!0-9]*) load1=0 ;; esac
+    if [ "${STAGE:-}" = "pr" ]; then
+      # R-148 片 B：pr 档默认 4 并行（本机留 4 核；至少 2、至多 4）。只有负载 >=12（很高）
+      # 才收紧到 2 —— 这台 16 核机器在负载 4–11 时仍有空间跑定向测试；pr 不跑全量，
+      # 4 个 worker 的连接预算也远低于 100 上限。
+      if [ "$gate_on_ci" -eq 1 ]; then
+        GATE_VITEST_WORKERS="$GATE_RUNNER_CORES"
+        GATE_WORKER_MODE="CI 上不留核；合并前档位默认 4"
+      else
+        GATE_VITEST_WORKERS=$((GATE_RUNNER_CORES - 4))
+        GATE_WORKER_MODE="本机留 4 核给桌面；合并前档位默认 4"
       fi
-      if [ "$GATE_VITEST_WORKERS" -gt "$cap" ]; then
-        GATE_VITEST_WORKERS="$cap"
-        GATE_WORKER_MODE="$GATE_WORKER_MODE；按负载 ${load1} 收紧到 ${cap}"
+      [ "$GATE_VITEST_WORKERS" -lt 2 ] && GATE_VITEST_WORKERS=2
+      [ "$GATE_VITEST_WORKERS" -gt 4 ] && GATE_VITEST_WORKERS=4
+      if [ "$gate_on_ci" -eq 0 ] && [ "$load1" -ge 12 ] && [ "$GATE_VITEST_WORKERS" -gt 2 ]; then
+        GATE_VITEST_WORKERS=2
+        GATE_WORKER_MODE="$GATE_WORKER_MODE；按负载 ${load1} 收紧到 2"
+      fi
+    else
+      if [ "$gate_on_ci" -eq 1 ]; then
+        GATE_VITEST_WORKERS="$GATE_RUNNER_CORES"
+      else
+        # 本机留 4 核给桌面（浏览器、IDE、13000 端口的开发服务器）。
+        GATE_VITEST_WORKERS=$((GATE_RUNNER_CORES - 4))
+      fi
+      [ "$GATE_VITEST_WORKERS" -lt 2 ] && GATE_VITEST_WORKERS=2
+      if [ "$gate_on_ci" -eq 0 ]; then
+        [ "$GATE_VITEST_WORKERS" -gt 8 ] && GATE_VITEST_WORKERS=8
+      fi
+      # 2026-12-03：上面「留 4 核给桌面」的假设只在**只有一个 gate 在跑**时成立。
+      # 多路 agent 并行时每路都以为自己是独占的，于是五六个 gate 各开 8 worker = 负载冲到 20–40，
+      # 随机哪个测试撞 30s 阈值就红 —— 2026-12-03 凌晨 #757 两轮 gate 各 6 条超时、**失败文件每轮不同**，
+      # 就是同一个并发模式。这里按当前负载动态收紧：负载越高，worker 越少。
+      if [ "$gate_on_ci" -eq 0 ]; then
+        local cap=8
+        if [ "$load1" -ge 12 ]; then cap=2
+        elif [ "$load1" -ge 8 ]; then cap=3
+        elif [ "$load1" -ge 4 ]; then cap=4
+        fi
+        if [ "$GATE_VITEST_WORKERS" -gt "$cap" ]; then
+          GATE_VITEST_WORKERS="$cap"
+          GATE_WORKER_MODE="$GATE_WORKER_MODE；按负载 ${load1} 收紧到 ${cap}"
+        fi
       fi
     fi
   else
@@ -185,23 +327,9 @@ run_stage() {
   fi
 }
 
-# 重阶段跨副本串行化（R-055）：锁绑在文件描述符上，进程退出（含 kill -9）时内核自动释放。
-# 不用自建锁目录 —— 被杀的进程会留下死锁，要人工清理。等锁时每 30 秒报一次进度。
-GATE_HEAVY_LOCK="${GATE_HEAVY_LOCK:-/tmp/hs-gate-heavy.lock}"
-acquire_heavy_lock() {
-  exec 9>"$GATE_HEAVY_LOCK" || fail "打不开重阶段锁：$GATE_HEAVY_LOCK"
-  local waited=0
-  while ! flock -n 9; do
-    if [ $((waited % 30)) -eq 0 ]; then
-      printf '\n\033[36m[gate] 在等另一个副本的闸门：已等 %d 秒\033[0m\n' "$waited"
-    fi
-    sleep 1
-    waited=$((waited + 1))
-  done
-}
-
 RESULTS=()
 FAILED=0
+PR_RISK_GROUPS=""
 
 # R-058 第二片：beta 档可凭上游单测线的判据跳过重复的 vitest。
 # 三个输入都由 gate.yml 在下载判据产物后注入；缺任何一个就不启用。
@@ -343,6 +471,15 @@ write_verdict() {
       --upstream-artifact "${GATE_UPSTREAM_ARTIFACT:-}"
     )
   fi
+  # R-148：fast / pr 把选测文件清单与条数写进判据；pr 另写命中的风险组。
+  local -a selection_args=()
+  if [ "$STAGE" = "fast" ] || [ "$STAGE" = "pr" ]; then
+    selection_args=(--selection "$CI_DIR/selected-tests.json")
+  fi
+  local -a risk_args=()
+  if [ "$STAGE" = "pr" ]; then
+    risk_args=(--risk-groups "$PR_RISK_GROUPS")
+  fi
   # 单测线上传的紧凑摘要：仅 CI 打开，本地不开开关时行为逐字节不变。
   local -a summary_args=()
   if [ "$STAGE" = "unit" ] && [ "${GATE_UNIT_SUMMARY:-0}" = "1" ]; then
@@ -359,9 +496,12 @@ write_verdict() {
   fi
   node "$ROOT/scripts/ci/verdict.mjs" \
     --stage "$STAGE" \
+    --profile "$STAGE" \
     --out "$CI_DIR/verdict.json" \
     --vitest-max-workers "$GATE_VITEST_WORKERS" \
     --cores "$GATE_RUNNER_CORES" \
+    "${selection_args[@]+"${selection_args[@]}"}" \
+    "${risk_args[@]+"${risk_args[@]}"}" \
     "${skip_args[@]+"${skip_args[@]}"}" \
     "${upstream_args[@]+"${upstream_args[@]}"}" \
     "${summary_args[@]+"${summary_args[@]}"}" \
@@ -525,7 +665,7 @@ export NOCOBASE_TEST_DB_DIALECT=postgres
 # fast 档按改动路径判断：动过测试或应用代码才查，只改文档不查（R-056 收尾第 4 点）。
 need_test_db=0
 case "$STAGE" in
-  unit|beta|all) need_test_db=1 ;;
+  unit|beta|all|pr) need_test_db=1 ;;
   fast)
     if "$ROOT/scripts/ci/changed-needs-db.sh" "$ROOT"; then need_test_db=1; fi
     ;;
@@ -547,8 +687,8 @@ cd "$APP" || fail "进不去 app-local"
 # fast 档：只跑选出来的测试 + 文档守门。
 # R-084：选哪些测试由 scripts/ci/select-tests.mjs 决定 —— 改动集按相对主线的差异
 # 加未提交改动算（提交前后同一份集合），先取依赖闭包，超上限回落到模块映射。
-# 用途是日常迭代的快速反馈 —— 本地 unit 要 110s，fast 应远快于此。
-# **提交前仍必须跑 unit**：依赖闭包只覆盖直接关联，模块映射也可能漏跨模块测试。
+# 用途是日常迭代的快速反馈。R-148 起提交前不再强制 unit：合并前用 pr 档
+# （fast 的选测与固定守门 + tests/project 全量 + 风险组），全量 unit 由合并通道按批次跑。
 if [ "$STAGE" = "fast" ]; then
   step select-tests
   if ! node "$ROOT/scripts/ci/select-tests.mjs" --root "$ROOT" --out "$CI_DIR/selected-tests.json"; then
@@ -577,7 +717,8 @@ if [ "$STAGE" = "fast" ]; then
   #   1. 选出来的测试（精确集合或模块映射）
   #   2. 快信道的守门测试：文档守门四个（查 wiki/ 与 HANDOFF，
   #      选测试按路径映射关联不到它们）与样式守门（R-039 第一道门，
-  #      扫 client/ 与改动文件无关）。
+  #      扫 client/ 与改动文件无关），以及钉值测试源文件登记守门
+  #      （静态检查、几秒钟跑完；它守的正是「新测试没登记就选不到」这种选测自己看不见的缺口）。
   # 已不再用 vitest 的旧改动过滤开关：它只认未提交改动，且与显式文件混跑会过滤掉守门。
   mapfile -t fast_tests < <(read_selected tests)
   if [ "${#fast_tests[@]}" -eq 0 ]; then
@@ -606,6 +747,7 @@ if [ "$STAGE" = "fast" ]; then
     --outputFile.json="$CI_DIR/vitest-fast-guards.json" \
     tests/project/frontend-style-guard.test.ts \
     tests/project/frontend-layout-gates.test.ts \
+    tests/project/pinned-source-registry.test.ts \
     "${guards[@]+"${guards[@]}"}" 9>&- \
     || fast_ok=0
   # 合并两份计数，避免 verdict 从旧文件读到假的 811。
@@ -653,8 +795,86 @@ if [ "$STAGE" = "docs" ]; then
   exit 0
 fi
 
-# 重阶段从这里开始排队：fast / docs 在前面已经 exit
-acquire_heavy_lock
+# pr 档（R-148）：合并前的固定边界 —— fast 的选测与固定守门 + tests/project 全量
+# + 按改动路径命中的风险组（规则在 scripts/ci/risk-groups.json）。不占重锁；
+# 并行进程按 pr 档单独算（默认 4，见 compute_vitest_workers）。
+if [ "$STAGE" = "pr" ]; then
+  step select-tests
+  if ! node "$ROOT/scripts/ci/select-tests.mjs" --root "$ROOT" --profile pr --out "$CI_DIR/selected-tests.json"; then
+    fail "选测试失败：空改动、零派生、共用组件未登记或依赖集合取不到。"
+  fi
+  read_pr_selection() {
+    node -e '
+      const fs = require("node:fs");
+      const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      for (const value of data[process.argv[2]] ?? []) console.log(value);
+    ' "$CI_DIR/selected-tests.json" "$1"
+  }
+  mapfile -t pr_lint_files < <(read_pr_selection lintFiles)
+  if [ "${#pr_lint_files[@]}" -gt 0 ]; then
+    run_stage lint pnpm exec eslint --max-warnings 0 "${pr_lint_files[@]}"
+  else
+    skip_stage "lint" "本次没有改动的 JS/TS 文件（全量 lint 在 unit 档）"
+  fi
+  run_stage component-check run_component_check changed
+  step pr-risk-groups
+  if ! node "$ROOT/scripts/ci/pr-plan.mjs" --root "$ROOT" --selection "$CI_DIR/selected-tests.json" --out "$CI_DIR/pr-plan.json"; then
+    fail "风险组规划失败。"
+  fi
+  PR_RISK_GROUPS="$(node -e '
+    const fs = require("node:fs");
+    const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    console.log((data.riskGroups ?? []).join(","));
+  ' "$CI_DIR/pr-plan.json")" || fail "读不到风险组清单。"
+  step test
+  started="$(date +%s%3N 9>&-)"
+  rm -f "$CI_DIR/vitest.json"
+  # 一次 vitest 跑完并集：选中的测试 + 7 个固定守门 + tests/project 全量 + 风险组测试。
+  mapfile -t pr_tests < <(
+    {
+      read_pr_selection tests
+      echo tests/project/frontend-style-guard.test.ts
+      echo tests/project/frontend-layout-gates.test.ts
+      echo tests/project/pinned-source-registry.test.ts
+      if [ "$CI_MIRROR" != "1" ]; then
+        echo tests/project/handoff-freshness.test.ts
+        echo tests/project/compliance-audit.test.ts
+        echo tests/project/timestamp-precision.test.ts
+        echo tests/project/mermaid-only.test.ts
+      else
+        printf '' >/dev/null
+      fi
+      (cd "$APP" && find tests/project -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) | sort)
+      node -e '
+        const fs = require("node:fs");
+        const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        for (const value of data.tests ?? []) console.log(value);
+      ' "$CI_DIR/pr-plan.json"
+    } | sed '/^$/d' | sort -u
+  )
+  if [ "${#pr_tests[@]}" -eq 0 ]; then
+    pr_tests=("tests/__r084_no_tests__")
+  fi
+  pr_ok=1
+  pnpm exec vitest run --maxWorkers="$GATE_VITEST_WORKERS" "${pr_tests[@]}" --reporter=default \
+    --reporter=json --outputFile.json="$CI_DIR/vitest.json" 9>&- \
+    || pr_ok=0
+  if [ "$pr_ok" -eq 1 ]; then
+    RESULTS+=("--result" "test=passed:$(( $(date +%s%3N 9>&-) - started ))")
+  else
+    RESULTS+=("--result" "test=failed:$(( $(date +%s%3N 9>&-) - started ))")
+    FAILED=1
+  fi
+  write_verdict || exit 1
+  [ "$FAILED" -eq 0 ] || exit 1
+  exit 0
+fi
+
+# 重阶段从这里开始排队：占重锁的档位由 stage_takes_heavy_lock 一处定义
+# （unit / beta / all；fast / docs / pr 在前面已经 exit，不占重锁）。
+if stage_takes_heavy_lock "$STAGE"; then
+  acquire_heavy_lock
+fi
 
 run_stage lint pnpm lint
 run_stage typecheck pnpm typecheck

@@ -24,14 +24,17 @@ const WAIT = { timeout: T };
 const both: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [
-    { resource: { type: 'composite', id: 'salesOrders' }, actions: ['ledgerView'] },
-    { resource: { type: 'composite', id: 'purchaseOrders' }, actions: ['ledgerView'] },
+    { resource: { type: 'composite', id: 'salesOrders' }, actions: ['ledgerView', 'view'] },
+    { resource: { type: 'composite', id: 'purchaseOrders' }, actions: ['ledgerView', 'view'] },
+    { resource: { type: 'page', id: 'salesOrders' }, actions: ['access'] },
+    { resource: { type: 'page', id: 'purchaseOrders' }, actions: ['access'] },
   ],
 };
 const purchaseOnly: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [
-    { resource: { type: 'composite', id: 'purchaseOrders' }, actions: ['ledgerView'] },
+    { resource: { type: 'composite', id: 'purchaseOrders' }, actions: ['ledgerView', 'view'] },
+    { resource: { type: 'page', id: 'purchaseOrders' }, actions: ['access'] },
   ],
 };
 

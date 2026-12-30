@@ -5,6 +5,7 @@ import {
   usePageBreadcrumb,
   useToaster,
 } from '@nocobase/app-client';
+import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -24,6 +25,7 @@ import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
+import { useValidationFocus } from '#components/erp/use-validation-focus';
 import { errorText } from '#components/erp/messages';
 import { PersonSelectField } from '#components/erp/page-fields';
 import {
@@ -53,11 +55,15 @@ import { Textarea } from '#components/ui/textarea';
 
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
 import { useAncestorSearch } from '../../routing/route-context.js';
+import { SALES } from '../orders/kinds.js';
+import { useOrder } from '../orders/record.js';
+import type { OrderReview } from '../orders/review-client.js';
 import {
   itemChoices,
   useReferencePage,
   type Item,
 } from '../orders/reference.js';
+import { useListData } from '#hooks/use-list-data';
 import { LinesTable } from '#components/erp/document';
 import { NumberField } from '#components/erp/number-field';
 import { PurchaseRequestsClient, type PurchaseRequest } from './client.js';
@@ -65,6 +71,7 @@ import { CellField, Dash, PageField, SelectField } from './fields.js';
 import {
   emptyRequestForm,
   newLine,
+  prefillRequestFromOrder,
   requestFieldErrors,
   requestFormOf,
   requestInputOf,
@@ -92,15 +99,43 @@ export default function RequestFormPage({
   const { t } = useTranslation();
   const api = useApiClient();
   const params = useParams();
+  const location = useLocation();
+  const { session } = useAuthentication();
   const id = editing ? (params.purchaseRequestId ?? '') : '';
   const client = useMemo(() => new PurchaseRequestsClient(api), [api]);
   const view = useCan({ resource: PURCHASE_REQUESTS_RESOURCE, action: 'view' });
   const create = useCan({ resource: PURCHASE_REQUESTS_RESOURCE, action: 'create' });
   const update = useCan({ resource: PURCHASE_REQUESTS_RESOURCE, action: 'update' });
   const allowed = editing ? update.can : create.can;
+  // R-130 第一片：新建页读 ?sourceType=order&sourceId= 预填；取订单详情要 salesOrders.view。
+  const search = new URLSearchParams(location.search);
+  const sourceId = search.get('sourceType') === 'order' ? (search.get('sourceId') ?? '') : '';
+  const hasSource = !editing && sourceId !== '';
+  const salesOrderView = useCan({ resource: SALES.resource, action: 'view' });
+  const sourceOrder = useOrder(
+    SALES,
+    hasSource ? sourceId : '',
+    hasSource && salesOrderView.can,
+  );
+  // R-130 补记：提请购预填需求日期要读订单的已确认评审交期；没有评审读授权时回落最迟到货日。
+  const orderReviewsView = useCan({
+    resource: { type: 'composite', id: 'orderReviews' },
+    action: 'view',
+  });
+  const reviewsPath = hasSource
+    ? `order-reviews?${new URLSearchParams({ salesOrderId: sourceId, pageSize: '100' }).toString()}`
+    : '';
+  const reviews = useListData<{ items: readonly OrderReview[] }>(reviewsPath, {
+    active: hasSource && salesOrderView.can && orderReviewsView.can,
+  });
+  const reviewsReady = !hasSource || !salesOrderView.can || !orderReviewsView.can
+    || reviews.data !== undefined || reviews.error !== undefined;
   const pending = editing
     ? update.isPending || view.isPending
-    : create.isPending;
+    : create.isPending
+      || (hasSource && salesOrderView.isPending)
+      || (hasSource && orderReviewsView.isPending)
+      || (hasSource && !reviewsReady);
   const itemsView = useCan({
     resource: { type: 'composite', id: 'items' },
     action: 'view',
@@ -114,6 +149,25 @@ export default function RequestFormPage({
     action: 'view',
   });
   const record = usePurchaseRequest(id, editing && view.can);
+  const reviewsReadable = hasSource && salesOrderView.can
+    && orderReviewsView.can && reviews.data !== undefined;
+  const confirmedReview = reviews.data?.items
+    .filter((row) => row.status === 'confirmed')
+    .sort((left, right) => String(right.confirmedAt ?? right.reviewedAt)
+      .localeCompare(String(left.confirmedAt ?? left.reviewedAt)))[0];
+  const confirmedDeliveryDate = confirmedReview?.confirmedDeliveryDate ?? null;
+  // 读不到评审时表单留空、提交也不带这个键，让服务端按确认交期 / 最迟到货日算默认值落库。
+  const prefillRequiredDate = reviewsReadable
+    ? (confirmedDeliveryDate ?? sourceOrder.data?.latestDeliveryDate ?? '')
+    : '';
+  const prefill = hasSource && sourceOrder.data !== undefined
+    ? prefillRequestFromOrder(
+        sourceOrder.data,
+        { userId: String(session?.user.id ?? '') },
+        t,
+        prefillRequiredDate,
+      )
+    : undefined;
   const items = useReferencePage<Item>('items', itemsView.can);
   const departments = useDepartmentOptions(optionsView.can);
   const projects = useDictEntries('project', dictView.can);
@@ -155,6 +209,14 @@ export default function RequestFormPage({
         </p>
       </FormShell>
     );
+  if (hasSource && salesOrderView.can && sourceOrder.data === undefined && sourceOrder.error === undefined)
+    return (
+      <FormShell title={title} description={description}>
+        <p role='status' className='text-sm text-muted-foreground'>
+          {t('status.loading')}
+        </p>
+      </FormShell>
+    );
   if (editing && request === undefined)
     return (
       <FormShell title={title} description={description}>
@@ -185,13 +247,42 @@ export default function RequestFormPage({
         </Alert>
       </FormShell>
     );
+  const sourceText = !hasSource
+    ? ''
+    : sourceOrder.data === undefined
+      ? t('purchaseRequests.prefill.sourceUnreadable')
+      : t('purchaseRequests.prefill.source', { docNo: sourceOrder.data.orderNo });
+  const initial = request
+    ? requestFormOf(request)
+    : prefill === undefined
+      ? hasSource
+        ? {
+            ...emptyRequestForm(),
+            requesterUserId: String(session?.user.id ?? ''),
+            salesOrderId: sourceId,
+          }
+        : emptyRequestForm()
+      : prefill.values;
+  const requesterSelected = request !== undefined
+    ? { userId: request.requester.userId, name: request.requester.name }
+    : initial.requesterUserId !== ''
+      ? {
+          userId: initial.requesterUserId,
+          name: session?.user.name ?? initial.requesterUserId,
+        }
+      : null;
   return (
     <RequestForm
-      key={request?.updatedAt}
+      key={request?.updatedAt ?? (prefill === undefined
+        ? (hasSource ? `source-${sourceId}-unreadable` : 'new')
+        : `source-${sourceId}-${sourceOrder.data?.updatedAt ?? ''}-${prefillRequiredDate}`)}
       client={client}
       editing={editing}
-      initial={request ? requestFormOf(request) : emptyRequestForm()}
+      initial={initial}
       request={request}
+      requesterSelected={requesterSelected}
+      sourceText={sourceText}
+      sourceNoShortage={prefill?.noShortage ?? false}
       personOptionsEnabled={optionsView.can}
       items={items.items}
       departments={departments.items}
@@ -225,6 +316,9 @@ interface RequestFormProps {
   readonly editing: boolean;
   readonly initial: RequestFormValues;
   readonly request: PurchaseRequest | undefined;
+  readonly requesterSelected: { readonly userId: string; readonly name: string } | null;
+  readonly sourceText: string;
+  readonly sourceNoShortage: boolean;
   readonly personOptionsEnabled: boolean;
   readonly items: readonly Item[] | undefined;
   readonly departments: readonly { id: string; name: string }[] | undefined;
@@ -237,6 +331,9 @@ function RequestForm({
   editing,
   initial,
   request,
+  requesterSelected,
+  sourceText,
+  sourceNoShortage,
   personOptionsEnabled,
   items,
   departments,
@@ -250,6 +347,7 @@ function RequestForm({
   const location = useLocation();
   const formId = useId();
   const [values, setValues] = useState<RequestFormValues>(initial);
+  const [requiredDateTouched, setRequiredDateTouched] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
   const { onBlur } = useBlurValidation({
@@ -262,6 +360,7 @@ function RequestForm({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const { focusErrors } = useValidationFocus(formId);
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
   // 和订单、出入库表单同一套离开守卫：保存成功后先清未保存状态、放行离开，再导航。
@@ -272,6 +371,7 @@ function RequestForm({
     value: RequestFormValues[K],
   ): void => {
     setTouched(true);
+    if (key === 'requiredDate') setRequiredDateTouched(true);
     setValues((old) => ({ ...old, [key]: value }));
     setErrors((old) => (old[key] === undefined ? old : { ...old, [key]: undefined }));
   };
@@ -281,14 +381,38 @@ function RequestForm({
       ...old,
       lines: old.lines.map((line) => (line.key === key ? { ...line, ...patch } : line)),
     }));
+    setErrors((old) => {
+      const next: Record<string, string | undefined> = { ...old };
+      let changed = false;
+      for (const field of Object.keys(patch)) {
+        const errorKey =
+          field === 'itemId' ? `item-${key}`
+            : field === 'qty' ? `qty-${key}`
+              : field === 'expectedPrice' ? `expectedPrice-${key}`
+                : undefined;
+        if (errorKey !== undefined && next[errorKey] !== undefined) {
+          delete next[errorKey];
+          changed = true;
+        }
+      }
+      return changed ? next : old;
+    });
   };
   const addLine = (): void => {
     setTouched(true);
     setValues((old) => ({ ...old, lines: [...old.lines, newLine()] }));
+    setErrors((old) => old.lines === undefined ? old : { ...old, lines: undefined });
   };
   const removeLine = (key: string): void => {
     setTouched(true);
     setValues((old) => ({ ...old, lines: old.lines.filter((line) => line.key !== key) }));
+    setErrors((old) =>
+      Object.fromEntries(
+        Object.entries(old).filter(([errorKey]) =>
+          ![`item-${key}`, `qty-${key}`, `expectedPrice-${key}`].includes(errorKey),
+        ),
+      ),
+    );
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -296,11 +420,14 @@ function RequestForm({
     if (busy) return;
     const found = validateRequestForm(values, t);
     setErrors(found);
-    if (Object.values(found).some(Boolean)) return;
+    if (Object.values(found).some(Boolean)) {
+      focusErrors(found);
+      return;
+    }
     setBusy(true);
     setError(undefined);
     try {
-      const { header, lines } = requestInputOf(values);
+      const { header, lines } = requestInputOf(values, { requiredDateTouched });
       const saved = editing && request
         ? await client.update(request.id, header)
         : await client.create(header);
@@ -323,7 +450,9 @@ function RequestForm({
       );
     } catch (next) {
       setError(errorText(next, t));
-      setErrors(requestFieldErrors(next, values.lines, t));
+      const fieldErrors = requestFieldErrors(next, values.lines, t);
+      setErrors(fieldErrors);
+      focusErrors(fieldErrors);
       if (
         next instanceof ApiClientError &&
         next.reason === 'PURCHASE_REQUEST_NOT_EDITABLE'
@@ -384,7 +513,21 @@ function RequestForm({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
+          {sourceNoShortage ? (
+            <p
+              role='status'
+              data-testid='source-order-no-shortage'
+              className='text-sm text-muted-foreground'
+            >
+              {t('purchaseRequests.prefill.noShortage')}
+            </p>
+          ) : null}
           <DetailSection title={t('purchaseRequests.form.header')}>
+            {sourceText ? (
+              <p className='text-sm text-muted-foreground' data-testid='request-source'>
+                {sourceText}
+              </p>
+            ) : null}
             <FieldGroup className='gap-x-4 sm:grid sm:grid-cols-2'>
               <PageField id={`${formId}-requestDate`} label={t('purchaseRequests.fields.requestDate')} required error={errors.requestDate}>
                 <DateField
@@ -393,6 +536,15 @@ function RequestForm({
                   disabled={busy}
                   value={values.requestDate}
                   onChange={(next) => set('requestDate', next)}
+                />
+              </PageField>
+              <PageField id={`${formId}-requiredDate`} label={t('purchaseRequests.fields.requiredDate')} error={errors.requiredDate}>
+                <DateField
+                  id={`${formId}-requiredDate`}
+                  invalid={Boolean(errors.requiredDate)}
+                  disabled={busy}
+                  value={values.requiredDate}
+                  onChange={(next) => set('requiredDate', next)}
                 />
               </PageField>
               <SelectField
@@ -413,11 +565,7 @@ function RequestForm({
                 error={errors.requesterUserId}
                 value={values.requesterUserId}
                 onChange={(value) => set('requesterUserId', value)}
-                selected={
-                  request?.requester === null || request?.requester === undefined
-                    ? null
-                    : { userId: request.requester.userId, name: request.requester.name }
-                }
+                selected={requesterSelected}
                 enabled={personOptionsEnabled}
                 disabled={busy}
               />
@@ -462,7 +610,7 @@ function RequestForm({
           </DetailSection>
           <DetailSection title={t('purchaseRequests.fields.lines')}>
             {errors.lines ? (
-              <p role='alert' className='text-sm text-destructive'>
+              <p id={`${formId}-lines-error`} tabIndex={-1} role='alert' className='text-sm text-destructive'>
                 {errors.lines}
               </p>
             ) : null}
@@ -484,14 +632,21 @@ function RequestForm({
                     const line = row.original;
                     const label = t('purchaseRequests.fields.itemLine', { n: row.index + 1 });
                     return (
-                      <CellField invalid={Boolean(errors[`item-${line.key}`])} error={errors[`item-${line.key}`]}>
+                      <CellField
+                        invalid={Boolean(errors[`item-${line.key}`])}
+                        error={errors[`item-${line.key}`]}
+                        controlId={`${formId}-item-${line.key}`}
+                      >
                         <Select
                           items={itemOpts}
                           value={line.itemId || null}
                           onValueChange={(value) => setLine(line.key, { itemId: value ?? '' })}
                           disabled={busy}
                         >
-                          <SelectTrigger aria-label={label}>
+                          <SelectTrigger
+                            id={`${formId}-item-${line.key}`}
+                            aria-label={label}
+                          >
                             <SelectValue placeholder={t('purchaseRequests.form.choose')} />
                           </SelectTrigger>
                           <SelectContent>
@@ -557,6 +712,7 @@ function RequestForm({
                 {
                   id: 'expectedAmount',
                   header: t('purchaseRequests.fields.expectedAmount'),
+                  meta: { card: 'keep' as const },
                   // 预计金额由服务端算；表单不推断，没保存的行没有这个值。
                   cell: () => <Dash />,
                 },
@@ -592,7 +748,7 @@ function RequestForm({
               onChange={(ids) => set('fileIds', [...ids])}
             />
             {errors.fileIds ? (
-              <p role='alert' className='text-sm text-destructive'>
+              <p id={`${formId}-fileIds-error`} tabIndex={-1} role='alert' className='text-sm text-destructive'>
                 {errors.fileIds}
               </p>
             ) : null}

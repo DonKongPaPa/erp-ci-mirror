@@ -22,8 +22,10 @@ import {
 import { Hono } from 'hono';
 
 import {
+  authorizeCustomerRead,
   authorizeParty,
   missingParty,
+  type CustomerReadMode,
   type PartyAction,
   objectResponse,
   operationOf,
@@ -34,11 +36,12 @@ import {
   CreateAddressBody,
   CreateContactBody,
   CreateCustomerBody,
+  CustomerDetailResponseSchema,
   CustomerDetailSchema,
   CustomerLedgerQuery,
   CustomerLedgerSchema,
   CustomerListQuery,
-  CustomerListSchema,
+  CustomerListResponseSchema,
   CustomerOptionsQuery,
   CustomerOptionsSchema,
   PartyContactSchema,
@@ -53,6 +56,7 @@ import { reconciliationReaderToken } from '../providers/reconciliation.js';
  * R-096 第二片：CRM 组的客户端点（第三片的页面用）。
  *
  * 读 customers.view，建 customers.create，改 / 联系人 / 地址写 customers.update；
+ * R-028 售后加片：只持 customers.viewContacts 时列表与详情改走裁剪后的窄形状。
  * 实体信息经档案读出，不单独开放 businessEntities。授权在每条的参数校验与读内容
  * 之前（带请求体与查询串的端点尤其如此）。没有删除：客户没有停用概念。
  */
@@ -79,6 +83,19 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         await next();
       };
 
+    // R-028 售后加片：列表与详情按 customers.view / viewContacts 决定全份还是裁剪形状。
+    const readModes = new WeakMap<PartyContext, CustomerReadMode>();
+    const authorizeReadFirst = () =>
+      async (
+        context: PartyContext,
+        next: () => Promise<void>,
+      ): Promise<void> => {
+        readModes.set(context, await authorizeCustomerRead(context));
+        await next();
+      };
+    const readModeOf = (context: PartyContext): CustomerReadMode =>
+      readModes.get(context) ?? 'full';
+
     const withMappedErrors = async <T>(
       context: PartyContext,
       work: () => Promise<T>,
@@ -101,20 +118,24 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Customers'],
         summary: 'List customers',
         description:
-          'Requires customers.view. q matches entity name and customer code (multiple words all match, case-insensitive); group and salesperson filter the archive columns; sourceCode, levelCode and followUpStatusCode match dictionary codes; contactFrom/contactTo filter lastContactAt and nextContactFrom/nextContactTo filter nextContactDate inclusively by date; sorted by code; paginated 20 per page, at most 100. Customers have no status column.',
+          'Requires customers.view or customers.viewContacts. With customers.view the full shape is returned; with only customers.viewContacts the narrow shape id, code, name, contacts (name/title/phone/email) and addresses (address) is returned, and filters other than q are ignored. q matches entity name and customer code (multiple words all match, case-insensitive); group and salesperson filter the archive columns; sourceCode, levelCode and followUpStatusCode match dictionary codes; contactFrom/contactTo filter lastContactAt and nextContactFrom/nextContactTo filter nextContactDate inclusively by date; sorted by code; paginated 20 per page, at most 100. Customers have no status column.',
         operationId: 'listCustomers',
         responses: {
-          '200': objectResponse(CustomerListSchema, 'One page of customers'),
+          '200': objectResponse(CustomerListResponseSchema, 'One page of customers'),
           '400': apiErrorResponse(400),
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '500': apiErrorResponse(500),
         },
       }),
-      authorizeFirst('view'),
+      authorizeReadFirst(),
       apiValidator('query', CustomerListQuery),
       async (context) => {
         const query = context.req.valid('query');
+        if (readModeOf(context) === 'contacts') {
+          const result = await service.listContacts(query);
+          return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+        }
         // 页面隐藏按钮不是服务端防线：订单数按 salesOrders.view 再判一次，
         // 没有这个动作时服务层既不查销售订单，也不回 relatedOrderCount。
         const result = await service.list(query, {
@@ -161,19 +182,25 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Customers'],
         summary: 'Read one customer with its contacts and delivery addresses',
         description:
-          'Requires customers.view. Entity fields are read through the customer profile. A person that is only a supplier returns 404; there is no status column for customers.',
+          'Requires customers.view or customers.viewContacts. With customers.view the full shape is returned; with only customers.viewContacts the narrow shape id, code, name, contacts (name/title/phone/email) and addresses (address) is returned. Entity fields are read through the customer profile. A person that is only a supplier returns 404; there is no status column for customers.',
         operationId: 'readCustomer',
         responses: {
-          '200': objectResponse(CustomerDetailSchema, 'The customer with contacts and addresses'),
+          '200': objectResponse(CustomerDetailResponseSchema, 'The customer with contacts and addresses'),
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '404': apiErrorResponse(404),
           '500': apiErrorResponse(500),
         },
       }),
-      authorizeFirst('view'),
+      authorizeReadFirst(),
       async (context) => {
-        const row = await service.detail(context.req.param('id'));
+        const id = context.req.param('id');
+        if (readModeOf(context) === 'contacts') {
+          const row = await service.detailContacts(id);
+          if (row === undefined) throw missingParty(domain);
+          return context.json(row);
+        }
+        const row = await service.detail(id);
         if (row === undefined) throw missingParty(domain);
         return context.json(row);
       },
@@ -187,7 +214,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Customers'],
         summary: 'List the invoice, income or outbound records of one customer, four columns only',
         description:
-          'Requires customers.financeLedgerView and customers.view. Each row has exactly docNo, date, amount and remark (outbound rows also carry the warehouses the document touches): no record id, handler, customer summary or lines. A person that is only a supplier returns 404.',
+          'Requires customers.financeLedgerView and customers.view. Each income or invoice row has docNo, date, amount, isRefund and remark (refund amounts are negative; outbound rows keep docNo, date, amount and remark plus the warehouses the document touches): no record id, handler, customer summary or lines. A person that is only a supplier returns 404.',
         operationId: 'listCustomerFinanceLedger',
         responses: {
           '200': objectResponse(CustomerLedgerSchema, 'One page of four-column rows'),

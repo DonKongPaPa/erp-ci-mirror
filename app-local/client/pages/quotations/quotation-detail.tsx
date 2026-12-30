@@ -11,6 +11,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
+import { ConfirmDialog } from '#components/erp/confirm';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
@@ -24,12 +25,31 @@ import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { errorText } from '#components/erp/messages';
 import { useRecord } from '#components/erp/record';
 import { PendingButton } from '#components/pending-button';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
+import { UNIT_COST_MESSAGE_KEYS } from '#lib/unit-cost';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
+import { CustomerDocActions } from '../doc-print/customer-actions.js';
 import { QuotationsClient, type Quotation, type QuotationLine } from './client.js';
 import { Dash, ExpiredBadge, QuotationStatusBadge, QuotationTotals } from './fields.js';
-import { formatAmount, formatDateTime, formatNumber } from './model.js';
+import {
+  belowCostLines,
+  firstPendingLineRow,
+  formatAmount,
+  formatDateTime,
+  formatNumber,
+  type LowCostLine,
+} from './model.js';
 import { QUOTATIONS_LIST_KEYS, QUOTATIONS_RESOURCE } from './page-id.js';
 
 /** 数量最多四位小数、金额至少两位；服务端没算出来的画「—」，不当成 0。 */
@@ -58,6 +78,59 @@ function money(value: number | null, locale: string): ReactElement {
   );
 }
 
+/** R-133：一行的单件估算成本（合计 + 材料/工序明细 + 不完整提示）。 */
+function UnitCostCell({
+  line,
+  locale,
+}: {
+  readonly line: QuotationLine;
+  readonly locale: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  const cost = line.unitCost;
+  if (cost === undefined || cost === null) return <Dash />;
+  const messages = cost.messages.map((message) =>
+    t(`quotations.unitCost.messages.${UNIT_COST_MESSAGE_KEYS[message]}`));
+  if (cost.totalCost === null) {
+    return messages.length === 0 ? (
+      <Dash />
+    ) : (
+      <span className='flex min-w-0 flex-col text-xs text-muted-foreground'>
+        {messages.map((message) => <span key={message}>{message}</span>)}
+      </span>
+    );
+  }
+  return (
+    <span className='flex min-w-0 flex-col gap-0.5'>
+      <span className='font-medium tabular-nums'>
+        {formatAmount(cost.totalCost, locale)}
+      </span>
+      <span className='min-w-0 break-words text-xs text-muted-foreground'>
+        {t('quotations.unitCost.material', {
+          amount: formatAmount(cost.materialCost ?? 0, locale),
+        })}
+      </span>
+      <span className='min-w-0 break-words text-xs text-muted-foreground'>
+        {t('quotations.unitCost.operation', {
+          amount: formatAmount(cost.operationCost ?? 0, locale),
+        })}
+      </span>
+      {!cost.complete ? (
+        <>
+          <span className='text-xs text-destructive'>
+            {t('quotations.unitCost.incomplete')}
+          </span>
+          {messages.map((message) => (
+            <span key={message} className='text-xs text-destructive'>
+              {message}
+            </span>
+          ))}
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 /**
  * 一张报价单的详情：状态与有效期标记、表头、明细、六个只读合计、附件，
  * 以及这一刻能做的操作。写动作按会话实际持有的动作显隐，不按角色名猜。
@@ -77,6 +150,11 @@ export default function QuotationDetailPage(): ReactElement {
   const confirm = useCan({ resource: QUOTATIONS_RESOURCE, action: 'confirm' });
   const convert = useCan({ resource: QUOTATIONS_RESOURCE, action: 'convert' });
   const voiding = useCan({ resource: QUOTATIONS_RESOURCE, action: 'void' });
+  const viewCost = useCan({ resource: QUOTATIONS_RESOURCE, action: 'viewCost' });
+  const printCustomer = useCan({
+    resource: { type: 'composite', id: 'docPrintQuotation' },
+    action: 'print',
+  });
   const request = useRecord<Quotation>(
     quotationId ? `quotations/${encodeURIComponent(quotationId)}` : '',
     view.can,
@@ -98,12 +176,25 @@ export default function QuotationDetailPage(): ReactElement {
 
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [convertOpen, setConvertOpen] = useState(false);
+  const [lowCostRows, setLowCostRows] = useState<readonly LowCostLine[]>();
   const [actionError, setActionError] = useState<string>();
   const [filesBusy, setFilesBusy] = useState(false);
   const [fileError, setFileError] = useState<string>();
 
   const act = async (kind: 'confirm' | 'void' | 'convert', reason?: string): Promise<void> => {
     if (!quotation) return;
+    if (kind === 'confirm') {
+      const pendingRow = firstPendingLineRow(quotation.lines ?? []);
+      if (pendingRow !== undefined) {
+        toaster.show({
+          type: 'error',
+          title: t('quotations.errors.lineItemPending', { row: pendingRow }),
+        });
+        return;
+      }
+    }
     setBusy(true);
     setActionError(undefined);
     try {
@@ -126,6 +217,7 @@ export default function QuotationDetailPage(): ReactElement {
         ),
       });
       setConfirming(false);
+      setLowCostRows(undefined);
     } catch (next) {
       const text = errorText(next, t);
       if (kind === 'void') setActionError(text);
@@ -135,6 +227,33 @@ export default function QuotationDetailPage(): ReactElement {
       // 动作之后这一张单可能已经不是加载时的状态：重新读一次。
       request.reload();
     }
+  };
+
+  /**
+   * R-133 / R-134：确定报价先弹确认框；有低于成本的行时把这几行一起列出。
+   * 有待定行的本地拦下，不发确认请求。
+   */
+  const requestConfirm = (): void => {
+    if (!quotation) return;
+    const pendingRow = firstPendingLineRow(quotation.lines ?? []);
+    if (pendingRow !== undefined) {
+      toaster.show({
+        type: 'error',
+        title: t('quotations.errors.lineItemPending', { row: pendingRow }),
+      });
+      return;
+    }
+    const low = belowCostLines(quotation.lines ?? []);
+    if (low.length > 0) {
+      setLowCostRows(low);
+      return;
+    }
+    setConfirmOpen(true);
+  };
+
+  const confirmLowCost = (): void => {
+    setLowCostRows(undefined);
+    void act('confirm');
   };
 
   const changeFiles = async (ids: readonly string[]): Promise<void> => {
@@ -163,22 +282,41 @@ export default function QuotationDetailPage(): ReactElement {
       {
         id: 'item',
         header: t('quotations.fields.item'),
-        cell: ({ row }) => (
-          <span className='flex min-w-0 flex-col'>
-            <span className='font-medium tabular-nums'>{row.original.item.code}</span>
-            <span className='wrap-anywhere'>{row.original.item.name}</span>
-            {row.original.item.spec ? (
-              <span className='wrap-anywhere text-muted-foreground'>
-                {row.original.item.spec}
-              </span>
-            ) : null}
-          </span>
-        ),
+        // R-135：待定行的 item 为 null，但卡片判空读的是 cell.getValue()/row.original.item；
+        // 给这一列一个非空的显示值，手机卡片才不会把品名说明这一格丢掉（渲染仍走 cell）。
+        accessorFn: (line) =>
+          line.item
+            ? `${line.item.code} ${line.item.name}`
+            : (line.pendingItemName ?? ''),
+        cell: ({ row }) => {
+          const line = row.original;
+          if (!line.item) {
+            return line.pendingItemName ? (
+              <span className='wrap-anywhere'>{line.pendingItemName}</span>
+            ) : (
+              <Dash />
+            );
+          }
+          return (
+            <span className='flex min-w-0 flex-col'>
+              <span className='font-medium tabular-nums'>{line.item.code}</span>
+              <span className='wrap-anywhere'>{line.item.name}</span>
+              {line.item.spec ? (
+                <span className='wrap-anywhere text-muted-foreground'>
+                  {line.item.spec}
+                </span>
+              ) : null}
+            </span>
+          );
+        },
       },
       {
         id: 'unit',
         header: t('quotations.fields.unit'),
-        cell: ({ row }) => unitName(dictionaries.data, row.original.item.unitCode) || <Dash />,
+        cell: ({ row }) => {
+          const code = row.original.item?.unitCode ?? '';
+          return code ? unitName(dictionaries.data, code) || <Dash /> : <Dash />;
+        },
       },
       {
         id: 'qty',
@@ -190,6 +328,21 @@ export default function QuotationDetailPage(): ReactElement {
         header: t('quotations.fields.price'),
         cell: ({ row }) => unitPrice(row.original.price, locale),
       },
+      ...(viewCost.can
+        ? [
+            {
+              id: 'unitCost',
+              header: t('quotations.fields.unitCost'),
+              cell: ({ row }: { readonly row: { readonly original: QuotationLine } }) => (
+                <UnitCostCell line={row.original} locale={locale} />
+              ),
+              meta: {
+                cardLabel: t('quotations.fields.unitCost'),
+                card: 'keep' as const,
+              },
+            },
+          ]
+        : []),
       {
         id: 'taxExcludedPrice',
         header: t('quotations.fields.taxExcludedPrice'),
@@ -216,7 +369,7 @@ export default function QuotationDetailPage(): ReactElement {
         cell: ({ row }) => row.original.note || <Dash />,
       },
     ],
-    [ t, locale, dictionaries.data ],
+    [ t, locale, dictionaries.data, viewCost.can ],
   );
 
   let status: ReactElement;
@@ -317,7 +470,7 @@ export default function QuotationDetailPage(): ReactElement {
                 </Button>
               ) : null}
               {quotation.status === 'draft' && confirm.can ? (
-                <PendingButton busy={busy} action='review' onClick={() => void act('confirm')}>
+                <PendingButton busy={busy} action='review' onClick={requestConfirm}>
                   {t('quotations.actions.confirm')}
                 </PendingButton>
               ) : null}
@@ -329,9 +482,12 @@ export default function QuotationDetailPage(): ReactElement {
                 </Button>
               ) : null}
               {quotation.status === 'confirmed' && convert.can ? (
-                <Button disabled={busy} onClick={() => void act('convert')}>
+                <Button disabled={busy} onClick={() => setConvertOpen(true)}>
                   {t('quotations.actions.convert')}
                 </Button>
+              ) : null}
+              {printCustomer.can ? (
+                <CustomerDocActions kind='quotation' id={quotation.id} />
               ) : null}
             </>
           ) : undefined
@@ -369,6 +525,34 @@ export default function QuotationDetailPage(): ReactElement {
           </>
         ) : null}
       </DocumentPage>
+      <ConfirmDialog
+        open={confirmOpen}
+        title={t('quotations.confirmDialog.title', {
+          name: quotation?.docNo ?? '',
+        })}
+        description={t('quotations.confirmDialog.description')}
+        confirmLabel={t('quotations.actions.confirm')}
+        busy={busy}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => {
+          setConfirmOpen(false);
+          void act('confirm');
+        }}
+      />
+      <ConfirmDialog
+        open={convertOpen}
+        title={t('quotations.convertConfirm.title', {
+          name: quotation?.docNo ?? '',
+        })}
+        description={t('quotations.convertConfirm.description')}
+        confirmLabel={t('quotations.actions.convert')}
+        busy={busy}
+        onCancel={() => setConvertOpen(false)}
+        onConfirm={() => {
+          setConvertOpen(false);
+          void act('convert');
+        }}
+      />
       <VoidReasonDialog
         open={confirming}
         summary={quotation?.docNo ?? ''}
@@ -377,6 +561,52 @@ export default function QuotationDetailPage(): ReactElement {
         onCancel={() => setConfirming(false)}
         onConfirm={(reason) => void act('void', reason)}
       />
+      <AlertDialog
+        open={lowCostRows !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setLowCostRows(undefined);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('quotations.confirmLowCost.title')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('quotations.confirmLowCost.description')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ul className='flex max-h-60 flex-col gap-2 overflow-y-auto text-sm'>
+            {(lowCostRows ?? []).map((row) => (
+              <li
+                key={row.row}
+                className='flex flex-wrap items-center justify-between gap-2 border-b border-border pb-1'
+              >
+                <span>
+                  {t('quotations.confirmLowCost.row', {
+                    row: row.row,
+                    item: row.itemLabel || '—',
+                  })}
+                </span>
+                <span className='flex flex-wrap gap-2 tabular-nums text-muted-foreground'>
+                  <span>
+                    {t('quotations.confirmLowCost.price')}{' '}
+                    <span>{formatAmount(row.price, locale)}</span>
+                  </span>
+                  <span>
+                    {t('quotations.confirmLowCost.cost')}{' '}
+                    <span>{formatAmount(row.cost, locale)}</span>
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>{t('actions.cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmLowCost} disabled={busy}>
+              {t('quotations.confirmLowCost.confirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {/* 编辑的子页从这里出来：放在子页旁边，下一层盖住这一层。 */}
       <Outlet />
     </>

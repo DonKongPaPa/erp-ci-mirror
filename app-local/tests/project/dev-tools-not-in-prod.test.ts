@@ -119,6 +119,7 @@ const SERVER_ARTIFACT_MARKERS = [
   'demo.warehouse',
   'demo.purchase',
   'demo.sales',
+  'demo.after_sales',
   'demo.finance',
   'demo.planning',
   'demo.craft',

@@ -9,7 +9,7 @@ import { useListData } from '#hooks/use-list-data';
 import type { EntityPage } from '#components/erp/list-state';
 import { useEntityList } from '#components/erp/list-state';
 import { FormSelect } from '../items/form-parts.js';
-import { Button } from '#components/ui/button';
+import { PendingButton } from '#components/pending-button';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
@@ -240,9 +240,13 @@ export function ContactRecordsPanel({
           />
           {error === '' ? null : <p role='alert' className='text-sm text-destructive'>{error}</p>}
           <div>
-            <Button onClick={() => void submit()} disabled={submission.submitting}>
+            <PendingButton
+              type='button'
+              busy={submission.submitting}
+              onClick={() => void submit()}
+            >
               {t('contactRecords.form.add')}
-            </Button>
+            </PendingButton>
           </div>
         </div>
       ) : null}

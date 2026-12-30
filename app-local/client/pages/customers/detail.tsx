@@ -39,6 +39,9 @@ import {
   CustomersClient,
   type Contact,
   type CustomerDetail,
+  type CustomerNarrowAddress,
+  type CustomerNarrowContact,
+  type CustomerNarrowRow,
 } from './client.js';
 import { useCustomerGroupName } from './dictionaries.js';
 import { LEDGER_PERMISSIONS } from './ledger-model.js';
@@ -62,26 +65,32 @@ export default function CustomerDetailPage(): ReactElement {
   const { customerId = '' } = useParams();
   const { t } = useTranslation();
   const view = useCan({ resource: CUSTOMERS_RESOURCE, action: 'view' });
+  const viewContacts = useCan({ resource: CUSTOMERS_RESOURCE, action: 'viewContacts' });
   const update = useCan({ resource: CUSTOMERS_RESOURCE, action: 'update' });
   const orderView = useCan({ resource: SALES_ORDERS_RESOURCE, action: 'view' });
   const logView = useCan({ resource: OPERATION_LOG_RESOURCE, action: 'query' });
   const incomeCreate = useCan(LEDGER_PERMISSIONS.incomeCreate);
   const contactView = useCan({ resource: CONTACT_RECORDS_RESOURCE, action: 'view' });
   const contactCreate = useCan({ resource: CONTACT_RECORDS_RESOURCE, action: 'create' });
-  const pending = view.isPending || orderView.isPending || logView.isPending ||
-    contactView.isPending;
-  const record = useRecord<CustomerDetail>(
+  const pending = view.isPending || viewContacts.isPending || orderView.isPending ||
+    logView.isPending || contactView.isPending;
+  // R-028 售后加片：只持 viewContacts 时只渲染裁剪后的名称、编码、联系人与地址。
+  const narrow = !pending && !view.can && viewContacts.can;
+  const canRead = view.can || viewContacts.can;
+  const record = useRecord<CustomerDetail | CustomerNarrowRow>(
     `customers/${encodeURIComponent(customerId)}`,
-    !pending && view.can,
+    !pending && canRead,
   );
 
   return (
     <>
       <Outlet />
       <RecordRoute title={t('customers.title')} record={record} drawer>
-        {(detail) => (
+        {(detail) => (narrow ? (
+          <CustomerNarrowDrawer detail={detail} />
+        ) : (
           <CustomerDrawer
-            detail={detail}
+            detail={detail as CustomerDetail}
             canUpdate={update.can}
             canViewOrders={orderView.can}
             canViewLogs={logView.can}
@@ -90,9 +99,75 @@ export default function CustomerDetailPage(): ReactElement {
             canCreateContactRecords={contactCreate.can}
             onChanged={record.reload}
           />
-        )}
+        ))}
       </RecordRoute>
     </>
+  );
+}
+
+/** R-028 售后加片：只读联系方式时的详情抽屉；没有编辑、附加、往来页签与写入口。 */
+function CustomerNarrowDrawer({
+  detail,
+}: {
+  readonly detail: CustomerNarrowRow;
+}): ReactElement {
+  const { t } = useTranslation();
+  const contactColumns = useMemo<ColumnDef<CustomerNarrowContact>[]>(() => [
+    {
+      id: 'name',
+      header: t('erp.fields.name'),
+      cell: ({ row }) => <span className='font-medium'>{row.original.name}</span>,
+    },
+    {
+      id: 'title',
+      header: t('customers.contact.title'),
+      cell: ({ row }) => row.original.title ?? DASH,
+    },
+    {
+      id: 'phone',
+      header: t('erp.fields.phone'),
+      cell: ({ row }) => row.original.phone ?? DASH,
+    },
+    {
+      id: 'email',
+      header: t('erp.fields.email'),
+      cell: ({ row }) => row.original.email ?? DASH,
+    },
+  ], [t]);
+
+  return (
+    <RecordDrawer
+      title={detail.name}
+      description={t('customers.codeLabel', { code: detail.code })}
+      wide
+    >
+      <DetailSection title={t('customers.contacts')}>
+        <DataTable<CustomerNarrowContact>
+          columns={contactColumns}
+          data={detail.contacts}
+          getRowId={(_contact, index) => `narrow-contact-${index}`}
+          pagination={false}
+          showSelectedCount={false}
+          sortableColumns={[]}
+          emptyMessage={t('customers.contact.empty')}
+        />
+      </DetailSection>
+      <DetailSection title={t('customers.address.title')}>
+        <DataTable<CustomerNarrowAddress>
+          columns={[{
+            id: 'address',
+            header: t('customers.address.address'),
+            cell: ({ row }) => row.original.address,
+          }]}
+          data={detail.addresses}
+          getRowId={(_address, index) => `narrow-address-${index}`}
+          pagination={false}
+          showSelectedCount={false}
+          sortableColumns={[]}
+          emptyMessage={t('customers.address.empty')}
+        />
+      </DetailSection>
+    </RecordDrawer>
   );
 }
 

@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "note": "R-148 合并前（gate.sh pr）按改动路径触发的风险组。合并通道与本机工具读这一份，不再在本机脚本里硬编码。paths/excludePaths 用与 select-tests 相同的 glob；tests.directories 取目录下全部测试，tests.filters 按测试路径包含子串取（与 vitest 位置过滤同口径）。estimatedSeconds 是 2026-12-26 的实测/估算基数，用于回放与判据展示，不参与放行判定。",
+  "groups": {
+    "test-helpers": {
+      "description": "测试共用辅助件（test-app / authenticated-client / template-db 等）：直接测辅助契约与核心启动/收尾/认证/模拟场景样本（全量 tests/server 4 并行约 48 分钟，不放进合并前档；其余由批次全量兜底）",
+      "trigger": {
+        "paths": [
+          "app-local/tests/helpers/**"
+        ]
+      },
+      "tests": {
+        "globs": [
+          "tests/server/test-app-teardown.test.ts",
+          "tests/server/template-db.test.ts",
+          "tests/server/app-server.test.ts",
+          "tests/server/business-permission-sets.test.ts",
+          "tests/server/authorization-resources.test.ts",
+          "tests/server/dev-account-switcher.test.ts",
+          "tests/server/r026-upgrade.test.ts",
+          "tests/server/simulations/**/*.test.ts",
+          "tests/client/authenticated-client-fixture.test.tsx",
+          "tests/client/client-auth.test.tsx",
+          "tests/project/test-database-env.test.ts",
+          "tests/project/r056-tightening.test.ts",
+          "tests/project/sim-env.test.ts"
+        ]
+      },
+      "estimatedSeconds": 600,
+      "estimateNote": "探针组：辅助契约测试 + 核心启动/认证/模拟样本；未实测（机器让给体验官，合并前补）"
+    },
+    "db-migrations": {
+      "description": "迁移与种子脚本：迁移组（含结构快照、up → down → 再 up）与种子校验",
+      "trigger": {
+        "paths": [
+          "app-local/database/main/migrations/**",
+          "app-local/database/main/seeds/**"
+        ]
+      },
+      "tests": {
+        "filters": [
+          "migration",
+          "schema-snapshot",
+          "seed",
+          "business-permission-sets",
+          "authz-export-import"
+        ]
+      },
+      "estimatedSeconds": 472,
+      "estimateNote": "按 14:24 全量报告逐文件耗时求和 943s（87 文件 / 200 条），--maxWorkers=2 约 7.9 分钟；旧迁移组实测 7.1 分钟"
+    },
+    "db-authz": {
+      "description": "授权、权限集、角色种子、升级命令与 database/main 下非迁移/非种子文件：完整授权组",
+      "trigger": {
+        "paths": [
+          "app-local/cli/authz/**",
+          "app-local/server/providers/authorization-resources.ts",
+          "app-local/server/config/authorization.ts",
+          "app-local/database/main/**"
+        ],
+        "excludePaths": [
+          "app-local/database/main/migrations/**",
+          "app-local/database/main/seeds/**"
+        ],
+        "extraPaths": [
+          "app-local/database/main/seeds/*business_permission_sets*.ts",
+          "app-local/database/main/seeds/*_role.ts",
+          "app-local/database/main/seeds/*_manager.ts"
+        ]
+      },
+      "tests": {
+        "filters": [
+          "authz",
+          "upgrade",
+          "business-permission-sets",
+          "authorization-resources",
+          "app-server",
+          "migration",
+          "seeds-immutable",
+          "authz-export-import"
+        ]
+      },
+      "estimatedSeconds": 1552,
+      "estimateNote": "旧 db-authz 组实测 180 文件 / 3,105s，--maxWorkers=2 约 25.9 分钟（14:24 全量报告同口径 180 文件 / 642 条）"
+    },
+    "client-shared": {
+      "description": "客户端共用组件 / lib / hooks（含共用表格与列表件）：整遍 tests/client 兜底；按目录覆盖，不逐个列文件名",
+      "trigger": {
+        "paths": [
+          "app-local/client/components/**",
+          "app-local/client/lib/**",
+          "app-local/client/hooks/**"
+        ]
+      },
+      "tests": {
+        "directories": [
+          "tests/client"
+        ]
+      },
+      "estimatedSeconds": 1751,
+      "estimateNote": "整个 tests/client（348 文件 / 2,960 条）；实测 --maxWorkers=2 为 1,751s，按 4 并行约 870s（并行度放开是 R-148 片 B）"
+    },
+    "money-stock": {
+      "description": "服务端财务 / 库存 / 过账 / 回写路径：对应 simulations 与财务、库存测试",
+      "trigger": {
+        "paths": [
+          "app-local/server/document-correction-record-access.ts",
+          "app-local/server/document-corrections-resources.ts",
+          "app-local/server/finance-request-record-access.ts",
+          "app-local/server/finance-request-resources.ts",
+          "app-local/server/finance-resources.ts",
+          "app-local/server/helpers/aging.ts",
+          "app-local/server/inventory-resources.ts",
+          "app-local/server/legacy-reconcile.ts",
+          "app-local/server/providers/doc-amounts.ts",
+          "app-local/server/providers/document-corrections.ts",
+          "app-local/server/providers/finance-requests-snapshot.ts",
+          "app-local/server/providers/finance-requests.ts",
+          "app-local/server/providers/finance-writeback.ts",
+          "app-local/server/providers/finance.ts",
+          "app-local/server/providers/fqc-receive.ts",
+          "app-local/server/providers/import-tool.ts",
+          "app-local/server/providers/inventory.ts",
+          "app-local/server/providers/lifecycles.ts",
+          "app-local/server/providers/order-ledger.ts",
+          "app-local/server/providers/order-progress.ts",
+          "app-local/server/providers/orders.ts",
+          "app-local/server/providers/outsourcing.ts",
+          "app-local/server/providers/production-materials.ts",
+          "app-local/server/providers/recon-status.ts",
+          "app-local/server/providers/reconciliation.ts",
+          "app-local/server/providers/returns.ts",
+          "app-local/server/providers/stock-approval.ts",
+          "app-local/server/providers/stock-detail.ts",
+          "app-local/server/providers/stock-reports.ts",
+          "app-local/server/providers/stocktaking.ts",
+          "app-local/server/providers/transfer.ts",
+          "app-local/server/providers/unit-cost.ts",
+          "app-local/server/reconciliation-resources.ts",
+          "app-local/server/returns-resources.ts",
+          "app-local/server/routes/document-corrections.ts",
+          "app-local/server/routes/finance-request-schemas.ts",
+          "app-local/server/routes/finance-requests.ts",
+          "app-local/server/routes/finance-schemas.ts",
+          "app-local/server/routes/finance.ts",
+          "app-local/server/routes/inventory-schemas.ts",
+          "app-local/server/routes/inventory.ts",
+          "app-local/server/routes/reconciliation-schemas.ts",
+          "app-local/server/routes/reconciliation.ts",
+          "app-local/server/routes/returns-schemas.ts",
+          "app-local/server/routes/returns.ts",
+          "app-local/server/routes/stock-reports-schemas.ts",
+          "app-local/server/routes/stock-reports.ts",
+          "app-local/server/routes/stocktaking.ts",
+          "app-local/server/routes/transfer.ts",
+          "app-local/server/stocktaking-resources.ts",
+          "app-local/server/transfer-resources.ts",
+          "app-local/shared/document-corrections.ts"
+        ]
+      },
+      "tests": {
+        "directories": [
+          "tests/server/simulations"
+        ],
+        "filters": [
+          "finance",
+          "inventory",
+          "stock",
+          "recon",
+          "ledger",
+          "unit-cost",
+          "cost",
+          "settlement",
+          "writeback",
+          "returns",
+          "refund"
+        ],
+        "roots": [
+          "tests/server"
+        ]
+      },
+      "estimatedSeconds": 600,
+      "estimateNote": "tests/server 限定，pr-plan 实测解析出 66 个测试文件；按 14:24 全量报告的 server 测试规模推算约 10 分钟（--maxWorkers=2），本片未整组重跑"
+    }
+  }
+}

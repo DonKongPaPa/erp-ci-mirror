@@ -32,6 +32,7 @@ export const QUALITY_TICKET_RULE_REASONS = [
   'TICKET_NOT_WRITTEN',
   'TICKET_NOT_READABLE',
   'TICKET_VERSION_CONFLICT',
+  'CONFLICT',
   'REVIEW_NOT_WRITTEN',
 ] as const;
 
@@ -64,6 +65,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   TICKET_NOT_WRITTEN: 'quality.ticketErrors.TICKET_NOT_WRITTEN',
   TICKET_NOT_READABLE: 'quality.ticketErrors.TICKET_NOT_READABLE',
   TICKET_VERSION_CONFLICT: 'quality.ticketErrors.TICKET_VERSION_CONFLICT',
+  CONFLICT: 'quality.ticketErrors.CONFLICT',
   REVIEW_NOT_WRITTEN: 'quality.ticketErrors.REVIEW_NOT_WRITTEN',
 };
 

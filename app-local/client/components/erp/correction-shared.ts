@@ -1,6 +1,12 @@
 import { dateText } from '#lib/format';
+import {
+  correctionAFieldsOf,
+  correctionStatusAllowed,
+} from '../../../shared/document-corrections.js';
 
 import type { DetailField } from './detail.js';
+
+export { correctionStatusAllowed };
 
 /**
  * R-080 一期第二片：更正页面的端点形状与共用判定。
@@ -27,6 +33,21 @@ export interface CorrectionDetail {
   readonly before?: string;
   readonly after?: string;
   readonly changed?: true;
+}
+
+/** 明细在接口里可能是数组，也可能是落库时的 `{ changed: [...] }` 包装（旧记录与当前端点是后者）。 */
+export type CorrectionDetails =
+  | readonly CorrectionDetail[]
+  | { readonly changed?: readonly CorrectionDetail[] };
+
+/** 把两种明细形状归一成数组；拿不到就返回空数组。 */
+export function correctionDetailsOf(value: unknown): readonly CorrectionDetail[] {
+  if (Array.isArray(value)) return value as readonly CorrectionDetail[];
+  if (value !== null && typeof value === 'object') {
+    const changed = (value as { changed?: unknown }).changed;
+    if (Array.isArray(changed)) return changed as readonly CorrectionDetail[];
+  }
+  return [];
 }
 
 /**
@@ -66,12 +87,42 @@ export function correctionFieldsOf(
     }));
 }
 
-/** 更正明细在界面上显示人看的标签；拿不到字段清单时回落内部键。 */
+/** 只保留该单据类型 A 类清单里的可更正字段（入口与弹窗下拉用）。 */
+export function correctableFieldsOf(
+  docType: string,
+  fields: readonly CorrectionFieldSpec[],
+): readonly CorrectionFieldSpec[] {
+  const allowed = correctionAFieldsOf(docType);
+  if (allowed.length === 0) return [];
+  return fields.filter((field) => allowed.includes(field.fieldKey));
+}
+
+/** 更正明细里的字段键 → 词条键；界面、审批详情与操作记录共用这一份。 */
+export const CORRECTION_FIELD_LABEL_KEYS: Readonly<Record<string, string>> = {
+  contactName: 'documentCorrections.fieldLabels.contactName',
+  contactPhone: 'documentCorrections.fieldLabels.contactPhone',
+  deliveryAddress: 'documentCorrections.fieldLabels.deliveryAddress',
+  projectCode: 'documentCorrections.fieldLabels.projectCode',
+  customerOrderNo: 'documentCorrections.fieldLabels.customerOrderNo',
+  remark: 'documentCorrections.fieldLabels.remark',
+  phone: 'documentCorrections.fieldLabels.phone',
+  payerName: 'documentCorrections.fieldLabels.payerName',
+  invoiceToName: 'documentCorrections.fieldLabels.invoiceToName',
+};
+
+/** 更正明细在界面上显示人看的标签；有单据字段清单先用中文标签，否则查共用表，最后回落内部键。 */
 export function correctionFieldLabel(
   fieldKey: string,
   fields: readonly CorrectionFieldSpec[] | undefined,
+  t?: (key: string, options?: { readonly defaultValue?: string }) => string,
 ): string {
-  return fields?.find((field) => field.fieldKey === fieldKey)?.label ?? fieldKey;
+  const spec = fields?.find((field) => field.fieldKey === fieldKey);
+  if (spec !== undefined) return spec.label;
+  const key = CORRECTION_FIELD_LABEL_KEYS[fieldKey];
+  if (t !== undefined && key !== undefined) {
+    return t(key, { defaultValue: fieldKey });
+  }
+  return fieldKey;
 }
 
 export interface Correction {
@@ -80,15 +131,35 @@ export interface Correction {
   readonly docId: string;
   readonly docNo: string | null;
   readonly reason: string;
-  readonly details: readonly CorrectionDetail[];
+  readonly details: CorrectionDetails;
   readonly status: CorrectionStatus;
   readonly approvalId: string | null;
   readonly requestedByUserId: string;
   readonly requestId: string;
   readonly createdAt: string;
   readonly decidedAt: string | null;
+  readonly appliedAt?: string | null;
+  readonly approvalStatus?: string | null;
   /** 暴露面：只有标识与姓名。 */
-  readonly applicant: { readonly userId: string; readonly name: string };
+  readonly applicant?: { readonly userId: string; readonly name: string };
+  /** 服务端当前返回的形状；客户端用 correctionApplicant() 统一取值。 */
+  readonly requestedBy?: { readonly id: string; readonly name: string };
+}
+
+/** 服务端当前返回 requestedBy，旧夹具与部分接口用 applicant；统一成一份。 */
+export function correctionApplicant(
+  item: Correction,
+): { readonly userId: string; readonly name: string } {
+  if (item.applicant !== undefined) return item.applicant;
+  if (item.requestedBy !== undefined) {
+    return { userId: item.requestedBy.id, name: item.requestedBy.name };
+  }
+  return { userId: item.requestedByUserId, name: item.requestedByUserId };
+}
+
+/** 更正是否已经回写到原单；旧记录 appliedAt 为空，只是记录。 */
+export function correctionApplied(item: Correction): boolean {
+  return Boolean(item.appliedAt);
 }
 
 /** 详情端点多回一个审批状态摘要；审批单号已在申请行上。 */

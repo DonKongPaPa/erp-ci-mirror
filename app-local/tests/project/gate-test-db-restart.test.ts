@@ -284,7 +284,7 @@ describe('R-059 测试库启动时刻与重启提示', () => {
     expect(probe).toContain('pg_postmaster_start_time()');
     expect(probe).toContain('PG_PROBE_START_TIME_FILE');
     const gate = readFileSync(path.join(scripts, 'gate.sh'), 'utf8');
-    expect(gate).toContain('unit|beta|all) need_test_db=1');
+    expect(gate).toContain('unit|beta|all|pr) need_test_db=1');
     expect(gate).toContain('test-db-state.sh" init "$CI_DIR"');
     expect(gate).toContain('cleanup_test_db_run');
     expect(gate).not.toContain('test-db-state.sh" clear');

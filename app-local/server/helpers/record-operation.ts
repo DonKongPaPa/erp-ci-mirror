@@ -23,6 +23,9 @@ import type { Knex } from 'knex';
  */
 export const REASON_REQUIRED_ACTIONS = [
   'void', 'withdraw', 'correct', 'cancel', 'abort', 'discard', 'oqc-waive',
+  'revokeComplete',
+  // R-134：清除客户确认与撤回提交都要求原因。
+  'clearCustomerConfirm', 'withdrawSubmit',
 ] as const;
 
 export type OperationLogErrorCode = 'reason-required';
@@ -31,7 +34,7 @@ export class OperationLogRuleError extends Error {
   public constructor(readonly code: OperationLogErrorCode) {
     super(
       code === 'reason-required'
-        ? 'A reason is required for void, withdraw, correct, cancel, abort, discard and oqc-waive actions.'
+        ? 'A reason is required for void, withdraw, correct, cancel, abort, discard, oqc-waive and revokeComplete actions.'
         : 'Operation log rule violated: reason-required',
     );
     this.name = 'OperationLogRuleError';
@@ -66,6 +69,12 @@ export interface OperationLogInput {
   readonly whitelist: readonly string[];
   /** 该端点在登记表里声明的敏感字段；即使进了白名单也只记「改过」。 */
   readonly sensitiveFields: readonly string[];
+  /**
+   * R-137：明确允许保留改前改后值的敏感字段。只给「批准后按值回写原单」的
+   * 更正申请用 —— 申请明细与 correct 记录要能核对改前值、写回改后值；缺省为空，
+   * 其余写端点仍按 sensitiveFields 与全局兜底裁剪。
+   */
+  readonly revealSensitiveFields?: readonly string[];
 }
 
 /**
@@ -104,9 +113,13 @@ export function sanitizeChangeEntries(
   changed: readonly ChangeEntry[],
   whitelist: readonly string[],
   sensitiveFields: readonly string[],
+  revealSensitiveFields: readonly string[] = [],
 ): ChangeEntry[] {
   return changed.map((entry): ChangeEntry => {
-    const allowed = whitelist.includes(entry.field) && !isSensitive(entry.field, sensitiveFields);
+    const allowed = whitelist.includes(entry.field) && (
+      revealSensitiveFields.includes(entry.field) ||
+      !isSensitive(entry.field, sensitiveFields)
+    );
     if (!allowed) return { field: entry.field, changed: true };
     return {
       field: entry.field,
@@ -120,10 +133,16 @@ function sanitizeSummary(
   summary: ChangeSummary | null | undefined,
   whitelist: readonly string[],
   sensitiveFields: readonly string[],
+  revealSensitiveFields: readonly string[] = [],
 ): string | null {
   if (summary === null || summary === undefined) return null;
   return JSON.stringify({
-    changed: sanitizeChangeEntries(summary.changed, whitelist, sensitiveFields),
+    changed: sanitizeChangeEntries(
+      summary.changed,
+      whitelist,
+      sensitiveFields,
+      revealSensitiveFields,
+    ),
   });
 }
 
@@ -147,7 +166,7 @@ export async function recordOperation(
       status: 'INVALID_ARGUMENT',
       reason: 'OPLOG_REASON_REQUIRED',
       domain: 'operationLogs',
-      message: 'A reason is required for void, withdraw, correct, cancel, abort, discard and oqc-waive actions.',
+      message: 'A reason is required for void, withdraw, correct, cancel, abort, discard, oqc-waive and revokeComplete actions.',
     });
   }
   const id = randomUUID();
@@ -161,7 +180,12 @@ export async function recordOperation(
     doc_id: input.docId ?? null,
     doc_no: input.docNo ?? null,
     action: input.action,
-    change_summary: sanitizeSummary(input.changeSummary, input.whitelist, input.sensitiveFields),
+    change_summary: sanitizeSummary(
+      input.changeSummary,
+      input.whitelist,
+      input.sensitiveFields,
+      input.revealSensitiveFields,
+    ),
     reason: input.reason ?? null,
     request_id: input.requestId,
   });

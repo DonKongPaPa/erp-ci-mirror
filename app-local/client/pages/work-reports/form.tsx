@@ -2,7 +2,7 @@ import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useAuthentication } from '@nocobase/app-plugin-authentication/client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactElement } from 'react';
 import { Link } from 'react-router';
 
 import { PendingButton } from '#components/pending-button';
@@ -65,6 +65,7 @@ export function WorkReportForm({
   });
   const client = useMemo(() => new WorkReportsClient(api), [api]);
   const units = useMemo(() => new ProductUnitsClient(api), [api]);
+  const lockGroupId = useId();
   // R-092：窄读动作决定扫码块显隐；没有 lookup 的请求体与旧路径逐字节一致。
   const unitLookup = useCan({
     resource: PRODUCT_UNITS_RESOURCE,
@@ -549,6 +550,7 @@ export function WorkReportForm({
       <div className='flex flex-wrap gap-3'>
         <PendingButton
           type='button'
+          lockGroup={lockGroupId}
           busy={busy}
           action='save'
           onClick={() => void submit('draft')}
@@ -559,6 +561,7 @@ export function WorkReportForm({
           <PendingButton
             type='button'
             variant='outline'
+            lockGroup={lockGroupId}
             busy={busy}
             action='post'
             onClick={() => void submit('posted')}

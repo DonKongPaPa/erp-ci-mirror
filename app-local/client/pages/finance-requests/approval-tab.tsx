@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- 这个文件给审批注册表提供一个渲染函数，只读视图的组件与它放在一起 */
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { type ReactElement } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 
 import { DetailFields } from '#components/erp/detail';
 import { Button } from '#components/ui/button';
@@ -50,6 +50,7 @@ function FinanceRequestApprovalContent({
 }): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
+  const location = useLocation();
   const round =
     detail.rounds.find((item) => item.round === detail.currentRound) ??
     detail.rounds.at(-1);
@@ -108,7 +109,7 @@ function FinanceRequestApprovalContent({
           variant='outline'
           size='sm'
           nativeButton={false}
-          render={<Link to='preview' />}
+          render={<Link to={`preview${location.search}`} />}
         >
           {t('financeRequestDocs.actions.openRequest')}
         </Button>

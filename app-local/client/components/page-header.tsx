@@ -44,7 +44,7 @@ export function PageHeader({
       {actions ? (
         <div
           data-slot='page-header-actions'
-          className='flex max-w-full flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap [&_button]:min-h-[var(--tap-target-desktop)] [&_a]:min-h-[var(--tap-target-desktop)] max-md:[&_button]:min-h-[var(--tap-target)] max-md:[&_a]:min-h-[var(--tap-target)]'
+          className='flex max-w-full flex-wrap items-center gap-2 sm:min-w-0 sm:shrink [&_button]:min-h-[var(--tap-target-desktop)] [&_a]:min-h-[var(--tap-target-desktop)] max-md:[&_button]:min-h-[var(--tap-target)] max-md:[&_a]:min-h-[var(--tap-target)]'
         >
           {actions}
         </div>

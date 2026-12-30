@@ -28,13 +28,27 @@ export interface PersonSummary {
   readonly name: string;
 }
 
+export interface StockSatisfaction {
+  readonly status: 'sufficient' | 'shortage' | 'untracked';
+  readonly shortageQty: number | null;
+  readonly scope: 'warehouse' | 'all';
+}
+
 export interface OrderLine {
   readonly id: string;
   readonly itemId: string;
   readonly qty: number;
+  /** A2-F01：销售订单详情读响应里的够不够 / 缺多少；采购订单没有这个键。 */
+  readonly stockSatisfaction?: StockSatisfaction;
+  /** R-022 R022-02：销售订单详情读响应里的现存量（持 inventory.balanceView 才出现；服务类无此键）。 */
+  readonly onHandQty?: number;
+  /** R-130 第一片：关联到这一行的在途请购数量（与 stockSatisfaction 同一个开关）。 */
+  readonly purchaseRequestedQty?: number;
   readonly price?: number | null;
   /** 已到货（销售是已发货）数量，由库存过账回写。 */
   readonly doneQty: number;
+  /** R-022 补记：销售订单行的退货数量（采购侧为 0）。 */
+  readonly returnedQty: number;
   /** 未到货（未发货）数量：订单数量减去未作废出入库单已生成的数量。 */
   readonly remainingQty: number;
   readonly deliveryDate?: string | null;
@@ -75,7 +89,11 @@ export interface OrderHeaderFields {
   readonly paidAmount?: number | null;
   /** R-065 第二片：销售订单详情的已收金额，服务端按已确认收入记录重算。 */
   readonly receivedAmount?: number | null;
+  readonly refundedAmount?: number;
   readonly invoicedAmount?: number | null;
+  /** R-022 补记：销售订单头上各行已发 / 退货之和。 */
+  readonly shippedQty?: number | null;
+  readonly returnedQty?: number | null;
   /** R-022 复刻补齐第 4 条：销售订单的币种与两个窄状态；采购侧没有这几个键。 */
   readonly currencyCode?: string | null;
   /** R-022 复刻补齐（第三批）RS-SAL-004：销售方字典码与名称；采购侧没有这两个键。 */
@@ -89,6 +107,13 @@ export interface OrderHeaderFields {
   readonly receiptStatus?: 'none' | 'partial' | 'done';
   readonly invoiceStatus?: 'none' | 'partial' | 'done';
   readonly files?: readonly DocFile[];
+  /** R-134：客户确认的登记字段与登记人（只有销售订单有）；撤回提交当前是否可用。 */
+  readonly customerConfirmedAt?: string | null;
+  readonly customerConfirmMethod?: string | null;
+  readonly customerConfirmNote?: string | null;
+  readonly customerConfirmedById?: string | null;
+  readonly customerConfirmedBy?: PersonSummary | null;
+  readonly withdrawable?: boolean;
 }
 
 export interface Order extends OrderHeaderFields {
@@ -162,7 +187,8 @@ export interface OrderWriteFields {
 }
 
 export interface CreateOrderInput extends OrderWriteFields {
-  readonly partnerId: string;
+  /** R-120：草稿可省略/null 往来单位；空值新建省略这个键。 */
+  readonly partnerId?: string | null;
   readonly orderDate: string;
   readonly remark?: string;
   readonly lines: readonly LineInput[];
@@ -170,10 +196,18 @@ export interface CreateOrderInput extends OrderWriteFields {
 
 /** 至少一项；改草稿时页面把可改的字段全带上。 */
 export interface UpdateOrderInput extends OrderWriteFields {
-  readonly partnerId?: string;
+  readonly partnerId?: string | null;
   readonly orderDate?: string;
   readonly remark?: string;
   readonly lines?: readonly LineInput[];
+}
+
+/** R-134：登记 / 修改客户确认与随提交带上时的入参。 */
+export interface CustomerConfirmationInput {
+  readonly method: string;
+  readonly confirmedAt?: string;
+  readonly note?: string | null;
+  readonly fileIds?: readonly string[];
 }
 
 export interface MakeLineInput {
@@ -206,6 +240,8 @@ export interface OrderListQuery {
   readonly currencyCode?: string;
   /** RS-SAL-004：销售方字典码。 */
   readonly salesPartyCode?: string;
+  /** R-134：按客户确认是否已登记筛选（yes=已确认，no=未登记）。 */
+  readonly customerConfirmed?: 'yes' | 'no';
   readonly page?: number;
   readonly pageSize?: number;
 }
@@ -215,9 +251,13 @@ export interface OrderLineResponse {
   readonly id: string;
   readonly itemId: string;
   readonly qty: number;
+  readonly stockSatisfaction?: StockSatisfaction;
+  readonly onHandQty?: number;
+  readonly purchaseRequestedQty?: number;
   readonly price?: number | null;
   readonly receivedQty?: number;
   readonly shippedQty?: number;
+  readonly returnedQty?: number;
   readonly remainingQty: number;
   readonly deliveryDate?: string | null;
   readonly taxRate?: number | null;
@@ -372,7 +412,10 @@ export function toOrder(def: OrderKindDef, raw: OrderResponse): Order {
       latestDeliveryDate: raw.latestDeliveryDate,
       paidAmount: raw.paidAmount,
       receivedAmount: raw.receivedAmount,
+      refundedAmount: raw.refundedAmount,
       invoicedAmount: raw.invoicedAmount,
+      shippedQty: raw.shippedQty,
+      returnedQty: raw.returnedQty,
       currencyCode: raw.currencyCode,
       salesPartyCode: raw.salesPartyCode,
       salesParty: raw.salesParty,
@@ -382,6 +425,12 @@ export function toOrder(def: OrderKindDef, raw: OrderResponse): Order {
       upstreamSalesOrderNo: raw.upstreamSalesOrderNo,
       printStatus: raw.printStatus,
       files: raw.files,
+      customerConfirmedAt: raw.customerConfirmedAt,
+      customerConfirmMethod: raw.customerConfirmMethod,
+      customerConfirmNote: raw.customerConfirmNote,
+      customerConfirmedById: raw.customerConfirmedById,
+      customerConfirmedBy: raw.customerConfirmedBy,
+      withdrawable: raw.withdrawable,
     }),
     id: raw.id,
     orderNo: raw.orderNo,
@@ -416,12 +465,16 @@ export function toOrder(def: OrderKindDef, raw: OrderResponse): Order {
         unitRelation: line.unitRelation,
         baseQty: line.baseQty,
         auxUnit: line.auxUnit,
+        stockSatisfaction: line.stockSatisfaction,
+        onHandQty: line.onHandQty,
+        purchaseRequestedQty: line.purchaseRequestedQty,
       }),
       id: line.id,
       itemId: line.itemId,
       qty: line.qty,
       ...(line.price === undefined ? {} : { price: line.price }),
       doneQty: purchase ? (line.receivedQty ?? 0) : (line.shippedQty ?? 0),
+      returnedQty: purchase ? 0 : (line.returnedQty ?? 0),
       remainingQty: line.remainingQty,
     })),
     itemSummary: raw.itemSummary ?? [],
@@ -567,9 +620,10 @@ export class OrdersClient {
   }
 
   create(input: CreateOrderInput): Promise<Order> {
+    const partnerKey =
+      this.def.id === 'purchase' ? 'supplierId' : 'customerId';
     const body = {
-      [this.def.id === 'purchase' ? 'supplierId' : 'customerId']:
-        input.partnerId,
+      ...(input.partnerId === undefined ? {} : { [partnerKey]: input.partnerId }),
       orderDate: input.orderDate,
       remark: input.remark,
       ...writeFields(input, this.def),
@@ -628,12 +682,54 @@ export class OrdersClient {
       .then((row) => this.order(row));
   }
 
-  /** 提交（采购叫下单，销售叫确认）：写提交时间，明细从此锁定。 */
-  submit(id: string): Promise<Order> {
+  /**
+   * 提交（采购叫下单，销售叫确认）：写提交时间，明细从此锁定。
+   * R-134：销售订单可带可省略的 customerConfirmation；选「还没确认，先提交」时不带这个键。
+   */
+  submit(id: string, confirmation?: CustomerConfirmationInput): Promise<Order> {
     return this.api
       .request<OrderResponse>({
         path: `${this.def.api}/${enc(id)}/submit`,
         method: 'POST',
+        ...(confirmation === undefined
+          ? {}
+          : { json: { customerConfirmation: confirmation } }),
+      })
+      .then((row) => this.order(row));
+  }
+
+  /** R-134：登记或修改客户确认。 */
+  recordCustomerConfirmation(
+    id: string,
+    input: CustomerConfirmationInput,
+  ): Promise<Order> {
+    return this.api
+      .request<OrderResponse>({
+        path: `${this.def.api}/${enc(id)}/customer-confirmation`,
+        method: 'POST',
+        json: input,
+      })
+      .then((row) => this.order(row));
+  }
+
+  /** R-134：清除客户确认，必须带原因。 */
+  clearCustomerConfirmation(id: string, reason: string): Promise<Order> {
+    return this.api
+      .request<OrderResponse>({
+        path: `${this.def.api}/${enc(id)}/customer-confirmation`,
+        method: 'DELETE',
+        json: { reason },
+      })
+      .then((row) => this.order(row));
+  }
+
+  /** R-134：撤回提交，必须带原因；被评审或下游单据挡着时服务端 422 并写明拦路单号。 */
+  withdrawSubmit(id: string, reason: string): Promise<Order> {
+    return this.api
+      .request<OrderResponse>({
+        path: `${this.def.api}/${enc(id)}/withdraw-submit`,
+        method: 'POST',
+        json: { reason },
       })
       .then((row) => this.order(row));
   }

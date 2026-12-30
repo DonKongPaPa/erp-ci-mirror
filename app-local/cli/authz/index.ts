@@ -14,6 +14,13 @@ import AuthzUpgradeR019Page from './upgrade-r019-page.js';
 import AuthzUpgradeR019Price from './upgrade-r019-price.js';
 import AuthzUpgradeR019Bom from './upgrade-r019-bom.js';
 import AuthzUpgradeR019BomPages from './upgrade-r019-bom-pages.js';
+import AuthzUpgradeR019CraftBomCreateItemsPage from './upgrade-r019-craft-bom-create-items-page.js';
+import AuthzUpgradeR133QuotationViewCost from './upgrade-r133-quotation-view-cost.js';
+import AuthzUpgradeR134StockBalanceView from './upgrade-r134-stock-balance-view.js';
+import AuthzUpgradeR135QualitySourceView from './upgrade-r135-quality-source-view.js';
+import AuthzUpgradeR136WarehouseFqcAndReceive from './upgrade-r136-warehouse-fqc-and-receive.js';
+import AuthzUpgradeR137WechatGroups from './upgrade-r137-wechat-groups.js';
+import AuthzUpgradeR019CraftItemsCreate from './upgrade-r019-craft-items-create.js';
 import AuthzUpgradeR019Shortage from './upgrade-r019-shortage.js';
 import AuthzUpgradeR020 from './upgrade-r020.js';
 import AuthzUpgradeR020Receive from './upgrade-r020-receive.js';
@@ -29,6 +36,7 @@ import AuthzUpgradeR021PurchaseFromSales from './upgrade-r021-purchase-from-sale
 import AuthzUpgradeR015SupplierQuotation from './upgrade-r015-supplier-quotation.js';
 import AuthzUpgradeR022Quotation from './upgrade-r022-quotation.js';
 import AuthzUpgradeR026 from './upgrade-r026.js';
+import AuthzUpgradeR028AfterSales from './upgrade-r028-after-sales.js';
 import AuthzUpgradeR065 from './upgrade-r065.js';
 import AuthzUpgradeR065Reconcile from './upgrade-r065-reconcile.js';
 import AuthzUpgradeR065Pages from './upgrade-r065-pages.js';
@@ -37,6 +45,7 @@ import AuthzUpgradeR064 from './upgrade-r064.js';
 import AuthzUpgradeR072 from './upgrade-r072.js';
 import AuthzUpgradeR025 from './upgrade-r025.js';
 import AuthzUpgradeR076 from './upgrade-r076.js';
+import AuthzUpgradeR132 from './upgrade-r132.js';
 import AuthzUpgradeR079OperationLog from './upgrade-r079-operation-log.js';
 import AuthzUpgradeR017Assign from './upgrade-r017-assign.js';
 import AuthzUpgradeR017InitiatorScope from './upgrade-r017-initiator-scope.js';
@@ -62,6 +71,7 @@ import AuthzUpgradeR020WorkOrderMaterials from './upgrade-r020-work-order-materi
 import AuthzUpgradeR070IpqcFqc from './upgrade-r070-ipqc-fqc.js';
 import AuthzUpgradeR091Dashboard from './upgrade-r091-dashboard.js';
 import AuthzUpgradeR080Correction from './upgrade-r080-correction.js';
+import AuthzUpgradeR077PlanningBizDictShortage from './upgrade-r077-planning-bizdict-shortage.js';
 import AuthzUpgradeR077PlanningGap from './upgrade-r077-planning-gap.js';
 import AuthzUpgradeR077PlanningReview from './upgrade-r077-planning-review.js';
 import AuthzUpgradeR077ItemView from './upgrade-r077-item-view.js';
@@ -103,10 +113,16 @@ const authzCli = defineCliPlugin({
     'upgrade-r019-bom': AuthzUpgradeR019Bom,
     // R-019 波 2 页面片：给 craft / planning 补 BOM 页授权，可重跑。
     'upgrade-r019-bom-pages': AuthzUpgradeR019BomPages,
+    // 2026-12-21 体验官小修片 B：给 craft 补 boms.create 与 items 页 access，可单独跑、可重跑。
+    'upgrade-r019-craft-bom-create-items-page': AuthzUpgradeR019CraftBomCreateItemsPage,
+    // 2026-12-22 待确认页 R133-02：给 craft 补只能新建物料的 items.create（不含价格），可单独跑、可重跑。
+    'upgrade-r019-craft-items-create': AuthzUpgradeR019CraftItemsCreate,
     // R-019 波 3 加片二：给 planning / staff / craft / purchase 补缺料动作，可重跑。
     'upgrade-r019-shortage': AuthzUpgradeR019Shortage,
     // R-026：给三个角色补反馈单页与两个新动作，给存量的人补 staff。可单独跑、可重跑。
     'upgrade-r026': AuthzUpgradeR026,
+    // R-028 售后加片：建 after_sales 并只授客户页与 customers.viewContacts，可单独跑、可重跑。
+    'upgrade-r028-after-sales': AuthzUpgradeR028AfterSales,
     // R-025：给已有环境的 staff 补班次只读授权。可单独跑、可重跑。
     'upgrade-r025': AuthzUpgradeR025,
     // R-020：给已有环境的 warehouse 补库存授权。可单独跑、可重跑。
@@ -146,8 +162,20 @@ const authzCli = defineCliPlugin({
     'upgrade-r015-supplier-quotation': AuthzUpgradeR015SupplierQuotation,
     // R-022 复刻波 1：给已有环境的 sales 补报价单六个动作，可单独跑、可重跑。
     'upgrade-r022-quotation': AuthzUpgradeR022Quotation,
+    // R-133：给销售（四个演示角色里唯一持有 quotations.view 的）补 quotations.viewCost，可单独跑、可重跑。
+    'upgrade-r133-quotation-view-cost': AuthzUpgradeR133QuotationViewCost,
+    // R-022 R022-02：给已有环境的计划补 inventory.balanceView（按物料汇总的现存量只读），可单独跑、可重跑。
+    'upgrade-r134-stock-balance-view': AuthzUpgradeR134StockBalanceView,
+    // R-003：给两个质量角色补三个来源单据窄读动作（qualitySourceView），可单独跑、可重跑。
+    'upgrade-r135-quality-source-view': AuthzUpgradeR135QualitySourceView,
+    // R-099 设计更正：只给仓管补 workOrders.fqcAndReceive（一步完工检验并入库的窄动作）。可单独跑、可重跑。
+    'upgrade-r136-warehouse-fqc-and-receive': AuthzUpgradeR136WarehouseFqcAndReceive,
+    // R-001 S1：给质量主管 / 质量员 / root 补群客户对应表、变更记录与微信接入设置页的授权。可单独跑、可重跑。
+    'upgrade-r137-wechat-groups': AuthzUpgradeR137WechatGroups,
     // R-076：给已有环境的仓管、采购、销售补三类单据的打印授权（仓管不给价格）。可单独跑、可重跑。
     'upgrade-r076': AuthzUpgradeR076,
+    // R-132：给已有环境的销售补报价单与销售订单的客户打印动作。可单独跑、可重跑。
+    'upgrade-r132': AuthzUpgradeR132,
     // R-079：给已有环境的 root 补 operationLogs.query，可单独跑、可重跑。
     'upgrade-r079-operation-log': AuthzUpgradeR079OperationLog,
     // R-017 指派片：给已有环境的 root 补 approval.assign，可单独跑、可重跑。
@@ -194,6 +222,8 @@ const authzCli = defineCliPlugin({
     'upgrade-r077-planning-gap': AuthzUpgradeR077PlanningGap,
     // R-077 P-4：给 planning 补 salesOrders.view（打开详情与评审页签），可单独跑、可重跑。
     'upgrade-r077-planning-review': AuthzUpgradeR077PlanningReview,
+    // 2026-12-20 流程体验官 A2-F04 / A2-F01：给 planning 补 bizDict.view 与缺料页 access。
+    'upgrade-r077-planning-bizdict-shortage': AuthzUpgradeR077PlanningBizDictShortage,
     // 给仓管与车间补 items.view（只读一项），可单独跑、可重跑。
     'upgrade-r077-item-view': AuthzUpgradeR077ItemView,
     // 2026-11-30 界面审计：给四个近期变更读者补 items.view，可单独跑、可重跑。

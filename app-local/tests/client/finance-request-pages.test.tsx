@@ -504,7 +504,10 @@ describe('R-066 请款单与报销单页面', () => {
     expect(await screen.findByText('QK-20261128-0001', {}, WAIT)).toBeVisible();
     expect(
       await screen.findByRole('link', { name: L.actions.openApproval }, WAIT),
-    ).toHaveAttribute('href', '/approvals/a1');
+    ).toHaveAttribute(
+      'href',
+      '/approvals/a1?from=financeRequests&fromId=r1',
+    );
     expect(
       await screen.findByRole('link', { name: L.actions.openRecord }, WAIT),
     ).toHaveAttribute('href', '/expenses/e2');

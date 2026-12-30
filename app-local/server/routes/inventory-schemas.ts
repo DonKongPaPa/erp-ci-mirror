@@ -22,6 +22,12 @@ const docReason = z.enum([
 ]);
 // R-094：委外来源单据复用既有出入库端点，sourceType 扩到 outsourcingOrder。
 const sourceType = z.enum(['purchase_order', 'sales_order', 'outsourcingOrder']);
+// R-119 第二片：公开建单 / 改单也接住系统来源类型，交给路由给出明确的 422 规则码，
+// 不让它们停留在 enum 的 400 校验错误里。
+const requestSourceType = z.enum([
+  'purchase_order', 'sales_order', 'outsourcingOrder',
+  'productionIssue', 'materialReturn', 'workOrder',
+]);
 const warehouseStatus = z.enum(['active', 'inactive']);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 const headerExtras = {
@@ -117,22 +123,22 @@ export const CreateStockDocBody = z.object({
   docType,
   reason: docReason,
   remark: z.string().max(1000).optional(),
-  sourceType: sourceType.optional(),
+  sourceType: requestSourceType.optional(),
   sourceId: z.string().min(1).max(64).optional(),
   // R-092：完工入库扫单台码时与 workOrderId（在 headerExtras 里）一起传入；两个键要么一起有，要么都不带。
   productUnitCodes: z.array(z.string().min(1).max(64)).max(100).optional(),
   ...headerExtras,
   lines: z.array(StockLineBody).default([]),
-});
+}).passthrough();
 
 export const UpdateStockDocBody = z.object({
   reason: docReason.optional(),
   remark: z.string().max(1000).optional(),
-  sourceType: sourceType.optional(),
+  sourceType: requestSourceType.optional(),
   sourceId: z.string().min(1).max(64).optional(),
   ...headerExtras,
   lines: z.array(StockLineBody).default([]),
-});
+}).passthrough();
 
 export const DocListQuery = z.object({
   docType: docType.optional(),
@@ -304,6 +310,11 @@ const StockDocSchema = z.object({
   transferDocId: z.string().optional(),
   // R-117：带 OQC 要求的出库单才回这个键。
   oqcInspectionId: z.string().optional(),
+  // R-119 第二片：手工其他出库提交审批后才回审批单标识与状态。
+  approvalId: z.string().optional(),
+  approvalStatus: z.enum([
+    'draft', 'submitted', 'processing', 'approved', 'rejected', 'returned', 'aborted',
+  ]).optional(),
   discountAmount: z.number().optional(),
   taxIncludedTotal: z.number().nullable().optional(),
   taxExcludedTotal: z.number().nullable().optional(),

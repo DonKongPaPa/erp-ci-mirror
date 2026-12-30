@@ -7,7 +7,13 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { DataTable } from '#components/data-table';
-import { FilterRow, ListPage, SelectFilter } from '#components/erp/list-page';
+import {
+  ActiveFilterChips,
+  FilterRow,
+  ListPage,
+  SelectFilter,
+  type FilterChip,
+} from '#components/erp/list-page';
 import { useOptionPage } from '#components/erp/options';
 import { StatusBadge } from '#components/status-badge';
 import { Card, CardContent, CardHeader, CardTitle } from '#components/ui/card';
@@ -164,12 +170,61 @@ export default function ProductionBoardPage(): ReactElement {
 
   const update = (patch: Readonly<Record<string, string | number>>): void => {
     const next = new URLSearchParams(searchParams);
+    if (!('page' in patch)) next.delete('page');
     for (const [key, value] of Object.entries(patch)) {
       if (value === '' || (key === 'page' && value === 1)) next.delete(key);
       else next.set(key, String(value));
     }
     setSearchParams(next);
   };
+
+  const filterChips: FilterChip[] = [
+    ...(status
+      ? [
+          {
+            id: 'status',
+            label: t(`productionBoard.status.${status}`),
+            remove: () => update({ status: '', page: 1 }),
+          },
+        ]
+      : []),
+    ...(workCenterId
+      ? [
+          {
+            id: 'workCenterId',
+            label:
+              workCenterOptions.find((option) => option.value === workCenterId)
+                ?.label ?? workCenterId,
+            remove: () => update({ workCenterId: '', page: 1 }),
+          },
+        ]
+      : []),
+    ...(salesOrderId
+      ? [
+          {
+            id: 'salesOrderId',
+            label:
+              salesOrderOptions.find((option) => option.value === salesOrderId)
+                ?.label ?? salesOrderId,
+            remove: () => update({ salesOrderId: '', page: 1 }),
+          },
+        ]
+      : []),
+    ...(from || to
+      ? [
+          {
+            id: 'date',
+            label:
+              from && to
+                ? t('erp.list.dateRangeChip', { from, to })
+                : from
+                  ? t('erp.list.dateFromChip', { from })
+                  : t('erp.list.dateToChip', { to }),
+            remove: () => update({ from: '', to: '', page: 1 }),
+          },
+        ]
+      : []),
+  ];
 
   const columns = useMemo<ColumnDef<BoardRow>[]>(
     () => [
@@ -362,10 +417,14 @@ export default function ProductionBoardPage(): ReactElement {
               (value) => value !== '',
             )}
             onClearFilters={() => setSearchParams(new URLSearchParams())}
-            filterCount={
-              [status, workCenterId, salesOrderId, from, to].filter(
-                (value) => value !== '',
-              ).length
+            filterCount={filterChips.length}
+            filterPanel={
+              filterChips.length > 0 ? (
+                <ActiveFilterChips
+                  chips={filterChips}
+                  onClear={() => setSearchParams(new URLSearchParams())}
+                />
+              ) : undefined
             }
             filters={
               <FilterRow>

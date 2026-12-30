@@ -69,8 +69,9 @@ test('R-067 验收8：旧环境被删掉的动作补齐，重跑不写；别的�
   const bomBefore = craft.filter(
     (grant) => grant.resource.type === 'composite' && grant.resource.id === 'boms',
   );
+  // craft 另有 2026-12-21 小修片 B 的 boms.create；R-067 的升级命令不该动它。
   expect(bomBefore.flatMap((grant) => grant.actions.map((action) => action.action)).sort())
-    .toEqual(['explode', 'view']);
+    .toEqual(['create', 'explode', 'view']);
   const others = new Map(
     (await authz.permissionSets.list())
       .filter((set) => !TARGETS.includes(set.key))

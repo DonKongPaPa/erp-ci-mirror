@@ -74,9 +74,18 @@ test('R-020 退货: seed 已含四个角色的新授权，声明与命令一致'
     }
   }
   // 本片授权只落在四个角色上，别的角色一点不含。
-  for (const target of ['staff', 'quality_manager', 'quality_inspector', 'dept_manager']) {
+  for (const target of ['staff', 'dept_manager']) {
     const grants = grantsOf((await authz.permissionSets.get(target))!);
     expect(grants.filter((grant) => RESOURCE_IDS.includes(grant.resource.id))).toEqual([]);
+  }
+  // R-003：两个质量角色后来由 202612230002 种子补了 salesReturns 的来源单据窄读；
+  // 本片退货资源在它们身上仍没有任何其它授权（尤其没有 purchaseReturns）。
+  for (const target of ['quality_manager', 'quality_inspector']) {
+    const grants = grantsOf((await authz.permissionSets.get(target))!);
+    expect(grants.filter((grant) => grant.resource.id === 'purchaseReturns')).toEqual([]);
+    expect(grants.filter((grant) => grant.resource.id === 'salesReturns')).toEqual([
+      { resource: { type: 'composite', id: 'salesReturns' }, actions: [{ action: 'qualitySourceView' }] },
+    ]);
   }
 });
 

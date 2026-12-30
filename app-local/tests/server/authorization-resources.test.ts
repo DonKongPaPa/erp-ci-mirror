@@ -97,6 +97,8 @@ const VIEW_MESSAGE_READ_FIELDS = [
   'rawContentType',
   'receivedAt',
   'status',
+  'bizDocType',
+  'bizDocNo',
   'createdAt',
   'updatedAt',
 ].sort();
@@ -197,6 +199,7 @@ const SUBMIT_MESSAGE_READ_FIELDS = [
   'externalId',
   'senderName',
   'senderContact',
+  'senderGroupId',
   'content',
   'rawContentType',
   'receivedAt',
@@ -205,6 +208,8 @@ const SUBMIT_MESSAGE_READ_FIELDS = [
   'productName',
   'model',
   'batchNo',
+  'bizDocType',
+  'bizDocNo',
   'attachmentIds',
   'ownerId',
   'discardedAt',
@@ -219,6 +224,7 @@ const SUBMIT_MESSAGE_CREATE_FIELDS = [
   'externalId',
   'senderName',
   'senderContact',
+  'senderGroupId',
   'content',
   'rawContentType',
   'receivedAt',
@@ -227,6 +233,8 @@ const SUBMIT_MESSAGE_CREATE_FIELDS = [
   'productName',
   'model',
   'batchNo',
+  'bizDocType',
+  'bizDocNo',
   'attachmentIds',
   'ownerId',
   'createdAt',
@@ -1319,6 +1327,9 @@ test('R-013: booting the authorization resources provider twice registers once',
     ...FQC_TABLES,
     REVIEW_TABLE,
     'fqcRoutingRules',
+    // R-001 S1：群客户对应表与只追加的变更记录表。
+    'fqcWechatGroups',
+    'fqcWechatGroupChanges',
     'departments',
     'departmentMembers',
     'departmentMemberHistory',
@@ -1434,7 +1445,7 @@ test('R-013: booting the authorization resources provider twice registers once',
     'complete', 'create', 'issue', 'update', 'view',
   ]);
   expect(productionActions('workOrders')).toEqual([
-    'create', 'operate', 'receiptView', 'view',
+    'create', 'fqcAndReceive', 'operate', 'receiptView', 'view',
   ]);
   expect(productionActions('workReports')).toEqual(['create', 'post', 'view']);
   // R-092：四个动作写全，没有删除与回退；追溯不在这里声明整项读动作。
@@ -1495,6 +1506,15 @@ test('R-013: booting the authorization resources provider twice registers once',
         .sort(),
     ).toEqual(['print', 'printPrice']);
   }
+  // R-132：两张客户单据各一个带价格的 print 动作，不走 printPrice 拆档。
+  for (const name of ['docPrintQuotation', 'docPrintSalesOrder']) {
+    expect(registered.composites.map((composite) => composite.name)).toContain(name);
+    expect(
+      registered.composites
+        .find((composite) => composite.name === name)
+        ?.actions.map((action) => action.name),
+    ).toEqual(['print']);
+  }
   // R-079：新窄动作只声明一个 query；操作记录表只登记 read，角色编辑器选不出改删授权。
   const operationLogs = registered.composites.find((composite) => composite.name === 'operationLogs');
   expect(operationLogs, 'operationLogs 资源没有登记').toBeDefined();
@@ -1532,7 +1552,8 @@ test('R-065: 采购与销售各有自己的窄 financeView，不是借同一份�
   ]);
   expect(actionsOf('salesOrders')).toEqual([
     'cancel', 'create', 'createIssue', 'financeView', 'ledgerView', 'proxyEntry',
-    'purchaseOptions', 'ship', 'submit', 'update', 'view', 'viewPrice',
+    'purchaseOptions', 'qualitySourceView', 'ship', 'submit', 'update', 'view',
+    'viewPrice',
   ]);
   expect(actionsOf('orderReviews')).toEqual([
     'confirm', 'create', 'submit', 'update', 'view', 'void',
@@ -1540,16 +1561,17 @@ test('R-065: 采购与销售各有自己的窄 financeView，不是借同一份�
   expect(actionsOf('purchaseRequests')).toEqual([
     'convert', 'create', 'submit', 'update', 'view', 'void',
   ]);
-  // R-022 复刻波 1：报价单新资源六个动作，不提供删除。
+  // R-022 复刻波 1：报价单新资源六个动作 + R-133 的 viewCost 窄动作，不提供删除。
   expect(actionsOf('quotations')).toEqual([
-    'confirm', 'convert', 'create', 'update', 'view', 'void',
+    'confirm', 'convert', 'create', 'update', 'view', 'viewCost', 'void',
   ]);
   expect(actionsOf('financeRequests')).toEqual([
     'convert', 'create', 'submit', 'update', 'view', 'void',
   ]);
   expect(actionsOf('purchaseReturns')).toEqual(['create', 'post', 'postView', 'update', 'view', 'void']);
   expect(actionsOf('salesReturns')).toEqual([
-    'create', 'financeView', 'post', 'postView', 'update', 'view', 'void',
+    'create', 'financeView', 'post', 'postView', 'qualitySourceView', 'update',
+    'view', 'void',
   ]);
   expect(actionsOf('purchaseOrders')).toContain('financeView');
   // R-065 复刻波 2：销售侧的 financeView 是自己声明的窄动作，不是借采购授权。
@@ -1667,7 +1689,8 @@ test('R-020 波 2: registers return resources with separate initiate, post and f
       .sort() ?? [];
   expect(actionsOf('purchaseReturns')).toEqual(['create', 'post', 'postView', 'update', 'view', 'void']);
   expect(actionsOf('salesReturns')).toEqual([
-    'create', 'financeView', 'post', 'postView', 'update', 'view', 'void',
+    'create', 'financeView', 'post', 'postView', 'qualitySourceView', 'update',
+    'view', 'void',
   ]);
   for (const table of ['returnDocs', 'returnDocLines']) {
     const definition = authz.database.collections.list().find((entry) => entry.name === table);

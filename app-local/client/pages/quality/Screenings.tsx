@@ -8,7 +8,7 @@ import { Button } from '#components/ui/button';
 import { Skeleton } from '#components/ui/skeleton';
 import { StatusBadge } from '#components/status-badge';
 
-import type { QualityScreening, QualityScreeningReview } from './client.js';
+import type { QualityMessage, QualityScreening, QualityScreeningReview } from './client.js';
 import { DispatchDialog } from './DispatchDialog.js';
 import { formatTime } from './format.js';
 import { outcomeTone, severityTone } from './tones.js';
@@ -26,6 +26,7 @@ function knowledgeRefLabel(ref: string): string {
 /** 初筛明细卡：每一行带出处与最近一次确认记录。 */
 export function ScreeningsCard({
   screenings,
+  messages,
   error,
   canHandle,
   handlePending,
@@ -36,6 +37,8 @@ export function ScreeningsCard({
   onTriage,
 }: {
   readonly screenings: readonly QualityScreening[];
+  /** 与初筛按 messageId 对应的客户消息：带业务单号、提交时间与反馈原文；读不到时为空。 */
+  readonly messages: readonly QualityMessage[];
   /** 读不到时如实说明原因；有它就不显示「暂无初筛记录」的空态。 */
   readonly error?: string;
   readonly canHandle: boolean;
@@ -49,6 +52,7 @@ export function ScreeningsCard({
   readonly onTriage: (screeningId: string) => Promise<void>;
 }): ReactElement {
   const { t } = useTranslation();
+  const messagesById = new Map(messages.map((message) => [message.id, message]));
   return (
     <Card>
       <CardHeader>
@@ -61,10 +65,11 @@ export function ScreeningsCard({
       </CardHeader>
       <CardContent className='p-0'>
         <ul className='divide-y divide-border'>
-          {screenings.slice(0, 10).map((item) => (
+          {screenings.map((item) => (
             <ScreeningItem
               key={item.id}
               item={item}
+              message={messagesById.get(item.messageId)}
               review={item.review}
               canHandle={canHandle}
               handlePending={handlePending}
@@ -106,6 +111,7 @@ export function ScreeningsCard({
  */
 function ScreeningItem({
   item,
+  message,
   review,
   canHandle,
   handlePending,
@@ -116,6 +122,8 @@ function ScreeningItem({
   onTriage,
 }: {
   readonly item: QualityScreening;
+  /** 这一行的来源客户消息；消息读不到时缺失。 */
+  readonly message?: QualityMessage;
   /** 这一行最近一次确认的记录：列表随行带来的。 */
   readonly review?: QualityScreeningReview | null;
   readonly canHandle: boolean;
@@ -144,8 +152,10 @@ function ScreeningItem({
       })
     : null;
 
+  const submittedAt = message?.receivedAt ?? item.createdAt;
+
   return (
-    <li className='flex flex-col gap-1 p-4'>
+    <li data-testid='screening-row' className='flex flex-col gap-1 p-4'>
       <div className='flex flex-wrap items-center gap-2'>
         <StatusBadge tone='neutral' size='sm'>
           {item.category
@@ -187,6 +197,23 @@ function ScreeningItem({
           })}
         </span>
       </div>
+      <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground'>
+        {message?.bizDocNo ? (
+          <span data-testid='screening-biz-doc-no'>
+            {t('quality.screenings.bizDocNo', { docNo: message.bizDocNo })}
+          </span>
+        ) : null}
+        <span data-testid='screening-submitted-at'>
+          {t('quality.screenings.submittedAt', {
+            time: formatTime(submittedAt, locale),
+          })}
+        </span>
+      </div>
+      {message?.content ? (
+        <p data-testid='screening-feedback' className='text-sm leading-6'>
+          {t('quality.screenings.feedbackExcerpt', { content: message.content })}
+        </p>
+      ) : null}
       <p className='text-xs text-muted-foreground'>{item.summary}</p>
       {knowledgeRefs.length > 0 || similarCaseCount > 0 ? (
         <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground'>

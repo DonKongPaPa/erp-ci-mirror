@@ -4,6 +4,7 @@ import {
   TestI18nProvider,
 } from '@nocobase/i18n/testing';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -113,7 +114,10 @@ function BlurForm({
   );
 }
 
-function mount(relatedFields?: Readonly<Record<string, readonly string[]>>) {
+function mount(
+  relatedFields?: Readonly<Record<string, readonly string[]>>,
+  save?: (values: Values) => Promise<undefined>,
+) {
   return render(
     <MemoryRouter basename='/main' initialEntries={['/main/things/new']}>
       <NavigationGuardProvider>
@@ -129,7 +133,7 @@ function mount(relatedFields?: Readonly<Record<string, readonly string[]>>) {
           >
             <Route
               path='new'
-              element={<BlurForm relatedFields={relatedFields} />}
+              element={save ? <BlurForm relatedFields={relatedFields} save={save} /> : <BlurForm relatedFields={relatedFields} />}
             />
           </Route>
         </Routes>
@@ -261,3 +265,32 @@ describe('FormDialog 失焦校验', () => {
     expect(screen.getByText('Name is required')).toBeVisible();
   });
 });
+
+describe('R-146 FormDialog 提交同步锁', () => {
+  it('保存同一任务连点两次只调用一次 save，第一击后按钮已置忙', async () => {
+    let settle!: () => void;
+    const save = vi.fn(
+      () =>
+        new Promise<undefined>((resolve) => {
+          settle = () => resolve(undefined);
+        }),
+    );
+    mount(undefined, save);
+    const name = await screen.findByRole('textbox', { name: 'Name' }, WAIT);
+    const start = await screen.findByRole('textbox', { name: 'Start' }, WAIT);
+    await userEvent.type(name, 'Alice');
+    await userEvent.type(start, '2024-01-01');
+    const button = await screen.findByRole('button', { name: 'Save' }, WAIT);
+    await act(async () => {
+      button.click();
+      expect(
+        button.disabled || button.getAttribute('aria-busy') === 'true',
+      ).toBe(true);
+      button.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    await act(async () => settle());
+  });
+});
+

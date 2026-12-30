@@ -15,6 +15,7 @@ import { Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
+import zhCN from '../../client/locales/zh-CN.js';
 import OrderLedgerPage from '../../client/pages/order-ledger/index.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
@@ -51,6 +52,7 @@ const ROW_OVERDUE = {
   ...ROW_EMPTY,
   salesOrderId: 'o2',
   orderNo: 'XS-20261128-0002',
+  status: 'partially_shipped',
   baselineDate: '2026-11-20',
   review: {
     ...emptySegment,
@@ -58,7 +60,14 @@ const ROW_OVERDUE = {
     confirmedDeliveryDate: '2026-11-20',
     reviewer: { userId: 'u2', name: 'Sample Planner' },
   },
-  shipping: { status: 'partial', qty: 1, total: 3 },
+  shipping: {
+    status: 'partial',
+    qty: 1,
+    total: 3,
+    shippedQty: 1,
+    returnedQty: 0,
+    netShippedQty: 1,
+  },
   overdue: true,
   overdueDays: 8,
 };
@@ -66,6 +75,7 @@ const ROW_PAID = {
   ...ROW_EMPTY,
   salesOrderId: 'o3',
   orderNo: 'XS-20261128-0003',
+  status: 'shipped',
   payment: { status: null, qty: null, total: 100 },
 };
 
@@ -102,7 +112,10 @@ const api = vi.fn((call: ApiCall) => {
 
 const getSession = vi.fn(async () => ({ data: null }));
 
-async function renderLedger(snapshot: AuthorizationSnapshot) {
+async function renderLedger(
+  snapshot: AuthorizationSnapshot,
+  copy: Record<string, unknown> = enUS,
+) {
   permissions = snapshot;
   return renderWithApp(
     <AuthenticationProvider>
@@ -113,7 +126,7 @@ async function renderLedger(snapshot: AuthorizationSnapshot) {
     {
       route: '/order-ledger',
       namespace: packageMetadata.name,
-      namespaces: { [packageMetadata.name]: enUS },
+      namespaces: { [packageMetadata.name]: copy },
       fetch: answerApi(api),
       services: (app) => {
         app.container.instance(authenticationClientToken, { getSession });
@@ -174,6 +187,34 @@ describe('order ledger page (R-064)', () => {
       'title',
       enUS.orderLedger.overdueDays.replace('{{days}}', '8'),
     );
+  });
+
+  it('shows shipped / returned / net shipped with labels in the shipping column', async () => {
+    api.mockClear();
+    await renderLedger(reader);
+    const row = await screen.findByText(ROW_OVERDUE.orderNo, {}, WAIT).then(
+      (node) => node.closest('tr') as HTMLElement,
+    );
+    await waitFor(() => {
+      expect(within(row).getByText(`${enUS.orderLedger.shippedQty} 1`)).toBeVisible();
+      expect(within(row).getByText(`${enUS.orderLedger.returnedQty} 0`)).toBeVisible();
+      expect(within(row).getByText(`${enUS.orderLedger.netShippedQty} 1`)).toBeVisible();
+    }, WAIT);
+  });
+
+  it('订单状态列过词条：中文状态上屏，不出现原始接口值', async () => {
+    api.mockClear();
+    await renderLedger(reader, zhCN);
+    const overdueRow = await screen.findByText(ROW_OVERDUE.orderNo, {}, WAIT).then(
+      (node) => node.closest('tr') as HTMLElement,
+    );
+    expect(await within(overdueRow).findByText('部分发货', {}, WAIT)).toBeVisible();
+    expect(overdueRow).not.toHaveTextContent('partially_shipped');
+    const shippedRow = await screen.findByText(ROW_PAID.orderNo, {}, WAIT).then(
+      (node) => node.closest('tr') as HTMLElement,
+    );
+    expect(await within(shippedRow).findByText('已发货', {}, WAIT)).toBeVisible();
+    expect(shippedRow).not.toHaveTextContent(/\bshipped\b/u);
   });
 
   it('shows the received amount in the payment column', async () => {

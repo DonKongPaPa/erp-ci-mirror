@@ -1,7 +1,7 @@
 import { useApiClient } from '@nocobase/app-client';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 
 import { DataTable } from '#components/data-table';
 import { FeedbackForm } from '#components/feedback-form';
@@ -14,13 +14,23 @@ import {
   DialogTitle,
 } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '#components/ui/select';
 
 import { InspectionsClient } from './client.js';
 
-/** 用户选中的来源单据：表单只存 id，显示的是单号。 */
+export type SourcePickKind = 'work_order' | 'production_receipt';
+
+/** 用户选中的来源单据：表单只存 id，显示的是单号；FQC 另带来源类型用于标签。 */
 export interface SourcePick {
   readonly id: string;
   readonly docNo: string;
+  readonly kind?: SourcePickKind;
 }
 
 type SourceScene = 'ipqc' | 'fqc' | 'oqc';
@@ -35,6 +45,7 @@ interface Row {
 /**
  * 新建检验单按场景选上游单据。三个端点都是窄读：只有认单需要的字段，
  * 不回金额、联系人与地址；选中后交给表单存 id、显示单号。
+ * R-099：FQC 同时给「末道已过账报工的工单」与「已过账的生产入库单」两种来源。
  */
 export function InspectionSourcePickerDialog({
   scene,
@@ -54,11 +65,24 @@ export function InspectionSourcePickerDialog({
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<readonly Row[]>([]);
   const [error, setError] = useState<string>();
+  const [sourceKind, setSourceKind] = useState<SourcePickKind>('work_order');
+
+  const closeAndReset = useCallback((next: boolean): void => {
+    if (!next) {
+      setSourceKind('work_order');
+      setQ('');
+      setQuery('');
+      setRows([]);
+      setError(undefined);
+    }
+    onOpenChange(next);
+  }, [onOpenChange]);
 
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
     const options = { q: query, page: 1, pageSize: 100 };
+    const receiptSource = scene === 'fqc' && sourceKind === 'production_receipt';
     const read = scene === 'ipqc'
       ? client.sourceWorkOrders(options).then((page) => page.items.map((item) => ({
         id: item.id,
@@ -68,13 +92,21 @@ export function InspectionSourcePickerDialog({
         meta: `${item.product.code} ${item.product.name}`.trim(),
       })))
       : scene === 'fqc'
-        ? client.sourceProductionReceipts(options).then((page) => page.items.map((item) => ({
-          id: item.id,
-          docNo: item.docNo,
-          docDate: item.docDate,
-          status: '',
-          meta: item.warehouseName,
-        })))
+        ? receiptSource
+          ? client.sourceProductionReceipts(options).then((page) => page.items.map((item) => ({
+            id: item.id,
+            docNo: item.docNo,
+            docDate: item.docDate,
+            status: '',
+            meta: item.warehouseName,
+          })))
+          : client.sourceFqcWorkOrders(options).then((page) => page.items.map((item) => ({
+            id: item.id,
+            docNo: item.docNo,
+            docDate: '',
+            status: item.status,
+            meta: `${item.product.code} ${item.product.name}`.trim(),
+          })))
         : client.sourceSalesIssues(options).then((page) => page.items.map((item) => ({
           id: item.id,
           docNo: item.docNo,
@@ -96,9 +128,11 @@ export function InspectionSourcePickerDialog({
         }
       });
     return () => controller.abort();
-  }, [open, scene, client, query]);
+  }, [open, scene, sourceKind, client, query]);
 
-  const metaLabel = scene === 'ipqc'
+  const isFqcWorkOrder = scene === 'ipqc' ||
+    (scene === 'fqc' && sourceKind === 'work_order');
+  const metaLabel = isFqcWorkOrder
     ? t('inspections.pickSourceColumns.product')
     : scene === 'fqc'
       ? t('inspections.pickSourceColumns.warehouse')
@@ -126,8 +160,12 @@ export function InspectionSourcePickerDialog({
             variant='outline'
             aria-label={t('inspections.pickSource', { docNo: row.original.docNo })}
             onClick={() => {
-              onPick({ id: row.original.id, docNo: row.original.docNo });
-              onOpenChange(false);
+              onPick({
+                id: row.original.id,
+                docNo: row.original.docNo,
+                ...(scene === 'fqc' ? { kind: sourceKind } : {}),
+              });
+              closeAndReset(false);
             }}
           >
             {t('inspections.pick')}
@@ -135,11 +173,14 @@ export function InspectionSourcePickerDialog({
         ),
       },
     ];
-    if (scene === 'ipqc') {
+    if (isFqcWorkOrder) {
       cols.splice(2, 0, {
         id: 'status',
         header: t('inspections.pickSourceColumns.status'),
-        cell: ({ row }) => row.original.status,
+        cell: ({ row }) =>
+          t(`workOrders.status.${row.original.status}`, {
+            defaultValue: row.original.status,
+          }),
       });
     } else {
       cols.splice(1, 0, {
@@ -149,18 +190,59 @@ export function InspectionSourcePickerDialog({
       });
     }
     return cols;
-  }, [t, scene, metaLabel, onPick, onOpenChange]);
+  }, [t, scene, sourceKind, isFqcWorkOrder, metaLabel, onPick, closeAndReset]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={closeAndReset}>
       <DialogContent className='max-w-4xl'>
         <DialogHeader>
           <DialogTitle>{t('inspections.pickSourceTitle')}</DialogTitle>
           <DialogDescription>{t('inspections.pickSourceHint')}</DialogDescription>
         </DialogHeader>
+        {scene === 'fqc' ? (
+          <div className='flex flex-wrap items-center gap-2'>
+            <span className='text-sm text-muted-foreground'>
+              {t('inspections.fields.sourceType')}
+            </span>
+            <Select
+              items={[
+                {
+                  value: 'work_order',
+                  label: t('inspections.sourceKind.workOrder'),
+                },
+                {
+                  value: 'production_receipt',
+                  label: t('inspections.sourceKind.productionReceipt'),
+                },
+              ]}
+              value={sourceKind}
+              onValueChange={(value) => {
+                if (value === 'work_order' || value === 'production_receipt') {
+                  setSourceKind(value);
+                }
+              }}
+            >
+              <SelectTrigger
+                aria-label={t('inspections.fields.sourceType')}
+                className='w-56'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className='w-auto max-w-[min(var(--container-sm),var(--available-width))] min-w-(--anchor-width) [&_[data-slot=select-item]>:first-child]:whitespace-normal'>
+                <SelectItem value='work_order'>
+                  {t('inspections.sourceKind.workOrder')}
+                </SelectItem>
+                <SelectItem value='production_receipt'>
+                  {t('inspections.sourceKind.productionReceipt')}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
         <FeedbackForm
           onSubmit={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             setQuery(q.trim());
           }}
           className='flex gap-2'

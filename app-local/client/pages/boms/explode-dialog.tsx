@@ -1,4 +1,5 @@
 import { unitName, useItemDictionaries } from '../items/dictionaries.js';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { useId, useState, type CSSProperties, type ReactElement } from 'react';
 
@@ -46,13 +47,21 @@ export function ExplodeDialog({
   const { locale } = useLocale();
   const levelsId = useId();
   const dictionaries = useItemDictionaries(true);
+  const purchasePrice = useCan({
+    resource: { type: 'composite', id: 'items' },
+    action: 'viewPurchasePrice',
+  });
   const [asOf, setAsOf] = useState(defaultAsOf);
   const [levels, setLevels] = useState<(typeof LEVELS)[number]>('1');
   // 服务端是唯一的递归实现：日期或层级一变就换一条查询重新取，不用自己存半棵树。
-  const path = asOf
-    ? `boms/explode?${new URLSearchParams({ productId, asOf, levels }).toString()}`
+  // R-133：等采购价查看权的判定落定再发，按结果决定带不带 includeCost，只发一次请求。
+  const query = new URLSearchParams({ productId, asOf, levels });
+  if (purchasePrice.can) query.set('includeCost', '1');
+  const ready = Boolean(asOf) && !purchasePrice.isPending;
+  const path = ready
+    ? `boms/explode?${query.toString()}`
     : '';
-  const request = useListData<ExplodeResult>(path, { active: Boolean(asOf) });
+  const request = useListData<ExplodeResult>(path, { active: ready });
   const error = request.error === undefined ? undefined : errorText(request.error, t);
   // 成环整次失败：即便上次有结果，也不保留半棵树，只给提示。
   const result = error === undefined ? request.data : undefined;

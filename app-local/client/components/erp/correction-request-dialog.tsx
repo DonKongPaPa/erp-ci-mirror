@@ -37,6 +37,7 @@ import { SelectField } from './page-fields.js';
 import { errorText } from './messages.js';
 import {
   DOCUMENT_CORRECTION_RESOURCE,
+  correctableFieldsOf,
   type CorrectionDetail,
   type CorrectionFieldSpec,
 } from './correction-shared.js';
@@ -85,11 +86,12 @@ export function CorrectionRequestButton({
     action: 'request',
   });
   const [open, setOpen] = useState(false);
+  const available = correctableFieldsOf(docType, fields ?? []);
   const done = (): void => {
     setOpen(false);
     onSubmitted?.();
   };
-  if (!request.can || editable) return null;
+  if (!request.can || editable || available.length === 0) return null;
   return (
     <>
       <Button
@@ -105,7 +107,7 @@ export function CorrectionRequestButton({
         <CorrectionRequestContent
           docType={docType}
           docId={docId}
-          fields={fields ?? []}
+          fields={available}
           onDone={done}
         />
       </Dialog>
@@ -351,9 +353,10 @@ function CorrectionRequestContent({
                 {errors.details}
               </p>
             ) : null}
-            <p role='note' className='text-sm text-muted-foreground'>
-              {t('documentCorrections.request.detailNotSupported')}
-            </p>
+            <div role='note' className='flex flex-col gap-1 text-sm text-muted-foreground'>
+              <p>{t('documentCorrections.request.detailNotSupported')}</p>
+              <p>{t('documentCorrections.request.fieldLimits')}</p>
+            </div>
             <Button
               type='button'
               variant='outline'

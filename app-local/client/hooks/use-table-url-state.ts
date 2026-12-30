@@ -12,6 +12,85 @@ export class ListRecoveryError extends Error {}
 
 const sizes = [10, 20, 50, 100] as const;
 
+function splitList(value: string | null | undefined): string[] {
+  if (value === null || value === undefined) return [];
+  const seen = new Set<string>();
+  for (const part of value.split(',')) {
+    const trimmed = part.trim();
+    if (trimmed) seen.add(trimmed);
+  }
+  return [...seen];
+}
+
+/** Split a comma-separated URL value into trimmed, unique, non-empty items. */
+export function parseListParam(
+  value: string | null | undefined,
+): readonly string[] {
+  return splitList(value);
+}
+
+/**
+ * Read a comma-separated multi-value parameter. An old single-value key is still
+ * accepted when the plural key is absent; empty values are ignored and duplicates
+ * collapse in their first-seen order.
+ */
+export function readListParam(
+  params: URLSearchParams,
+  key: string,
+  legacyKey?: string,
+): readonly string[] {
+  const value = params.get(key);
+  if (value !== null) return splitList(value);
+  return legacyKey === undefined ? [] : splitList(params.get(legacyKey));
+}
+
+/** Write a multi-value parameter as comma-separated ids; empty removes it and its legacy key. Page resets. */
+export function writeListParam(
+  params: URLSearchParams,
+  key: string,
+  values: readonly string[],
+  legacyKey?: string,
+): void {
+  params.delete('page');
+  if (legacyKey !== undefined) params.delete(legacyKey);
+  const unique = splitList(values.join(','));
+  if (unique.length === 0) params.delete(key);
+  else params.set(key, unique.join(','));
+}
+
+export interface ListRangeValue {
+  readonly from: string;
+  readonly to: string;
+}
+
+/** Read a two-bound filter (`dateFrom` / `dateTo`, `amountMin` / `amountMax`); missing is empty. */
+export function readRangeParam(
+  params: URLSearchParams,
+  fromKey: string,
+  toKey: string,
+): ListRangeValue {
+  return {
+    from: (params.get(fromKey) ?? '').trim(),
+    to: (params.get(toKey) ?? '').trim(),
+  };
+}
+
+/** Write a two-bound filter; empty bounds are omitted and every change resets the page. */
+export function writeRangeParam(
+  params: URLSearchParams,
+  fromKey: string,
+  toKey: string,
+  range: ListRangeValue,
+): void {
+  params.delete('page');
+  const from = range.from.trim();
+  const to = range.to.trim();
+  if (from) params.set(fromKey, from);
+  else params.delete(fromKey);
+  if (to) params.set(toKey, to);
+  else params.delete(toKey);
+}
+
 /** The query keys a table owns: its page, page size and sorting. A list's return target forwards these. */
 export const TABLE_URL_KEYS = [
   'page',

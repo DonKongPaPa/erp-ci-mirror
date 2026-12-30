@@ -284,3 +284,101 @@ describe('完工入库带出 FQC 可入库数量', () => {
     expect(body.lines[0]).not.toHaveProperty('fqcInspectionLineId');
   });
 });
+
+describe('R-150：FQC 选单弹窗点「筛选」不提交外层表单', () => {
+  async function openFqcPicker(
+    user: ReturnType<typeof userEvent.setup>,
+  ): Promise<HTMLElement> {
+    await user.click(
+      await screen.findByRole('button', { name: text('stockDocs.pickWorkOrder') }, WAIT),
+    );
+    expect(await screen.findByRole('dialog', {}, WAIT)).toBeVisible();
+    return screen.getByRole('dialog');
+  }
+
+  async function showFqcSearch(
+    user: ReturnType<typeof userEvent.setup>,
+  ): Promise<HTMLElement> {
+    const search = screen.queryByRole('textbox', {
+      name: text('stockDocs.pickInspectionSearch'),
+    });
+    if (search !== null) return search;
+    await user.click(
+      await screen.findByRole('button', {
+        name: text('stockDocs.pickWorkOrderGo').replace('{{docNo}}', workOrderRow.docNo),
+      }, WAIT),
+    );
+    return screen.findByRole('textbox', {
+      name: text('stockDocs.pickInspectionSearch'),
+    }, WAIT);
+  }
+
+  it('空表单：点「筛选」不触发外层校验，也不保存', async () => {
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', warehouse);
+    await chooseProductionReceipt(user);
+    await openFqcPicker(user);
+    const search = await showFqcSearch(user);
+    await user.type(search, 'JY-FQC');
+    await user.click(await screen.findByRole('button', { name: text('erp.list.filters') }, WAIT));
+
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'inspections/receivable-for-production' &&
+              call.query?.q === 'JY-FQC',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(screen.queryByText(text('erp.form.required'))).not.toBeInTheDocument();
+    expect(calls('POST', 'stock-docs')).toHaveLength(0);
+  });
+
+  it('已选 FQC：点「筛选」不提交外层表单，已填内容不丢', async () => {
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', warehouse);
+    await chooseProductionReceipt(user);
+    await openFqcPicker(user);
+    await showFqcSearch(user);
+    await user.click(
+      await screen.findByRole('button', {
+        name: text('stockDocs.pickFqc').replace('{{docNo}}', fqc.docNo),
+      }, WAIT),
+    );
+    expect(
+      await screen.findByRole('textbox', {
+        name: text('stockDocs.lineQty').replace('{{row}}', '1'),
+      }, WAIT),
+    ).toHaveValue('7');
+
+    await openFqcPicker(user);
+    const search = await showFqcSearch(user);
+    await user.type(search, 'JY-FQC');
+    await user.click(await screen.findByRole('button', { name: text('erp.list.filters') }, WAIT));
+
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'inspections/receivable-for-production' &&
+              call.query?.q === 'JY-FQC',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(calls('POST', 'stock-docs')).toHaveLength(0);
+    expect(screen.queryByText(text('erp.form.required'))).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: text('actions.close') }));
+    expect(
+      await screen.findByRole('textbox', {
+        name: text('stockDocs.lineQty').replace('{{row}}', '1'),
+      }, WAIT),
+    ).toHaveValue('7');
+  });
+});

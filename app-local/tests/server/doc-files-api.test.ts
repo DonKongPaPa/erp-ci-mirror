@@ -78,6 +78,7 @@ test('上传、绑定到采购订单草稿、详情回 files、持 view 的会�
   });
   expect(order.files).toEqual([{
     id: file.id, name: 'contract.pdf', contentType: 'application/pdf', size: PDF_BYTES.byteLength,
+    category: null,
   }]);
   const stored = await connection.repository<Row>('docFiles').findOne({ filter: { id: file.id } });
   expect(stored?.ownerType).toBe('purchase_order');

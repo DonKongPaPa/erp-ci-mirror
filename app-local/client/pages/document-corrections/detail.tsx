@@ -6,7 +6,9 @@ import { Link, useParams } from 'react-router';
 import {
   CorrectionDetailList,
 } from '#components/erp/correction-records';
+import { CorrectionWithdrawButton } from '#components/erp/correction-withdraw';
 import {
+  correctionApplicant,
   correctionDocHref,
   correctionStatusTone,
   DOCUMENT_CORRECTION_RESOURCE,
@@ -73,6 +75,7 @@ export default function DocumentCorrectionDetailPage(): ReactElement {
     );
 
   const approvalId = item.approvalId;
+  const applicant = correctionApplicant(item);
   return (
     <div data-testid='correction-detail' className='flex flex-col gap-4'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -83,15 +86,21 @@ export default function DocumentCorrectionDetailPage(): ReactElement {
           </StatusBadge>
           <span className='text-sm text-muted-foreground'>{item.docType}</span>
         </div>
-        <Button
-          size='sm'
-          variant='outline'
-          nativeButton={false}
-          data-testid='correction-open-doc'
-          render={<Link to={correctionDocHref(item.docType, item.docId)} />}
-        >
-          {t('documentCorrections.detail.openDoc')}
-        </Button>
+        <span className='flex flex-wrap items-center gap-2'>
+          <CorrectionWithdrawButton
+            correction={item}
+            onWithdrawn={request.reload}
+          />
+          <Button
+            size='sm'
+            variant='outline'
+            nativeButton={false}
+            data-testid='correction-open-doc'
+            render={<Link to={correctionDocHref(item.docType, item.docId)} />}
+          >
+            {t('documentCorrections.detail.openDoc')}
+          </Button>
+        </span>
       </div>
 
       <Card>
@@ -102,8 +111,24 @@ export default function DocumentCorrectionDetailPage(): ReactElement {
           <div className='flex flex-col gap-1'>
             <span className='font-medium'>{t('documentCorrections.fields.applicant')}</span>
             <span data-testid='correction-applicant' className='flex flex-wrap gap-2'>
-              <span>{item.applicant.name}</span>
-              <span className='text-muted-foreground'>{item.applicant.userId}</span>
+              <span>{applicant.name}</span>
+              <span className='text-muted-foreground'>{applicant.userId}</span>
+            </span>
+          </div>
+          <div className='flex flex-col gap-1'>
+            <span className='font-medium'>{t('documentCorrections.fields.applied')}</span>
+            <span>
+              <StatusBadge
+                tone={item.appliedAt ? 'success' : 'neutral'}
+                size='sm'
+                data-testid='correction-applied'
+              >
+                {t(
+                  item.appliedAt
+                    ? 'documentCorrections.records.applied'
+                    : 'documentCorrections.records.recordOnly',
+                )}
+              </StatusBadge>
             </span>
           </div>
           <div className='flex flex-col gap-1'>

@@ -10,17 +10,20 @@ import {
 } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { ListPage } from '#components/erp/list-page';
+import {
+  ActiveFilterChips,
+  ListPage,
+  type FilterChip,
+} from '#components/erp/list-page';
+import { ArchivePicker } from '#components/erp/archive-picker';
 import { SearchSelect, type SearchChoice } from '#components/erp/search-select';
 import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
 
 import type { ChatPanelState } from './chat-panel.js';
-import { ActiveFilterChips, type FilterChip } from './filter-chips.js';
 import { formatDecimal } from './model.js';
 import { pickerLabels } from './picker-labels.js';
-import { ArchivePicker } from './picker.js';
 import {
   BOM_LINES,
   bomSummary,

@@ -1,6 +1,6 @@
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { Pencil } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Link, Outlet, useParams } from 'react-router';
@@ -15,12 +15,14 @@ import { Button } from '#components/ui/button';
 
 import { WorkReportsClient, type WorkReportRow } from './client.js';
 import { workReportErrorText } from './errors.js';
+import { formatDateTime } from '../orders/model.js';
 import { goodRateText, statusText } from './model.js';
 import { WORK_REPORTS_PATH, WORK_REPORTS_RESOURCE } from './page-id.js';
 
 /** 报工详情：已过账只读；草稿可编辑、可过账。没有删除，也没有改过账单数量的入口。 */
 export default function WorkReportDetailPage(): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
   const id = useParams().reportId ?? '';
@@ -142,7 +144,10 @@ export default function WorkReportDetailPage(): ReactElement {
                   ? t('erp.status.active')
                   : t('erp.status.inactive'),
               },
-              { label: t('workReports.fields.reportedAt'), value: row.reportedAt },
+              {
+                label: t('workReports.fields.reportedAt'),
+                value: row.reportedAt ? formatDateTime(row.reportedAt, locale) : null,
+              },
             ]}
           />
 

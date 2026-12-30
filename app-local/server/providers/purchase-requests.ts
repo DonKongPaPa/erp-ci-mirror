@@ -53,6 +53,8 @@ export type PurchaseRequestRuleCode =
   | 'department-inactive'
   | 'dict-code-invalid'
   | 'person-invalid'
+  | 'sales-order-invalid'
+  | 'sales-order-line-invalid'
   | 'approval-failed';
 
 export class PurchaseRequestRuleError extends Error {
@@ -78,6 +80,7 @@ interface RequestRow {
   id: string;
   docNo: string;
   requestDate: string | Date;
+  requiredDate: string | Date | null;
   departmentId: string;
   requesterUserId: string;
   projectCode: string | null;
@@ -90,6 +93,7 @@ interface RequestRow {
   totalQty: string | number | null;
   estimatedTotal: string | number | null;
   shortageQueryId: string | null;
+  salesOrderId: string | null;
   createdById: string;
   createdAt: string | Date;
   updatedAt: string | Date;
@@ -102,6 +106,7 @@ interface LineRow {
   qty: string | number;
   expected_price: string | number | null;
   expected_amount: string | number | null;
+  sales_order_line_id: string | null;
 }
 
 interface ItemRow {
@@ -116,13 +121,19 @@ export interface RequestLineInput {
   readonly itemId: string;
   readonly qty: number;
   readonly expectedPrice?: number | null;
+  /** R-130 第一片：这一行对应的来源销售订单行；可省略。 */
+  readonly salesOrderLineId?: string | null;
 }
 
 export interface CreateRequestInput {
   readonly requestDate?: string;
+  /** R-130 补记：需求日期；不传时带来源的单按确认交期 / 最迟到货日补默认值。 */
+  readonly requiredDate?: string | null;
   readonly departmentId: string;
   /** R-019 波 3 加片二：缺料转出的请购单回链；普通端点不收这个键。 */
   readonly shortageQueryId?: string | null;
+  /** R-130 第一片：来源销售订单的窄引用；可省略。 */
+  readonly salesOrderId?: string | null;
   readonly requesterUserId?: string;
   readonly projectCode?: string;
   readonly customText1?: string;
@@ -133,7 +144,11 @@ export interface CreateRequestInput {
 
 export interface UpdateRequestInput {
   readonly requestDate?: string;
+  /** R-130 补记：改草稿可改或清空需求日期。 */
+  readonly requiredDate?: string | null;
   readonly departmentId?: string;
+  /** R-130 第一片：改单时可以补或清除来源销售订单。 */
+  readonly salesOrderId?: string | null;
   readonly requesterUserId?: string;
   readonly projectCode?: string | null;
   readonly customText1?: string | null;
@@ -152,6 +167,7 @@ export interface RequestListQuery {
   readonly requesterUserId?: string;
   readonly projectCode?: string;
   readonly status?: RequestStatus;
+  readonly salesOrderId?: string;
   readonly from?: string;
   readonly to?: string;
   readonly mine?: boolean;
@@ -165,6 +181,8 @@ export interface RequestLineView {
   readonly qty: number;
   readonly expectedPrice: number | null;
   readonly expectedAmount: number | null;
+  /** R-130 第一片：来源销售订单行；普通行是 null。 */
+  readonly salesOrderLineId: string | null;
   readonly item: {
     readonly id: string;
     readonly code: string;
@@ -178,6 +196,8 @@ export interface PurchaseRequestView {
   readonly id: string;
   readonly docNo: string;
   readonly requestDate: string;
+  /** R-130 补记：需求日期；为空是 null。 */
+  readonly requiredDate: string | null;
   readonly status: RequestStatus;
   readonly department: { readonly id: string; readonly name: string };
   readonly requester: { readonly userId: string; readonly name: string };
@@ -191,6 +211,10 @@ export interface PurchaseRequestView {
   readonly totalQty: number | null;
   readonly estimatedTotal: number | null;
   readonly shortageQueryId: string | null;
+  /** R-130 第一片：来源销售订单的窄引用（只有编号、单号与状态）。 */
+  readonly salesOrderId: string | null;
+  readonly salesOrderNo: string | null;
+  readonly salesOrderStatus: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lines: readonly RequestLineView[];
@@ -221,7 +245,7 @@ const requestIdOf = (actor: PurchaseRequestActor): string => actor.requestId ?? 
 // departmentId 仍命中全局兜底的 /department/，值只记「已修改」；另写一条 deptName
 // 旁证（部门名，不命中 matcher），让审批人看得出改成了哪个部门。
 const EDIT_FIELDS = [
-  'requestDate', 'requesterUserId', 'projectCode', 'customText1', 'customText2',
+  'requestDate', 'requiredDate', 'requesterUserId', 'projectCode', 'customText1', 'customText2',
   'description', 'deptName',
 ] as const;
 const EDIT_SENSITIVE = [] as const;
@@ -348,6 +372,7 @@ export class PurchaseRequestService {
       if (query.requesterUserId !== undefined && row.requesterUserId !== query.requesterUserId) return false;
       if (query.projectCode !== undefined && row.projectCode !== query.projectCode) return false;
       if (query.status !== undefined && row.status !== query.status) return false;
+      if (query.salesOrderId !== undefined && row.salesOrderId !== query.salesOrderId) return false;
       const date = dayString(row.requestDate ?? new Date(0));
       if (query.from !== undefined && date < query.from) return false;
       if (query.to !== undefined && date > query.to) return false;
@@ -373,19 +398,29 @@ export class PurchaseRequestService {
     if (input.projectCode !== undefined && input.projectCode !== null) {
       await this.checkProject(input.projectCode);
     }
+    const sourceOrder = await this.requireSalesOrder(knex, input.salesOrderId);
+    const requiredDate = input.requiredDate !== undefined
+      ? input.requiredDate
+      : input.salesOrderId !== undefined && input.salesOrderId !== null
+        ? await this.defaultRequiredDate(knex, input.salesOrderId)
+        : null;
     const id = randomUUID();
     const now = new Date();
     await this.database.connection().transaction(async (tx) => {
       const txKnex = await this.knex(tx);
-      await this.insertHeader(tx, id, input, actor, now);
+      await this.insertHeader(tx, id, { ...input, requiredDate }, actor, now);
       const stored = await txKnex<{ doc_no: string }>('purchase_requests')
         .select('doc_no').where('id', id).first();
       await recordOperation(txKnex, opActor(actor), {
         docType: 'purchaseRequests', docId: id, docNo: stored?.doc_no ?? null,
         action: 'create', requestId: requestIdOf(actor),
+        ...(sourceOrder === undefined
+          ? {}
+          : { reason: `由销售订单 ${sourceOrder.order_no} 提请购` }),
         whitelist: EDIT_FIELDS, sensitiveFields: EDIT_SENSITIVE,
         changeSummary: { changed: [
           { field: 'requestDate', after: input.requestDate ?? today() },
+          ...(requiredDate === null ? [] : [{ field: 'requiredDate', after: requiredDate }]),
           { field: 'departmentId', after: input.departmentId },
           { field: 'requesterUserId', after: input.requesterUserId ?? actor.id },
           ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', after: input.projectCode }]),
@@ -424,6 +459,7 @@ export class PurchaseRequestService {
         qty: line.qty,
         expected_price: null,
         expected_amount: null,
+        sales_order_line_id: line.salesOrderLineId ?? null,
       });
     }
     const totalQty = lines.reduce((sum, line) => sum + line.qty, 0);
@@ -444,6 +480,7 @@ export class PurchaseRequestService {
       id,
       doc_no: await this.codes.nextCode(tx, CODE_PREFIXES.purchaseRequest),
       request_date: input.requestDate ?? today(),
+      required_date: input.requiredDate ?? null,
       department_id: input.departmentId,
       requester_user_id: input.requesterUserId ?? actor.id,
       project_code: nullable(input.projectCode),
@@ -456,6 +493,7 @@ export class PurchaseRequestService {
       total_qty: null,
       estimated_total: null,
       shortage_query_id: input.shortageQueryId ?? null,
+      sales_order_id: input.salesOrderId ?? null,
       created_by_id: actor.id,
       created_at: now,
       updated_at: now,
@@ -476,8 +514,13 @@ export class PurchaseRequestService {
     if (input.projectCode !== undefined && input.projectCode !== null) {
       await this.checkProject(input.projectCode);
     }
+    if (input.salesOrderId !== undefined && input.salesOrderId !== null) {
+      await this.requireSalesOrder(knex, input.salesOrderId);
+    }
     const values: Record<string, unknown> = { updated_at: new Date() };
     if (input.requestDate !== undefined) values.request_date = input.requestDate;
+    if (input.requiredDate !== undefined) values.required_date = input.requiredDate;
+    if (input.salesOrderId !== undefined) values.sales_order_id = input.salesOrderId;
     if (input.departmentId !== undefined) values.department_id = input.departmentId;
     if (input.requesterUserId !== undefined) values.requester_user_id = input.requesterUserId;
     if (input.projectCode !== undefined) values.project_code = input.projectCode;
@@ -494,6 +537,11 @@ export class PurchaseRequestService {
         : await txKnex<{ title: string }>('departments').select('title').where('id', input.departmentId).first();
       const changed = [
         ...(input.requestDate === undefined ? [] : [{ field: 'requestDate', before: dayString(row.requestDate), after: input.requestDate }]),
+        ...(input.requiredDate === undefined ? [] : [{
+          field: 'requiredDate',
+          before: row.requiredDate === null || row.requiredDate === undefined ? null : dayString(row.requiredDate),
+          after: input.requiredDate,
+        }]),
         ...(input.departmentId === undefined ? [] : [{ field: 'departmentId', before: row.departmentId, after: input.departmentId }]),
         ...(input.departmentId === undefined ? [] : [{ field: 'deptName', before: oldDept?.title ?? row.departmentId, after: newDept?.title ?? input.departmentId }]),
         ...(input.requesterUserId === undefined ? [] : [{ field: 'requesterUserId', before: row.requesterUserId, after: input.requesterUserId }]),
@@ -530,6 +578,7 @@ export class PurchaseRequestService {
     if (input.lines.length === 0) fail('line-invalid');
     const knex = await this.knex();
     await this.checkItems(knex, input.lines);
+    await this.checkSalesOrderLines(knex, row.salesOrderId ?? null, input.lines);
     const existing = await knex<{ item_id: string }>('purchase_request_lines')
       .where('request_id', id).select('item_id');
     const combined = input.replace === false
@@ -561,6 +610,7 @@ export class PurchaseRequestService {
           qty: line.qty,
           expected_price: line.expectedPrice ?? null,
           expected_amount: expectedAmount,
+          sales_order_line_id: line.salesOrderLineId ?? null,
         });
       }
       const all = await txKnex<LineRow>('purchase_request_lines').where('request_id', id);
@@ -725,6 +775,7 @@ export class PurchaseRequestService {
       const locked = await txKnex<{
         status: string; description: string;
         project_code: string | null; converted_order_id: string | null;
+        required_date: string | Date | null;
       }>('purchase_requests').where('id', id).forUpdate().first();
       if (locked === undefined) fail('not-found');
       if (locked.converted_order_id !== null) fail('converted');
@@ -732,6 +783,10 @@ export class PurchaseRequestService {
       orderId = randomUUID();
       const now = new Date();
       const orderNo = await this.codes.nextCode(tx, CODE_PREFIXES.purchaseOrder);
+      // R-130 补记：需求日期带到采购订单的头与行；请购单为空时两处仍为空。
+      const requiredDate = locked.required_date === null || locked.required_date === undefined
+        ? null
+        : dayString(locked.required_date);
       await txKnex('purchase_orders').insert({
         id: orderId,
         order_no: orderNo,
@@ -751,7 +806,7 @@ export class PurchaseRequestService {
         tax_excluded_total: null,
         tax_total: null,
         payable_total: null,
-        latest_delivery_date: null,
+        latest_delivery_date: requiredDate,
         created_at: now,
         updated_at: now,
       });
@@ -769,7 +824,7 @@ export class PurchaseRequestService {
           tax_excluded_amount: null,
           tax_amount: null,
           tax_included_amount: null,
-          delivery_date: null,
+          delivery_date: requiredDate,
           note: null,
         });
       }
@@ -813,6 +868,80 @@ export class PurchaseRequestService {
       .where('approval_id', event.approvalId)
       .where('status', 'approving')
       .update({ status: event.status, updated_at: new Date() });
+  }
+
+  /**
+   * R-130 补记：带来源新建时的需求日期默认值，口径与 R-064 订单总台账一致 ——
+   * 最新一条已确认评审的确认交期，没有就取销售订单的最迟到货日，两者都没有则留空。
+   */
+  private async defaultRequiredDate(knex: Knex, salesOrderId: string): Promise<string | null> {
+    const confirmed = await knex<{
+      sales_order_id: string;
+      kind: string;
+      status: string;
+      confirmed_delivery_date: string | Date | null;
+      confirmed_at: string | Date | null;
+      created_at: string | Date;
+    }>('order_reviews')
+      .select('confirmed_delivery_date', 'confirmed_at', 'created_at')
+      .where({ sales_order_id: salesOrderId, kind: 'sales', status: 'confirmed' });
+    const stamp = (value: string | Date | null): number =>
+      value === null || value === undefined ? 0 : new Date(value).getTime();
+    const latest = confirmed.sort((left, right) =>
+      stamp(right.confirmed_at ?? right.created_at) - stamp(left.confirmed_at ?? left.created_at),
+    )[0];
+    if (latest?.confirmed_delivery_date !== null && latest?.confirmed_delivery_date !== undefined) {
+      return dayString(latest.confirmed_delivery_date);
+    }
+    const order = await knex<{ id: string; latest_delivery_date: string | Date | null }>('sales_orders')
+      .select('latest_delivery_date').where({ id: salesOrderId }).first();
+    return order?.latest_delivery_date === null || order?.latest_delivery_date === undefined
+      ? null
+      : dayString(order.latest_delivery_date);
+  }
+
+  /**
+   * R-130 第一片：来源销售订单必须是存在且未取消的订单。
+   * 返回值给建单操作记录取单号；没给来源时返回 undefined。
+   */
+  private async requireSalesOrder(
+    knex: Knex,
+    salesOrderId: string | null | undefined,
+  ): Promise<{ readonly id: string; readonly order_no: string } | undefined> {
+    if (salesOrderId === undefined || salesOrderId === null) return undefined;
+    const row = await knex<{ id: string; order_no: string; status: string }>('sales_orders')
+      .select('id', 'order_no', 'status').where({ id: salesOrderId }).first();
+    if (row === undefined || row.status === 'cancelled') {
+      fail('sales-order-invalid', salesOrderId);
+    }
+    return { id: row.id, order_no: row.order_no };
+  }
+
+  /** 每行的 salesOrderLineId 必须属于表头那张来源订单；没给表头来源时带行来源一律被拒。 */
+  private async checkSalesOrderLines(
+    knex: Knex,
+    salesOrderId: string | null,
+    lines: readonly RequestLineInput[],
+  ): Promise<void> {
+    const violations: LineViolation[] = [];
+    let hasSourceLine = false;
+    for (const [index, line] of lines.entries()) {
+      if (line.salesOrderLineId === undefined || line.salesOrderLineId === null) continue;
+      hasSourceLine = true;
+      if (salesOrderId === null) {
+        violations.push({ line: index + 1, field: 'salesOrderLineId' });
+        continue;
+      }
+      const found = await knex<{ id: string; order_id: string }>('sales_order_lines')
+        .select('order_id').where({ id: line.salesOrderLineId }).first();
+      if (found === undefined || found.order_id !== salesOrderId) {
+        violations.push({ line: index + 1, field: 'salesOrderLineId' });
+      }
+    }
+    if (!hasSourceLine) return;
+    if (salesOrderId === null) fail('sales-order-line-invalid', undefined, violations);
+    await this.requireSalesOrder(knex, salesOrderId);
+    if (violations.length > 0) fail('sales-order-line-invalid', undefined, violations);
   }
 
   private async checkDepartment(knex: Knex, departmentId: string): Promise<void> {
@@ -871,6 +1000,7 @@ export class PurchaseRequestService {
       id: view.id,
       docNo: view.docNo,
       requestDate: view.requestDate,
+      requiredDate: view.requiredDate,
       department: view.department,
       requester: view.requester,
       projectCode: view.projectCode,
@@ -880,6 +1010,7 @@ export class PurchaseRequestService {
       description: view.description,
       totalQty: view.totalQty,
       estimatedTotal: view.estimatedTotal,
+      ...(view.salesOrderNo === null ? {} : { salesOrderNo: view.salesOrderNo }),
       lines: view.lines,
       files: view.files,
       approvers: [...approvers],
@@ -892,7 +1023,7 @@ export class PurchaseRequestService {
     withLines = true,
   ): Promise<PurchaseRequestView> {
     const knex = await this.knex(connection);
-    const [department, requester, dict, lineRows, files] = await Promise.all([
+    const [department, requester, dict, lineRows, files, salesOrder] = await Promise.all([
       knex<{ id: string; title: string }>('departments')
         .select('id', 'title').where({ id: row.departmentId }).first(),
       knex<{ id: string; name: string }>('user')
@@ -907,6 +1038,10 @@ export class PurchaseRequestService {
       withLines
         ? this.docFiles.filesOf(knex, 'purchase_request', row.id)
         : Promise.resolve([] as DocFileView[]),
+      row.salesOrderId === null
+        ? Promise.resolve(undefined)
+        : knex<{ id: string; order_no: string; status: string }>('sales_orders')
+          .select('order_no', 'status').where({ id: row.salesOrderId }).first(),
     ]);
     let lines: RequestLineView[] = [];
     if (lineRows.length > 0) {
@@ -924,6 +1059,7 @@ export class PurchaseRequestService {
           qty: num(line.qty),
           expectedPrice: line.expected_price === null ? null : num(line.expected_price),
           expectedAmount: line.expected_amount === null ? null : num(line.expected_amount),
+          salesOrderLineId: line.sales_order_line_id ?? null,
           item: item === undefined
             ? { id: line.item_id, code: '', name: '', spec: null, unitCode: '' }
             : { id: item.id, code: item.code, name: item.name, spec: item.spec, unitCode: item.unit_code },
@@ -934,6 +1070,9 @@ export class PurchaseRequestService {
       id: row.id,
       docNo: row.docNo,
       requestDate: dayString(row.requestDate),
+      requiredDate: row.requiredDate === null || row.requiredDate === undefined
+        ? null
+        : dayString(row.requiredDate),
       status: row.status,
       department: { id: row.departmentId, name: department?.title ?? '' },
       requester: { userId: row.requesterUserId, name: requester?.name ?? row.requesterUserId },
@@ -947,6 +1086,9 @@ export class PurchaseRequestService {
       totalQty: row.totalQty === null ? null : num(row.totalQty),
       estimatedTotal: row.estimatedTotal === null ? null : num(row.estimatedTotal),
       shortageQueryId: row.shortageQueryId ?? null,
+      salesOrderId: row.salesOrderId ?? null,
+      salesOrderNo: salesOrder?.order_no ?? null,
+      salesOrderStatus: salesOrder?.status ?? null,
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt),
       lines,

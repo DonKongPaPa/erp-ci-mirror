@@ -9,11 +9,14 @@ import { errorText, type Translate } from '#components/erp/messages';
 const MESSAGES: Readonly<Record<string, string>> = {
   INSPECTION_NOT_FOUND: 'inspections.errors.notFound',
   INSPECTION_NOT_PENDING: 'inspections.errors.notPending',
+  INSPECTION_NOT_COMPLETED: 'inspections.errors.notCompleted',
+  INSPECTION_REFERENCED: 'inspections.errors.referenced',
   INSPECTION_SOURCE_INVALID: 'inspections.errors.sourceInvalid',
   INSPECTION_RELEASABLE_EXCEED: 'inspections.errors.releasableExceed',
   INSPECTION_VERDICT_INVALID: 'inspections.errors.verdictInvalid',
   FQC_NOT_RELEASABLE: 'inspections.errors.fqcNotReleasable',
   FQC_RELEASABLE_EXCEED: 'inspections.errors.fqcReleasableExceed',
+  FQC_RECEIVED_EXCEED: 'inspections.errors.fqcReceivedExceed',
   IQC_ORDER_INVALID: 'inspections.errors.orderInvalid',
 };
 

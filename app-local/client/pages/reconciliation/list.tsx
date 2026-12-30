@@ -14,6 +14,7 @@ import { PersonSelectFilter } from '#components/erp/person-select';
 import { useEntityList } from '#components/erp/list-state';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { Input } from '#components/ui/input';
+import { RecordCardDetails, RecordCardShell } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 
@@ -44,6 +45,7 @@ interface ListRow {
   readonly invoiceStatus?: 'unsettled' | 'partial' | 'settled';
   readonly totalAmount?: number;
   readonly periodAmount?: number;
+  readonly isRefund?: boolean;
   /** 列表回包上的两个核销金额（逐单 settled_amount 汇总到对账头）；本侧重取其中一个。 */
   readonly reconciledIncomeAmount?: number;
   readonly reconciledPaidAmount?: number;
@@ -112,7 +114,14 @@ export function ReconciliationListPage({ kind }: {
     const cols: ColumnDef<ListRow>[] = [
       {
         id: 'docNo', header: t('reconciliation.docNo'),
-        cell: ({ row }) => <RecordLink to={to(row.original)}>{row.original.docNo}</RecordLink>,
+        cell: ({ row }) => (
+          <span className='inline-flex flex-wrap items-center gap-2'>
+            <RecordLink to={to(row.original)}>{row.original.docNo}</RecordLink>
+            {kind.group === 'doc' && row.original.isRefund ? (
+              <span className='text-xs font-medium text-destructive'>{t('reconciliation.refund')}</span>
+            ) : null}
+          </span>
+        ),
       },
       {
         id: 'date', header: t(kind.group === 'recon' ? 'reconciliation.reconDate' : 'reconciliation.date'),
@@ -132,9 +141,10 @@ export function ReconciliationListPage({ kind }: {
         ),
         cell: ({ row }) => {
           const value = row.original.reconDate ? row.original.periodAmount : row.original.totalAmount;
+          const refund = kind.group === 'doc' && kind.id === 'income' && row.original.isRefund === true;
           return (
-            <span className='tabular-nums text-right'>
-              {typeof value === 'number' ? formatAmount(value, locale) : <Dash />}
+            <span className={refund ? 'tabular-nums text-right text-destructive' : 'tabular-nums text-right'}>
+              {typeof value === 'number' ? `${refund ? '-' : ''}${formatAmount(value, locale)}` : <Dash />}
             </span>
           );
         },
@@ -245,35 +255,73 @@ export function ReconciliationListPage({ kind }: {
   const renderCard = (row: Row<ListRow>) => {
     const record = row.original;
     const value = record.reconDate ? record.periodAmount : record.totalAmount;
+    const refund = kind.group === 'doc' && kind.id === 'income' && record.isRefund === true;
     const settled = kind.group === 'recon' ? settledOf(kind, record) : undefined;
+    const partnerLabel = t(kind.group === 'recon' && kind.id === 'receivable'
+      ? 'reconciliation.customer' : kind.group === 'recon' ? 'reconciliation.supplier' : 'reconciliation.customer');
+    const dateLabel = t(kind.group === 'recon' ? 'reconciliation.reconDate' : 'reconciliation.date');
+    const amountLabel = t(kind.group === 'recon' ? 'reconciliation.periodAmount' : 'reconciliation.totalAmount');
+    const amountValue = typeof value === 'number'
+      ? `${refund ? '-' : ''}${formatAmount(value, locale)}`
+      : <Dash />;
     return (
-      <article aria-label={record.docNo} className='flex flex-col gap-1 text-sm'>
-        <RecordLink to={to(record)}>{record.docNo}</RecordLink>
-        <span className='text-muted-foreground'>
-          {record.reconDate ?? record.date ?? <Dash />}
+      <RecordCardShell
+        to={to(record)}
+        data-slot='record-card'
+        aria-label={record.docNo}
+        className='flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-4 text-sm'
+      >
+        <span className='flex flex-wrap items-center gap-2'>
+          <RecordLink to={to(record)}>{record.docNo}</RecordLink>
+          {refund ? <span className='text-xs font-medium text-destructive'>{t('reconciliation.refund')}</span> : null}
         </span>
-        <span>{partnerNameOf(kind, record) || <Dash />}</span>
-        <span className='tabular-nums text-right'>
-          {typeof value === 'number' ? formatAmount(value, locale) : <Dash />}
-        </span>
-        <DocStatusBadge status={record.status} />
-        {kind.group === 'recon' ? (
-          <>
-            <span className='tabular-nums text-right'>
-              {t(kind.amountOneLabel)}: {' '}
-              {typeof settled?.amount === 'number'
-                ? formatAmount(settled.amount, locale) : <Dash />}
-            </span>
-            {settled?.status ? <ReconStatusBadge status={settled.status} /> : null}
-            <span className='tabular-nums text-right'>
-              {t(kind.amountTwoLabel)}: {' '}
-              {typeof record.reconciledInvoiceAmount === 'number'
-                ? formatAmount(record.reconciledInvoiceAmount, locale) : <Dash />}
-            </span>
-            {record.invoiceStatus ? <ReconStatusBadge status={record.invoiceStatus} /> : null}
-          </>
-        ) : null}
-      </article>
+        <RecordCardDetails
+          fields={[
+            { label: dateLabel, value: record.reconDate ?? record.date ?? <Dash /> },
+            { label: partnerLabel, value: partnerNameOf(kind, record) || <Dash /> },
+            {
+              label: amountLabel,
+              value: (
+                <span className={refund ? 'tabular-nums text-destructive' : 'tabular-nums'}>
+                  {amountValue}
+                </span>
+              ),
+            },
+            { label: t('erp.fields.status'), value: <DocStatusBadge status={record.status} /> },
+            ...(kind.group === 'recon'
+              ? [
+                  {
+                    label: t(kind.amountOneLabel),
+                    value: (
+                      <span className='tabular-nums'>
+                        {typeof settled?.amount === 'number'
+                          ? formatAmount(settled.amount, locale) : <Dash />}
+                      </span>
+                    ),
+                  },
+                  {
+                    label: t(kind.id === 'receivable' ? 'reconciliation.incomeStatus' : 'reconciliation.paidStatus'),
+                    value: settled?.status ? <ReconStatusBadge status={settled.status} /> : <Dash />,
+                  },
+                  {
+                    label: t(kind.amountTwoLabel),
+                    value: (
+                      <span className='tabular-nums'>
+                        {typeof record.reconciledInvoiceAmount === 'number'
+                          ? formatAmount(record.reconciledInvoiceAmount, locale) : <Dash />}
+                      </span>
+                    ),
+                  },
+                  {
+                    label: t('reconciliation.invoiceStatus'),
+                    value: record.invoiceStatus
+                      ? <ReconStatusBadge status={record.invoiceStatus} /> : <Dash />,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </RecordCardShell>
     );
   };
   const labels: Readonly<Record<string, string>> = {
@@ -308,6 +356,7 @@ export function ReconciliationListPage({ kind }: {
         : undefined}
     >
       <DataTable<ListRow>
+        rowLink={(row) => (list.skeleton ? undefined : `${kind.base}/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={list.skeleton ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), writable) : columns}
         data={list.skeleton ? skeletonRows<ListRow>(SKELETON_ROW_COUNT) : list.rows}
         getRowId={(row, index) => (list.skeleton ? `skeleton-${index}` : row.id)}

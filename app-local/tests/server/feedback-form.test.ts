@@ -120,6 +120,23 @@ interface FeedbackRow extends Record<string, unknown> {
   content: string;
 }
 
+interface FeedbackProgress {
+  status: string;
+  stage: 'needs-review' | 'dispatched' | 'discarded' | null;
+  screening: {
+    outcome: string;
+    summary: string | null;
+    createdAt: string;
+  } | null;
+  ticket: {
+    code: string;
+    state: string;
+    assigneeName: string | null;
+    resolution: string | null;
+    closedAt: string | null;
+  } | null;
+}
+
 interface FeedbackBody {
   data: FeedbackRow & {
     attachments?: unknown[];
@@ -130,6 +147,7 @@ interface FeedbackBody {
     discardedBy?: string | null;
     screening?: Record<string, unknown>;
     ticket?: Record<string, unknown> | null;
+    progress?: FeedbackProgress | null;
   };
 }
 
@@ -198,6 +216,9 @@ const getFeedbacks = (session: TestSession, query = '') =>
 
 const getMine = (session: TestSession, query = '') =>
   session.fetch(`/quality/feedbacks/mine${query}`, { headers: jsonHeaders() });
+
+const getMineOne = (session: TestSession, id: string) =>
+  session.fetch(`/quality/feedbacks/mine/${id}`, { headers: jsonHeaders() });
 
 const getOne = (session: TestSession, id: string) =>
   session.fetch(`/quality/feedbacks/${id}`, { headers: jsonHeaders() });
@@ -683,9 +704,10 @@ test('R-026 8/9/11: 三个入口同形；投递写 open、提交人为空、空�
     );
   }
   expect(Object.keys(machine.data.message).sort()).toEqual([
-    'attachmentIds', 'batchNo', 'channel', 'content', 'createdAt', 'customerName',
-    'externalId', 'id', 'model', 'productName', 'rawContentType', 'receivedAt',
-    'senderContact', 'senderName', 'status', 'updatedAt',
+    'attachmentIds', 'batchNo', 'bizDocNo', 'bizDocType', 'channel', 'content',
+    'createdAt', 'customerName', 'externalId', 'id', 'model', 'productName',
+    'rawContentType', 'receivedAt', 'senderContact', 'senderGroupId',
+    'senderName', 'status', 'updatedAt',
   ].sort());
   expect(machine.data.message).toMatchObject({
     customerName: '客户甲', productName: '产品甲', model: '型号甲',
@@ -785,6 +807,364 @@ test('R-026 13: 只持提交反馈的人只看得到自己的单，维护端点�
     data: FeedbackRow[];
   };
   expect(mineOfOther.data.map((row) => row.id)).not.toContain(otherId);
+});
+
+test('R-026 进度 1: 提交人读自己详情只读且不带内部列，别人的 404，无提交权 403', async ({
+  app,
+  testApp,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  await createUser(admin, 'r026p-detail-owner', { app: ['staff'] });
+  await createUser(admin, 'r026p-detail-other', { app: ['staff'] });
+  await createUser(admin, 'r026p-detail-maintain', { app: ['quality_inspector'] });
+  const owner = await signInAs(testApp, 'r026p-detail-owner');
+  const other = await signInAs(testApp, 'r026p-detail-other');
+  const maintainer = await signInAs(testApp, 'r026p-detail-maintain');
+  const authz = app.container.resolve(authorizationToken);
+  const deptOnly = await createUser(admin, 'r026p-detail-deptonly', {
+    app: ['dept_manager'],
+  });
+  await authz.permissionSets.revoke(`user:${deptOnly.id}:staff`);
+  const deptOnlySession = await signInAs(testApp, 'r026p-detail-deptonly');
+
+  const id = ((await expectJson(
+    await postFeedback(owner, {
+      channel: 'proxy',
+      customerName: '自有客户',
+      productName: '自有产品',
+      content: '提交人自己的原话',
+    }),
+    201,
+  )) as FeedbackBody).data.id;
+  // 内部备注由维护端点写入；提交人的详情响应里不能出现它。
+  await expectJson(
+    await patchOne(maintainer, id, { note: '内部备注-不应泄露' }),
+    200,
+  );
+
+  const detail = (await expectJson(
+    await getMineOne(owner, id),
+    200,
+  )) as FeedbackBody;
+  expect(detail.data.id).toBe(id);
+  expect(detail.data.content).toBe('提交人自己的原话');
+  expect(detail.data.customerName).toBe('自有客户');
+  expect(detail.data).not.toHaveProperty('note');
+  expect(detail.data).not.toHaveProperty('discardedBy');
+  expect(detail.data).not.toHaveProperty('screening');
+  expect(detail.data).toHaveProperty('attachments');
+  expect(detail.data.progress, '提交人详情要带进度').toBeTruthy();
+  expect(detail.data.progress?.screening, '未处理的新单有初筛草稿').toBeTruthy();
+  expect(Object.keys(detail.data.progress?.screening ?? {}).sort()).toEqual([
+    'createdAt',
+    'outcome',
+    'summary',
+  ]);
+  expect(detail.data.progress?.screening).not.toHaveProperty('evidence');
+  expect(detail.data.progress?.screening).not.toHaveProperty('modelName');
+  const text = JSON.stringify(detail);
+  expect(text).not.toContain('内部备注-不应泄露');
+  expect(text).not.toContain('rule-baseline');
+  expect(text).not.toContain('evidence');
+
+  await expectError(
+    await getMineOne(other, id),
+    404,
+    'FEEDBACK_NOT_FOUND',
+  );
+  await expectError(
+    await getMineOne(deptOnlySession, id),
+    403,
+    'AUTHORIZATION_DENIED',
+  );
+  // 原来的维护详情仍只给维护权；提交人走自己的只读路径，不放宽维护端点。
+  await expectError(
+    await getOne(owner, id),
+    403,
+    'AUTHORIZATION_DENIED',
+  );
+});
+
+test('R-026 进度 2: mine 的进度字段在未初筛、待复核、已派单、已关闭、已丢弃五个阶段的值', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  await createUser(admin, 'r026p-stages-submitter', { app: ['staff'] });
+  const assignee = await createUser(admin, 'r026p-stages-assignee', {
+    app: ['staff'],
+  });
+  const submitter = await signInAs(testApp, 'r026p-stages-submitter');
+
+  const post = async (content: string) =>
+    ((await expectJson(await postFeedback(submitter, { content }), 201)) as FeedbackBody)
+      .data.id;
+
+  const unscreened = await post('未初筛的单');
+  await connection
+    .repository('fqcScreenings')
+    .deleteMany({ filter: { messageId: unscreened } });
+
+  const pending = await post('待复核的单');
+  await connection.repository('fqcScreenings').updateMany({
+    filter: { messageId: pending },
+    values: {
+      outcome: 'needs-review',
+      summary: '待复核的一句话说明',
+      evidence: ['内部推理-不应泄露'],
+    },
+  });
+
+  const active = await post('已派单未关闭的单');
+  const activeScreening = await screeningOf(connection, active);
+  await connection.repository('fqcScreenings').updateMany({
+    filter: { messageId: active },
+    values: { outcome: 'reviewed', summary: '已派单的一句话说明' },
+  });
+  await connection.repository('fqcTickets').createOne({
+    values: {
+      id: randomUUID(),
+      code: 'R026-P-OPEN',
+      title: '演示单',
+      description: '内部工单正文-不应泄露',
+      sourceMessageId: active,
+      screeningId: String(activeScreening!.id),
+      category: 'dimension',
+      severity: 'major',
+      assigneeId: assignee.id,
+      state: 'in_progress',
+      resolution: null,
+      closedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  });
+
+  const closed = await post('已关闭的单');
+  const closedScreening = await screeningOf(connection, closed);
+  const closedAt = new Date('2026-03-04T05:06:07.000Z');
+  await connection.repository('fqcScreenings').updateMany({
+    filter: { messageId: closed },
+    values: { outcome: 'reviewed', summary: '已关闭的一句话说明' },
+  });
+  await connection.repository('fqcTickets').createOne({
+    values: {
+      id: randomUUID(),
+      code: 'R026-P-CLOSED',
+      title: '演示单',
+      description: '内部工单正文-不应泄露',
+      sourceMessageId: closed,
+      screeningId: String(closedScreening!.id),
+      category: 'dimension',
+      severity: 'major',
+      assigneeId: assignee.id,
+      state: 'closed',
+      resolution: '已处理：更换模具',
+      closedAt,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+  });
+
+  const discarded = await post('已丢弃的单');
+  await connection.repository('fqcMessages').updateMany({
+    filter: { id: discarded },
+    values: {
+      status: 'discarded',
+      discardedAt: new Date(),
+      discardReason: 'not-defect',
+      note: '内部备注-不应泄露',
+    },
+  });
+
+  const mine = (await expectJson(
+    await getMine(submitter, '?pageSize=100'),
+    200,
+  )) as { data: FeedbackBody['data'][] };
+  const byId = new Map(mine.data.map((row) => [row.id, row]));
+  expect(byId.size, '五张单都应在「我的反馈」里').toBeGreaterThanOrEqual(5);
+
+  // 未初筛：没有初筛行与工单，进度为空。
+  expect(byId.get(unscreened)?.progress).toEqual({
+    status: 'open',
+    stage: null,
+    screening: null,
+    ticket: null,
+  });
+
+  // 待复核：初筛一句话说明与初筛时间。
+  expect(byId.get(pending)?.progress).toMatchObject({
+    status: 'open',
+    stage: 'needs-review',
+    screening: {
+      outcome: 'needs-review',
+      summary: '待复核的一句话说明',
+    },
+    ticket: null,
+  });
+  expect(typeof byId.get(pending)?.progress?.screening?.createdAt).toBe('string');
+
+  // 已派单（工单处理中）：工单状态与经办人姓名。
+  expect(byId.get(active)?.progress).toMatchObject({
+    status: 'open',
+    stage: 'dispatched',
+    screening: { outcome: 'reviewed', summary: '已派单的一句话说明' },
+    ticket: {
+      code: 'R026-P-OPEN',
+      state: 'in_progress',
+      assigneeName: 'r026p-stages-assignee',
+      resolution: null,
+      closedAt: null,
+    },
+  });
+
+  // 已关闭：处理结论与关闭时间都在。
+  const closedProgress = byId.get(closed)?.progress;
+  expect(closedProgress).toMatchObject({
+    status: 'open',
+    stage: 'dispatched',
+    ticket: {
+      code: 'R026-P-CLOSED',
+      state: 'closed',
+      assigneeName: 'r026p-stages-assignee',
+      resolution: '已处理：更换模具',
+    },
+  });
+  expect(new Date(closedProgress?.ticket?.closedAt ?? 0).getTime()).toBe(
+    closedAt.getTime(),
+  );
+
+  // 已丢弃：进度显示已丢弃。
+  expect(byId.get(discarded)?.progress).toMatchObject({
+    status: 'discarded',
+    stage: 'discarded',
+  });
+
+  // 进度里没有内部备注、推理、工单正文、经办人账号或邮箱。
+  const text = JSON.stringify(mine);
+  for (const hidden of [
+    '内部推理-不应泄露',
+    '内部工单正文-不应泄露',
+    '内部备注-不应泄露',
+    'r026pstagesassignee',
+    '@example.test',
+    'rule-baseline',
+  ]) {
+    expect(text, `响应里不该出现 ${hidden}`).not.toContain(hidden);
+  }
+  for (const row of mine.data) {
+    expect(row).not.toHaveProperty('note');
+    expect(row).not.toHaveProperty('discardedBy');
+    expect(row).not.toHaveProperty('screening');
+    if (row.progress?.screening) {
+      expect(Object.keys(row.progress.screening).sort()).toEqual([
+        'createdAt',
+        'outcome',
+        'summary',
+      ]);
+    }
+  }
+});
+
+test('R-026 进度 3: 我的反馈按进度筛选（全部 / 待复核 / 处理中 / 已关闭），分页前过滤', async ({
+  testApp,
+  connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  await createUser(admin, 'r026p-filter-submitter', { app: ['staff'] });
+  const submitter = await signInAs(testApp, 'r026p-filter-submitter');
+  const post = async (content: string) =>
+    ((await expectJson(await postFeedback(submitter, { content }), 201)) as FeedbackBody)
+      .data.id;
+  const addTicket = async (messageId: string, code: string, state: string) => {
+    const screening = await screeningOf(connection, messageId);
+    await connection.repository('fqcScreenings').updateMany({
+      filter: { messageId },
+      values: { outcome: 'reviewed' },
+    });
+    await connection.repository('fqcTickets').createOne({
+      values: {
+        id: randomUUID(),
+        code,
+        title: '演示单',
+        description: '内部工单正文',
+        sourceMessageId: messageId,
+        screeningId: String(screening!.id),
+        category: 'dimension',
+        severity: 'major',
+        state,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    });
+  };
+
+  const pendingA = await post('待复核 A');
+  const pendingB = await post('待复核 B');
+  for (const id of [pendingA, pendingB]) {
+    await connection.repository('fqcScreenings').updateMany({
+      filter: { messageId: id },
+      values: { outcome: 'needs-review' },
+    });
+  }
+  const active = await post('处理中');
+  await addTicket(active, 'R026-P-FILTER-ACTIVE', 'open');
+  const closed = await post('已关闭');
+  await addTicket(closed, 'R026-P-FILTER-CLOSED', 'closed');
+  const discarded = await post('已丢弃');
+  await connection.repository('fqcMessages').updateMany({
+    filter: { id: discarded },
+    values: { status: 'discarded', discardedAt: new Date(), discardReason: 'other' },
+  });
+
+  const query = async (qs: string) =>
+    (await expectJson(await getMine(submitter, `?${qs}&pageSize=100`), 200)) as {
+      data: FeedbackBody['data'][];
+      meta: { total: number; page: number; pageSize: number };
+    };
+
+  const all = await query('');
+  const allIds = all.data.map((row) => row.id);
+  for (const id of [pendingA, pendingB, active, closed, discarded]) {
+    expect(allIds).toContain(id);
+  }
+
+  const pendingResult = await query('progress=pending-review');
+  expect(pendingResult.data.map((row) => row.id).sort()).toEqual(
+    [pendingA, pendingB].sort(),
+  );
+  expect(pendingResult.meta.total).toBe(2);
+
+  const inProgressResult = await query('progress=in-progress');
+  expect(inProgressResult.data.map((row) => row.id)).toEqual([active]);
+  expect(inProgressResult.meta.total).toBe(1);
+
+  const closedResult = await query('progress=closed');
+  expect(closedResult.data.map((row) => row.id)).toEqual([closed]);
+  expect(closedResult.meta.total).toBe(1);
+  // 已丢弃的单没有工单，不混进「已关闭」，只在「全部」里。
+  expect(closedResult.data.map((row) => row.id)).not.toContain(discarded);
+
+  // 过滤在分页之前：total 是过滤后的条数，两页合起来不重不漏。
+  const firstPage = (await expectJson(
+    await getMine(submitter, '?progress=pending-review&page=1&pageSize=1'),
+    200,
+  )) as { data: FeedbackBody['data'][]; meta: { total: number } };
+  const secondPage = (await expectJson(
+    await getMine(submitter, '?progress=pending-review&page=2&pageSize=1'),
+    200,
+  )) as { data: FeedbackBody['data'][]; meta: { total: number } };
+  expect(firstPage.meta.total).toBe(2);
+  expect(secondPage.meta.total).toBe(2);
+  expect(
+    [firstPage.data[0]?.id, secondPage.data[0]?.id].sort(),
+  ).toEqual([pendingA, pendingB].sort());
+
+  await expectError(
+    await getMine(submitter, '?progress=bogus'),
+    400,
+    'INVALID_INPUT',
+  );
 });
 
 test('R-026 14: 维护反馈单可以按状态、渠道、时间与正文筛选', async ({

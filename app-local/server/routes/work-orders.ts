@@ -39,6 +39,11 @@ import {
   type WorkOrderAction,
   type WorkOrderQuery,
 } from '../providers/production-orders.js';
+import { fqcReceiveToken } from '../providers/fqc-receive.js';
+import { IqcRuleError } from '../providers/iqc.js';
+import { StockRuleError } from '../providers/inventory.js';
+import { iqcApiError } from './iqc.js';
+import { stockRuleApiError } from './inventory.js';
 import { operationLogCallOf } from '../helpers/operation-log-call.js';
 
 type ContextOf = Context<AuthEnv & AuthorizationEnv>;
@@ -74,6 +79,8 @@ function apiError(
   translate: Translator,
   locale: string,
 ): ApiError {
+  if (error instanceof IqcRuleError) return iqcApiError(error, translate, locale);
+  if (error instanceof StockRuleError) return stockRuleApiError(error, translate, locale);
   if (!(error instanceof ProductionRuleError)) throw error;
   const rule = RULE_STATUS[error.code];
   return new ApiError({
@@ -107,7 +114,7 @@ const withMappedErrors = async <T>(
 /** handler 第一行先授权，再读请求内容；一次请求只授权一次。 */
 async function authorize(
   context: ContextOf,
-  resource: 'internalProductionOrders' | 'workOrders',
+  resource: 'internalProductionOrders' | 'workOrders' | 'inspectionOrders' | 'inventory',
   action: string,
 ): Promise<Decision> {
   const decision = await context.get('authz').authorize({
@@ -116,6 +123,19 @@ async function authorize(
   });
   if (decision.effect === 'deny') throw new AuthorizationDeniedError(decision);
   return decision;
+}
+
+/** 可选查看权探测：不抛错，只用于裁剪工单详情里的关联单据段。 */
+async function allows(
+  context: ContextOf,
+  resource: 'inspectionOrders' | 'inventory',
+  action: string,
+): Promise<boolean> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: resource },
+    action,
+  });
+  return decision.effect !== 'deny';
 }
 
 function actorOf(context: ContextOf): string {
@@ -199,6 +219,12 @@ export const CreateWorkOrderBody = z.object({
   })).optional(),
 }).passthrough();
 
+/** R-099 一步完工检验并入库：仓库必填由服务层在业务校验之后回 422，schema 不先挡。 */
+export const FqcAndReceiveBody = z.object({
+  warehouseId: z.string().min(1).max(64).optional(),
+  batchNo: z.string().max(64).optional(),
+});
+
 const objectResponse = (schema: Parameters<typeof resolver>[0], description: string) => ({
   description,
   content: { 'application/json': { schema: resolver(schema) } },
@@ -224,6 +250,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   const auth = app.container.resolve(authenticationToken);
   const authz = app.container.resolve(authorizationToken);
   const orders = app.container.resolve(productionOrdersToken);
+  const fqcReceive = app.container.resolve(fqcReceiveToken);
 
   for (const base of [
     '/internal-production-orders', '/internal-production-orders/*',
@@ -407,8 +434,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     }),
     async (context) => {
       await authorize(context, 'workOrders', 'view');
+      const visibility = {
+        inspections: await allows(context, 'inspectionOrders', 'view'),
+        stock: await allows(context, 'inventory', 'stockView'),
+      };
       const row = await withMappedErrors(context, () =>
-        orders.detailWorkOrder(context.req.param('id')));
+        orders.detailWorkOrder(context.req.param('id'), visibility));
       return context.json(row);
     },
   );
@@ -532,6 +563,47 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       const row = await withMappedErrors(context, () =>
         orders.copyWorkOrder(
           context.req.param('id'), parsed.data, actorOf(context), operationLogCallOf(context)));
+      return context.json(row, 201);
+    },
+  );
+
+  // R-099：一步做完「完工检验并入库」。只认最窄动作 workOrders.fqcAndReceive（管理员直通，
+  // 仓管由种子持有）；授权先于请求体校验，任何一步失败整事务回滚。
+  router.post(
+    '/work-orders/:id/fqc-and-receive',
+    describeRoute({
+      tags: ['MES work orders'],
+      summary: 'Create a passed FQC inspection and post a linked production receipt in one transaction',
+      description:
+        'Requires workOrders.fqcAndReceive. Uses the last operation accumulated good quantity, creates a passed FQC sourced from the work order, creates a production receipt linked to it and posts it. Any failure rolls back all writes. No other grant action is checked.',
+      operationId: 'fqcAndReceiveWorkOrder',
+      responses: {
+        '201': objectResponse(
+          z.object({
+            inspectionId: z.string(), inspectionDocNo: z.string(),
+            stockDocId: z.string(), stockDocNo: z.string(),
+          }),
+          'The created inspection and posted stock document',
+        ),
+        '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+        '403': apiErrorResponse(403), '404': apiErrorResponse(404),
+        '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      await authorize(context, 'workOrders', 'fqcAndReceive');
+      await next();
+    },
+    apiValidator('json', FqcAndReceiveBody),
+    async (context) => {
+      await authorize(context, 'workOrders', 'fqcAndReceive');
+      const body = context.req.valid('json');
+      const log = operationLogCallOf(context);
+      const row = await withMappedErrors(context, () => fqcReceive.fqcAndReceive(
+        context.req.param('id'),
+        { warehouseId: body.warehouseId, batchNo: body.batchNo },
+        { id: log.actor.actorId, name: log.actor.actorName, requestId: log.requestId },
+      ));
       return context.json(row, 201);
     },
   );

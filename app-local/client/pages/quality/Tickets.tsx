@@ -33,7 +33,7 @@ import {
   ResolveDialog,
 } from './TicketActions.js';
 import { TicketDetailDialog } from './TicketDetail.js';
-import { useDepartmentOptions } from './use-departments.js';
+import { useTicketDepartments } from './use-departments.js';
 
 const STATES = ['open', 'in_progress', 'resolved', 'reopened', 'closed'] as const;
 const ALL = 'all';
@@ -94,7 +94,8 @@ export function TicketsCard({
   const [reloadToken, setReloadToken] = useState(0);
 
   const active = !isDefault(filters);
-  const { options: departmentOptions } = useDepartmentOptions(client, true);
+  // G30：责任部门筛选走质量窄端点，质量角色没有 /departments/tree 的授权。
+  const { options: departmentOptions } = useTicketDepartments(client, true);
 
   // 筛选只在事件里改：改的同时清掉上一轮的筛选结果并进入加载态，
   // 随后的 effect 只负责按条件取数，不在自己的身体里 setState。

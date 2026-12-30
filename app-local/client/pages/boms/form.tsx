@@ -1,7 +1,7 @@
 import { createUuid, useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { PlusIcon, SaveIcon, XIcon } from 'lucide-react';
+import { PlusIcon, XIcon } from 'lucide-react';
 import {
   useEffect,
   useId,
@@ -25,6 +25,7 @@ import { FeedbackForm } from '#components/feedback-form';
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
 import { RouteChildPage } from '#components/route-child-page';
+import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import { Checkbox } from '#components/ui/checkbox';
 import { Input } from '#components/ui/input';
@@ -759,10 +760,11 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
         </fieldset>
 
         <div className='flex items-center gap-3'>
-          <Button
+          <PendingButton
             type='submit'
+            busy={busy}
+            action='save'
             disabled={
-              busy ||
               !version ||
               !effectiveFrom ||
               (!editing && !productId) ||
@@ -774,9 +776,8 @@ export default function BomFormPage({ editing }: { readonly editing: boolean }):
               )
             }
           >
-            <SaveIcon data-icon='inline-start' aria-hidden='true' />
             {t('boms.actions.save')}
-          </Button>
+          </PendingButton>
           <Button
             type='button'
             variant='outline'

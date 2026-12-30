@@ -152,7 +152,10 @@ export function OrderPickerDialog({
           if (items.length === 0) return '—';
           const names = items.slice(0, 3).map((one) => `${one.code} ${one.name}`);
           return (
-            <span title={items.map((one) => `${one.code} ${one.name}`).join('\n')}>
+            <span
+              className='break-words'
+              title={items.map((one) => `${one.code} ${one.name}`).join('\n')}
+            >
               {names.join('、')}
               {items.length > 3 ? ` +${items.length - 3}` : ''}
             </span>
@@ -218,6 +221,7 @@ export function OrderPickerDialog({
         <FeedbackForm
           onSubmit={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             setQuery({
               ...filters,
               q: filters.q.trim(),

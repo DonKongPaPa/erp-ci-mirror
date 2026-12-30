@@ -76,7 +76,7 @@ export const BUSINESS_GROUPS: readonly BusinessGroup[] = [
     icon: ShieldAlert,
     // 来料检验（R-070）是质量业务页：按 R-085 归进可收起的组，不占侧栏顶层。
     // R-004：问答页紧跟质量页，仍收在质量组里，不占侧栏顶层。
-    pages: ['quality', 'qualityAsk', 'inspections', 'feedbacks'],
+    pages: ['quality', 'qualityAsk', 'wechatSettings', 'inspections', 'feedbacks'],
   },
   {
     name: 'businessProduction',

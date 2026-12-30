@@ -177,7 +177,10 @@ async function pickFromDialog(
   name: string,
   option: string,
 ): Promise<void> {
-  await user.click(await screen.findByRole('button', { name }, WAIT));
+  const itemLine = /^Item, line \d+$/u.test(name);
+  if (!itemLine || screen.queryByRole('dialog') === null) {
+    await user.click(await screen.findByRole('button', { name }, WAIT));
+  }
   const dialog = await screen.findByRole('dialog', {}, WAIT);
   // 行分两列显示「编码」「名称」；先试整串，再试去掉编码的名称。
   const candidates = [option];

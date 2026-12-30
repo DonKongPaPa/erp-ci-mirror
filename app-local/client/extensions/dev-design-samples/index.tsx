@@ -1,6 +1,6 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
-import { ChevronDownIcon, SparklesIcon } from 'lucide-react';
+import { SparklesIcon } from 'lucide-react';
 import {
   useCallback,
   useMemo,
@@ -13,18 +13,24 @@ import { Link, useSearchParams } from 'react-router';
 
 import { DataTable, DataTableColumnHeader } from '#components/data-table';
 import { DatePicker } from '#components/date-picker';
-import { AmountField } from '#components/erp/amount-field';
 import {
+  ActiveFilterChips,
+  ArchivePickerFilter,
+  DateRangeFilter,
+  FilterPanel,
   FilterRow,
   FilterToggle,
   ListPage,
   ListSearch,
   ListTabs,
+  MultiFilter,
+  RangeFilter,
   ResultCount,
   SelectFilter,
+  SwitchFilter,
+  type FilterChip,
 } from '#components/erp/list-page';
 import { RowActions } from '#components/row-actions';
-import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
 import {
   Dialog,
@@ -33,21 +39,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '#components/ui/dialog';
-import { Label } from '#components/ui/label';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '#components/ui/popover';
-import {
-  Sheet,
-  SheetContent,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '#components/ui/sheet';
-import { Switch } from '#components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
 
 import {
@@ -80,9 +71,6 @@ import {
 import { Highlight, OrderCard, StockCard, StatusBadge } from './cards.js';
 import { Assistant, type AssistantHandle } from './assistant.js';
 import type { ChatPanelState } from './chat-panel.js';
-import { ActiveFilterChips, type FilterChip } from './filter-chips.js';
-import { pickerLabels } from './picker-labels.js';
-import { ArchivePicker } from './picker.js';
 import { NARROW_QUERY, WIDE_QUERY, useMediaQuery } from './viewport.js';
 
 /**
@@ -108,154 +96,6 @@ function dateLabel(
   if (from && to) return t('devTools.designSamples.dateRange', { from, to });
   if (from) return t('devTools.designSamples.dateFromOnly', { from });
   return t('devTools.designSamples.dateToOnly', { to });
-}
-
-function FilterSection({
-  label,
-  children,
-}: {
-  readonly label: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  return (
-    <div className='flex flex-col gap-1.5'>
-      <span className='text-xs font-medium text-muted-foreground'>{label}</span>
-      {children}
-    </div>
-  );
-}
-
-function ArchiveFilter({
-  id,
-  label,
-  values,
-  choices,
-  unit,
-  narrow,
-  onChange,
-}: {
-  readonly id: string;
-  readonly label: string;
-  readonly values: readonly string[];
-  readonly choices: readonly { value: string; label: string }[];
-  readonly unit: string;
-  readonly narrow: boolean;
-  readonly onChange: (values: readonly string[]) => void;
-}): ReactElement {
-  const { t } = useTranslation();
-  return (
-    <FilterSection label={label}>
-      <ArchivePicker
-        id={id}
-        label={label}
-        values={values}
-        choices={choices}
-        labels={pickerLabels(t, label, unit)}
-        narrow={narrow}
-        onChange={onChange}
-      />
-    </FilterSection>
-  );
-}
-
-function RangeFields({
-  label,
-  min,
-  max,
-  outMin,
-  outMax,
-  onMin,
-  onMax,
-  precision,
-  suffix,
-}: {
-  readonly label: string;
-  readonly min: string;
-  readonly max: string;
-  readonly outMin: string;
-  readonly outMax: string;
-  readonly onMin: (value: string) => void;
-  readonly onMax: (value: string) => void;
-  readonly precision: number;
-  readonly suffix: string;
-}): ReactElement {
-  const { t } = useTranslation();
-  return (
-    <FilterSection label={label}>
-      <div className='grid grid-cols-2 gap-2'>
-        <div className='flex min-w-0 flex-col gap-1'>
-          <Label
-            htmlFor={`${label}-${suffix}-min`}
-            className='text-xs font-normal text-muted-foreground'
-          >
-            {t('devTools.designSamples.rangeFrom')}
-          </Label>
-          <AmountField
-            id={`${label}-${suffix}-min`}
-            label={`${label} ${t('devTools.designSamples.rangeFrom')}`}
-            value={min}
-            onChange={onMin}
-            precision={precision}
-            placeholder={outMin}
-          />
-        </div>
-        <div className='flex min-w-0 flex-col gap-1'>
-          <Label
-            htmlFor={`${label}-${suffix}-max`}
-            className='text-xs font-normal text-muted-foreground'
-          >
-            {t('devTools.designSamples.rangeTo')}
-          </Label>
-          <AmountField
-            id={`${label}-${suffix}-max`}
-            label={`${label} ${t('devTools.designSamples.rangeTo')}`}
-            value={max}
-            onChange={onMax}
-            precision={precision}
-            placeholder={outMax}
-          />
-        </div>
-      </div>
-    </FilterSection>
-  );
-}
-
-function StatusChips({
-  values,
-  onChange,
-}: {
-  readonly values: readonly OrderStatus[];
-  readonly onChange: (next: readonly OrderStatus[]) => void;
-}): ReactElement {
-  const { t } = useTranslation();
-  return (
-    <FilterSection label={t('devTools.designSamples.statusLabel')}>
-      <div className='flex flex-wrap gap-1.5'>
-        {ORDER_STATUSES.map((status) => {
-          const pressed = values.includes(status);
-          return (
-            <Button
-              key={status}
-              type='button'
-              size='sm'
-              variant={pressed ? 'secondary' : 'outline'}
-              aria-pressed={pressed}
-              data-testid={`status-chip-${status}`}
-              onClick={() =>
-                onChange(
-                  pressed
-                    ? values.filter((value) => value !== status)
-                    : [...values, status],
-                )
-              }
-            >
-              {t(`devTools.designSamples.status.${status}`)}
-            </Button>
-          );
-        })}
-      </div>
-    </FilterSection>
-  );
 }
 
 function OrderFilterPanel({
@@ -286,11 +126,17 @@ function OrderFilterPanel({
   );
   return (
     <>
-      <StatusChips
-        values={query.status}
-        onChange={(status) => patch({ status })}
+      <MultiFilter
+        id='status-chip'
+        label={t('devTools.designSamples.statusLabel')}
+        value={query.status}
+        options={ORDER_STATUSES.map((status) => ({
+          value: status,
+          label: t(`devTools.designSamples.status.${status}`),
+        }))}
+        onChange={(status) => patch({ status: status as OrderStatus[] })}
       />
-      <ArchiveFilter
+      <ArchivePickerFilter
         id='filter-supplier'
         label={t('devTools.designSamples.supplier')}
         values={query.supplierIds}
@@ -299,7 +145,7 @@ function OrderFilterPanel({
         narrow={narrow}
         onChange={(supplierIds) => patch({ supplierIds })}
       />
-      <ArchiveFilter
+      <ArchivePickerFilter
         id='filter-handler'
         label={t('devTools.designSamples.handler')}
         values={query.handlerUserIds}
@@ -308,26 +154,21 @@ function OrderFilterPanel({
         narrow={narrow}
         onChange={(handlerUserIds) => patch({ handlerUserIds })}
       />
-      <FilterSection label={t('devTools.designSamples.orderDate')}>
-        <div className='grid grid-cols-2 gap-2'>
-          <DatePicker
-            label={t('devTools.designSamples.dateFrom')}
-            value={query.dateFrom}
-            onChange={(dateFrom) => patch({ dateFrom })}
-          />
-          <DatePicker
-            label={t('devTools.designSamples.dateTo')}
-            value={query.dateTo}
-            onChange={(dateTo) => patch({ dateTo })}
-          />
-        </div>
-      </FilterSection>
-      <RangeFields
+      <DateRangeFilter
+        label={t('devTools.designSamples.orderDate')}
+        from={query.dateFrom}
+        to={query.dateTo}
+        fromLabel={t('devTools.designSamples.dateFrom')}
+        toLabel={t('devTools.designSamples.dateTo')}
+        onFrom={(dateFrom) => patch({ dateFrom })}
+        onTo={(dateTo) => patch({ dateTo })}
+      />
+      <RangeFilter
         label={t('devTools.designSamples.amount')}
         min={query.amountMin}
         max={query.amountMax}
-        outMin='0.00'
-        outMax='99999.99'
+        minPlaceholder='0.00'
+        maxPlaceholder='99999.99'
         onMin={(amountMin) => patch({ amountMin })}
         onMax={(amountMax) => patch({ amountMax })}
         precision={2}
@@ -364,7 +205,7 @@ function StockFilterPanel({
   );
   return (
     <>
-      <ArchiveFilter
+      <ArchivePickerFilter
         id='filter-item'
         label={t('devTools.designSamples.item')}
         values={query.itemIds}
@@ -373,7 +214,7 @@ function StockFilterPanel({
         narrow={narrow}
         onChange={(itemIds) => patch({ itemIds })}
       />
-      <ArchiveFilter
+      <ArchivePickerFilter
         id='filter-warehouse'
         label={t('devTools.designSamples.warehouse')}
         values={query.warehouseIds}
@@ -382,41 +223,32 @@ function StockFilterPanel({
         narrow={narrow}
         onChange={(warehouseIds) => patch({ warehouseIds })}
       />
-      <FilterSection label={t('devTools.designSamples.updatedAt')}>
-        <div className='grid grid-cols-2 gap-2'>
-          <DatePicker
-            label={t('devTools.designSamples.dateFrom')}
-            value={query.dateFrom}
-            onChange={(dateFrom) => patch({ dateFrom })}
-          />
-          <DatePicker
-            label={t('devTools.designSamples.dateTo')}
-            value={query.dateTo}
-            onChange={(dateTo) => patch({ dateTo })}
-          />
-        </div>
-      </FilterSection>
-      <RangeFields
+      <DateRangeFilter
+        label={t('devTools.designSamples.updatedAt')}
+        from={query.dateFrom}
+        to={query.dateTo}
+        fromLabel={t('devTools.designSamples.dateFrom')}
+        toLabel={t('devTools.designSamples.dateTo')}
+        onFrom={(dateFrom) => patch({ dateFrom })}
+        onTo={(dateTo) => patch({ dateTo })}
+      />
+      <RangeFilter
         label={t('devTools.designSamples.quantity')}
         min={query.qtyMin}
         max={query.qtyMax}
-        outMin='0.0000'
-        outMax='9999.9999'
+        minPlaceholder='0.0000'
+        maxPlaceholder='9999.9999'
         onMin={(qtyMin) => patch({ qtyMin })}
         onMax={(qtyMax) => patch({ qtyMax })}
         precision={4}
         suffix='qty'
       />
-      <div className='flex items-center justify-between gap-2'>
-        <Label htmlFor='filter-has-batch' className='font-normal'>
-          {t('devTools.designSamples.onlyWithBatch')}
-        </Label>
-        <Switch
-          id='filter-has-batch'
-          checked={query.hasBatch}
-          onCheckedChange={(checked) => patch({ hasBatch: checked })}
-        />
-      </div>
+      <SwitchFilter
+        id='filter-has-batch'
+        label={t('devTools.designSamples.onlyWithBatch')}
+        checked={query.hasBatch}
+        onChange={(hasBatch) => patch({ hasBatch })}
+      />
     </>
   );
 }
@@ -1157,61 +989,11 @@ export default function DesignSamplesPage(): ReactElement {
     ) : (
       <StockFilterPanel query={query} patch={patch} narrow={narrow} />
     );
-  const filterButton = (
-    <Button variant='outline' aria-expanded={filterOpen}>
-      {t('erp.list.filters')}
-      <ChevronDownIcon
-        aria-hidden='true'
-        className={filterOpen ? 'rotate-180' : undefined}
-      />
-      {chipCount > 0 ? (
-        <Badge variant='secondary' data-testid='filter-badge'>
-          {chipCount}
-        </Badge>
-      ) : null}
-    </Button>
-  );
   const filterControl =
     query.mode === 'sample' ? (
-      narrow ? (
-        <Sheet open={filterOpen} onOpenChange={setFilterOpen}>
-          <SheetTrigger render={filterButton} />
-          <SheetContent
-            side='bottom'
-            data-testid='filter-sheet'
-            className='max-h-dvh gap-0'
-          >
-            <SheetHeader>
-              <SheetTitle>{t('erp.list.filters')}</SheetTitle>
-            </SheetHeader>
-            <div
-              data-testid='filter-sheet-body'
-              className='flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-2'
-            >
-              {filterBody}
-            </div>
-            <SheetFooter className='flex-row justify-end border-t'>
-              <Button variant='outline' onClick={clearAll}>
-                {t('devTools.designSamples.clearFilters')}
-              </Button>
-              <Button onClick={() => setFilterOpen(false)}>
-                {t('devTools.designSamples.done')}
-              </Button>
-            </SheetFooter>
-          </SheetContent>
-        </Sheet>
-      ) : (
-        <Popover open={filterOpen} onOpenChange={setFilterOpen}>
-          <PopoverTrigger render={filterButton} />
-          <PopoverContent
-            align='start'
-            className='w-88 gap-3'
-            data-testid='filter-popover'
-          >
-            {filterBody}
-          </PopoverContent>
-        </Popover>
-      )
+      <FilterPanel count={chipCount} onClear={clearAll}>
+        {filterBody}
+      </FilterPanel>
     ) : (
       <FilterToggle
         expanded={filterOpen || chipCount > 0}

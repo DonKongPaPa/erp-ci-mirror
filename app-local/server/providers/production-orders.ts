@@ -147,6 +147,11 @@ async function operationActor(knex: Knex, userId: string): Promise<OperationActo
 const stringOrNull = (value: unknown): string | null =>
   typeof value === 'string' ? value : null;
 
+export interface WorkOrderDetailVisibility {
+  readonly inspections: boolean;
+  readonly stock: boolean;
+}
+
 export interface ProductionOrdersReader {
   listInternal(query: InternalQuery): Promise<{ items: readonly Row[]; total: number }>;
   detailInternal(id: string): Promise<Row>;
@@ -154,7 +159,7 @@ export interface ProductionOrdersReader {
   updateInternal(id: string, patch: UpdateInternalInput, actorId: string, requestId: string): Promise<Row>;
   issueInternal(id: string, actorId: string, requestId: string): Promise<{ workOrderIds: string[] }>;
   listWorkOrders(query: WorkOrderQuery): Promise<{ items: readonly Row[]; total: number }>;
-  detailWorkOrder(id: string): Promise<Row>;
+  detailWorkOrder(id: string, visibility?: WorkOrderDetailVisibility): Promise<Row>;
   createWorkOrder(input: CreateWorkOrderInput, actorId: string, log?: OperationLogCall): Promise<Row>;
   /** RS-MFG-012：复制工单；新单不带报工与良品数，已关闭的源回 not-copyable。 */
   copyWorkOrder(id: string, input: CopyWorkOrderInput, actorId: string, log?: OperationLogCall): Promise<Row>;
@@ -697,14 +702,94 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
     return { items, total: matched.length };
   }
 
-  public async detailWorkOrder(id: string): Promise<Row> {
+  public async detailWorkOrder(
+    id: string,
+    visibility?: WorkOrderDetailVisibility,
+  ): Promise<Row> {
     const row = await this.database.repository<Row>('workOrders').findOne({
       filter: { id } as never,
     });
     if (row === undefined) fail('not-found', id);
+    const operations = await this.operationViews(id);
     return {
       ...(await this.workOrderView(row)),
-      operations: await this.operationViews(id),
+      operations,
+      fqcReceipt: await this.fqcReceiptOf(row, operations, visibility),
+    };
+  }
+
+  /**
+   * R-099：工单详情的完工检验与入库摘要。只读、不落库；判断一步入口是否可点：
+   * 工单 online/completed、末道工序有已过账报工且良品 > 0、还没有未作废的完工入库单与 FQC 单。
+   */
+  private async fqcReceiptOf(
+    row: Row,
+    operations: readonly Row[],
+    visibility?: WorkOrderDetailVisibility,
+  ): Promise<Row> {
+    const workOrderId = String(row.id);
+    const knex = await this.database.connection().client<Knex>();
+    const lastStep = operations.length === 0
+      ? undefined
+      : Math.max(...operations.map((op) => Number(op.stepNo)));
+    const lastOperations = operations.filter((op) => Number(op.stepNo) === lastStep);
+    const lastGoodQty = lastOperations.reduce(
+      (sum, op) => sum + decimal(op.goodQty), 0,
+    );
+    const operationIds = lastOperations.map((op) => String(op.id));
+    const postedReport = operationIds.length === 0
+      ? undefined
+      : await knex<{ id: string }>('work_reports')
+        .select('id')
+        .whereIn('work_order_operation_id', operationIds)
+        .where('status', 'posted')
+        .first();
+    const inspectionRows = await knex('inspection_orders as io')
+      .select('io.id', 'io.doc_no', 'io.status', 'io.verdict')
+      .where('io.scene', 'fqc')
+      .whereNot('io.status', 'void')
+      .andWhere((builder) => {
+        builder
+          .where('io.source_id', workOrderId)
+          .orWhereIn('io.source_id',
+            knex('stock_docs').select('id').where('work_order_id', workOrderId));
+      })
+      .orderBy('io.created_at', 'asc') as unknown as readonly {
+        id: string; doc_no: string; status: string; verdict: string | null;
+      }[];
+    const receiptRows = await knex('stock_docs')
+      .select('id', 'doc_no', 'status')
+      .where({ work_order_id: workOrderId, reason: 'production_receipt' })
+      .whereNot('status', 'void')
+      .orderBy('created_at', 'asc') as unknown as readonly {
+        id: string; doc_no: string; status: string;
+      }[];
+    const status = String(row.status);
+    const ready = ['online', 'completed'].includes(status) &&
+      postedReport !== undefined &&
+      lastGoodQty > 0 &&
+      inspectionRows.length === 0 &&
+      receiptRows.length === 0;
+    return {
+      ready,
+      lastGoodQty,
+      // 按调用者的查看权裁剪：没有检验单查看动作不回检验单段，没有库存查看动作不回入库单段；
+      // 链接与单号只给能直接读那两张单的人。
+      inspections: visibility?.inspections === true
+        ? inspectionRows.map((one) => ({
+            id: one.id,
+            docNo: one.doc_no,
+            status: one.status,
+            verdict: one.verdict,
+          }))
+        : [],
+      receipts: visibility?.stock === true
+        ? receiptRows.map((one) => ({
+            id: one.id,
+            docNo: one.doc_no,
+            status: one.status,
+          }))
+        : [],
     };
   }
 

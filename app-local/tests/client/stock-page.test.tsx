@@ -8,7 +8,7 @@ import {
   type AuthorizationSnapshot,
 } from '@nocobase/app-plugin-authorization/client';
 import { apiClientToken } from '@nocobase/app-client';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   answerApi,
   renderWithApp,
@@ -406,5 +406,61 @@ describe('SIMU-F01 现存量搜索刷新', () => {
         }),
       WAIT,
     );
+  });
+});
+
+describe('r9 片 B：库存查询手机卡的数量列都带列名', () => {
+  it('现存量与流水的数量、结存都带列名', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      answer = (call) => {
+        if (call.method === 'GET' && call.path === 'stock/balances')
+          return pageOf([balance]);
+        if (call.method === 'GET' && call.path === 'stock/transactions')
+          return pageOf([transaction]);
+        if (call.method === 'GET' && call.path === 'items')
+          return pageOf([item]);
+        if (call.method === 'GET' && call.path === 'warehouses')
+          return pageOf([warehouse]);
+        return notFound();
+      };
+      const balancesView = await renderAt('/stock', keeper);
+      expect(await screen.findByText('1,234.5', {}, WAIT)).toBeVisible();
+      await waitFor(
+        () => expect(
+          document.querySelector('[data-slot="data-table-card-body"]'),
+        ).not.toBeNull(),
+        WAIT,
+      );
+      const balanceCard = document.querySelector(
+        '[data-slot="data-table-card-body"]',
+      ) as HTMLElement;
+      expect(
+        within(balanceCard).getByText(enUS.stock.columns.qty).parentElement,
+      ).toHaveTextContent('1,234.5');
+      balancesView.unmount();
+
+      const ledgerView = await renderAt('/stock?view=ledger', keeper);
+      expect(await screen.findByText('RK-20261127-0001', {}, WAIT)).toBeVisible();
+      await waitFor(
+        () => expect(
+          document.querySelector('[data-slot="data-table-card-body"]'),
+        ).not.toBeNull(),
+        WAIT,
+      );
+      const ledgerCard = document.querySelector(
+        '[data-slot="data-table-card-body"]',
+      ) as HTMLElement;
+      expect(
+        within(ledgerCard).getByText(enUS.stock.columns.balance).parentElement,
+      ).toHaveTextContent('1,234.5');
+      ledgerView.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

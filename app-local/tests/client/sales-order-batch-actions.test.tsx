@@ -276,6 +276,38 @@ describe('RS-SAL-017 销售订单批量下游动作', () => {
     expect(posts().some((call) => String(call.path).startsWith('batch'))).toBe(false);
   });
 
+  it('批量动作完成后与列表一起重取页脚合计', async () => {
+    withTwoOrders();
+    const baseAnswer = answer;
+    let total = 200;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: total, allTotal: total, count: 2 };
+      return baseAnswer(call);
+    };
+    await renderAt('/sales-orders', manager);
+    await selectTwo();
+    await waitFor(() => {
+      expect(
+        calls('GET').filter((call) => call.path === 'sales-orders/summary'),
+      ).toHaveLength(1);
+    }, WAIT);
+    const before = calls('GET').filter(
+      (call) => call.path === 'sales-orders/summary',
+    ).length;
+
+    total = 300;
+    await openIssueAndSubmit();
+    await waitFor(() => {
+      expect(
+        calls('GET').filter((call) => call.path === 'sales-orders/summary')
+          .length,
+      ).toBeGreaterThan(before);
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥300.00')).toBeVisible();
+    }, WAIT);
+  });
+
   it('批量出库局部失败：提示 1 成功 / 1 失败，成功那张确实建了单', async () => {
     withPartialIssueFailure();
     const view = await renderAt('/sales-orders', manager);

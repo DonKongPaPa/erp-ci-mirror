@@ -4,6 +4,7 @@ import { useCallback, useMemo } from 'react';
 import { useListData } from '#hooks/use-list-data';
 import { useListLocation } from '#hooks/use-list-location';
 import {
+  parseListParam,
   readTableUrlState,
   useTableUrlState,
 } from '#hooks/use-table-url-state';
@@ -21,8 +22,13 @@ export interface EntityListOptions {
   readonly path: string;
   /** 不进地址栏、每次都带的参数，如 `kind=customer`。 */
   readonly fixed?: Readonly<Record<string, string>>;
-  /** 地址栏里除搜索、页码、「含已停用」之外的筛选键，如 `status`。 */
+  /** 地址栏里除搜索、页码、「含已停用」之外的筛选键，如 `status`、`supplierIds`、`dateFrom`。 */
   readonly filterKeys?: readonly string[];
+  /**
+   * 旧单值筛选键到新键的别名，如 `supplierId` -> `supplierIds`：读时新键优先、旧键兜底，
+   * 写回只写新键并删掉旧键。请求始终用新键。
+   */
+  readonly filterAliases?: Readonly<Record<string, string>>;
   /** 端点没有搜索参数时传 `false`：不读也不写 `q`。 */
   readonly searchable?: boolean;
   /**
@@ -78,6 +84,7 @@ export function useEntityList<T>({
   path,
   fixed,
   filterKeys = [],
+  filterAliases = {},
   searchable = true,
   sortColumns = [],
   inactiveParam = 'includeInactive',
@@ -103,12 +110,28 @@ export function useEntityList<T>({
     () => filterKey.split('\u0000').filter(Boolean),
     [filterKey],
   );
+  const aliasKey = JSON.stringify(filterAliases);
+  const aliases = useMemo<Readonly<Record<string, string>>>(
+    () => JSON.parse(aliasKey) as Readonly<Record<string, string>>,
+    [aliasKey],
+  );
   const filters = useMemo(
     () =>
       Object.fromEntries(
-        keys.map((key) => [key, params.get(key) ?? '']),
+        keys.map((key) => {
+          const legacy = aliases[key];
+          const value =
+            params.get(key) ??
+            (legacy === undefined ? null : params.get(legacy)) ??
+            '';
+          return [key, value];
+        }),
       ) as Record<string, string>,
-    [keys, params],
+    [keys, aliases, params],
+  );
+  const filterValues = useCallback(
+    (key: string): readonly string[] => parseListParam(filters[key] ?? ''),
+    [filters],
   );
   // 分页与排序先按地址栏读一次（纯函数）拼出请求路径；请求回来后 useTableUrlState 用总数纠正越界的页码。
   const {
@@ -181,15 +204,45 @@ export function useEntityList<T>({
     },
     [setParams],
   );
-  /** 改一个筛选：页码回到第一页；空值就把这个键从地址栏去掉。 */
+  /** 改一个筛选：页码回到第一页；空值或空数组就把这个键从地址栏去掉。 */
   const setFilter = useCallback(
-    (key: string, value: string) =>
+    (key: string, value: string | readonly string[]) =>
       write((next) => {
         next.delete('page');
-        if (value) next.set(key, value);
+        const legacy = aliases[key];
+        if (legacy !== undefined) next.delete(legacy);
+        const text = Array.isArray(value)
+          ? parseListParam(value.join(',')).join(',')
+          : (value as string);
+        if (text) next.set(key, text);
         else next.delete(key);
       }),
-    [write],
+    [write, aliases],
+  );
+  /** 一次写多个筛选（区间、预设场景）：所有变化一起生效，页码只复位一次。 */
+  const setFilters = useCallback(
+    (
+      changes: Readonly<
+        Record<string, string | readonly string[] | null | undefined>
+      >,
+    ) =>
+      write((next) => {
+        next.delete('page');
+        for (const [key, value] of Object.entries(changes)) {
+          const legacy = aliases[key];
+          if (legacy !== undefined) next.delete(legacy);
+          if (value === null || value === undefined) {
+            next.delete(key);
+            continue;
+          }
+          const text = Array.isArray(value)
+            ? parseListParam(value.join(',')).join(',')
+            : (value as string);
+          if (text) next.set(key, text);
+          else next.delete(key);
+        }
+      }),
+    [write, aliases],
   );
   const setSearch = useCallback(
     (value: string) => applySearch(value),
@@ -199,15 +252,13 @@ export function useEntityList<T>({
     (checked: boolean) => setFilter('includeInactive', checked ? 'true' : ''),
     [setFilter],
   );
-  const clearFilters = useCallback(
-    () => {
-      clearSearch();
-      write((next) => {
-        for (const key of [...OWN_KEYS, ...keys]) next.delete(key);
-      });
-    },
-    [clearSearch, write, keys],
-  );
+  const clearFilters = useCallback(() => {
+    clearSearch();
+    write((next) => {
+      for (const key of [...OWN_KEYS, ...keys, ...Object.values(aliases)])
+        next.delete(key);
+    });
+  }, [clearSearch, write, keys, aliases]);
 
   const filtered =
     Boolean(q) || includeInactive || Object.values(filters).some(Boolean);
@@ -241,8 +292,10 @@ export function useEntityList<T>({
     q,
     includeInactive,
     filters,
+    filterValues,
     setSearch,
     setFilter,
+    setFilters,
     setIncludeInactive,
     clearFilters,
     reload: request.reload,

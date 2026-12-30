@@ -140,6 +140,33 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // R019-07：标签模板读授权的新种子，排在 202612130002 之后；随本片入库后不可改。
   '202612130003_seed_label_template_grants.ts':
     '5719e32728203cefe449673486b50c24b9fc429627decf7cfa55a2b45f0de302',
+  // 2026-12-20 流程体验官 A2-F04 / A2-F01：给 planning 补 bizDict.view 与缺料页 access 的新种子，排在 202612130003 之后；随本片入库后不可改。
+  '202612200001_seed_planning_bizdict_shortage_grants.ts':
+    '97cb5a59cfda4159ebb2f0b389386e78f66c0f97f5526cb8dab6d3cf04c6292f',
+  // 2026-12-21 体验官小修片 B：给 craft 补 boms.create 与 items 页 access 的新种子，排在 202612200001 之后；随本片入库后不可改。
+  '202612210001_seed_craft_bom_create_items_page_grants.ts':
+    'c82eb02b50a181109876c512d4f810bef4f19badd73b0ba93fdcd873f49aaf63',
+  // 2026-12-22 待确认页 R133-02：给 craft 补只能新建物料的 items.create 的新种子，排在 202612210001 之后；随本片入库后不可改。
+  '202612220001_seed_craft_items_create_grant.ts':
+    '005ad5d052cb6984f80ac41abf83468c91ddda4bbaee48f63f61d60548a94fdd',
+  // R-133：只给销售补 quotations.viewCost 的新种子，排在 202612210001 之后；随本片入库后不可改。
+  '202612220002_seed_quotation_view_cost_grants.ts':
+    '0f0dcbdc3e3499b785905f0752d636724b2016f2f2f3ab077039fe5fee7f7844',
+  // R-132：给销售补两个客户单据打印动作的新种子，排在 202612210001 之后；随本片入库后不可改。
+  '202612220003_seed_doc_print_customer_grants.ts':
+    'ec7a0a861a6476a869f7835a95b2314be7fd4f2d3fe32c51455d60ee5e4d2e37',
+  // R-022 R022-02：只给 planning 补 inventory.balanceView（按物料汇总的现存量只读）的新种子，排在 202612220003 之后；随本片入库后不可改。
+  '202612230001_seed_planning_stock_balance_view_grants.ts':
+    'cc2248f4b55426d18d5a8b06ccf1f3e15e76086442baf2ca0dbebad07f662f84',
+  // R-003：给两个质量角色补来源单据窄读动作的新种子，排在 202612230001 之后；随本片入库后不可改。
+  '202612230002_seed_quality_source_view_grants.ts':
+    'e03dcff3e816e3d845911b72cc3e546b50cc63ce0e895d1ac4542d0b4e50d263',
+  // R-099 设计更正：只给仓管补一步完工检验并入库窄动作的新种子，排在 202612230002 之后；随本片入库后不可改。
+  '202612230004_seed_warehouse_fqc_and_receive_grants.ts':
+    'c5dab9a2c46947fb86c3160cae232a365ee891c42907bc291646cac2b41227e3',
+  // R-001 S1：群客户对应表、变更记录与微信接入设置页的授权新种子，排在 202612230004 之后；随本片入库后不可改。
+  '202612230005_seed_wechat_group_grants.ts':
+    'e6bd9582f4a80dbee9a33597aeabd6c678d80e5ab9f34c587026ee0ba17bb783',
 };
 
 const RULE =

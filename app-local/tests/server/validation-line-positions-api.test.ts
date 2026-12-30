@@ -12,6 +12,7 @@ import {
   createEmployee,
   createPartner,
   createOrder,
+  get,
   jsonOf,
   unique,
   write,
@@ -62,28 +63,67 @@ test('订单：第 2 行数量不为正指到第 2 行 qty；多行不合法给�
   const base = {
     customerId: customer.id,
     orderDate: '2026-11-28',
+  };
+  // 草稿允许数量 0；提交时才报 ORDER_LINE_INVALID，行号按详情里的行序（id 升序）。
+  const zero = await admin.fetch('/sales-orders', write({
+    ...base,
     lines: [
       { itemId: items[0], qty: 1 },
       { itemId: items[1], qty: 0 },
     ],
-  };
-  const one = await rejected(
-    await admin.fetch('/sales-orders', write(base)), 'ORDER_LINE_INVALID',
+  }));
+  expect(zero.status, `数量 0 草稿应 201：${await zero.clone().text()}`).toBe(201);
+  const zeroDraft = await jsonOf(zero);
+  const zeroDetail = await jsonOf(
+    await admin.fetch(`/sales-orders/${String(zeroDraft.id)}`, get()),
   );
-  expect(positionsOf(one)).toEqual([{ line: 2, field: 'qty' }]);
+  const zeroLines = (zeroDetail.lines ?? []).map((line) => String(line.itemId));
+  const zeroRow = zeroLines.indexOf(items[1]!) + 1;
+  expect(zeroRow, '前置：详情里找得到第 2 件物料').toBeGreaterThanOrEqual(1);
+  const one = await rejected(
+    await admin.fetch(`/sales-orders/${String(zeroDraft.id)}/submit`, write()),
+    'ORDER_LINE_INVALID',
+  );
+  expect(positionsOf(one)).toEqual([{ line: zeroRow, field: 'qty' }]);
 
+  const zeros = await admin.fetch('/sales-orders', write({
+    ...base,
+    lines: [
+      { itemId: items[0], qty: 1 },
+      { itemId: items[1], qty: 0 },
+      { itemId: items[2], qty: 0 },
+    ],
+  }));
+  expect(zeros.status, `多行数量 0 草稿应 201：${await zeros.clone().text()}`).toBe(201);
+  const zerosDraft = await jsonOf(zeros);
+  const zerosDetail = await jsonOf(
+    await admin.fetch(`/sales-orders/${String(zerosDraft.id)}`, get()),
+  );
+  const zerosLines = (zerosDetail.lines ?? []).map((line) => String(line.itemId));
+  const zeroPositions = zerosLines
+    .map((itemId, index) => ({ itemId, line: index + 1 }))
+    .filter(({ itemId }) => itemId === items[1] || itemId === items[2])
+    .map(({ line }) => ({ line, field: 'qty' }));
+  expect(zeroPositions, '前置：两行数量 0 都能定位').toHaveLength(2);
   const many = await rejected(
+    await admin.fetch(`/sales-orders/${String(zerosDraft.id)}/submit`, write()),
+    'ORDER_LINE_INVALID',
+  );
+  expect(positionsOf(many)).toEqual(zeroPositions);
+
+  // 草稿本身仍挡数量为负，多行不合法给出全部位置。
+  const negative = await rejected(
     await admin.fetch('/sales-orders', write({
       ...base,
       lines: [
         { itemId: items[0], qty: 1 },
-        { itemId: items[1], qty: 0 },
-        { itemId: items[2], qty: -2 },
+        { itemId: items[1], qty: -2 },
+        { itemId: items[2], qty: -3 },
       ],
     })),
     'ORDER_LINE_INVALID',
   );
-  expect(positionsOf(many)).toEqual([
+  expect(positionsOf(negative)).toEqual([
     { line: 2, field: 'qty' },
     { line: 3, field: 'qty' },
   ]);

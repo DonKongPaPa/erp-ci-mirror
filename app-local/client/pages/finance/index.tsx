@@ -224,6 +224,7 @@ export function FinanceListPage({
       }
     >
       <DataTable<FinanceRecord>
+        rowLink={(row) => (list.skeleton ? undefined : `${kind.base}/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={
           list.skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), writable)

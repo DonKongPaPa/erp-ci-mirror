@@ -169,7 +169,6 @@ async function renderDetail(snapshot: AuthorizationSnapshot) {
   );
 }
 
-const pickName = enUS.orderDocs.pickSalesOrder.replace('{{orderNo}}', PICKED_UPSTREAM);
 
 beforeEach(() => {
   api.mockClear();
@@ -191,8 +190,16 @@ describe('RS-PUR-023 ① 上游销售订单', () => {
       name: enUS.purchaseOrders.upstream.pick,
     }, WAIT));
     await screen.findByTestId('purchase-upstream-picker', {}, WAIT);
-    // 对话框内容 portal 到 body，不在 wrapper 内，按可访问名全局找那一行。
-    await userEvent.click(await screen.findByRole('button', { name: pickName }, WAIT));
+    // 共享选择器的对话框内容 portal 到 body：先点左表的单号选中，再点「选择」。
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    await userEvent.click(await within(dialog).findByText(PICKED_UPSTREAM, {}, WAIT));
+    const pick = await within(dialog).findByRole(
+      'button',
+      { name: enUS.erp.partyPick.pick },
+      WAIT,
+    );
+    await waitFor(() => expect(pick).toBeEnabled(), WAIT);
+    await userEvent.click(pick);
 
     await waitFor(() => expect(callsOf('purchase-orders/p1').some(
       (call) => call.method === 'PATCH',

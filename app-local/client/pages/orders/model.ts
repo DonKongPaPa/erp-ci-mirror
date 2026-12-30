@@ -10,6 +10,7 @@ import type {
   MakeDocumentInput,
   Order,
   OrderLine,
+  StockSatisfaction,
 } from './client.js';
 
 /**
@@ -107,6 +108,20 @@ export function orderTotal(lines: readonly Priced[]): number | undefined {
   return round4(total);
 }
 
+/** 小修片 A 第 1 条：有行填了单价但没填税率，金额算不出来；0 是已填。 */
+export function hasPriceWithoutTaxRate(
+  lines: readonly {
+    readonly price?: string | number | null;
+    readonly taxRate?: string | number | null;
+  }[],
+): boolean {
+  const filled = (value: string | number | null | undefined): boolean =>
+    value !== null &&
+    value !== undefined &&
+    (typeof value !== 'string' || value.trim() !== '');
+  return lines.some((line) => filled(line.price) && !filled(line.taxRate));
+}
+
 /** 数量与单价：最多四位小数，不带多余的四舍五入。 */
 export function formatNumber(
   value: number,
@@ -130,6 +145,24 @@ export function formatDateTime(iso: string, locale: string): string {
   return dateTimeText(iso, locale);
 }
 
+/** A2-F01：详情 / 评审面板按订单行的库存满足情况判断是否写明「按全部仓库」。 */
+export function isAllWarehouses(
+  lines: readonly { readonly stockSatisfaction?: StockSatisfaction }[],
+): boolean {
+  return lines.some((line) => line.stockSatisfaction?.scope === 'all');
+}
+
+/** A2-F01：客户端按 itemId 数本单行数，同一物料多行时显示合并计算提示；服务端不加键。 */
+export function countItemLines(
+  lines: readonly { readonly itemId: string }[],
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const line of lines) {
+    counts.set(line.itemId, (counts.get(line.itemId) ?? 0) + 1);
+  }
+  return counts;
+}
+
 // ---------- 新建与编辑的表单 ----------
 
 /** 明细行在表单里的样子：数量与单价先留成文字，提交时才换算与校验。 */
@@ -137,6 +170,8 @@ export interface LineDraft {
   /** 页面自己发的键，不是明细的 id。 */
   readonly key: string;
   readonly itemId: string;
+  /** R-135：报价单待定行的品名说明；销售 / 采购订单不用这个键。 */
+  readonly pendingItemName?: string;
   readonly qty: string;
   /** 含税单价（端点上仍叫 `price`）。 */
   readonly price: string;
@@ -209,7 +244,19 @@ export const newLine = (defaultTaxRate = ''): LineDraft => ({
   auxUnit: '',
 });
 
-export const orderFormOf = (order: Order): OrderFormValues => ({
+/** 小修片 A 第 1 条：只补空税率的行，已有税率不动；字典还没加载时默认档是空串，原样返回。 */
+export function withDefaultTaxRate(
+  lines: readonly LineDraft[],
+  defaultTaxRate: string,
+): readonly LineDraft[] {
+  if (defaultTaxRate === '') return lines;
+  if (!lines.some((line) => line.taxRate.trim() === '')) return lines;
+  return lines.map((line) =>
+    line.taxRate.trim() === '' ? { ...line, taxRate: defaultTaxRate } : line,
+  );
+}
+
+export const orderFormOf = (order: Order, defaultTaxRate = ''): OrderFormValues => ({
   partnerId: order.partnerId,
   orderDate: order.orderDate,
   remark: order.remark,
@@ -219,7 +266,10 @@ export const orderFormOf = (order: Order): OrderFormValues => ({
     qty: String(line.qty),
     price: line.price === null || line.price === undefined ? '' : String(line.price),
     deliveryDate: line.deliveryDate ?? '',
-    taxRate: line.taxRate === null || line.taxRate === undefined ? '' : String(line.taxRate),
+    taxRate:
+      line.taxRate === null || line.taxRate === undefined
+        ? (order.purchaseRequestId && defaultTaxRate !== '' ? defaultTaxRate : '')
+        : String(line.taxRate),
     taxExcludedPrice:
       line.taxExcludedPrice === null || line.taxExcludedPrice === undefined
         ? ''
@@ -263,8 +313,82 @@ export const orderFormOf = (order: Order): OrderFormValues => ({
     (order.files?.length ?? 0) > 0,
 });
 
-/** 提交时才跑：返回「字段名 → 提示」，键的顺序就是光标落下去的顺序。 */
-export function validateOrderForm(
+/** 草稿与提交共用的行格式检查：类型、数值范围、长度（草稿也挡「存不了」的这些）。 */
+function lineFormatErrors(
+  line: LineDraft,
+  errors: Record<string, string | undefined>,
+  t: Translate,
+): void {
+  if (
+    line.price.trim() &&
+    parseNumber(line.price, { min: 0, decimals: 4 }) === undefined
+  )
+    errors[`price-${line.key}`] = t('orderDocs.errors.priceInvalid');
+  if ((line.deliveryDate ?? '').trim() && !parseDate(line.deliveryDate ?? ''))
+    errors[`deliveryDate-${line.key}`] = t('orderDocs.errors.dateInvalid');
+  if ((line.taxRate ?? '').trim()) {
+    const rate = parseDecimal(line.taxRate ?? '');
+    if (rate === undefined || rate < 0 || rate > 100)
+      errors[`taxRate-${line.key}`] = t('orderDocs.errors.taxRateInvalid');
+  }
+  if (
+    (line.taxExcludedPrice ?? '').trim() &&
+    parseNumber(line.taxExcludedPrice ?? '', { min: 0, decimals: 4 }) === undefined
+  )
+    errors[`taxExcludedPrice-${line.key}`] = t('orderDocs.errors.priceInvalid');
+  if ([...(line.note ?? '').trim()].length > 500)
+    errors[`note-${line.key}`] = t('orderDocs.errors.noteTooLong');
+  if ([...(line.unitRelation ?? '').trim()].length > 32)
+    errors[`unitRelation-${line.key}`] = t('orderDocs.errors.auxUnitTooLong');
+  if ([...(line.auxUnit ?? '').trim()].length > 32)
+    errors[`auxUnit-${line.key}`] = t('orderDocs.errors.auxUnitTooLong');
+  if (
+    (line.baseQty ?? '').trim() &&
+    parseNumber(line.baseQty ?? '', { min: 0, decimals: 4 }) === undefined
+  )
+    errors[`baseQty-${line.key}`] = t('orderDocs.errors.priceInvalid');
+}
+
+/**
+ * 草稿校验：只挡「存不了」的字段类型 / 长度 / 日期格式 / 数值范围 / 重复物料。
+ * 不查往来单位必填、明细必填、物料必填、数量必填或大于 0；数量 0 允许保存。
+ */
+export function validateOrderDraft(
+  values: OrderFormValues,
+  partnerLabel: string,
+  t: Translate,
+): FieldErrors {
+  void partnerLabel;
+  const errors: Record<string, string | undefined> = {};
+  if (!values.orderDate.trim())
+    errors.orderDate = t('orderDocs.errors.dateRequired');
+  else if (!parseDate(values.orderDate))
+    errors.orderDate = t('orderDocs.errors.dateInvalid');
+  const uses = new Map<string, number>();
+  for (const line of values.lines) {
+    if (line.itemId.trim())
+      uses.set(line.itemId, (uses.get(line.itemId) ?? 0) + 1);
+  }
+  for (const line of values.lines) {
+    if (line.itemId.trim() && (uses.get(line.itemId) ?? 0) > 1)
+      errors[`item-${line.key}`] = t('orderDocs.errors.itemDuplicated');
+    if (line.qty.trim()) {
+      const qty = parseDecimal(line.qty);
+      if (qty === undefined)
+        errors[`qty-${line.key}`] = t('orderDocs.errors.qtyInvalid');
+    }
+    lineFormatErrors(line, errors, t);
+  }
+  if ((values.discountAmount ?? '').trim()) {
+    const discount = parseDecimal(values.discountAmount ?? '');
+    if (discount === undefined)
+      errors.discountAmount = t('orderDocs.errors.priceInvalid');
+  }
+  return errors;
+}
+
+/** 提交全量校验：往来单位与明细必填、每行物料必填且数量 > 0；其余规则与草稿一致。 */
+export function validateOrderForSubmit(
   values: OrderFormValues,
   partnerLabel: string,
   t: Translate,
@@ -281,10 +405,12 @@ export function validateOrderForm(
   if (values.lines.length === 0)
     errors.lines = t('orderDocs.errors.linesRequired');
   const uses = new Map<string, number>();
-  for (const line of values.lines)
-    uses.set(line.itemId, (uses.get(line.itemId) ?? 0) + 1);
   for (const line of values.lines) {
-    if (!line.itemId)
+    if (line.itemId.trim())
+      uses.set(line.itemId, (uses.get(line.itemId) ?? 0) + 1);
+  }
+  for (const line of values.lines) {
+    if (!line.itemId.trim())
       errors[`item-${line.key}`] = t('orderDocs.errors.itemRequired');
     else if ((uses.get(line.itemId) ?? 0) > 1)
       errors[`item-${line.key}`] = t('orderDocs.errors.itemDuplicated');
@@ -295,34 +421,7 @@ export function validateOrderForm(
       if (qty === undefined || qty <= 0)
         errors[`qty-${line.key}`] = t('orderDocs.errors.qtyInvalid');
     }
-    if (
-      line.price.trim() &&
-      parseNumber(line.price, { min: 0, decimals: 4 }) === undefined
-    )
-      errors[`price-${line.key}`] = t('orderDocs.errors.priceInvalid');
-    if ((line.deliveryDate ?? '').trim() && !parseDate(line.deliveryDate ?? ''))
-      errors[`deliveryDate-${line.key}`] = t('orderDocs.errors.dateInvalid');
-    if ((line.taxRate ?? '').trim()) {
-      const rate = parseDecimal(line.taxRate ?? '');
-      if (rate === undefined || rate < 0 || rate > 100)
-        errors[`taxRate-${line.key}`] = t('orderDocs.errors.taxRateInvalid');
-    }
-    if (
-      (line.taxExcludedPrice ?? '').trim() &&
-      parseNumber(line.taxExcludedPrice ?? '', { min: 0, decimals: 4 }) === undefined
-    )
-      errors[`taxExcludedPrice-${line.key}`] = t('orderDocs.errors.priceInvalid');
-    if ([...(line.note ?? '').trim()].length > 500)
-      errors[`note-${line.key}`] = t('orderDocs.errors.noteTooLong');
-    if ([...(line.unitRelation ?? '').trim()].length > 32)
-      errors[`unitRelation-${line.key}`] = t('orderDocs.errors.auxUnitTooLong');
-    if ([...(line.auxUnit ?? '').trim()].length > 32)
-      errors[`auxUnit-${line.key}`] = t('orderDocs.errors.auxUnitTooLong');
-    if (
-      (line.baseQty ?? '').trim() &&
-      parseNumber(line.baseQty ?? '', { min: 0, decimals: 4 }) === undefined
-    )
-      errors[`baseQty-${line.key}`] = t('orderDocs.errors.priceInvalid');
+    lineFormatErrors(line, errors, t);
   }
   if ((values.discountAmount ?? '').trim()) {
     const discount = parseDecimal(values.discountAmount ?? '');
@@ -332,6 +431,39 @@ export function validateOrderForm(
   return errors;
 }
 
+/**
+ * 详情页提交前的本地结构检查：往来单位、至少一行、每行数量 > 0、无重复物料。
+ * 只做结构检查，服务端仍是权威；返回缺项提示列表（空数组表示结构齐全）。
+ */
+export function validateOrderStructure(
+  order: {
+    readonly partnerId: string;
+    readonly lines: readonly {
+      readonly itemId: string;
+      readonly qty: number;
+    }[];
+  },
+  partnerLabel: string,
+  t: Translate,
+): readonly string[] {
+  const issues: string[] = [];
+  if (!order.partnerId)
+    issues.push(t('orderDocs.errors.partnerRequired', { partner: partnerLabel }));
+  if (order.lines.length === 0)
+    issues.push(t('orderDocs.errors.linesRequired'));
+  const seen = new Set<string>();
+  const duplicated = new Set<string>();
+  for (const line of order.lines) {
+    if (!(Number(line.qty) > 0)) issues.push(t('orderDocs.errors.qtyInvalid'));
+    if (line.itemId.trim()) {
+      if (seen.has(line.itemId)) duplicated.add(line.itemId);
+      seen.add(line.itemId);
+    }
+  }
+  if (duplicated.size > 0) issues.push(t('orderDocs.errors.itemDuplicated'));
+  return issues;
+}
+
 /** 空串在新建时不带这个键（端点存成 null），端点回过加片的编辑送 null 以便清空。 */
 function text(value: string, clear: boolean): string | null | undefined {
   const trimmed = (value ?? '').trim();
@@ -339,11 +471,28 @@ function text(value: string, clear: boolean): string | null | undefined {
   return clear ? null : undefined;
 }
 
+const numberOrUndefined = (
+  textValue: string,
+  options: { readonly min?: number; readonly decimals?: number } = {},
+): number | undefined => parseNumber(textValue, options);
+
 /** 发给端点的形状；金额与合计一律不在这里算，交给服务端。 */
-export function orderInputOf(values: OrderFormValues): CreateOrderInput {
+export function orderInputOf(
+  values: OrderFormValues,
+  editing = false,
+): CreateOrderInput {
   const clear = values.hasAddons;
+  const partner = (values.partnerId ?? '').trim();
+  const discount =
+    (values.discountAmount ?? '').trim() === ''
+      ? undefined
+      : numberOrUndefined(values.discountAmount ?? '', { min: 0, decimals: 4 });
   return {
-    partnerId: values.partnerId,
+    ...(partner !== ''
+      ? { partnerId: partner }
+      : editing
+        ? { partnerId: null }
+        : {}),
     orderDate: values.orderDate.trim(),
     remark: values.remark.trim(),
     warehouseId: text(values.warehouseId ?? '', clear),
@@ -356,34 +505,49 @@ export function orderInputOf(values: OrderFormValues): CreateOrderInput {
     handlerUserId: text(values.handlerUserId ?? '', clear),
     salesPartyCode: text(values.salesPartyCode ?? '', clear),
     upstreamSalesOrderId: text(values.upstreamSalesOrderId ?? '', clear),
-    ...((values.discountAmount ?? '').trim()
-      ? { discountAmount: Number(values.discountAmount) }
-      : {}),
+    ...(discount === undefined ? {} : { discountAmount: discount }),
     ...(clear || (values.fileIds?.length ?? 0) > 0 ? { fileIds: values.fileIds ?? [] } : {}),
-    lines: values.lines.map((line) => ({
-      itemId: line.itemId,
-      qty: Number(line.qty),
-      ...(line.price.trim() ? { price: Number(line.price) } : {}),
-      ...((line.deliveryDate ?? '').trim()
-        ? { deliveryDate: (line.deliveryDate ?? '').trim() }
-        : clear ? { deliveryDate: null } : {}),
-      ...((line.taxRate ?? '').trim()
-        ? { taxRate: Number(line.taxRate) }
-        : clear ? { taxRate: null } : {}),
-      ...((line.taxExcludedPrice ?? '').trim()
-        ? { taxExcludedPrice: Number(line.taxExcludedPrice) }
-        : clear ? { taxExcludedPrice: null } : {}),
-      ...((line.note ?? '').trim() || clear ? { note: (line.note ?? '').trim() || null } : {}),
-      ...((line.unitRelation ?? '').trim()
-        ? { unitRelation: (line.unitRelation ?? '').trim() }
-        : clear ? { unitRelation: null } : {}),
-      ...((line.baseQty ?? '').trim()
-        ? { baseQty: Number(line.baseQty) }
-        : clear ? { baseQty: null } : {}),
-      ...((line.auxUnit ?? '').trim()
-        ? { auxUnit: (line.auxUnit ?? '').trim() }
-        : clear ? { auxUnit: null } : {}),
-    })),
+    lines: values.lines
+      .filter((line) => line.itemId.trim() !== '')
+      .map((line) => {
+        const price = line.price.trim()
+          ? numberOrUndefined(line.price, { min: 0, decimals: 4 })
+          : undefined;
+        const taxRate = (line.taxRate ?? '').trim()
+          ? numberOrUndefined(line.taxRate ?? '', { min: 0, decimals: 4 })
+          : undefined;
+        const taxExcludedPrice =
+          (line.taxRate ?? '').trim() && (line.taxExcludedPrice ?? '').trim()
+            ? numberOrUndefined(line.taxExcludedPrice ?? '', { min: 0, decimals: 4 })
+            : undefined;
+        const baseQty = (line.baseQty ?? '').trim()
+          ? numberOrUndefined(line.baseQty ?? '', { min: 0, decimals: 4 })
+          : undefined;
+        return {
+          itemId: line.itemId.trim(),
+          qty: line.qty.trim() === '' ? 0 : Number(line.qty),
+          ...(price === undefined ? {} : { price }),
+          ...((line.deliveryDate ?? '').trim()
+            ? { deliveryDate: (line.deliveryDate ?? '').trim() }
+            : clear ? { deliveryDate: null } : {}),
+          ...(taxRate === undefined
+            ? clear ? { taxRate: null } : {}
+            : { taxRate }),
+          ...(taxExcludedPrice === undefined
+            ? clear ? { taxExcludedPrice: null } : {}
+            : { taxExcludedPrice }),
+          ...((line.note ?? '').trim() || clear ? { note: (line.note ?? '').trim() || null } : {}),
+          ...((line.unitRelation ?? '').trim()
+            ? { unitRelation: (line.unitRelation ?? '').trim() }
+            : clear ? { unitRelation: null } : {}),
+          ...(baseQty === undefined
+            ? clear ? { baseQty: null } : {}
+            : { baseQty }),
+          ...((line.auxUnit ?? '').trim()
+            ? { auxUnit: (line.auxUnit ?? '').trim() }
+            : clear ? { auxUnit: null } : {}),
+        };
+      }),
   };
 }
 
@@ -406,6 +570,10 @@ export function orderFieldErrors(
   );
   if (positioned !== undefined) return positioned;
   switch (error.reason) {
+    case 'ORDER_PARTNER_REQUIRED':
+      return { partnerId: message ?? t?.('orders.errors.partnerRequired') };
+    case 'ORDER_LINES_REQUIRED':
+      return { lines: message ?? t?.('orders.errors.linesRequired') };
     case 'PARTNER_NOT_FOUND':
     case 'PARTNER_NOT_SUPPLIER':
     case 'PARTNER_NOT_CUSTOMER':

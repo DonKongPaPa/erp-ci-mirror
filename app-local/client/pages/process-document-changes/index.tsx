@@ -13,8 +13,17 @@ import {
   skeletonColumns,
   skeletonRows,
 } from '#components/erp/list-skeleton';
-import { ListPage } from '#components/erp/list-page';
+import {
+  ActiveFilterChips,
+  ListPage,
+  type FilterChip,
+} from '#components/erp/list-page';
 import { useEntityList } from '#components/erp/list-state';
+import { useOptionPage } from '#components/erp/options';
+import {
+  RecordCardShell,
+  RecordCardSkeleton,
+} from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { Badge } from '#components/ui/badge';
 import { Button } from '#components/ui/button';
@@ -32,6 +41,7 @@ import {
   PROCESS_DOC_CHANGES_PATH,
   PROCESS_DOC_RESOURCE,
   type PersonRef,
+  type ProcessDocCategory,
   type ProcessDocumentChangeView,
 } from '#lib/process-documents';
 
@@ -82,6 +92,12 @@ export default function ProcessDocumentChangesPage(): ReactElement {
     enabled: view.can,
     pending: view.isPending,
   });
+  const itemOptions = useOptionPage<{
+    readonly id: string;
+    readonly code: string;
+    readonly name: string;
+    readonly unit?: string;
+  }>('items/options', Boolean(list.filters.itemId) && view.can);
   const columns = useMemo<ColumnDef<ProcessDocumentChangeView>[]>(
     () => [
       {
@@ -345,12 +361,58 @@ export default function ProcessDocumentChangesPage(): ReactElement {
     </>
   );
 
-  const activeFilters = [
-    list.filters.itemId,
-    list.filters.category,
-    list.filters.from,
-    list.filters.to,
-  ].filter(Boolean).length;
+  const itemLabel = (id: string): string => {
+    const found = itemOptions.items?.find((item) => item.id === id);
+    return found
+      ? `${found.code} ${found.name}${found.unit ? ` ${found.unit}` : ''}`.trim()
+      : id;
+  };
+  const category = list.filters.category ?? '';
+  const categoryLabel = (PROCESS_DOC_CATEGORIES as readonly string[]).includes(
+    category,
+  )
+    ? t(PROCESS_DOC_CATEGORY_LABELS[category as ProcessDocCategory])
+    : category;
+  const filterChips: FilterChip[] = [
+    ...(list.filters.itemId
+      ? [
+          {
+            id: 'item',
+            label: itemLabel(list.filters.itemId),
+            remove: () => list.setFilter('itemId', ''),
+          },
+        ]
+      : []),
+    ...(category
+      ? [
+          {
+            id: 'category',
+            label: categoryLabel,
+            remove: () => list.setFilter('category', ''),
+          },
+        ]
+      : []),
+    ...(fromDate || toDate
+      ? [
+          {
+            id: 'date',
+            label:
+              fromDate && toDate
+                ? t('erp.list.dateRangeChip', {
+                    from: fromDate,
+                    to: toDate,
+                  })
+                : fromDate
+                  ? t('erp.list.dateFromChip', { from: fromDate })
+                  : t('erp.list.dateToChip', { to: toDate }),
+            remove: () => {
+              setCustomOpen(false);
+              setRange('', '');
+            },
+          },
+        ]
+      : []),
+  ];
   const skeleton = list.skeleton;
   return (
     <ListPage
@@ -358,6 +420,7 @@ export default function ProcessDocumentChangesPage(): ReactElement {
       description={t('processDocChanges.description')}
     >
       <DataTable<ProcessDocumentChangeView>
+        rowLink={(row) => (skeleton ? undefined : `/items/${encodeURIComponent(row.original.item.itemId)}?tab=processDocs`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), false)
@@ -377,14 +440,29 @@ export default function ProcessDocumentChangesPage(): ReactElement {
         onClearFilters={list.clearFilters}
         filtered={list.filtered}
         filters={filters}
-        filterCount={activeFilters}
+        filterCount={filterChips.length}
+        filterPanel={
+          filterChips.length > 0 ? (
+            <ActiveFilterChips
+              chips={filterChips}
+              onClear={() => {
+                setCustomOpen(false);
+                list.clearFilters();
+              }}
+            />
+          ) : undefined
+        }
         pagination={!skeleton}
         showSelectedCount={false}
         emptyMessage={t('processDocChanges.empty')}
         renderCard={(row) => {
+          if (skeleton) return <RecordCardSkeleton />;
           const item = row.original.item;
           return (
-            <article className='flex flex-col gap-1 rounded-lg border border-border bg-card p-4 text-sm'>
+            <RecordCardShell
+              to={`/items/${encodeURIComponent(item.itemId)}?tab=processDocs`}
+              className='flex flex-col gap-1 rounded-lg border border-border bg-card p-4 text-sm'
+            >
               <RecordLink to={`/items/${encodeURIComponent(item.itemId)}?tab=processDocs`}>
                 {item.code} {item.name}
               </RecordLink>
@@ -398,7 +476,7 @@ export default function ProcessDocumentChangesPage(): ReactElement {
                   ? t('processDocChanges.noRecipients')
                   : row.original.recipients.map((person) => person.name).join(', ')}
               </span>
-            </article>
+            </RecordCardShell>
           );
         }}
       />

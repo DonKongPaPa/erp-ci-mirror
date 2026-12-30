@@ -40,9 +40,12 @@ import {
   OrderRuleError,
   orderMutationsToken,
   orderReaderToken,
+  type CustomerConfirmationInput,
   type OrderKind,
   type OrderRuleCode,
   type OrderStatus,
+  type WithdrawalBlocker,
+  type WithdrawalBlockerKind,
 } from '../providers/orders.js';
 import {
   CreateIssueBody,
@@ -54,15 +57,18 @@ import {
   PurchaseOrderListSchema,
   PurchaseOrderNarrowQuery,
   PurchaseOrderSchemaOut,
+  CustomerConfirmationBody,
   OrderSummarySchema,
   PurchaseOptionsListSchema,
   PurchaseOptionsQuery,
+  ReasonedOrderActionBody,
   ReceivableOrderListSchema,
   SalesOrderListQuery,
   SalesOrderListSchema,
   SalesOrderNarrowQuery,
   SalesOrderSchemaOut,
   ShippableOrderListSchema,
+  SubmitSalesOrderBody,
   UpdatePurchaseOrderBody,
   UpdateSalesOrderBody,
 } from './orders-schemas.js';
@@ -74,7 +80,7 @@ type AnyRuleCode = OrderRuleCode;
 type OrderAction =
   | 'view' | 'viewPrice' | 'create' | 'update' | 'submit' | 'cancel'
   | 'createReceipt' | 'createIssue' | 'receive' | 'ship' | 'purchaseOptions'
-  | 'proxyEntry';
+  | 'proxyEntry' | 'balanceView';
 type OrderContext = Context<AuthEnv & AuthorizationEnv>;
 type OrderDecision = AuthorizationDecision<CompositeResourceConditions>;
 
@@ -96,6 +102,8 @@ const RULE_STATUS: Readonly<
   'lines-issued': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'qty-exceeds': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'empty-update': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'partner-required': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'lines-required': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'partner-not-found': { status: 'NOT_FOUND' },
   'partner-not-supplier': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'partner-not-customer': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -110,6 +118,9 @@ const RULE_STATUS: Readonly<
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'handler-not-self': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'upstream-order-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'customer-confirm-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'not-submitted': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'withdraw-blocked': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 规则码逐项写死；订单自己的业务码沿用任务书的大写命名。 */
@@ -127,6 +138,8 @@ const RULE_REASON: Readonly<Record<AnyRuleCode, string>> = {
   'lines-issued': 'ORDER_LINES_ALREADY_ISSUED',
   'qty-exceeds': 'ORDER_QTY_EXCEEDS_REMAINING',
   'empty-update': 'ORDER_EMPTY_PATCH',
+  'partner-required': 'ORDER_PARTNER_REQUIRED',
+  'lines-required': 'ORDER_LINES_REQUIRED',
   'partner-not-found': 'PARTNER_NOT_FOUND',
   'partner-not-supplier': 'PARTNER_NOT_SUPPLIER',
   'partner-not-customer': 'PARTNER_NOT_CUSTOMER',
@@ -141,10 +154,68 @@ const RULE_REASON: Readonly<Record<AnyRuleCode, string>> = {
   'person-invalid': 'ORDER_PERSON_INVALID',
   'handler-not-self': 'ORDER_HANDLER_NOT_SELF',
   'upstream-order-invalid': 'ORDER_UPSTREAM_INVALID',
+  'customer-confirm-invalid': 'ORDER_CUSTOMER_CONFIRM_INVALID',
+  'not-submitted': 'ORDER_NOT_SUBMITTED',
+  'withdraw-blocked': 'ORDER_WITHDRAW_BLOCKED',
 };
 
 const camelOf = (code: string): string =>
   code.replace(/-([a-z])/gu, (_, letter: string) => letter.toUpperCase());
+
+const BLOCKER_KIND_KEYS: Readonly<
+  Record<Exclude<WithdrawalBlockerKind, 'order_review'>, string>
+> = {
+  stock_doc: 'stockDoc',
+  income_record: 'incomeRecord',
+  sale_invoice_record: 'saleInvoiceRecord',
+  expense_record: 'expenseRecord',
+  sales_return: 'salesReturn',
+  purchase_request: 'purchaseRequest',
+  work_order: 'workOrder',
+  internal_production_order: 'internalProductionOrder',
+  purchase_order: 'purchaseOrder',
+};
+
+/** 评审的提交时间按 Asia/Shanghai 输出到分钟；不依赖浏览器/进程区域格式。 */
+function blockerTime(value: string | null): string | null {
+  if (value === null || value === '') return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
+function formatWithdrawalBlockers(
+  blockers: readonly WithdrawalBlocker[],
+  translate: Translator,
+): string {
+  const parts = blockers.map((blocker) => {
+    if (blocker.kind === 'order_review') {
+      const reviewer = blocker.reviewer?.trim() ?? '';
+      const at = blockerTime(blocker.at);
+      if (reviewer !== '' && at !== null) {
+        return translate('orders.errors.withdrawBlockers.orderReviewWithReviewer', { reviewer, at });
+      }
+      if (reviewer !== '') {
+        return translate('orders.errors.withdrawBlockers.orderReviewWithReviewerOnly', { reviewer });
+      }
+      if (at !== null) return translate('orders.errors.withdrawBlockers.orderReviewWithTime', { at });
+      return translate('orders.errors.withdrawBlockers.orderReview');
+    }
+    return translate('orders.errors.withdrawBlockers.withDocNo', {
+      kind: translate(`orders.errors.withdrawBlockers.${BLOCKER_KIND_KEYS[blocker.kind]}`),
+      docNo: blocker.docNo,
+    });
+  });
+  return parts.join(translate('orders.errors.withdrawBlockers.separator'));
+}
 
 export function orderApiError(
   error: unknown,
@@ -179,7 +250,11 @@ export function orderApiError(
   const code = error.code;
   const detail = error.detail;
   const violations = error.violations;
+  const blockers = error.blockers;
   const rule = RULE_STATUS[code];
+  const reason = blockers === undefined
+    ? detail
+    : formatWithdrawalBlockers(blockers, translate);
   return new ApiError({
     status: rule.status,
     reason: RULE_REASON[code],
@@ -188,11 +263,13 @@ export function orderApiError(
     localizedMessage: {
       locale,
       message: translate(`orders.errors.${camelOf(code)}`, {
-        reason: detail ?? '',
+        reason: reason ?? '',
         defaultValue: error.message,
       }),
     },
-    metadata: detail === undefined ? undefined : { reason: detail },
+    metadata: blockers !== undefined
+      ? { ...(reason === undefined ? {} : { reason }), blockers }
+      : detail === undefined ? undefined : { reason: detail },
     fieldViolations: toLineFieldViolations(violations, error.message, RULE_REASON[code]),
     ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
     cause: error,
@@ -282,6 +359,8 @@ interface ListQuery {
   currencyCode?: string;
   /** RS-SAL-004：按销售方字典码筛选。 */
   salesPartyCode?: string;
+  /** R-134：按客户确认是否已登记筛选。 */
+  customerConfirmed?: 'yes' | 'no';
   /** RS-SAL-019②：可排的列与方向，只有销售列表端点接受。 */
   sort?: 'orderNo' | 'orderDate' | 'payableTotal';
   order?: 'asc' | 'desc';
@@ -298,8 +377,8 @@ interface OrderLineBody {
   note?: string | null;
 }
 interface OrderBody {
-  supplierId?: string;
-  customerId?: string;
+  supplierId?: string | null;
+  customerId?: string | null;
   orderDate: string;
   remark?: string;
   warehouseId?: string | null;
@@ -364,6 +443,7 @@ export function createOrderApiRoutes(
         settlementCode: query.settlementCode,
         currencyCode: query.currencyCode,
         salesPartyCode: query.salesPartyCode,
+        customerConfirmed: query.customerConfirmed,
       }),
       // RS-SAL-019②：列表与页脚合计共用排序，页脚本页合计才和屏幕上的行一致。
       sort: query.sort,
@@ -534,7 +614,12 @@ export function createOrderApiRoutes(
       async (context) => {
         await authorizeOrder(context, resourceId, 'view');
         const withPrice = await hasAction(context, resourceId, 'viewPrice');
-        const row = await reader.detail(kind, context.req.param('id'), withPrice);
+        // R-022 R022-02：现存量只给销售订单详情，且要先持最窄的 inventory.balanceView。
+        const withOnHandQty =
+          !purchase && await hasAction(context, 'inventory', 'balanceView');
+        const row = await reader.detail(
+          kind, context.req.param('id'), withPrice, !purchase, withOnHandQty,
+        );
         if (row === undefined) {
           throw orderApiError(
             new OrderRuleError('order-not-found'),
@@ -583,7 +668,7 @@ export function createOrderApiRoutes(
         }
         const row = await withMappedErrors(context, async () =>
           mutations.create(kind, {
-            partnerId: (purchase ? body.supplierId : body.customerId) ?? '',
+            partnerId: (purchase ? body.supplierId : body.customerId) ?? null,
             orderDate: body.orderDate,
             remark: body.remark,
             warehouseId: body.warehouseId,
@@ -687,7 +772,11 @@ export function createOrderApiRoutes(
           mutations.update(kind, context.req.param('id'), {
             ...(body.supplierId === undefined && body.customerId === undefined
               ? {}
-              : { partnerId: (purchase ? body.supplierId : body.customerId)! }),
+              : {
+                  partnerId: purchase
+                    ? (body.supplierId ?? null)
+                    : (body.customerId ?? null),
+                }),
             orderDate: body.orderDate,
             remark: body.remark,
             warehouseId: body.warehouseId,
@@ -750,9 +839,13 @@ export function createOrderApiRoutes(
       describeRoute({
         tags: [tag],
         summary: `Submit a draft ${kind} order`,
+        description: purchase
+          ? 'Requires purchaseOrders.submit; the order must be a draft.'
+          : 'Requires salesOrders.submit; the order must be a draft. The optional customerConfirmation records how the customer confirmed the order in the same transaction.',
         operationId: `submit${purchase ? 'Purchase' : 'Sales'}Order`,
         responses: {
           '200': objectResponse(detailSchema, 'The submitted order'),
+          '400': apiErrorResponse(400),
           '401': apiErrorResponse(401),
           '403': apiErrorResponse(403),
           '404': apiErrorResponse(404),
@@ -763,12 +856,154 @@ export function createOrderApiRoutes(
       async (context) => {
         await authorizeOrder(context, resourceId, 'submit');
         await assertLegacyDocumentWritable(database, purchase ? 'purchase_orders' : 'sales_orders', context.req.param('id'));
+        let confirmation: CustomerConfirmationInput | undefined;
+        if (!purchase) {
+          // 销售订单提交可带可省略的 customerConfirmation；空 body 合法。
+          const raw: unknown = await context.req.json().catch(() => undefined);
+          const parsed = SubmitSalesOrderBody.safeParse(raw ?? {});
+          if (!parsed.success) {
+            throw new ApiError({
+              status: 'INVALID_ARGUMENT',
+              reason: 'INVALID_INPUT',
+              domain: 'app',
+              message: 'The submit body accepts only customerConfirmation.',
+            });
+          }
+          confirmation = parsed.data.customerConfirmation;
+        }
         const row = await withMappedErrors(context, async () =>
-          mutations.submit(kind, context.req.param('id'), actorOf(context), requestIdOf(context)),
+          mutations.submit(
+            kind, context.req.param('id'), actorOf(context), requestIdOf(context), confirmation,
+          ),
         );
         return context.json(row);
       },
     );
+
+    if (!purchase) {
+      // R-134：登记 / 修改客户确认，认 salesOrders.submit（能提交的人就能登记）。
+      router.post(
+        `${base}/:id/customer-confirmation`,
+        describeRoute({
+          tags: [tag],
+          summary: 'Record or update the customer confirmation of a sales order',
+          description: 'Requires salesOrders.submit. The method is a fixed string code; confirmedAt defaults to now; fileIds are bound as customer_confirmation attachments.',
+          operationId: 'recordSalesOrderCustomerConfirmation',
+          responses: {
+            '200': objectResponse(detailSchema, 'The updated sales order'),
+            '400': apiErrorResponse(400),
+            '401': apiErrorResponse(401),
+            '403': apiErrorResponse(403),
+            '404': apiErrorResponse(404),
+            '422': objectResponse(detailSchema, 'ORDER_CUSTOMER_CONFIRM_INVALID'),
+            '500': apiErrorResponse(500),
+          },
+        }),
+        async (context, next) => {
+          await authorizeOrder(context, resourceId, 'submit');
+          await next();
+        },
+        apiValidator('json', CustomerConfirmationBody),
+        async (context) => {
+          await authorizeOrder(context, resourceId, 'submit');
+          await assertLegacyDocumentWritable(database, 'sales_orders', context.req.param('id'));
+          const body = context.req.valid('json') as {
+            readonly method: string;
+            readonly confirmedAt?: string;
+            readonly note?: string | null;
+            readonly fileIds?: readonly string[];
+          };
+          const row = await withMappedErrors(context, async () =>
+            mutations.recordCustomerConfirmation(
+              'sales', context.req.param('id'), body, actorOf(context), requestIdOf(context),
+            ),
+          );
+          return context.json(row);
+        },
+      );
+
+      // R-134：清除客户确认，必须带原因；旧端点不提供无原因的清除。
+      router.delete(
+        `${base}/:id/customer-confirmation`,
+        describeRoute({
+          tags: [tag],
+          summary: 'Clear the customer confirmation of a sales order',
+          description: 'Requires salesOrders.submit and a non-empty reason. Clears the four registration columns and releases the customer_confirmation attachments.',
+          operationId: 'clearSalesOrderCustomerConfirmation',
+          responses: {
+            '200': objectResponse(detailSchema, 'The updated sales order'),
+            '400': apiErrorResponse(400),
+            '401': apiErrorResponse(401),
+            '403': apiErrorResponse(403),
+            '404': apiErrorResponse(404),
+            '422': objectResponse(detailSchema, 'ORDER_NOT_FOUND'),
+            '500': apiErrorResponse(500),
+          },
+        }),
+        async (context) => {
+          await authorizeOrder(context, resourceId, 'submit');
+          await assertLegacyDocumentWritable(database, 'sales_orders', context.req.param('id'));
+          const raw: unknown = await context.req.json().catch(() => undefined);
+          const parsed = ReasonedOrderActionBody.safeParse(raw ?? {});
+          if (!parsed.success) {
+            throw new ApiError({
+              status: 'INVALID_ARGUMENT',
+              reason: 'INVALID_INPUT',
+              domain: 'app',
+              message: 'A non-empty reason is required.',
+            });
+          }
+          const row = await withMappedErrors(context, async () =>
+            mutations.clearCustomerConfirmation(
+              'sales', context.req.param('id'), parsed.data.reason,
+              actorOf(context), requestIdOf(context),
+            ),
+          );
+          return context.json(row);
+        },
+      );
+
+      // R-134：撤回提交，必须带原因；没有评审与下游单据时回到草稿。
+      router.post(
+        `${base}/:id/withdraw-submit`,
+        describeRoute({
+          tags: [tag],
+          summary: 'Withdraw a submitted sales order back to draft',
+          description: 'Requires salesOrders.submit and a reason. Rejected with ORDER_WITHDRAW_BLOCKED when a non-void order review or any downstream document references the order; the message names the category and document number.',
+          operationId: 'withdrawSalesOrderSubmit',
+          responses: {
+            '200': objectResponse(detailSchema, 'The order back in draft'),
+            '400': apiErrorResponse(400),
+            '401': apiErrorResponse(401),
+            '403': apiErrorResponse(403),
+            '404': apiErrorResponse(404),
+            '422': objectResponse(detailSchema, 'ORDER_WITHDRAW_BLOCKED'),
+            '500': apiErrorResponse(500),
+          },
+        }),
+        async (context) => {
+          await authorizeOrder(context, resourceId, 'submit');
+          await assertLegacyDocumentWritable(database, 'sales_orders', context.req.param('id'));
+          const raw: unknown = await context.req.json().catch(() => undefined);
+          const parsed = ReasonedOrderActionBody.safeParse(raw ?? {});
+          if (!parsed.success) {
+            throw new ApiError({
+              status: 'INVALID_ARGUMENT',
+              reason: 'INVALID_INPUT',
+              domain: 'app',
+              message: 'A non-empty reason is required.',
+            });
+          }
+          const row = await withMappedErrors(context, async () =>
+            mutations.withdrawSubmit(
+              'sales', context.req.param('id'), actorOf(context), requestIdOf(context),
+              parsed.data.reason,
+            ),
+          );
+          return context.json(row);
+        },
+      );
+    }
 
     router.post(
       `${base}/:id/cancel`,

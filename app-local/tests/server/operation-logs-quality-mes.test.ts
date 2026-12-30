@@ -158,9 +158,11 @@ test('登记表：本批 25 行与 R-004 问答一行全部 wired，十批并入
   // 2026-12-04：再核时 29 行 —— R-117（31c0d4d6）登记了 POST /api/quality/screenings/:screeningId/triage，
   // 当时的闸门没选中本文件，钉值一直停在 28。全部 wired 的关系不变。
   // 2026-12-04（settings-fixes 片）：RS-MFG-004 又加了 POST /api/operations/import，当前 30 行；
+  // 2026-12-22（R-070 补记）：再加 POST /api/inspections/:id/revoke-complete，当前 31 行；
+  // R-001 S1：再加 POST /api/quality/wechat-groups 与 PATCH /api/quality/wechat-groups/:id，当前 33 行。
   // 这条钉值按前缀数行、会随别的批正常增长，改计数时只更新数，不放宽「全部 wired」与待接入为零。
-  expect(rows, `${prefixes.join(',')} 共 30 行`).toHaveLength(30);
-  expect(rows.every((row) => row.status === 'wired'), '这 30 行全部 wired').toBe(true);
+  expect(rows, `${prefixes.join(',')} 共 33 行`).toHaveLength(33);
+  expect(rows.every((row) => row.status === 'wired'), '这 33 行全部 wired').toBe(true);
   // 最后一批：十批显式接入加兜底之后待接入为零；这里只验关系，不写死中途的数。
   expect(PINNED_PENDING_COUNT).toBe(0);
   expect(WRITE_ENDPOINT_REGISTRY.filter((row) => row.status === 'pending')).toHaveLength(PINNED_PENDING_COUNT);
@@ -388,7 +390,7 @@ test('质量初筛与工单：评审 / 派单（含代建工单）/ 改经办人
   ], '工单流转');
 }, TIMEOUT);
 
-test('检验单四端点：建 / 改 / 完成 / 作废各多一行；同事务失败回滚', async ({
+test('检验单五端点：建 / 改 / 完成 / 撤回完成 / 作废各多一行；同事务失败回滚', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -431,6 +433,21 @@ test('检验单四端点：建 / 改 / 完成 / 作废各多一行；同事务�
   await expectMore(connection, before, [
     { action: 'complete', docId: inspectionId, docType: 'inspectionOrders' },
   ], '完成检验单');
+
+  // 撤回完成（R-070 补记：动作码 revokeComplete，理由透传）。
+  before = (await logs(connection)).length;
+  await expectStatus(
+    await admin.fetch(`/inspections/${inspectionId}/revoke-complete`, write({
+      reason: 'R070 误点完成，撤回重做',
+    })),
+    200,
+  );
+  await expectMore(connection, before, [
+    {
+      action: 'revokeComplete', docId: inspectionId, docType: 'inspectionOrders',
+      reason: 'R070 误点完成，撤回重做',
+    },
+  ], '撤回完成检验单');
 
   // 作废（R-080：理由从端点入参透传）。
   const voidOrder = await submittedPurchase(admin, itemId);

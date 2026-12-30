@@ -45,6 +45,25 @@ export function dateTimeText(value: DateValue, locale: string): string {
   }).format(date);
 }
 
+/** 到秒的时间点：固定 Asia/Shanghai，``YYYY-MM-DD HH:mm:ss``，不随界面语言变化。 */
+export function dateTimeSecondsText(value: DateValue): string {
+  const date = parsed(value);
+  if (!date) return fallback(value);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: APP_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')}:${part('second')}`;
+}
+
 /** 日期输入值：固定时区的 YYYY-MM-DD；解析不了返回空串，不让坏数据进表单。 */
 export function dayText(value: DateValue): string {
   const date = parsed(value);

@@ -15,7 +15,7 @@ import {
 } from '@nocobase/app-testing/client';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, Link } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
@@ -60,6 +60,8 @@ const order = (overrides: Record<string, unknown> = {}) => ({
   handlerUserId: null,
   // handler 只在详情回；列表行的夹具照契约不带这个键（R-022 返工）。
   totalQty: 2,
+  shippedQty: 10,
+  returnedQty: 2,
   latestDeliveryDate: null,
   customerId: 'c1',
   customer: { id: 'c1', code: 'CU-1', name: 'Sample customer', status: 'active' },
@@ -103,7 +105,10 @@ async function renderAt(route: string, grants: AuthorizationSnapshot) {
   return renderWithApp(
     <AuthenticationProvider>
       <Routes>
-        <Route path='/sales-orders' element={<SalesOrdersPage />} />
+        <Route path='/sales-orders' element={<SalesOrdersPage />}>
+          <Route path='new' element={<ChildPage />} />
+          <Route path=':id' element={<ChildPage />} />
+        </Route>
       </Routes>
     </AuthenticationProvider>,
     {
@@ -123,9 +128,31 @@ async function renderAt(route: string, grants: AuthorizationSnapshot) {
   );
 }
 
+/** 子路由占位：列表被新建页或详情页盖住时用它验证合计的暂停与返回重取。 */
+function ChildPage() {
+  return (
+    <div data-testid='child-page'>
+      <Link to='/sales-orders'>Back to list</Link>
+    </div>
+  );
+}
+
 const calls = (method: string) =>
   api.mock.calls.map(([call]) => call).filter((call) => call.method === method);
+const summaryCalls = () =>
+  calls('GET').filter((call) => call.path === 'sales-orders/summary');
 const notFound = () => new Response(null, { status: 404 });
+
+/** 表头与单元格同序：按表头的可访问名取这一行的那一格。 */
+function cellByHeader(row: HTMLElement, header: string): HTMLElement {
+  const index = screen.getAllByRole('columnheader').findIndex(
+    (one) => one.textContent?.trim() === header,
+  );
+  expect(index, `找不到表头「${header}」`).toBeGreaterThanOrEqual(0);
+  const cell = within(row).getAllByRole('cell')[index];
+  expect(cell, `找不到「${header}」这一格`).toBeDefined();
+  return cell!;
+}
 
 /** jsdom 没有布局：按查询串回答断点，手机认 max-width。 */
 function viewport(width: number): void {
@@ -165,11 +192,22 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
       copy.salesOrders.fields.customer,
       copy.salesOrders.fields.taxIncludedTotal,
       copy.salesOrders.fields.payableTotal,
-      copy.salesOrders.fields.paidAmount,
+      copy.salesOrders.paidLabel,
       copy.salesOrders.fields.invoicedAmount,
       copy.salesOrders.fields.currencyCode,
+      enUS.orderDocs.fields.shippedQty,
+      enUS.orderDocs.fields.returnedQty,
+      enUS.orderDocs.fields.netShippedQty,
     ]) {
       expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument();
+    }
+    const progressRow = screen.getByRole('row', { name: /XS-20261201-0001/u });
+    for (const [header, value] of [
+      [enUS.orderDocs.fields.shippedQty, '10'],
+      [enUS.orderDocs.fields.returnedQty, '2'],
+      [enUS.orderDocs.fields.netShippedQty, '8'],
+    ] as const) {
+      expect(cellByHeader(progressRow, header)).toHaveTextContent(value);
     }
     expect(screen.getByText('CNY')).toBeInTheDocument();
     // 两个合计用不同的假数：pageTotal 20 与 allTotal 30 接错位置也要红。
@@ -182,12 +220,40 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
     expect(summary).toBeDefined();
   });
 
+  it('已收款列读销售侧回写的 receivedAmount，不是采购侧的 paidAmount', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') {
+        return page(order({
+          paidAmount: 3,
+          receivedAmount: 88.5,
+          invoicedAmount: 0,
+        }));
+      }
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders', manager);
+    expect(await screen.findByText('XS-20261201-0001', {}, WAIT)).toBeInTheDocument();
+    // 表头用详情页同一个词条（salesOrders.paidLabel）。
+    expect(screen.getByRole('columnheader', {
+      name: copy.salesOrders.paidLabel,
+    })).toBeVisible();
+    expect(screen.queryByRole('columnheader', {
+      name: copy.salesOrders.fields.paidAmount,
+    })).not.toBeInTheDocument();
+    const row = screen.getByRole('row', { name: /XS-20261201-0001/u });
+    const cell = cellByHeader(row, copy.salesOrders.paidLabel);
+    expect(cell).toHaveTextContent('¥88.50');
+    expect(cell).not.toHaveTextContent('¥3.00');
+  });
+
   it('hides every money column and the totals line from a session without viewPrice', async () => {
     answer = (call) => {
       if (call.method === 'GET' && call.path === 'sales-orders') return page(order({
         taxIncludedTotal: undefined,
         payableTotal: undefined,
         paidAmount: undefined,
+        receivedAmount: undefined,
         invoicedAmount: undefined,
       }));
       if (call.method === 'GET') return page();
@@ -200,7 +266,7 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
     for (const header of [
       copy.salesOrders.fields.taxIncludedTotal,
       copy.salesOrders.fields.payableTotal,
-      copy.salesOrders.fields.paidAmount,
+      copy.salesOrders.paidLabel,
       copy.salesOrders.fields.invoicedAmount,
     ]) {
       expect(screen.queryByRole('columnheader', { name: header })).not.toBeInTheDocument();
@@ -347,7 +413,11 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
     expect(within(card).getByText('Sample customer')).toBeVisible();
     expect(within(card).getByText('Post-discount total')).toBeVisible();
     expect(within(card).getByText('¥22.60')).toBeVisible();
-    expect(within(card).getAllByRole('term')).toHaveLength(2);
+    expect(within(card).getByText('Shipping progress')).toBeVisible();
+    expect(within(card).getByText('Shipped 10')).toBeVisible();
+    expect(within(card).getByText('Returned 2')).toBeVisible();
+    expect(within(card).getByText('Net shipped 8')).toBeVisible();
+    expect(within(card).getAllByRole('term')).toHaveLength(3);
     expect(within(card).getByRole('button', {
       name: 'Actions for XS-20261201-0001',
     })).toBeVisible();
@@ -364,6 +434,195 @@ describe('R-022 第 4 条：销售订单列表复刻列与合计', () => {
     ]) {
       expect(within(card).queryByText(hidden)).toBeNull();
     }
+  });
+
+  it('页脚合计：列表被盖住时暂停，回到列表后重取', async () => {
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: 40, allTotal: 40, count: 1 };
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders/new', manager);
+
+    expect(await screen.findByTestId('child-page', {}, WAIT)).toBeInTheDocument();
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(([call]) => call.path === 'authorization/permissions'),
+        ).toBe(true),
+      WAIT,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      summaryCalls(),
+      '被新建页盖住时不再取页脚合计',
+    ).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('link', { name: 'Back to list' }));
+    await waitFor(() => {
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥40.00')).toBeVisible();
+    }, WAIT);
+    expect(summaryCalls().length).toBeGreaterThan(0);
+  });
+
+  it('页脚合计：新建返回列表后重取并更新', async () => {
+    let total = 20;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: total, allTotal: total, count: 1 };
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders', manager);
+    await screen.findByText('XS-20261201-0001', {}, WAIT);
+    await waitFor(() => {
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥20.00')).toBeVisible();
+    }, WAIT);
+    const before = summaryCalls().length;
+    expect(before).toBeGreaterThan(0);
+
+    total = 40;
+    await userEvent.click(
+      await screen.findByRole('button', { name: copy.salesOrders.newTitle }, WAIT),
+    );
+    expect(await screen.findByTestId('child-page', {}, WAIT)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Back to list' }));
+    await waitFor(() => {
+      expect(summaryCalls().length).toBeGreaterThan(before);
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥40.00')).toBeVisible();
+    }, WAIT);
+  });
+
+  it('页脚合计：行内取消后与列表一起重取', async () => {
+    let total = 20;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: total, allTotal: total, count: 1 };
+      if (call.method === 'POST' && call.path === 'sales-orders/so1/cancel')
+        return order({ status: 'cancelled' });
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders', manager);
+    await screen.findByText('XS-20261201-0001', {}, WAIT);
+    await waitFor(() => {
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥20.00')).toBeVisible();
+    }, WAIT);
+    const before = summaryCalls().length;
+
+    total = 40;
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Actions for XS-20261201-0001',
+      }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Cancel order' }, WAIT),
+    );
+    const confirm = await screen.findByRole('alertdialog', {}, WAIT);
+    await userEvent.click(
+      within(confirm).getByRole('button', { name: 'Cancel order' }),
+    );
+    await waitFor(() => {
+      expect(summaryCalls().length).toBeGreaterThan(before);
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥40.00')).toBeVisible();
+    }, WAIT);
+  });
+
+  it('页脚合计：行内复制后与列表一起重取，返回列表时更新', async () => {
+    let total = 20;
+    const copied = order({ id: 'o10', orderNo: 'XS-20261201-0010' });
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') return page(order());
+      if (call.method === 'GET' && call.path === 'sales-orders/summary')
+        return { pageTotal: total, allTotal: total, count: 1 };
+      if (call.method === 'POST' && call.path === 'sales-orders/so1/copy')
+        return copied;
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders', manager);
+    await screen.findByText('XS-20261201-0001', {}, WAIT);
+    await waitFor(() => {
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥20.00')).toBeVisible();
+    }, WAIT);
+    const before = summaryCalls().length;
+
+    total = 40;
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Actions for XS-20261201-0001',
+      }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Copy' }, WAIT),
+    );
+    expect(await screen.findByTestId('child-page', {}, WAIT)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Back to list' }));
+    await waitFor(() => {
+      expect(summaryCalls().length).toBeGreaterThan(before);
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥40.00')).toBeVisible();
+    }, WAIT);
+  });
+
+  it('D-215：页脚合计排除已取消并标注「不含已取消」，取消后少一单、金额随之减少', async () => {
+    let cancelled = false;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders') {
+        return page(order());
+      }
+      if (call.method === 'GET' && call.path === 'sales-orders/summary') {
+        return cancelled
+          ? { pageTotal: 20, allTotal: 20, count: 1 }
+          : { pageTotal: 30, allTotal: 30, count: 2 };
+      }
+      if (call.method === 'POST' && call.path === 'sales-orders/so1/cancel') {
+        cancelled = true;
+        return order({ status: 'cancelled' });
+      }
+      if (call.method === 'GET') return page();
+      return notFound();
+    };
+    await renderAt('/sales-orders', manager);
+    await screen.findByText('XS-20261201-0001', {}, WAIT);
+    await waitFor(() => {
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥30.00')).toBeVisible();
+      expect(within(totals).getByText('All matching orders: ¥30.00')).toBeVisible();
+      expect(within(totals).getByText('2 orders')).toBeVisible();
+      expect(within(totals).getByText(copy.salesOrders.footer.exceptCancelled)).toBeVisible();
+    }, WAIT);
+
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Actions for XS-20261201-0001',
+      }, WAIT),
+    );
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Cancel order' }, WAIT),
+    );
+    const confirm = await screen.findByRole('alertdialog', {}, WAIT);
+    await userEvent.click(
+      within(confirm).getByRole('button', { name: 'Cancel order' }),
+    );
+    await waitFor(() => {
+      const totals = screen.getByTestId('sales-order-totals');
+      expect(within(totals).getByText('This page: ¥20.00')).toBeVisible();
+      expect(within(totals).getByText('All matching orders: ¥20.00')).toBeVisible();
+      expect(within(totals).getByText('1 orders')).toBeVisible();
+      expect(within(totals).getByText(copy.salesOrders.footer.exceptCancelled)).toBeVisible();
+    }, WAIT);
   });
 });
 

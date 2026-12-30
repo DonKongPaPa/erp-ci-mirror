@@ -27,6 +27,7 @@ import {
 } from '../../client/pages/stock-docs/page-id.js';
 import { WAREHOUSES_PAGE_ID } from '../../client/pages/warehouses/page-id.js';
 import { ITEMS_PAGE_ID as COMMAND_ITEMS_PAGE_ID } from '../../cli/authz/upgrade-r019-page.js';
+import { craftBomCreateItemsPagePermissionSets } from '../../database/main/seeds/202612210001_seed_craft_bom_create_items_page_grants.js';
 import {
   PURCHASE_ORDERS_PAGE_ID as COMMAND_PURCHASE_ORDERS_PAGE_ID,
   SALES_ORDERS_PAGE_ID as COMMAND_SALES_ORDERS_PAGE_ID,
@@ -229,7 +230,7 @@ describe('R-020 页面片的授权 id', () => {
 });
 
 describe('R-019 页面片的授权 id', () => {
-  it('物料页：路由、seed、升级命令三处是同一个 id，只给销售与采购', () => {
+  it('物料页：路由、seed、升级命令三处是同一个 id，销售、采购与工艺（小修片 B 补）', () => {
     expect(ITEMS_PAGE_ID).toBe('items');
     expect(COMMAND_ITEMS_PAGE_ID, '升级命令里的页面 id 与页面不是同一个').toBe(
       ITEMS_PAGE_ID,
@@ -238,15 +239,16 @@ describe('R-019 页面片的授权 id', () => {
     expect(routes, '路由没有用共享的页面 id 常量').toContain(
       'id: ITEMS_PAGE_ID',
     );
-    const holders = businessPermissionSets.flatMap((set) =>
+    const pageHolders = [...businessPermissionSets, ...craftBomCreateItemsPagePermissionSets];
+    const holders = pageHolders.flatMap((set) =>
       set.grants
         .filter((grant) => grant.resource.type === 'page')
         .filter((grant) => grant.resource.id === ITEMS_PAGE_ID)
         .map(() => set.key),
     );
-    expect(holders.sort()).toEqual(['purchase', 'sales']);
+    expect(holders.sort()).toEqual(['craft', 'purchase', 'sales']);
     // 写只给 root：没有任何业务角色拿 items.manage（仓管连 items.view 都没有）。
-    const writers = businessPermissionSets.flatMap((set) =>
+    const writers = pageHolders.flatMap((set) =>
       set.grants
         .filter(
           (grant) =>

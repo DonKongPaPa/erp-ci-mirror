@@ -128,9 +128,11 @@ describe('parent navigation', () => {
       'href',
       '/main/orders/completed?q=alpha&page=2&pageSize=20&sort=name&order=desc',
     );
-    expect(
-      screen.getByText('A very long record name / 长记录名称'),
-    ).toHaveAttribute('aria-current', 'page');
+    const current = screen.getByText('A very long record name / 长记录名称');
+    expect(current).toHaveAttribute('aria-current', 'page');
+    expect(current).toHaveAttribute('title', 'A very long record name / 长记录名称');
+    expect(current).toHaveClass('wrap-anywhere');
+    expect(current).not.toHaveClass('truncate');
   });
   it('removes a denied parent name and falls back to the next declared accessible parent', () => {
     renderTrail({ ...allowed, denied: new Set([routeKey(source)]) });

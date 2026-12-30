@@ -10,6 +10,8 @@ import { authorizationToken, type AppAuthorization } from '@nocobase/app-plugin-
 import type { Application } from '@nocobase/app-server/application';
 import { expect } from 'vitest';
 
+import { WRITE_ENDPOINT_REGISTRY } from '../../server/operation-log-registry.js';
+import { OPERATION_LOG_DOC_TYPES } from '../../server/operation-logs-resources.js';
 import { createAppTest } from '../helpers/test-app.js';
 import { createItem } from '../helpers/inventory.js';
 import {
@@ -234,4 +236,24 @@ it('全局查询：没有 operationLogs.query 的角色 403；管理员不裁价
   for (const key of ['email', 'mobile', 'department', 'ip', 'device']) {
     expect(dump, `全局查询不该出现 ${key}`).not.toContain(`"${key}"`);
   }
+});
+
+it('options 端点：回登记表全部单据类型与动作（去重按码排序），无权限 403', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const response = await admin.fetch('/operation-logs/options', { method: 'GET' });
+  expect(response.status, `选项端点：${await response.clone().text()}`).toBe(200);
+  const body = await jsonOf(response);
+  expect(body.docTypes).toEqual(Object.keys(OPERATION_LOG_DOC_TYPES).sort());
+  expect(body.actions).toEqual(
+    [...new Set(WRITE_ENDPOINT_REGISTRY.map((row) => row.action))].sort(),
+  );
+
+  const ordinary = await makeUser(admin, testApp, 'r079opt', [
+    viewGrant('purchaseOrders', ['view']),
+  ]);
+  const denied = await ordinary.fetch('/operation-logs/options', { method: 'GET' });
+  expect(denied.status).toBe(403);
+  const deniedBody = await jsonOf(denied);
+  expect(deniedBody.error?.reason).toBe('OPLOG_QUERY_FORBIDDEN');
+  expect(JSON.stringify(deniedBody)).not.toContain('docTypes');
 });

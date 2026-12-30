@@ -409,6 +409,9 @@ export default function DefaultAccessPage(): ReactElement {
         )}
         <SettingsError error={!removing && error} />
         <DataTable
+          rowLink={(row) =>
+            `${encodeURIComponent(row.original.key)}/edit${location.search}`
+          }
           {...tableState}
           columns={columns}
           data={rows}

@@ -282,6 +282,35 @@ const purchaseOptionsLineRead = defineDatabasePermission((permission) =>
   ]),
 );
 
+/**
+ * R-003：质量工单只读来源单据的窄读。只够「单号、日期、状态、客户名称、行（物料编码 /
+ * 名称 / 数量 / 已发 / 退货）」—— 不读价格、金额、备注、联系人、电话、地址与经办人。
+ * 行与物料的内部标识只用于连接，端点不回。
+ */
+const qualitySourceOrderRead = defineDatabasePermission((permission) =>
+  permission.collection('salesOrders').title(salesHeaderTitle).read([
+    'id', 'orderNo', 'orderDate', 'status', 'customerId',
+  ]),
+);
+const qualitySourceOrderLineRead = defineDatabasePermission((permission) =>
+  permission.collection('salesOrderLines').title(salesLineTitle).read([
+    'orderId', 'itemId', 'qty', 'shippedQty', 'returnedQty',
+  ]),
+);
+const qualitySourceItemRead = defineDatabasePermission((permission) =>
+  permission.collection('items').title(itemTitle).read(['id', 'code', 'name']),
+);
+const qualitySourceCustomerRead = defineDatabasePermission((permission) =>
+  permission.collection('customers')
+    .title(title('authorization.partners.tables.customers'))
+    .read(['id', 'entityId']),
+);
+const qualitySourceEntityRead = defineDatabasePermission((permission) =>
+  permission.collection('businessEntities')
+    .title(title('authorization.partners.tables.entities'))
+    .read(['id', 'name']),
+);
+
 export const ORDER_COLLECTIONS: readonly DatabaseCollectionDefinition[] = [
   {
     name: 'purchaseOrders',
@@ -389,6 +418,16 @@ const defineOrderResource = (kind: 'purchase' | 'sales') => {
           .grant('salesOrders', purchaseOptionsHeaderRead)
           .grant('salesOrderLines', purchaseOptionsLineRead)
           .grant('items', readItemForReceive),
+      );
+      // R-003：质量工单来源单据的只读窄摘要；只给处理质量工单的两个角色。
+      result = result.action('qualitySourceView', (action) =>
+        action
+          .title(title('authorization.salesOrders.actions.qualitySourceView'))
+          .grant('salesOrders', qualitySourceOrderRead)
+          .grant('salesOrderLines', qualitySourceOrderLineRead)
+          .grant('items', qualitySourceItemRead)
+          .grant('customers', qualitySourceCustomerRead)
+          .grant('businessEntities', qualitySourceEntityRead),
       );
     }
     return result.action('submit', (action) =>

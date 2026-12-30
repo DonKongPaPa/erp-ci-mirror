@@ -104,6 +104,7 @@ it('groups the modules an administrator may open into categories of cards that o
     '/main/settings/precision',
     '/main/settings/doc-print-templates',
     '/main/settings/label-templates',
+    '/main/settings/company-info',
     '/main/settings/download-center',
   ]);
   // #789：字典子页插在员工与角色之间，角色管理的下标从 3 变成 4。

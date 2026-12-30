@@ -182,6 +182,7 @@ describe('映射表只装 lucide-react 图标', () => {
       post: 'BadgeCheck',
       void: 'Ban',
       print: 'Printer',
+      copy: 'Copy',
       export: 'Download',
       review: 'ClipboardCheck',
       save: 'Save',

@@ -219,6 +219,7 @@ export function TransferListPage(): ReactElement {
       }
     >
       <DataTable<TransferSummary>
+        rowLink={(row) => (skeleton ? undefined : `${detailLink(row.original)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(

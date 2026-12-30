@@ -57,6 +57,15 @@ interface PrintData {
   };
   amountInWords?: string;
   printCount: number;
+  /** R-132：销售出库单落款用；内部领用与采购入库没有这个键。 */
+  company?: {
+    readonly name: string;
+    readonly address: string;
+    readonly phone: string;
+    readonly bankName: string;
+    readonly accountNo: string;
+  };
+  preparedBy: { id: string; name: string };
 }
 
 /** RS-MFG-012：工单打印版式；没有三联、金额与打印痕迹。 */
@@ -341,7 +350,28 @@ export default function DocPrintViewPage(): ReactElement {
           <p data-testid={`doc-print-amount-words-${copy}`}>
             {t('docPrint.amountInWords')}: {data.amountInWords ?? DASH}
           </p>
-          <p className='doc-print-signoff'>{t('docPrint.signoff')}</p>
+          {docType === 'sales-issue' ? (
+            <div className='doc-print-signoff' data-testid={`doc-print-signoff-${copy}`}>
+              {data.company?.name ? <p>{data.company.name}</p> : null}
+              {data.company?.address ? (
+                <p>{t('companyInfo.address')}：{data.company.address}</p>
+              ) : null}
+              {data.company?.phone ? (
+                <p>{t('companyInfo.phone')}：{data.company.phone}</p>
+              ) : null}
+              {data.company?.bankName ? (
+                <p>{t('companyInfo.bankName')}：{data.company.bankName}</p>
+              ) : null}
+              {data.company?.accountNo ? (
+                <p>{t('companyInfo.accountNo')}：{data.company.accountNo}</p>
+              ) : null}
+              <p>
+                {t('docPrint.salesIssue.sender')}：{data.header.handlerName || data.preparedBy?.name || DASH}
+              </p>
+            </div>
+          ) : (
+            <p className='doc-print-signoff'>{t('docPrint.signoff')}</p>
+          )}
         </section>
       ))}
     </div>

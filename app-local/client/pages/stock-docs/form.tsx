@@ -1,5 +1,6 @@
 import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import {
+  ApiClientError,
   resolveAssetUrl,
   useApiClient,
   usePageBreadcrumb,
@@ -56,6 +57,8 @@ import {
   type OptionChoice,
 } from '#components/erp/options';
 import type { FieldErrors } from '#components/erp/form-dialog';
+import { LinkedFieldError } from '#components/erp/page-fields';
+import { useValidationFocus } from '#components/erp/use-validation-focus';
 import { ImportFileButton } from '#components/erp/import-file-button';
 import { useRecord } from '#components/erp/record';
 import { FeedbackForm } from '#components/feedback-form';
@@ -74,7 +77,6 @@ import { Checkbox } from '#components/ui/checkbox';
 import {
   Field,
   FieldDescription,
-  FieldError,
   FieldLabel,
 } from '#components/ui/field';
 import { Input } from '#components/ui/input';
@@ -124,6 +126,7 @@ import {
   formOf,
   inputOf,
   parseQty,
+  stockDocErrorText,
   validateDocForm,
   type DocFormValues,
   type LineFormValues,
@@ -191,6 +194,7 @@ export function StockDocFormPage({
   const { t } = useTranslation();
   const view = useCan({ resource: INVENTORY_RESOURCE, action: 'stockView' });
   const write = useCan({ resource: INVENTORY_RESOURCE, action: 'stockWrite' });
+  const posting = useCan({ resource: INVENTORY_RESOURCE, action: 'stockPost' });
   const itemView = useCan({ resource: ITEMS_RESOURCE, action: 'view' });
   // 没有 items.view 就不发这条查询；查不到物品时 hook 返回 undefined，下面照常开空表。
   const prefillItem = usePrefillItem(prefillItemId, itemView.can && mode === 'new');
@@ -310,6 +314,7 @@ export function StockDocFormPage({
       canPickFqc={fqcView.can}
       canPickUnit={unitLookup.can}
       canScanItems={def.kind === 'in' && itemView.can}
+      canSubmitApproval={posting.can}
       projects={projects.items}
       departments={departments.items}
       personOptionsEnabled={optionsView.can}
@@ -338,6 +343,8 @@ interface StockDocFormProps {
   readonly canPickUnit: boolean;
   /** RS-INV-005：入库单扫码要 items.view 的窄读；没有就不画扫码框。 */
   readonly canScanItems: boolean;
+  /** R-119 第二片：新建出库单的「提交审批」按过账动作显隐。 */
+  readonly canSubmitApproval: boolean;
   readonly projects: readonly DictEntry[] | undefined;
   readonly departments: readonly DepartmentOption[] | undefined;
   readonly personOptionsEnabled: boolean;
@@ -361,6 +368,7 @@ function StockDocForm({
   canPickFqc,
   canPickUnit,
   canScanItems,
+  canSubmitApproval,
   projects,
   departments,
   personOptionsEnabled,
@@ -436,6 +444,7 @@ function StockDocForm({
   const warehouseOf = (id: string) =>
     warehousesWithImported.find((one) => one.id === id);
   const [error, setError] = useState<string>();
+  const { focusErrors } = useValidationFocus(formId);
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
   // R-071 条目 7：新建默认勾选「连续新建」，保存后留在同类新单表单，不跳详情。
@@ -475,6 +484,8 @@ function StockDocForm({
   const setHeader = (key: keyof DocFormValues, value: string | readonly string[]) => {
     setTouched(true);
     setValues((old) => ({ ...old, [key]: value }));
+    setErrors((old) => (old[key] === undefined ? old : { ...old, [key]: undefined }));
+    setError(undefined);
   };
   // 选往来单位时带出它的默认联系人、电话与交货地址；带出的值仍可改。
   // 只有用户主动选单位才带出：编辑旧单据或从订单带入时不覆盖已存的值。
@@ -520,6 +531,8 @@ function StockDocForm({
         ? old
         : { ...old, [`line.${index}.${key}`]: undefined },
     );
+    // 服务端整单错误（例如数量超过订单剩余）随这一次改值不再成立，旧横幅一并收掉。
+    setError(undefined);
   };
   const addLine = () => {
     setTouched(true);
@@ -527,6 +540,8 @@ function StockDocForm({
       ...old,
       lines: [...old.lines, { ...emptyLine(), taxRate: defaultTaxRate }],
     }));
+    setErrors((old) => old.lines === undefined ? old : { ...old, lines: undefined });
+    setError(undefined);
   };
   /**
    * RS-INV-006：文件发到解析行端点，回来的行填进当前表单；任一行有错整批不填，
@@ -625,6 +640,8 @@ function StockDocForm({
           taxRate: defaultTaxRate,
         })),
     }));
+    setErrors({});
+    setError(undefined);
   };
   /**
    * R-070：从已通过/部分合格的检验单选可入库行。默认把尚可入库数量填进数量，
@@ -650,6 +667,8 @@ function StockDocForm({
           taxRate: defaultTaxRate,
         })),
     }));
+    setErrors({});
+    setError(undefined);
   };
   /**
    * R-070 加片二：选一张 FQC，把每行尚可入库数量带进数量；同时记下检验单、工单与行键。
@@ -686,6 +705,7 @@ function StockDocForm({
         Object.entries(old).filter(([key]) => !key.startsWith('line.')),
       ),
     );
+    setError(undefined);
   };
   /** 删的是没保存的这一行，不是删记录：保存时整单替换明细。 */
   const removeLine = (index: number) => {
@@ -696,9 +716,10 @@ function StockDocForm({
     }));
     setErrors((old) =>
       Object.fromEntries(
-        Object.entries(old).filter(([key]) => !key.startsWith(`line.${index}.`)),
+        Object.entries(old).filter(([key]) => !key.startsWith('line.')),
       ),
     );
+    setError(undefined);
   };
 
   /** R-092：一台一码；重复录入同一个码不累加，移除只改这一份未保存的表单。 */
@@ -758,9 +779,7 @@ function StockDocForm({
     }
   };
 
-  const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
-    if (busy || !canPick) return;
+  const validateForSubmit = (): FieldErrors => {
     let found = validateDocForm(values, t);
     // 码数必须等于本次入库明细数量合计：不等就不发请求，并在扫码块说明原因。
     if (def.kind === 'in' && values.reason === 'production_receipt' && canPickUnit) {
@@ -778,10 +797,37 @@ function StockDocForm({
         };
       }
     }
+    return found;
+  };
+
+  const serverFieldErrors = (cause: unknown): FieldErrors => {
+    if (!(cause instanceof ApiClientError)) return {};
+    const message = stockDocErrorText(cause, t);
+    if (cause.reason === 'STOCK_DOC_NO_REQUIRED' || cause.reason === 'STOCK_DOC_NO_TAKEN')
+      return { docNo: message };
+    if (cause.reason !== 'STOCK_SOURCE_QTY_EXCEEDS') return {};
+    const payload = cause.payload;
+    const body = payload !== null && typeof payload === 'object'
+      ? (payload as { error?: unknown }).error
+      : undefined;
+    const metadata = body !== null && typeof body === 'object'
+      ? (body as { metadata?: unknown }).metadata
+      : undefined;
+    const itemId = metadata !== null && typeof metadata === 'object'
+      ? (metadata as { reason?: unknown }).reason
+      : undefined;
+    if (typeof itemId !== 'string') return {};
+    const index = values.lines.findIndex((line) => line.itemId === itemId);
+    return index < 0 ? {} : { [`line.${index}.qty`]: message };
+  };
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (busy || !canPick) return;
+    const found = validateForSubmit();
     setErrors(() => found);
-    const first = Object.entries(found).find(([, message]) => message)?.[0];
-    if (first !== undefined) {
-      document.getElementById(`${formId}-${first}`)?.focus();
+    if (Object.values(found).some(Boolean)) {
+      focusErrors(found);
       return;
     }
     setBusy(true);
@@ -820,7 +866,60 @@ function StockDocForm({
         { replace: true },
       );
     } catch (next) {
-      setError(errorText(next, t));
+      setError(stockDocErrorText(next, t));
+      const fieldErrors = serverFieldErrors(next);
+      setErrors(fieldErrors);
+      focusErrors(fieldErrors);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** R-119 第二片：新建手工其他出库时保存并直接提交审批，落到详情看审批状态。 */
+  const onSubmitApproval = async (): Promise<void> => {
+    if (busy || !canPick || doc !== undefined) return;
+    const found = validateForSubmit();
+    setErrors(() => found);
+    if (Object.values(found).some(Boolean)) {
+      focusErrors(found);
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      const body = inputOf(values, selectable);
+      const saved = await client.create({ docType: def.kind, ...body });
+      setSaved(true);
+      try {
+        const submitted = await client.submitApproval(saved.id);
+        toaster.show({
+          type: 'success',
+          title: t('stockDocs.approval.submittedToast'),
+        });
+        leave.allow();
+        await navigate(
+          {
+            pathname: `${def.base}/${encodeURIComponent(submitted.id)}`,
+            search: location.search,
+          },
+          { replace: true },
+        );
+      } catch (submitError) {
+        toaster.show({ type: 'error', title: errorText(submitError, t) });
+        leave.allow();
+        await navigate(
+          {
+            pathname: `${def.base}/${encodeURIComponent(saved.id)}`,
+            search: location.search,
+          },
+          { replace: true },
+        );
+      }
+    } catch (next) {
+      setError(stockDocErrorText(next, t));
+      const fieldErrors = serverFieldErrors(next);
+      setErrors(fieldErrors);
+      focusErrors(fieldErrors);
     } finally {
       setBusy(false);
     }
@@ -864,6 +963,11 @@ function StockDocForm({
         ? t('erp.partyPick.customer')
         : '';
   const showHand = def.kind === 'out';
+  const approvalEligible =
+    doc === undefined &&
+    def.kind === 'out' &&
+    values.reason === 'other_out' &&
+    canSubmitApproval;
   const closeTo = doc
     ? { pathname: `${def.base}/${encodeURIComponent(doc.id)}`, search: location.search }
     : { pathname: def.base, search: location.search };
@@ -893,11 +997,25 @@ function StockDocForm({
           >
             {t('stockDocs.cancel')}
           </Button>
+          {approvalEligible ? (
+            <PendingButton
+              type='button'
+              lockGroup={formId}
+              busy={busy}
+              action='submit'
+              disabled={!canPick}
+              onClick={() => void onSubmitApproval()}
+            >
+              {t('stockDocs.approval.submit')}
+            </PendingButton>
+          ) : null}
           <PendingButton
             type='submit'
             form={formId}
+            lockGroup={formId}
             busy={busy}
             action='save'
+            variant={approvalEligible ? 'outline' : 'default'}
             disabled={!canPick}
           >
             {t('stockDocs.saveDraft')}
@@ -933,13 +1051,15 @@ function StockDocForm({
             <Checkbox
               aria-label={t('stockDocs.fields.useSystemNumber')}
               checked={values.useSystemNumber}
-              onCheckedChange={(next) =>
+              onCheckedChange={(next) => {
                 setValues((old) => ({
                   ...old,
                   useSystemNumber: next === true,
                   ...(next === true ? { docNo: '' } : {}),
-                }))
-              }
+                }));
+                setErrors((old) => old.docNo === undefined ? old : { ...old, docNo: undefined });
+                setError(undefined);
+              }}
             />
             {t('stockDocs.fields.useSystemNumber')}
           </label>
@@ -968,6 +1088,8 @@ function StockDocForm({
                     contactPhone: '',
                     deliveryAddress: '',
                   }));
+                  setErrors((old) => old.reason === undefined ? old : { ...old, reason: undefined });
+                  setError(undefined);
                 }}
               >
                 <SelectTrigger id={idOf('reason')} className='w-full' aria-invalid={Boolean(errors.reason)}>
@@ -1321,7 +1443,7 @@ function StockDocForm({
             </div>
           </div>
           {errors.lines ? (
-            <p role='alert' className='text-sm text-destructive'>
+            <p id={`${formId}-lines-error`} tabIndex={-1} role='alert' className='text-sm text-destructive'>
               {errors.lines}
             </p>
           ) : null}
@@ -1410,7 +1532,7 @@ function StockDocForm({
                           disabled={!canPick}
                           onChange={(value) => setLine(index, 'itemId', value)}
                         />
-                        <LineError message={errors[`${prefix}itemId`]} />
+                        <LineError controlId={idOf(`${prefix}itemId`)} message={errors[`${prefix}itemId`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.warehouse')}>
                         <LineSelect
@@ -1423,7 +1545,7 @@ function StockDocForm({
                           disabled={!canPick}
                           onChange={(value) => setLine(index, 'warehouseId', value)}
                         />
-                        <LineError message={errors[`${prefix}warehouseId`]} />
+                        <LineError controlId={idOf(`${prefix}warehouseId`)} message={errors[`${prefix}warehouseId`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.batch')}>
                         <Input
@@ -1437,7 +1559,7 @@ function StockDocForm({
                             setLine(index, 'batchNo', event.target.value)
                           }
                         />
-                        <LineError message={errors[`${prefix}batchNo`]} />
+                        <LineError controlId={idOf(`${prefix}batchNo`)} message={errors[`${prefix}batchNo`]} />
                       </TableCell>
                       {priceView ? (
                         <>
@@ -1451,7 +1573,7 @@ function StockDocForm({
                               value={line.taxIncludedPrice}
                               onChange={(value) => setLine(index, 'taxIncludedPrice', value)}
                             />
-                            <LineError message={errors[`${prefix}taxIncludedPrice`]} />
+                            <LineError controlId={idOf(`${prefix}taxIncludedPrice`)} message={errors[`${prefix}taxIncludedPrice`]} />
                           </TableCell>
                           <TableCell data-label={t('stockDocs.columns.taxExcludedPrice')}>
                             <AmountField
@@ -1463,7 +1585,7 @@ function StockDocForm({
                               value={line.taxExcludedPrice}
                               onChange={(value) => setLine(index, 'taxExcludedPrice', value)}
                             />
-                            <LineError message={errors[`${prefix}taxExcludedPrice`]} />
+                            <LineError controlId={idOf(`${prefix}taxExcludedPrice`)} message={errors[`${prefix}taxExcludedPrice`]} />
                           </TableCell>
                         </>
                       ) : null}
@@ -1481,7 +1603,7 @@ function StockDocForm({
                           value={line.qty}
                           onChange={(value) => setLine(index, 'qty', value)}
                         />
-                        <LineError message={errors[`${prefix}qty`]} />
+                        <LineError controlId={idOf(`${prefix}qty`)} message={errors[`${prefix}qty`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.unitRelation')}>
                         <Input
@@ -1494,7 +1616,7 @@ function StockDocForm({
                             setLine(index, 'unitRelation', event.target.value)
                           }
                         />
-                        <LineError message={errors[`${prefix}unitRelation`]} />
+                        <LineError controlId={idOf(`${prefix}unitRelation`)} message={errors[`${prefix}unitRelation`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.baseQty')}>
                         <NumberField
@@ -1507,7 +1629,7 @@ function StockDocForm({
                           value={line.baseQty}
                           onChange={(value) => setLine(index, 'baseQty', value)}
                         />
-                        <LineError message={errors[`${prefix}baseQty`]} />
+                        <LineError controlId={idOf(`${prefix}baseQty`)} message={errors[`${prefix}baseQty`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.auxUnit')}>
                         <Input
@@ -1520,7 +1642,7 @@ function StockDocForm({
                             setLine(index, 'auxUnit', event.target.value)
                           }
                         />
-                        <LineError message={errors[`${prefix}auxUnit`]} />
+                        <LineError controlId={idOf(`${prefix}auxUnit`)} message={errors[`${prefix}auxUnit`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.taxRate')}>
                         <TaxRateField
@@ -1542,7 +1664,7 @@ function StockDocForm({
                           value={line.productionDate}
                           onChange={(next) => setLine(index, 'productionDate', next)}
                         />
-                        <LineError message={errors[`${prefix}productionDate`]} />
+                        <LineError controlId={idOf(`${prefix}productionDate`)} message={errors[`${prefix}productionDate`]} />
                       </TableCell>
                       <TableCell data-label={t('stockDocs.columns.expiryDate')}>
                         <DateField
@@ -1552,7 +1674,7 @@ function StockDocForm({
                           value={line.expiryDate}
                           onChange={(next) => setLine(index, 'expiryDate', next)}
                         />
-                        <LineError message={errors[`${prefix}expiryDate`]} />
+                        <LineError controlId={idOf(`${prefix}expiryDate`)} message={errors[`${prefix}expiryDate`]} />
                       </TableCell>
                       <TableCell data-label={t('erp.fields.note')}>
                         <Input
@@ -1563,7 +1685,7 @@ function StockDocForm({
                           value={line.note}
                           onChange={(event) => setLine(index, 'note', event.target.value)}
                         />
-                        <LineError message={errors[`${prefix}note`]} />
+                        <LineError controlId={idOf(`${prefix}note`)} message={errors[`${prefix}note`]} />
                       </TableCell>
                       {showHand ? (
                         <TableCell data-label={t('stockDocs.columns.onHand')}>
@@ -1747,7 +1869,7 @@ function DocField({
         ) : null}
       </FieldLabel>
       {children}
-      {error ? <FieldError>{error}</FieldError> : null}
+      {error ? <LinkedFieldError controlId={id}>{error}</LinkedFieldError> : null}
       {hint ? <FieldDescription>{hint}</FieldDescription> : null}
     </Field>
   );
@@ -1806,11 +1928,17 @@ function LineSelect({
   );
 }
 
-function LineError({ message }: { readonly message: string | undefined }): ReactElement | null {
+function LineError({
+  controlId,
+  message,
+}: {
+  readonly controlId: string;
+  readonly message: string | undefined;
+}): ReactElement | null {
   if (!message) return null;
   return (
-    <p role='alert' className='mt-1 text-xs text-destructive'>
-      {message}
-    </p>
+    <LinkedFieldError controlId={controlId}>
+      <span className='mt-1 text-xs'>{message}</span>
+    </LinkedFieldError>
   );
 }

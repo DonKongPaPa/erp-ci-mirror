@@ -30,6 +30,8 @@ export interface RequestLine {
   readonly qty: number;
   readonly expectedPrice: number | null;
   readonly expectedAmount: number | null;
+  /** R-130 第一片：来源销售订单行；普通行是 null。 */
+  readonly salesOrderLineId?: string | null;
   readonly item: ItemSummary;
 }
 
@@ -54,6 +56,8 @@ export interface PurchaseRequest {
   readonly id: string;
   readonly docNo: string;
   readonly requestDate: string;
+  /** R-130 补记：需求日期；为空是 null。 */
+  readonly requiredDate: string | null;
   readonly status: RequestStatus;
   readonly department: RequestDepartment;
   readonly requester: RequestPerson;
@@ -66,6 +70,10 @@ export interface PurchaseRequest {
   readonly convertedOrderId: string | null;
   readonly totalQty: number | null;
   readonly estimatedTotal: number | null;
+  /** R-130 第一片：来源销售订单的窄引用三键。 */
+  readonly salesOrderId?: string | null;
+  readonly salesOrderNo?: string | null;
+  readonly salesOrderStatus?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lines: readonly RequestLine[];
@@ -79,6 +87,7 @@ export interface RequestListQuery {
   readonly departmentId?: string;
   readonly projectCode?: string;
   readonly status?: RequestStatus;
+  readonly salesOrderId?: string;
   readonly from?: string;
   readonly to?: string;
   readonly page: number;
@@ -89,11 +98,16 @@ export interface LineInput {
   readonly itemId: string;
   readonly qty: number;
   readonly expectedPrice?: number | null;
+  readonly salesOrderLineId?: string | null;
 }
 
 export interface CreateRequestInput {
   readonly requestDate?: string;
+  /** R-130 补记：需求日期；不传时带来源的单由服务端补默认值。 */
+  readonly requiredDate?: string | null;
   readonly departmentId: string;
+  /** R-130 第一片：来源销售订单的窄引用；可省略。 */
+  readonly salesOrderId?: string | null;
   readonly requesterUserId?: string;
   readonly projectCode?: string;
   readonly customText1?: string;
@@ -104,7 +118,10 @@ export interface CreateRequestInput {
 
 export interface UpdateRequestInput {
   readonly requestDate?: string;
+  /** R-130 补记：改草稿可改或清空需求日期（null 清空）。 */
+  readonly requiredDate?: string | null;
   readonly departmentId?: string;
+  readonly salesOrderId?: string | null;
   readonly requesterUserId?: string;
   readonly projectCode?: string | null;
   readonly customText1?: string | null;

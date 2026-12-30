@@ -16,12 +16,10 @@ import {
 } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 
-import { OrdersClient, type Order } from '../orders/client.js';
-import { PURCHASE, SALES } from '../orders/kinds.js';
-import type { SourceOption } from './client.js';
+import type { OrderSourceOption, SourceOption } from './client.js';
 import { ReturnsClient } from './client.js';
 import type { LineDraft } from './model.js';
-import { linesFromOrder, pickedKey } from './picked-lines.js';
+import { linesFromSourceOption } from './picked-lines.js';
 import { returnResource, type ReturnKindDef } from './page-id.js';
 
 export interface PickedSource {
@@ -50,16 +48,13 @@ export function SourcePickerDialog({
   const { t } = useTranslation();
   const api = useApiClient();
   const client = useMemo(() => new ReturnsClient(api, def), [api, def]);
-  const orderDef = def.kind === 'purchase' ? PURCHASE : SALES;
-  const orders = useMemo(() => new OrdersClient(api, orderDef), [api, orderDef]);
   const canViewReturn = useCan({ resource: returnResource(def), action: 'view' });
-  const canViewOrder = useCan({ resource: orderDef.resource, action: 'view' });
 
   const [mode, setMode] = useState<'stock_doc' | 'order'>('stock_doc');
   const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
   const [sources, setSources] = useState<readonly SourceOption[]>([]);
-  const [orderRows, setOrderRows] = useState<readonly Order[]>([]);
+  const [orderRows, setOrderRows] = useState<readonly OrderSourceOption[]>([]);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -67,16 +62,15 @@ export function SourcePickerDialog({
     const controller = new AbortController();
     void (async () => {
       try {
+        if (!canViewReturn.can) return;
         if (mode === 'stock_doc') {
-          if (!canViewReturn.can) return;
           const page = await client.sourceOptions({ q: query, pageSize: 100 });
           if (!controller.signal.aborted) {
             setSources(page.items);
             setError(undefined);
           }
         } else {
-          if (!canViewOrder.can) return;
-          const page = await orders.list({ q: query, pageSize: 100 });
+          const page = await client.orderOptions({ q: query, pageSize: 100 });
           if (!controller.signal.aborted) {
             setOrderRows(page.items);
             setError(undefined);
@@ -89,34 +83,21 @@ export function SourcePickerDialog({
       }
     })();
     return () => controller.abort();
-  }, [open, mode, query, client, orders, canViewReturn.can, canViewOrder.can]);
+  }, [open, mode, query, client, canViewReturn.can]);
 
   const pickSource = useCallback((source: SourceOption): void => {
-    const lines: LineDraft[] = source.lines
-      .filter((line) => line.remainQty > 0)
-      .map((line) => ({
-        key: pickedKey(),
-        sourceLineId: line.sourceLineId,
-        itemId: line.itemId,
-        itemLabel: line.itemId,
-        unitCode: '',
-        warehouseId: line.warehouseId,
-        batchNo: line.batchNo,
-        qty: line.remainQty,
-        remainQty: line.remainQty,
-        returnQty: '',
-        note: '',
-      }));
+    const lines: readonly LineDraft[] = linesFromSourceOption(source);
     onPick({ sourceType: 'stock_doc', sourceId: source.id, sourceLabel: source.docNo, lines });
     onOpenChange(false);
   }, [onPick, onOpenChange]);
 
-  const pickOrder = useCallback((order: Order): void => {
+  const pickOrder = useCallback((order: OrderSourceOption): void => {
+    // 订单来源选项与订单详情「退货」预填共用同一份服务端口径（含扣草稿后的尚可退）。
     onPick({
       sourceType: 'order',
       sourceId: order.id,
       sourceLabel: order.orderNo,
-      lines: linesFromOrder(order),
+      lines: linesFromSourceOption(order),
     });
     onOpenChange(false);
   }, [onPick, onOpenChange]);
@@ -141,6 +122,8 @@ export function SourcePickerDialog({
       {
         id: 'remain',
         header: t('returns.source.remain'),
+        // 手机/窄容器卡片上也带列名，不把数字落成无标题的关键数。
+        meta: { card: 'keep' as const },
         cell: ({ row }) =>
           row.original.lines.reduce((sum, line) => sum + Math.max(0, line.remainQty), 0),
       },
@@ -162,7 +145,7 @@ export function SourcePickerDialog({
     [t, pickSource],
   );
 
-  const orderColumns = useMemo<ColumnDef<Order>[]>(
+  const orderColumns = useMemo<ColumnDef<OrderSourceOption>[]>(
     () => [
       {
         id: 'orderNo',
@@ -177,6 +160,8 @@ export function SourcePickerDialog({
       {
         id: 'done',
         header: t('returns.source.done'),
+        // 手机/窄容器卡片上也带列名，不把数字落成无标题的关键数。
+        meta: { card: 'keep' as const },
         cell: ({ row }) =>
           row.original.lines.reduce((sum, line) => sum + Math.max(0, line.doneQty), 0),
       },
@@ -198,7 +183,7 @@ export function SourcePickerDialog({
     [t, pickOrder],
   );
 
-  const denied = mode === 'stock_doc' ? !canViewReturn.can : !canViewOrder.can;
+  const denied = !canViewReturn.can;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='max-w-4xl'>
@@ -229,6 +214,7 @@ export function SourcePickerDialog({
         <FeedbackForm
           onSubmit={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             setQuery(q.trim());
           }}
           className='flex gap-2'
@@ -259,7 +245,7 @@ export function SourcePickerDialog({
             emptyMessage={t('returns.source.empty')}
           />
         ) : (
-          <DataTable<Order>
+          <DataTable<OrderSourceOption>
             columns={orderColumns}
             data={orderRows}
             getRowId={(row) => row.id}

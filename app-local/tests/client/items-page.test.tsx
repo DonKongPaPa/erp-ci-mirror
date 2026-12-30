@@ -44,6 +44,15 @@ const viewer: AuthorizationSnapshot = {
     { resource: { type: 'composite', id: 'items' }, actions: ['view'] },
   ],
 };
+const creator: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    {
+      resource: { type: 'composite', id: 'items' },
+      actions: ['view', 'create'],
+    },
+  ],
+};
 const notFound = () => new Response(null, { status: 404 });
 
 function item(
@@ -987,6 +996,125 @@ describe('R-019 物料页', () => {
     ).toBeVisible();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(posts()).toHaveLength(0);
+  });
+
+  it('a creator without manage sees the new button, loads dictionaries by view, has no price inputs and saves without prices', async () => {
+    answer = withDictionaries((call) =>
+      call.method === 'GET' && call.path === 'items'
+        ? page(item())
+        : notFound(),
+    );
+    const first = await renderAt('/items', creator);
+    expect(
+      await screen.findByText('Sample brass sheet', {}, WAIT),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole(
+        'button',
+        { name: enUS.items.form.newTitle },
+        WAIT,
+      ),
+    ).toHaveAttribute('href', '/items/new');
+    first.unmount();
+
+    api.mockClear();
+    answer = withDictionaries((call) =>
+      call.method === 'POST' && call.path === 'items'
+        ? item({ id: 'i9', code: 'M2612270009', name: 'Sample copper rod' })
+        : notFound(),
+    );
+    const view = await renderAt('/items/new', creator);
+    const dialog = await liveDialog('Name');
+    for (const [path, query] of DICTIONARY_READS) {
+      expect(gets(path).map((call) => call.query)).toContainEqual(query);
+    }
+    await waitFor(
+      () =>
+        expect(
+          within(dialog).queryByRole('textbox', {
+            name: enUS.items.columns.basePurchasePrice,
+          }),
+        ).not.toBeInTheDocument(),
+      WAIT,
+    );
+    await waitFor(
+      () =>
+        expect(
+          within(dialog).queryByRole('textbox', {
+            name: enUS.items.columns.baseSalesPrice,
+          }),
+        ).not.toBeInTheDocument(),
+      WAIT,
+    );
+
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: 'Name' }),
+      'Sample copper rod',
+    );
+    await userEvent.click(
+      within(dialog).getByRole('combobox', { name: 'Base unit' }),
+    );
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Sample kilogram (KG)' }, WAIT),
+    );
+    await userEvent.click(
+      within(dialog).getByRole('checkbox', { name: 'Keep creating' }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: enUS.erp.actions.create }),
+    );
+
+    await waitFor(
+      () =>
+        expect(posts()[0]?.json).toEqual({
+          name: 'Sample copper rod',
+          itemType: 'material',
+          unitCode: 'KG',
+          spec: null,
+          categoryCode: null,
+          legacyCode: null,
+          note: null,
+        }),
+      WAIT,
+    );
+    expect(posts()[0]?.json).not.toHaveProperty('basePurchasePrice');
+    expect(posts()[0]?.json).not.toHaveProperty('baseSalesPrice');
+    expect(view.toasts()).toEqual([
+      expect.objectContaining({
+        type: 'success',
+        title: 'Created material "Sample copper rod"',
+      }),
+    ]);
+  });
+
+  it('a creator without manage gets no new unit or category button on those tabs', async () => {
+    answer = withDictionaries((call) =>
+      call.method === 'GET' &&
+      call.path === 'units' &&
+      call.query?.pageSize === '20'
+        ? page(unit)
+        : notFound(),
+    );
+    const unitsView = await renderAt('/items?view=units', creator);
+    expect(await screen.findByText('Sample kilogram', {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: enUS.items.units.newTitle }),
+    ).not.toBeInTheDocument();
+    unitsView.unmount();
+
+    api.mockClear();
+    answer = withDictionaries((call) =>
+      call.method === 'GET' &&
+      call.path === 'item-categories' &&
+      call.query?.pageSize === '20'
+        ? page(category, childCategory)
+        : notFound(),
+    );
+    await renderAt('/items?view=categories', creator);
+    expect(await screen.findByText('Sample metal', {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: enUS.items.categories.newTitle }),
+    ).not.toBeInTheDocument();
   });
 
   it('计量单位编码失焦查重：占用时红字落在编码框下、保存不可用，改码再失焦恢复', async () => {

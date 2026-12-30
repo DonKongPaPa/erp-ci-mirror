@@ -1443,6 +1443,8 @@ export class DatabaseImportToolService implements ImportToolService {
         reason: docType === 'in' ? 'other_in' : 'other_out',
         docDate: value.docDate === '' ? null : value.docDate,
         remark,
+        // R-119 第二片：导入工具建的是旧数据导入单，照现有口径打 legacy 来源标记，免走手工单审批闸门。
+        sourceSystem: 'legacy',
         lines: [{ itemId: item.id, warehouseId: warehouse.id, qty }],
       }, actorId, tx);
     });

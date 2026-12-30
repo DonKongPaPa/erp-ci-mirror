@@ -115,6 +115,7 @@ const RULE_STATUS: Readonly<
   'source-line-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'source-qty-exceeds': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'source-not-allowed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'source-system-reserved': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'taker-required': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'partner-mismatch': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'line-price-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -124,6 +125,13 @@ const RULE_STATUS: Readonly<
   'receipt-no-good': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'receipt-exceed-good': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'item-type-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'approval-scope-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'approval-required': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'approval-not-approved': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'approval-rejected': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'approval-pending': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'approval-approved': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'approval-failed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 规则码逐项写死，不用统一前缀拼：任务书点名的是 WAREHOUSE_INACTIVE 这类名字。 */
@@ -149,6 +157,7 @@ const RULE_REASON: Readonly<Record<StockRuleCode, string>> = {
   'source-line-invalid': 'STOCK_SOURCE_LINE_INVALID',
   'source-qty-exceeds': 'STOCK_SOURCE_QTY_EXCEEDS',
   'source-not-allowed': 'STOCK_SOURCE_NOT_ALLOWED',
+  'source-system-reserved': 'STOCK_SOURCE_SYSTEM_RESERVED',
   'taker-required': 'STOCK_TAKER_REQUIRED',
   'partner-mismatch': 'STOCK_PARTNER_MISMATCH',
   'line-price-invalid': 'STOCK_LINE_PRICE_INVALID',
@@ -158,6 +167,13 @@ const RULE_REASON: Readonly<Record<StockRuleCode, string>> = {
   'receipt-no-good': 'RECEIPT_NO_GOOD',
   'receipt-exceed-good': 'RECEIPT_EXCEED_GOOD',
   'item-type-invalid': 'ITEM_TYPE_INVALID',
+  'approval-scope-invalid': 'STOCK_APPROVAL_SCOPE_INVALID',
+  'approval-required': 'STOCK_APPROVAL_REQUIRED',
+  'approval-not-approved': 'STOCK_APPROVAL_NOT_APPROVED',
+  'approval-rejected': 'STOCK_APPROVAL_REJECTED',
+  'approval-pending': 'STOCK_APPROVAL_PENDING',
+  'approval-approved': 'STOCK_APPROVAL_APPROVED',
+  'approval-failed': 'STOCK_APPROVAL_FAILED',
 };
 
 const camelOf = (code: StockRuleCode): string =>
@@ -226,6 +242,7 @@ function inventoryApiError(
     const reasons: Partial<Record<string, string>> = {
       'iqc-releasable-exceed': 'IQC_RELEASABLE_EXCEED',
       'fqc-releasable-exceed': 'FQC_RELEASABLE_EXCEED',
+      'fqc-received-exceed': 'FQC_RECEIVED_EXCEED',
       'inspection-releasable-exceed': 'INSPECTION_RELEASABLE_EXCEED',
       'fqc-not-releasable': 'FQC_NOT_RELEASABLE',
       'oqc-not-releasable': 'OQC_NOT_RELEASABLE',
@@ -233,11 +250,19 @@ function inventoryApiError(
       'inspection-source-invalid': 'INSPECTION_SOURCE_INVALID',
       'inspection-not-pending': 'INSPECTION_NOT_PENDING',
     };
+    const camel = error.code.replace(/-([a-z])/gu, (_, letter: string) => letter.toUpperCase());
     return new ApiError({
       status: 'FAILED_PRECONDITION',
       reason: reasons[error.code] ?? 'IQC_NOT_RELEASABLE',
       domain: 'inspectionOrders',
       message: error.message,
+      localizedMessage: {
+        locale,
+        message: translate(`iqc.errors.${camel}`, {
+          reason: error.detail ?? '',
+          defaultValue: error.message,
+        }),
+      },
       metadata: error.detail === undefined ? undefined : { reason: error.detail },
       httpStatus: 422,
       cause: error,
@@ -274,6 +299,9 @@ export function stockRuleApiError(
   locale: string,
 ): ApiError {
   const rule = RULE_STATUS[error.code];
+  const key = error.code === 'receipt-exceed-good' && error.detail === 'already-received'
+    ? 'inventory.errors.receiptAlreadyReceived'
+    : `inventory.errors.${camelOf(error.code)}`;
   return new ApiError({
     status: rule.status,
     reason: RULE_REASON[error.code],
@@ -281,7 +309,7 @@ export function stockRuleApiError(
     message: error.message,
     localizedMessage: {
       locale,
-      message: translate(`inventory.errors.${camelOf(error.code)}`, {
+      message: translate(key, {
         reason: error.detail ?? '',
         defaultValue: error.message,
       }),
@@ -368,6 +396,26 @@ const withMappedErrors = async <T>(
     );
   }
 };
+
+/** R-119 第二片：公开建单 / 改单只允许订单来源；系统来源类型与来源字段拒绝写入。 */
+const PUBLIC_STOCK_SOURCE_TYPES: readonly string[] = ['purchase_order', 'sales_order'];
+const RESERVED_STOCK_SOURCE_FIELDS = [
+  'stocktakingId', 'transferDocId', 'outsourcingOrderId', 'returnDocId',
+  'productionIssueId', 'materialReturnId', 'sourceSystem', 'sourceKey', 'approvalId',
+] as const;
+
+function assertPublicStockSourceInput(body: Record<string, unknown>): void {
+  if (body.sourceType !== undefined &&
+      (typeof body.sourceType !== 'string' ||
+        !PUBLIC_STOCK_SOURCE_TYPES.includes(body.sourceType))) {
+    throw new StockRuleError('source-system-reserved', 'sourceType');
+  }
+  for (const key of RESERVED_STOCK_SOURCE_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(body, key)) {
+      throw new StockRuleError('source-system-reserved', key);
+    }
+  }
+}
 
 /**
  * R-020 的十一个端点：先授权、再读内容。写在 handler 第一行，进服务之前完成，
@@ -622,6 +670,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           takerDepartmentId: query.takerDepartmentId,
           stocktakingId: query.stocktakingId,
           transferDocId: query.transferDocId,
+          returnDocId: query.returnDocId,
           warehouseId: query.warehouseId,
           itemId: query.itemId,
           sourceType: query.sourceType,
@@ -687,9 +736,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       apiValidator('json', CreateStockDocBody),
       async (context) => {
         await authorizeInventory(context, 'stockWrite');
-        const row = await withMappedErrors(context, async () =>
-          mutations.createDoc(context.req.valid('json'), actorOf(context), undefined, operationOf(context)),
-        );
+        const row = await withMappedErrors(context, async () => {
+          const body = context.req.valid('json');
+          assertPublicStockSourceInput(body);
+          return mutations.createDoc(body, actorOf(context), undefined, operationOf(context));
+        });
         return context.json(row, 201);
       },
     );
@@ -720,9 +771,13 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeInventory(context, 'stockWrite');
         await assertLegacyDocumentWritable(database, 'stock_docs', context.req.param('id'));
-        const row = await withMappedErrors(context, async () =>
-          mutations.updateDoc(context.req.param('id'), context.req.valid('json'), actorOf(context), undefined, operationOf(context)),
-        );
+        const row = await withMappedErrors(context, async () => {
+          const body = context.req.valid('json');
+          assertPublicStockSourceInput(body);
+          return mutations.updateDoc(
+            context.req.param('id'), body, actorOf(context), undefined, operationOf(context),
+          );
+        });
         return context.json(row);
       },
     );
@@ -747,8 +802,50 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeInventory(context, 'stockPost');
         await assertLegacyDocumentWritable(database, 'stock_docs', context.req.param('id'));
+        // R-119 第二片：管理员（root / unrestricted 权限集）过账手工其他出库时直通审批闸门。
+        const directPost = (await context.get('authz').snapshot()).unrestricted;
         const row = await withMappedErrors(context, async () =>
-          mutations.post(context.req.param('id'), actorOf(context), undefined, operationOf(context)),
+          mutations.post(
+            context.req.param('id'), actorOf(context), undefined, operationOf(context),
+            undefined, { directPost },
+          ),
+        );
+        return context.json(row);
+      },
+    );
+
+    /**
+     * R-119 第二片：手工新建的其他出库提交审批。认出库单的过账动作（不新增授权）；
+     * 仅手工 other_out 草稿能提交，提交后写 approvalId、锁改。
+     */
+    router.post(
+      '/stock-docs/:id/submit-approval',
+      describeRoute({
+        tags: ['Inventory'],
+        summary: 'Submit a manual other-out draft for approval',
+        description:
+          'Requires inventory.stockPost. Only a manual other-out draft can be submitted; approval is created in the same transaction and approvalId is written to the document. While the approval is in progress or approved the document cannot be changed or submitted again.',
+        operationId: 'submitStockDocApproval',
+        responses: {
+          '200': objectResponse(StockDocSchemaOut, 'The document with its approval'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '422': unprocessable,
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeInventory(context, 'stockPost');
+        await next();
+      },
+      async (context) => {
+        await authorizeInventory(context, 'stockPost');
+        await assertLegacyDocumentWritable(database, 'stock_docs', context.req.param('id'));
+        const row = await withMappedErrors(context, async () =>
+          mutations.submitApproval(
+            context.req.param('id'), actorOf(context), undefined, operationOf(context),
+          ),
         );
         return context.json(row);
       },
@@ -782,11 +879,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeOqcWaive(context);
         await assertLegacyDocumentWritable(database, 'stock_docs', context.req.param('id'));
+        const directPost = (await context.get('authz').snapshot()).unrestricted;
         const body = context.req.valid('json');
         const row = await withMappedErrors(context, async () =>
           mutations.post(
             context.req.param('id'), actorOf(context), undefined, operationOf(context),
-            { reason: body.reason ?? '' },
+            { reason: body.reason ?? '' }, { directPost },
           ),
         );
         return context.json(row);

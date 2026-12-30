@@ -179,3 +179,16 @@ export const DeliveryTrackingSchema = z.object({
   overdue: z.boolean(), overdueDays: z.number().nullable(),
 });
 export const DeliveryTrackingListSchema = z.array(DeliveryTrackingSchema);
+
+/** R-138 第 4 节：作废前金额后果预览（只读）。 */
+export const VoidPreviewQuery = z.object({
+  docType: z.enum(['incomeRecords', 'saleInvoiceRecords', 'receivableRecons', 'payableRecons']),
+  docId: id,
+});
+const previewValue = z.union([z.number(), z.string()]);
+export const VoidPreviewSchema = z.object({
+  targets: z.array(z.object({
+    docType: z.string(), docNo: z.string(), field: z.string(), label: z.string(),
+    before: previewValue, after: previewValue,
+  })),
+});

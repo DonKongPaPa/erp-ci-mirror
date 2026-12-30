@@ -50,6 +50,35 @@ const writeLines = defineDatabasePermission((permission) =>
     .delete(),
 );
 
+/**
+ * R-003：质量工单来源单据的窄读。销售退货摘要只回单号、日期、状态、客户名称与
+ * 行（物料编码 / 名称 / 退货数量）；不读备注、经办人、金额与仓库。
+ */
+const qualitySourceDocsRead = defineDatabasePermission((permission) =>
+  permission.collection('returnDocs').title(docTitle).read([
+    'id', 'docNo', 'docType', 'partnerId', 'status', 'postedAt', 'createdAt',
+  ]),
+);
+const qualitySourceLinesRead = defineDatabasePermission((permission) =>
+  permission.collection('returnDocLines').title(lineTitle).read([
+    'docId', 'itemId', 'returnQty',
+  ]),
+);
+const qualitySourceItemsRead = defineDatabasePermission((permission) =>
+  permission.collection('items').title(title('authorization.items.tables.items'))
+    .read(['id', 'code', 'name']),
+);
+const qualitySourceCustomersRead = defineDatabasePermission((permission) =>
+  permission.collection('customers')
+    .title(title('authorization.partners.tables.customers'))
+    .read(['id', 'entityId']),
+);
+const qualitySourceEntitiesRead = defineDatabasePermission((permission) =>
+  permission.collection('businessEntities')
+    .title(title('authorization.partners.tables.entities'))
+    .read(['id', 'name']),
+);
+
 /** 动作清单写全：框架默认会把删除也登记上；单据与明细都不提供删除。 */
 export const RETURN_COLLECTIONS: readonly DatabaseCollectionDefinition[] = [
   { name: 'returnDocs', title: docTitle, actions: ['read', 'create', 'update'] },
@@ -102,5 +131,13 @@ export const salesReturns = defineCompositeResource('salesReturns', (resource) =
         .grant('returnDocs', readDocs))
     .action('postView', (action) =>
       action.title(title('authorization.salesReturns.actions.postView'))
-        .grant('returnDocs', readDocs).grant('returnDocLines', readLines)),
+        .grant('returnDocs', readDocs).grant('returnDocLines', readLines))
+    // R-003：质量工单来源单据的只读窄摘要；只给处理质量工单的两个角色。
+    .action('qualitySourceView', (action) =>
+      action.title(title('authorization.salesReturns.actions.qualitySourceView'))
+        .grant('returnDocs', qualitySourceDocsRead)
+        .grant('returnDocLines', qualitySourceLinesRead)
+        .grant('items', qualitySourceItemsRead)
+        .grant('customers', qualitySourceCustomersRead)
+        .grant('businessEntities', qualitySourceEntitiesRead)),
 );

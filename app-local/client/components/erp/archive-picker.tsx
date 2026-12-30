@@ -30,7 +30,8 @@ import {
  * 底部 Sheet、字段与弹层一起被撑宽，右侧超出屏幕（Playwright 复现见交付）。
  * 这里改成「桌面 Dialog / 窄屏全高 Sheet + 行内搜索 + 多选列表」，浮层只有一层，宽度不超出视口。
  *
- * 铺开时这个组件移到 `client/components/erp/archive-picker.tsx`，由五个档案下拉共用。
+ * `choices` 可以由页面本地数据提供（打样页没有端点），也可以来自档案选项接口；
+ * 控件内不调用 `t()`，文案由调用方从 locale 取好传进来。
  */
 
 export interface PickerChoice {
@@ -64,6 +65,9 @@ export interface ArchivePickerProps {
   readonly labels: PickerLabels;
   readonly narrow: boolean;
   readonly onChange: (values: readonly string[]) => void;
+  /** 服务端搜索时把输入词回调出去；不传时在本地按 label 过滤。 */
+  readonly onSearch?: (term: string) => void;
+  readonly disabled?: boolean;
 }
 
 function triggerText(
@@ -89,6 +93,8 @@ export function ArchivePicker({
   labels,
   narrow,
   onChange,
+  onSearch,
+  disabled = false,
 }: ArchivePickerProps): ReactElement {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<readonly string[]>(values);
@@ -126,6 +132,7 @@ export function ArchivePicker({
       aria-haspopup='dialog'
       aria-expanded={open}
       aria-label={label}
+      disabled={disabled}
       onClick={() => {
         setDraft(values);
         setSearch('');
@@ -147,7 +154,9 @@ export function ArchivePicker({
         placeholder={labels.searchPlaceholder}
         value={search}
         onChange={(event) => {
-          setSearch(event.currentTarget.value);
+          const next = event.currentTarget.value;
+          setSearch(next);
+          onSearch?.(next);
           // 搜索后第一条结果必须完整可见：把列表自己的滚动位置复位，
           // 避免上一次的 scrollTop（或浏览器为输入框做的滚动）把首行顶到边框上。
           if (listRef.current) listRef.current.scrollTop = 0;

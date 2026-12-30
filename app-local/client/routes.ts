@@ -97,6 +97,7 @@ import {
   ListChecks,
   MessageSquareText,
   MessageSquareWarning,
+  MessagesSquare,
   MonitorSmartphone,
   Network,
   Package,
@@ -141,6 +142,7 @@ import {
   loadFeedbackNewModule,
 } from './pages/feedbacks/preload.js';
 import { FEEDBACK_PAGE_ID } from './pages/feedbacks/page-id.js';
+import { WECHAT_SETTINGS_PAGE_ID } from './pages/wechat-settings/page-id.js';
 import settingsShellRoutes from './pages/settings/shell-routes.js';
 import systemSettingsRoutes from './pages/settings/routes.js';
 import importRoutes from './pages/settings/imports/routes.js';
@@ -635,7 +637,7 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
       },
       {
         // R-019 物料：物料清单、计量单位、物料分类三个标签共用这一条路由（标签记在地址栏的 view 上）。
-        // 页面授权 `items` 给销售、采购与 root；打开之后读、写再分 items 的 view / manage。
+        // 页面授权 `items` 给销售、采购、工艺（2026-12-21 小修片 B 种子）与 root；打开之后读、写再分 items 的 view / manage。
         auth: 'required',
         authz: {
           resource: { type: 'page', id: ITEMS_PAGE_ID },
@@ -1482,6 +1484,41 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     path: '/quality/ask',
   },
   {
+    // R-001 S1：「微信接入设置」页，挂在质量分组下；增改给质量主管与 root，查与变更记录给质量员。
+    auth: 'required',
+    authz: {
+      resource: { type: 'page', id: WECHAT_SETTINGS_PAGE_ID },
+      action: 'access',
+    },
+    componentLoader: () => import('./pages/wechat-settings/index.js'),
+    name: 'wechatSettings',
+    navigation: { title: 'navigation.wechatSettings', icon: MessagesSquare },
+    path: '/wechat-settings',
+    children: [
+      {
+        componentLoader: () => import('./pages/wechat-settings/new.js'),
+        name: 'wechatSettingsNew',
+        path: 'new',
+        presentation: { kind: 'dialog', title: 'wechatSettings.form.newTitle' },
+      },
+      {
+        componentLoader: () => import('./pages/wechat-settings/edit.js'),
+        name: 'wechatSettingsEdit',
+        path: ':groupId/edit',
+        presentation: { kind: 'dialog', title: 'wechatSettings.form.editTitle' },
+      },
+      {
+        componentLoader: () => import('./pages/wechat-settings/changes.js'),
+        name: 'wechatSettingsChanges',
+        path: ':groupId/changes',
+        presentation: {
+          kind: 'drawer',
+          title: 'wechatSettings.changes.title',
+        },
+      },
+    ],
+  },
+  {
     // R-026：反馈单。另设页面授权（两个动作任一都能进来），能做什么在页面里按动作分；
     // 不挂在质量页下面，否则普通员工会连质量页一起打得开。
     auth: 'required',
@@ -2082,6 +2119,23 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     componentLoader: () => import('./pages/account/api-keys.js'),
     name: 'apiKeysManagement',
     path: '/account/api-keys',
+  },
+  {
+    // R-132：给客户看的报价单打印视图。不进侧栏，也不登记页面授权——进入时按
+    // docPrintQuotation.print 自检；没有就显示 403 且不发取数请求。
+    auth: 'required',
+    authz: 'skip',
+    componentLoader: () => import('./pages/doc-print/quotation-print.js'),
+    name: 'docPrintQuotationView',
+    path: '/doc-print/quotation/:quotationId',
+  },
+  {
+    // R-132：给客户看的销售订单打印视图；进入时按 docPrintSalesOrder.print 自检。
+    auth: 'required',
+    authz: 'skip',
+    componentLoader: () => import('./pages/doc-print/sales-order-print.js'),
+    name: 'docPrintSalesOrderView',
+    path: '/doc-print/sales-order/:salesOrderId',
   },
   {
     // R-076：浏览器打印视图。不进侧栏，也不登记页面授权——进入时由视图按 docType

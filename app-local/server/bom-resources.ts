@@ -7,7 +7,7 @@ import {
 /**
  * R-019 波 2 的 BOM 资源声明：两张表合成一个 `boms` 业务资源。
  * 只声明、不赋权 —— 默认只有 root；读动作由新种子给 craft 与 planning，
- * 维护动作四个端点（建、改、停用、展开里的写不算）都只给 root。
+ * 建动作（create）另由 2026-12-21 小修片 B 种子给 craft；改与停用只给 root。
  *
  * `createdById` 是审计列，不在任何读字段里；授权也没有字段这一层，
  * 金额列另由 items.viewPurchasePrice 在路由上裁掉（见 routes/boms.ts）。

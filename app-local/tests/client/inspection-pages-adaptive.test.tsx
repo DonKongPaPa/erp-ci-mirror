@@ -248,6 +248,64 @@ describe('来料检验页面的内容自适应', () => {
       ).toBeTruthy();
   });
 
+  it('手机卡片保留不合格数量与可入库数量', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('max-width'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET inspections/order-options': () => page(ORDER_OPTION),
+    };
+    await renderAt('/inspections/new', admin);
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.pickOrder }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole(
+        'button',
+        { name: L.pickOrder.replace('{{orderNo}}', 'PO-0001') },
+        WAIT,
+      ),
+    );
+    // R-070：从订单带出时合格数量留空，按设计自己填入后再看两个算列。
+    await user.type(
+      await screen.findByRole('textbox', {
+        name: L.fields.qualifiedQtyLine.replace('{{n}}', '1'),
+      }, WAIT),
+      '8',
+    );
+    await waitFor(
+      () =>
+        expect(
+          screen
+            .getAllByTestId('unqualified-0')
+            .some((element) =>
+              element.closest('[data-slot="data-table-card"]') !== null,
+            ),
+        ).toBe(true),
+      WAIT,
+    );
+    const card = screen
+      .getAllByTestId('unqualified-0')
+      .map((element) =>
+        element.closest<HTMLElement>('[data-slot="data-table-card"]'),
+      )
+      .find((element): element is HTMLElement => element !== null)!;
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(within(card).getByText(L.fields.unqualifiedQty)).toBeVisible();
+    expect(within(card).getByTestId('unqualified-0')).toHaveTextContent('0');
+    expect(within(card).getByText(L.fields.releasableQty)).toBeVisible();
+    expect(within(card).getByTestId('releasable-0')).toHaveTextContent('8');
+    expect(within(card).getByText(L.fields.purchaseQty).parentElement)
+      .toHaveTextContent('10');
+    expect(within(card).getByText(L.fields.returnQty).parentElement)
+      .toHaveTextContent('0');
+  });
+
   it('窄屏把列表渲染成卡片而不是表格', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: true,
@@ -264,6 +322,11 @@ describe('来料检验页面的内容自适应', () => {
     expect(
       within(cards[0]!).getByRole('link', { name: SUMMARY.docNo }),
     ).toBeVisible();
-    expect(screen.getByText(/PO-0001/)).toBeVisible();
+    expect(within(cards[0]!).getByText(/PO-0001/)).toBeVisible();
+    // R-070 / R-101：手机卡片字段带列名，供应商与采购单号都可见。
+    expect(within(cards[0]!).getByText(L.fields.supplier)).toBeVisible();
+    expect(within(cards[0]!).getByText(SUMMARY.supplier.name)).toBeVisible();
+    expect(within(cards[0]!).getByText(L.fields.purchaseOrder)).toBeVisible();
+    expect(within(cards[0]!).getByText(L.fields.inspectionDate)).toBeVisible();
   });
 });

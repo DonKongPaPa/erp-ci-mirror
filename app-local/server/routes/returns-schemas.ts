@@ -34,8 +34,15 @@ export const SourceOptionQuery = z.object({
   page,
   pageSize,
 });
+export const OrderOptionQuery = z.object({
+  orderId: id.optional(),
+  q: z.string().min(1).max(128).optional(),
+  page,
+  pageSize,
+});
 export const FinanceOptionQuery = z.object({
   customerId: id.optional(),
+  salesOrderId: id.optional(),
   q: z.string().min(1).max(128).optional(),
   page,
   pageSize,
@@ -76,7 +83,8 @@ const file = z.object({
 });
 export const ReturnSchema = z.object({
   id: z.string(), docNo: z.string(), docType: z.enum(['purchase', 'sales']),
-  sourceType: z.enum(['stock_doc', 'order']), sourceId: z.string(), status,
+  sourceType: z.enum(['stock_doc', 'order']), sourceId: z.string(),
+  sourceDocNo: z.string().nullable().optional(), status,
   partner: partner.nullable(), handler: person.nullable(), warehouse: ref.nullable(),
   remark: z.string(), createdAt: z.string(), updatedAt: z.string(),
   lines: z.array(line), files: z.array(file),
@@ -84,20 +92,31 @@ export const ReturnSchema = z.object({
 export const ReturnListSchema = z.object({
   items: z.array(ReturnSchema), total: z.number(), page: z.number(), pageSize: z.number(),
 });
+const sourceLine = z.object({
+  sourceLineId: z.string(), itemId: z.string(),
+  itemCode: z.string(), itemName: z.string(), unitCode: z.string(),
+  warehouseId: z.string(), batchNo: z.string(),
+  qty: z.number(), remainQty: z.number(), doneQty: z.number(), returnedQty: z.number(),
+});
 export const SourceOptionSchema = z.object({
   id: z.string(), docNo: z.string(), docDate: z.string().nullable(),
   partner: partner.nullable(),
-  lines: z.array(z.object({
-    sourceLineId: z.string(), itemId: z.string(), warehouseId: z.string(),
-    batchNo: z.string(), remainQty: z.number(),
-  })),
+  lines: z.array(sourceLine),
 });
 export const SourceOptionListSchema = z.object({
   items: z.array(SourceOptionSchema), total: z.number(), page: z.number(), pageSize: z.number(),
 });
+export const OrderOptionSchema = z.object({
+  id: z.string(), orderNo: z.string(), orderDate: z.string(),
+  warehouseId: z.string().nullable(), updatedAt: z.string(),
+  lines: z.array(sourceLine),
+});
+export const OrderOptionListSchema = z.object({
+  items: z.array(OrderOptionSchema), total: z.number(), page: z.number(), pageSize: z.number(),
+});
 export const FinanceOptionSchema = z.object({
   id: z.string(), docNo: z.string(), returnDate: z.string().nullable(), status,
-  customerId: z.string().nullable(),
+  customerId: z.string().nullable(), amount: z.number(),
   lines: z.array(z.object({ itemId: z.string(), qty: z.number() })),
 });
 export const FinanceOptionListSchema = z.object({

@@ -37,6 +37,7 @@ interface LineRow {
   item_id: string;
   qty: string | number;
   legacy_qty?: string | number | null;
+  returned_qty?: string | number | null;
 }
 interface TotalRow {
   item_id: string;
@@ -66,7 +67,66 @@ export async function syncOrderProgress(
   // 完结的迁移档案不参与回写：退货 / 下游单据不能把迁入单的状态和累计改掉。
   if (header.source_system === 'legacy' && header.status === kind.complete) return;
 
-  // R-020 波 2：退货生成的单据带 returnDocId，按物料求和时取负号冲减；作废的退货不算。
+  if (sourceType === 'sales_order') {
+    // R-022 补记：已发、退货、净发分开记。shipped_qty 只累计发出去的出库单；
+    // 退货入库单按物料重算进 returned_qty，不再冲减 shipped_qty；订单状态只看发出。
+    // 仍是重算而不是拿新数量加减当前值，重复回写不会漂。
+    const shippedTotals = await knex.raw<{ rows?: readonly TotalRow[] }>(
+      `select l.item_id, sum(l.qty) as qty
+         from stock_doc_lines l
+         join stock_docs d on d.id = l.doc_id
+        where d.source_type = 'sales_order' and d.source_id = ? and d.status = 'posted'
+          and d.reason <> 'sales_return'
+        group by l.item_id`,
+      [sourceId],
+    );
+    const returnedTotals = await knex.raw<{ rows?: readonly TotalRow[] }>(
+      `select l.item_id, sum(l.qty) as qty
+         from stock_doc_lines l
+         join stock_docs d on d.id = l.doc_id
+         left join return_docs r on r.id = d.return_doc_id
+        where d.source_type = 'sales_order' and d.source_id = ? and d.status = 'posted'
+          and d.reason = 'sales_return'
+          and (d.return_doc_id is null or r.status <> 'void')
+        group by l.item_id`,
+      [sourceId],
+    );
+    const shippedByItem = new Map(
+      (shippedTotals.rows ?? []).map((row) => [row.item_id, Number(row.qty)]),
+    );
+    const returnedByItem = new Map(
+      (returnedTotals.rows ?? []).map((row) => [row.item_id, Number(row.qty)]),
+    );
+    const lines = await knex.raw<{ rows?: readonly LineRow[] }>(
+      `select id, item_id, qty, legacy_shipped_qty as legacy_qty, returned_qty
+         from sales_order_lines where order_id = ? order by id asc for update`,
+      [sourceId],
+    );
+    const typedLines = lines.rows ?? [];
+    let touched = 0;
+    for (const line of typedLines) {
+      const baseline = Number(line.legacy_qty ?? 0) || 0;
+      const shipped = baseline + (shippedByItem.get(line.item_id) ?? 0);
+      const returned = returnedByItem.get(line.item_id) ?? 0;
+      await knex('sales_order_lines').where({ id: line.id }).update({
+        shipped_qty: shipped,
+        returned_qty: returned,
+      });
+      if (Number(shipped) > 0) touched += 1;
+    }
+    const complete = typedLines.length > 0 && typedLines.every((line) => {
+      const baseline = Number(line.legacy_qty ?? 0) || 0;
+      const shipped = baseline + (shippedByItem.get(line.item_id) ?? 0);
+      return Number(shipped) >= Number(line.qty);
+    });
+    const status = complete ? 'shipped' : touched > 0 ? 'partially_shipped' : 'ordered';
+    await knex('sales_orders')
+      .where({ id: sourceId })
+      .update({ status, updated_at: new Date() });
+    return;
+  }
+
+  // R-020 波 2：采购退货生成的单据带 returnDocId，按物料求和时取负号冲减；作废的退货不算。
   // 仍是重算而不是拿退货数量去减当前值，重复回写不会漂。
   const totals = await knex.raw<{ rows?: readonly TotalRow[] }>(
     `select l.item_id,

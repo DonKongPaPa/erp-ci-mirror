@@ -2,7 +2,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement, ReactNode } from 'react';
 
-import { DataTable } from '#components/data-table';
+import { DataTable, type DataTableProps } from '#components/data-table';
 import {
   SKELETON_ROW_COUNT,
   skeletonColumns,
@@ -25,6 +25,7 @@ export function EntityTable<T>({
   search,
   toolbar,
   filterPanel,
+  rowLink,
 }: {
   readonly list: EntityList<T>;
   readonly columns: readonly ColumnDef<T>[];
@@ -35,6 +36,7 @@ export function EntityTable<T>({
   readonly search?: ReactNode;
   readonly toolbar?: ReactNode;
   readonly filterPanel?: ReactNode;
+  readonly rowLink?: DataTableProps<T>['rowLink'];
 }): ReactElement {
   const { t } = useTranslation();
   const skeleton = list.skeleton;
@@ -68,6 +70,7 @@ export function EntityTable<T>({
       filtered={list.filtered}
       pagination={!skeleton}
       showSelectedCount={false}
+      rowLink={rowLink}
       emptyMessage={empty}
       search={search}
       toolbar={toolbar === undefined ? undefined : () => toolbar}

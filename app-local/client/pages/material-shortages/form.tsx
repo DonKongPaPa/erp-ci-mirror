@@ -32,6 +32,7 @@ import {
   useDepartmentOptions,
 } from '#components/erp/options';
 import { FeedbackForm } from '#components/feedback-form';
+import { PendingButton } from '#components/pending-button';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
@@ -458,14 +459,17 @@ export default function ShortageFormPage({
             </Button>
           ) : null}
           {editable ? (
-            <Button
+            <PendingButton
               type='button'
-              disabled={busy || !canRecalculate}
+              form='material-shortage-form'
+              lockGroup='material-shortage-form'
+              busy={busy}
+              disabled={!canRecalculate}
               onClick={() => void recalculate()}
             >
               <CalculatorIcon data-icon='inline-start' aria-hidden='true' />
               {t('materialShortages.actions.recalculate')}
-            </Button>
+            </PendingButton>
           ) : null}
         </>
       }
@@ -608,13 +612,14 @@ export default function ShortageFormPage({
                     {t('materialShortages.progress.longWait')}
                   </p>
                   <div className='flex flex-wrap gap-2'>
-                    <Button
+                    <PendingButton
                       type='button'
                       variant='outline'
+                      busy={recalculating}
                       onClick={retryCalculation}
                     >
                       {t('materialShortages.actions.retry')}
-                    </Button>
+                    </PendingButton>
                     <Button
                       type='button'
                       variant='ghost'

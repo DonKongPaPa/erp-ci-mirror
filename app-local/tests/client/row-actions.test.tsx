@@ -1,8 +1,12 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { RowActions } from '#components/row-actions';
+import { RowActionCardContext } from '#components/row-action-card-context';
 
 describe('RowActions', () => {
   it('renders nothing when the viewer has no action on the record', () => {
@@ -163,6 +167,38 @@ describe('RowActions', () => {
       'min-h-[var(--tap-target-desktop)]',
       'min-w-[var(--tap-target-desktop)]',
     );
+  });
+
+  it('gives the row-menu trigger a 40px hit area inside a phone card', async () => {
+    render(
+      <RowActionCardContext.Provider value>
+        <RowActions
+          label='Actions for Alpha'
+          actions={[{ key: 'edit', label: 'Edit' }]}
+        />
+      </RowActionCardContext.Provider>,
+    );
+    const trigger = await screen.findByRole('button', {
+      name: 'Actions for Alpha',
+      expanded: false,
+    });
+    expect(trigger).toHaveClass(
+      'min-h-[var(--card-action-target)]',
+      'min-w-[var(--card-action-target)]',
+    );
+    const styles = readFileSync(
+      path.resolve(import.meta.dirname, '../../client/styles.css'),
+      'utf8',
+    );
+    expect(styles).toMatch(/--card-action-target:\s*40px/u);
+    // The compact density changes --spacing to 0.225rem (so min-h-10 = 36px);
+    // the card menu target must stay at 40px in both densities.
+    const compact = readFileSync(
+      path.resolve(import.meta.dirname, '../../client/theme/themes/compact.css'),
+      'utf8',
+    );
+    expect(compact).toMatch(/--spacing:\s*0\.225rem/u);
+    expect(compact).not.toMatch(/--card-action-target/u);
   });
 
   it('gives menu items a 44px hit area on a phone', async () => {

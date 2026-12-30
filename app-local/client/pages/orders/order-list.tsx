@@ -44,8 +44,10 @@ import { PartnerFilter } from '#components/erp/partner-filter';
 import { RecordCard, RecordCardSkeleton } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
+import { StatusBadge } from '#components/status-badge';
 import { Checkbox } from '#components/ui/checkbox';
 import { useListData } from '#hooks/use-list-data';
+import { useListLocation } from '#hooks/use-list-location';
 
 import { OrderBatchActions } from './order-batch.js';
 import {
@@ -74,7 +76,7 @@ function readHiddenColumns(): readonly string[] {
 }
 import { Dash, DateFilter, OrderStatusBadge } from './fields.js';
 import type { OrderKindDef } from './kinds.js';
-import { formatAmount, formatNumber } from './model.js';
+import { formatAmount, formatNumber, round4 } from './model.js';
 import { useReferencePage, type PartnerOption } from './reference.js';
 
 /**
@@ -169,7 +171,7 @@ export function OrderListPage({
         partnerKey, 'status', 'from', 'to',
         // R-022 复刻补齐第 4 条：六个新筛选，可叠加。
         'handlerUserId', 'itemId', 'receiptStatus', 'invoiceStatus',
-        'settlementCode', 'currencyCode', 'salesPartyCode',
+        'settlementCode', 'currencyCode', 'salesPartyCode', 'customerConfirmed',
       ]
       : [partnerKey, 'status', 'from', 'to'],
     enabled: view.can,
@@ -177,6 +179,8 @@ export function OrderListPage({
     sortColumns: sales ? SALES_SORT_COLUMNS : [],
   });
   const skeleton = list.skeleton;
+  // 页脚合计跟着列表的覆盖状态走：列表被新建/详情子页盖住时暂停，回到列表重取。
+  const listLocation = useListLocation();
   const summary = useListData<{ pageTotal?: number; allTotal?: number; count: number }>(
     sales
       ? list.requestPath.replace(`${def.api}?`, `${def.api}/summary?`)
@@ -184,6 +188,7 @@ export function OrderListPage({
     {
       active:
         sales &&
+        listLocation.active &&
         view.can &&
         price.can &&
         !view.isPending &&
@@ -191,6 +196,11 @@ export function OrderListPage({
       retry: 1,
     },
   );
+  /** 合计与列表一起重取：取消、复制、批量动作与重试都走这里。 */
+  const reloadList = (): void => {
+    list.reload();
+    summary.reload();
+  };
   const items = useOptionPage<{
     readonly id: string; readonly code?: string; readonly name?: string;
   }>('items', sales && view.can);
@@ -225,6 +235,7 @@ export function OrderListPage({
         list.filters.settlementCode,
         list.filters.currencyCode,
         list.filters.salesPartyCode,
+        list.filters.customerConfirmed,
       ]
       : []),
   ].filter(Boolean).length;
@@ -245,11 +256,11 @@ export function OrderListPage({
         title: t(`${def.l}.cancelledToast`, { name: order.orderNo }),
       });
       setCancelling(undefined);
-      list.reload();
+      reloadList();
     } catch (next) {
       setActionError(errorText(next, t));
       // 这一行可能已经不是加载时的状态：重新取一次。
-      list.reload();
+      reloadList();
     } finally {
       setBusy(false);
     }
@@ -264,7 +275,7 @@ export function OrderListPage({
         type: 'success',
         title: t('salesOrders.createdToast', { name: created.orderNo }),
       });
-      list.reload();
+      reloadList();
       await navigate(
         {
           pathname: `${def.path}/${encodeURIComponent(created.id)}`,
@@ -274,7 +285,7 @@ export function OrderListPage({
       );
     } catch (next) {
       setActionError(errorText(next, t));
-      list.reload();
+      reloadList();
     } finally {
       setBusy(false);
     }
@@ -299,6 +310,10 @@ export function OrderListPage({
     const money = (value: number | null | undefined): ReactElement =>
       value === null || value === undefined ? <Dash /> : (
         <span className='tabular-nums'>{formatAmount(value, locale)}</span>
+      );
+    const qty = (value: number | null | undefined): ReactElement =>
+      value === null || value === undefined ? <Dash /> : (
+        <span className='tabular-nums'>{formatNumber(value, locale)}</span>
       );
     const actions: ColumnDef<Order> = {
       // ui-component-exception: 1280 宽下内容区只有 953px，订单表需 1568px、溢出 615px，操作列在屏幕外；按 UX 阶段 3 设计固定在右侧，未溢出的列表不受影响（T1.5）。
@@ -416,6 +431,20 @@ export function OrderListPage({
                 <span className='wrap-anywhere'>{row.original.partner.name}</span>
               </span>
             ),
+        }, {
+          // R-134：客户确认列，已确认 / 未登记；筛选见下面的 customerConfirmed。
+          id: 'customerConfirmed',
+          header: t('salesOrders.fields.customerConfirmation'),
+          cell: ({ row }: CellContext<Order, unknown>) =>
+            row.original.customerConfirmedAt ? (
+              <StatusBadge size='sm' tone='success'>
+                {t('salesOrders.customerConfirm.confirmed')}
+              </StatusBadge>
+            ) : (
+              <span className='text-sm text-muted-foreground'>
+                {t('salesOrders.customerConfirm.unregistered')}
+              </span>
+            ),
         }]
         : []),
       {
@@ -436,6 +465,30 @@ export function OrderListPage({
         header: t('orderDocs.fields.latestDeliveryDate'),
         cell: ({ row }) => row.original.latestDeliveryDate ?? <Dash />,
       },
+      // R-022 补记：已发 / 退货 / 净发三个数放在靠前的位置，桌面首屏就能看到。
+      ...(sales
+        ? [
+            {
+              id: 'shippedQty',
+              header: t('orderDocs.fields.shippedQty'),
+              cell: ({ row }: CellContext<Order, unknown>) => qty(row.original.shippedQty),
+            },
+            {
+              id: 'returnedQty',
+              header: t('orderDocs.fields.returnedQty'),
+              cell: ({ row }: CellContext<Order, unknown>) => qty(row.original.returnedQty),
+            },
+            {
+              id: 'netShippedQty',
+              header: t('orderDocs.fields.netShippedQty'),
+              cell: ({ row }: CellContext<Order, unknown>) =>
+                row.original.shippedQty === null || row.original.shippedQty === undefined ||
+                row.original.returnedQty === null || row.original.returnedQty === undefined
+                  ? <Dash />
+                  : qty(round4(row.original.shippedQty - row.original.returnedQty)),
+            },
+          ]
+        : []),
       {
         id: 'project',
         header: t('orderDocs.fields.project'),
@@ -478,9 +531,9 @@ export function OrderListPage({
               cell: ({ row }: CellContext<Order, unknown>) => money(row.original.payableTotal),
             },
             {
-              id: 'paidAmount',
-              header: t('salesOrders.fields.paidAmount'),
-              cell: ({ row }: CellContext<Order, unknown>) => money(row.original.paidAmount),
+              id: 'receivedAmount',
+              header: t('salesOrders.paidLabel'),
+              cell: ({ row }: CellContext<Order, unknown>) => money(row.original.receivedAmount),
             },
             {
               id: 'invoicedAmount',
@@ -571,6 +624,13 @@ export function OrderListPage({
         label: t('salesOrders.fields.customer'),
         value: (row: Order) =>
           row.partner === null ? '' : `${row.partner.code} ${row.partner.name}`,
+      }, {
+        key: 'customerConfirmed',
+        label: t('salesOrders.fields.customerConfirmation'),
+        value: (row: Order) =>
+          row.customerConfirmedAt
+            ? t('salesOrders.customerConfirm.confirmed')
+            : t('salesOrders.customerConfirm.unregistered'),
       }]
       : []),
     {
@@ -583,6 +643,30 @@ export function OrderListPage({
       label: t('orderDocs.fields.latestDeliveryDate'),
       value: (row) => row.latestDeliveryDate,
     },
+    // R-022 退货口径：列表新增的已发 / 退货 / 净发三列同步进导出（合并 #1083 后补）。
+    ...(sales
+      ? [
+          {
+            key: 'shippedQty',
+            label: t('orderDocs.fields.shippedQty'),
+            value: (row: Order) => row.shippedQty ?? null,
+          },
+          {
+            key: 'returnedQty',
+            label: t('orderDocs.fields.returnedQty'),
+            value: (row: Order) => row.returnedQty ?? null,
+          },
+          {
+            key: 'netShippedQty',
+            label: t('orderDocs.fields.netShippedQty'),
+            value: (row: Order) =>
+              row.shippedQty === null || row.shippedQty === undefined ||
+              row.returnedQty === null || row.returnedQty === undefined
+                ? null
+                : round4(row.shippedQty - row.returnedQty),
+          },
+        ]
+      : []),
     {
       key: 'project',
       label: t('orderDocs.fields.project'),
@@ -608,9 +692,9 @@ export function OrderListPage({
             value: (row: Order) => row.payableTotal,
           },
           {
-            key: 'paidAmount',
-            label: t('salesOrders.fields.paidAmount'),
-            value: (row: Order) => row.paidAmount,
+            key: 'receivedAmount',
+            label: t('salesOrders.paidLabel'),
+            value: (row: Order) => row.receivedAmount,
           },
           {
             key: 'invoicedAmount',
@@ -670,6 +754,7 @@ export function OrderListPage({
       }
     >
       <DataTable<Order>
+        rowLink={(row) => (skeleton ? undefined : `${def.path}/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(
@@ -697,7 +782,7 @@ export function OrderListPage({
         loading={list.loading}
         loadingIdentity={list.requestPath}
         listState={skeleton ? undefined : list.listState}
-        onRetry={list.reload}
+        onRetry={reloadList}
         onClearFilters={list.clearFilters}
         filtered={list.filtered}
         pagination={!skeleton}
@@ -723,6 +808,18 @@ export function OrderListPage({
                         label: t('salesOrders.fields.customer'),
                         value: row.original.partner?.name ?? <Dash />,
                       },
+                      ...(row.original.customerConfirmedAt === undefined
+                        ? []
+                        : [{
+                            label: t('salesOrders.fields.customerConfirmation'),
+                            value: row.original.customerConfirmedAt ? (
+                              <StatusBadge size='sm' tone='success'>
+                                {t('salesOrders.customerConfirm.confirmed')}
+                              </StatusBadge>
+                            ) : (
+                              t('salesOrders.customerConfirm.unregistered')
+                            ),
+                          }]),
                       ...(price.can
                         ? [
                             {
@@ -742,6 +839,27 @@ export function OrderListPage({
                             },
                           ]
                         : []),
+                      {
+                        label: t('orderDocs.shipProgress'),
+                        value: (
+                          <span className='flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 tabular-nums'>
+                            <span>
+                              {`${t('orderDocs.fields.shippedQty')} ${row.original.shippedQty === null || row.original.shippedQty === undefined ? '—' : formatNumber(row.original.shippedQty, locale)}`}
+                            </span>
+                            <span>
+                              {`${t('orderDocs.fields.returnedQty')} ${row.original.returnedQty === null || row.original.returnedQty === undefined ? '—' : formatNumber(row.original.returnedQty, locale)}`}
+                            </span>
+                            <span>
+                              {`${t('orderDocs.fields.netShippedQty')} ${
+                                row.original.shippedQty === null || row.original.shippedQty === undefined ||
+                                row.original.returnedQty === null || row.original.returnedQty === undefined
+                                  ? '—'
+                                  : formatNumber(round4(row.original.shippedQty - row.original.returnedQty), locale)
+                              }`}
+                            </span>
+                          </span>
+                        ),
+                      },
                     ]}
                     actions={card.actions}
                   />
@@ -777,7 +895,7 @@ export function OrderListPage({
                   canWarehouse={warehouseView.can}
                   onDone={() => {
                     table.resetRowSelection();
-                    list.reload();
+                    reloadList();
                   }}
                   onSettled={(succeededIds) => {
                     // 局部失败：只撤掉已成功建单的那几张，失败的单据仍留勾选供重试。
@@ -903,6 +1021,19 @@ export function OrderListPage({
                     }]}
                     onChange={(value) => list.setFilter('currencyCode', value)}
                   />
+                  <SelectFilter
+                    label={t('salesOrders.filters.customerConfirmed')}
+                    value={list.filters.customerConfirmed ?? ''}
+                    options={(['yes', 'no'] as const).map((status) => ({
+                      value: status,
+                      label: t(
+                        status === 'yes'
+                          ? 'salesOrders.customerConfirm.confirmed'
+                          : 'salesOrders.customerConfirm.unregistered',
+                      ),
+                    }))}
+                    onChange={(value) => list.setFilter('customerConfirmed', value)}
+                  />
                 </>
               ) : null}
             </FilterRow>
@@ -936,6 +1067,8 @@ export function OrderListPage({
                 count: summary.data?.count ?? list.total,
               })}
             </span>
+            {/* D-215：合计与条数按 R022-03 裁决排除已取消；标注就写在合计行里。 */}
+            <span>{t('salesOrders.footer.exceptCancelled')}</span>
           </div>
         </>
       ) : null}
@@ -945,7 +1078,20 @@ export function OrderListPage({
         title={t(`${def.l}.cancelTitle`, {
           name: cancelling?.orderNo ?? '',
         })}
-        description={t(`${def.l}.cancelDescription`)}
+        description={
+          cancelling?.purchaseRequestId ? (
+            <>
+              <span>{t(`${def.l}.cancelDescription`)}</span>
+              <span className='block'>
+                {t('purchaseOrders.cancelRequestNote', {
+                  docNo: cancelling.purchaseRequestDocNo ?? cancelling.purchaseRequestId,
+                })}
+              </span>
+            </>
+          ) : (
+            t(`${def.l}.cancelDescription`)
+          )
+        }
         confirmLabel={t('orderDocs.actions.cancelOrder')}
         error={
           actionError ? <span role='alert'>{actionError}</span> : undefined
@@ -958,7 +1104,15 @@ export function OrderListPage({
       />
       <VoidReasonDialog
         open={cancelling !== undefined && cancelling.status !== 'draft'}
+        reasonKind='cancel-order'
         summary={cancelling?.orderNo ?? ''}
+        note={
+          cancelling?.purchaseRequestId
+            ? t('purchaseOrders.cancelRequestNote', {
+                docNo: cancelling.purchaseRequestDocNo ?? cancelling.purchaseRequestId,
+              })
+            : undefined
+        }
         busy={busy}
         error={
           actionError ? <span role='alert'>{actionError}</span> : undefined

@@ -523,7 +523,7 @@ describe('RS-FIN 复刻补齐（财务批次）', () => {
     await user.click(await screen.findByRole('button', { name: /XS-20261128-0001/ }, WAIT));
 
     const payable = await screen.findByRole('textbox', { name: 'Payable after discount' }, WAIT);
-    const before = await screen.findByRole('textbox', { name: 'Received before' }, WAIT);
+    const before = await screen.findByRole('textbox', { name: 'Received before registration' }, WAIT);
     expect(payable).toHaveAttribute('readonly');
     expect(before).toHaveAttribute('readonly');
     expect(payable).toHaveValue('800');

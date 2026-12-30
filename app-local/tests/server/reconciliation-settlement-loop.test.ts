@@ -15,6 +15,7 @@ import { createStandaloneServer } from '../../server/standalone.js';
 import { createAppTest } from '../helpers/test-app.js';
 import { createItem } from '../helpers/inventory.js';
 import {
+  createOrder,
   createPartner,
   createWarehouse,
   get,
@@ -112,6 +113,59 @@ async function confirmIncome(finance: TestSession, incomeId: string): Promise<vo
   expect(confirmed.status).toBe('confirmed');
 }
 
+/** 一张销售订单 + 一张指向它的已过账销售出库单（真库行，用于单/多订单回写判定）。 */
+async function orderWithOutDoc(
+  admin: TestSession, connection: DatabaseConnection, customerId: string,
+): Promise<{ orderId: string; docId: string }> {
+  const itemId = await createItem(connection);
+  const order = await createOrder(admin, 'sales', {
+    customerId,
+    orderDate: '2026-11-27',
+    lines: [{ itemId, qty: 10, price: 100, taxRate: 13 }],
+  });
+  expect(
+    (await admin.fetch(`/sales-orders/${String(order.id)}/submit`, write())).status,
+    '测试前置：销售订单必须提交成功',
+  ).toBe(200);
+  const warehouseRow = await connection.query
+    .selectFrom('warehouses').select('id').limit(1).executeTakeFirstOrThrow();
+  const docId = `doc-${randomUUID()}`;
+  const now = new Date();
+  await connection.query.insertInto('stock_docs').values({
+    id: docId, docNo: `CK-${unique('FALL')}`, docType: 'out', reason: 'sales_issue',
+    sourceType: 'sales_order', sourceId: String(order.id),
+    status: 'posted', remark: '', createdById: 'settlement-loop-test',
+    createdAt: now, updatedAt: now, postedAt: now,
+  }).execute();
+  await connection.query.insertInto('stock_doc_lines').values({
+    id: `dl-${randomUUID()}`, docId, itemId,
+    warehouseId: warehouseRow.id, batchNo: '', qty: 10,
+    taxIncludedPrice: 100, taxRate: 13, taxIncludedAmount: 1000, note: null,
+  }).execute();
+  return { orderId: String(order.id), docId };
+}
+
+async function confirmedReconFor(
+  finance: TestSession,
+  customerId: string,
+  docIds: readonly string[],
+  settled?: Readonly<Record<string, number>>,
+): Promise<Row> {
+  const created = await expectStatus(await finance.fetch('/receivable-recons', write({
+    reconDate: '2026-11-28', customerId, periodAmount: 1000, outStockDocIds: [...docIds],
+    ...(settled === undefined ? {} : { settledAmounts: settled }),
+  })), 201);
+  await expectStatus(await finance.fetch(`/receivable-recons/${String(created.id)}/confirm`, write()), 200);
+  return created;
+}
+
+async function salesOrderAmounts(
+  admin: TestSession, orderId: string,
+): Promise<{ received: number; invoiced: number }> {
+  const detail = await expectStatus(await admin.fetch(`/sales-orders/${orderId}`, get()), 200);
+  return { received: num(detail.receivedAmount ?? 0), invoiced: num(detail.invoicedAmount ?? 0) };
+}
+
 test('① 绑定对账单后核销金额更新：本期 1000 的收入记录 300 回写 reconciledIncomeAmount', async ({
   testApp, connection,
 }) => {
@@ -202,4 +256,91 @@ test('③ 重复核销不叠加：同一记录重复绑定同一对账单、重�
   expect(again.status).toBe(422);
   expect((await jsonOf(again)).error?.reason).toBe('FINANCE_NOT_DRAFT');
   expect((await reconDetail(finance, reconId)).reconciledIncomeAmount).toBe(300);
+}, TIMEOUT);
+
+test('④ 收款回写补白：单订单对账单逐单核销为空，确认收款全额回写订单已收，开票回写已开', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const customer = await createPartner(admin, { isCustomer: true });
+  await createWarehouse(admin);
+  const { orderId, docId } = await orderWithOutDoc(admin, connection, String(customer.id));
+  const recon = await confirmedReconFor(finance, String(customer.id), [docId]);
+  for (const line of recon.snapshotLines as Row[]) {
+    expect(line.settledAmount, '前置：逐单核销金额为空').toBeNull();
+  }
+  const reconId = String(recon.id);
+
+  await confirmIncome(finance, await createIncome(finance, reconId, 400));
+  expect((await salesOrderAmounts(admin, orderId)).received, '第一笔 400 写回订单已收').toBe(400);
+  await confirmIncome(finance, await createIncome(finance, reconId, 600));
+  const afterIncome = await salesOrderAmounts(admin, orderId);
+  expect(afterIncome.received, '两笔之和 1000 写回订单已收').toBe(1000);
+  expect(afterIncome.invoiced, '只确认收款不动已开').toBe(0);
+
+  const invoiced = await expectStatus(await finance.fetch('/sale-invoice-records', write({
+    invoiceDate: '2026-11-28', bindMode: 'receivable_recon', invoiceNo: `FP-${unique('FALL')}`,
+    lines: [{ receivableReconId: reconId, amount: 1000 }],
+  })), 201);
+  await expectStatus(
+    await finance.fetch(`/sale-invoice-records/${String(invoiced.id)}/confirm`, write()), 200,
+  );
+  const afterInvoice = await salesOrderAmounts(admin, orderId);
+  expect(afterInvoice.received, '开票不动已收').toBe(1000);
+  expect(afterInvoice.invoiced, '已确认开票金额写回订单已开').toBe(1000);
+}, TIMEOUT);
+
+test('⑤ 多订单对账单逐单核销为空：收款确认不回写任何订单', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const customer = await createPartner(admin, { isCustomer: true });
+  await createWarehouse(admin);
+  const first = await orderWithOutDoc(admin, connection, String(customer.id));
+  const second = await orderWithOutDoc(admin, connection, String(customer.id));
+  const recon = await confirmedReconFor(finance, String(customer.id), [first.docId, second.docId]);
+  const reconId = String(recon.id);
+
+  await confirmIncome(finance, await createIncome(finance, reconId, 500));
+  expect((await reconDetail(finance, reconId)).reconciledIncomeAmount).toBe(500);
+  expect((await salesOrderAmounts(admin, first.orderId)).received, '多订单不兜底：第一张仍 0').toBe(0);
+  expect((await salesOrderAmounts(admin, second.orderId)).received, '多订单不兜底：第二张仍 0').toBe(0);
+}, TIMEOUT);
+
+test('⑥ 单订单对账单填 0 与留空等价：核销金额接受 0，确认收款仍全额回写', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const customer = await createPartner(admin, { isCustomer: true });
+  await createWarehouse(admin);
+  const { orderId, docId } = await orderWithOutDoc(admin, connection, String(customer.id));
+  const recon = await confirmedReconFor(
+    finance, String(customer.id), [docId], { [docId]: 0 },
+  );
+  expect(
+    (recon.snapshotLines as Row[])[0]?.settledAmount,
+    '填 0 被接受并回读为 0',
+  ).toBe(0);
+
+  await confirmIncome(finance, await createIncome(finance, String(recon.id), 400));
+  expect((await salesOrderAmounts(admin, orderId)).received, '填 0 与留空等价，全额回写').toBe(400);
+}, TIMEOUT);
+
+test('⑦ 单订单对账单填了非零核销金额：按明示金额回写，不覆盖为全额', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const finance = await financeUser(admin, testApp);
+  const customer = await createPartner(admin, { isCustomer: true });
+  await createWarehouse(admin);
+  const { orderId, docId } = await orderWithOutDoc(admin, connection, String(customer.id));
+  const recon = await confirmedReconFor(
+    finance, String(customer.id), [docId], { [docId]: 250 },
+  );
+
+  await confirmIncome(finance, await createIncome(finance, String(recon.id), 400));
+  expect((await salesOrderAmounts(admin, orderId)).received, '明示 250 优先于全额 400').toBe(250);
 }, TIMEOUT);

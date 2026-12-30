@@ -366,3 +366,48 @@ describe('home workbench (R-086)', () => {
     expect(onChange).toHaveBeenCalledWith(undefined);
   });
 });
+
+describe('财务首页快捷入口（r4 B1-F07 / B3-F09）', () => {
+  const financePages: AuthorizationSnapshot = {
+    unrestricted: false,
+    permissions: [
+      { resource: { type: 'page', id: 'receivableRecons' }, actions: ['access'] },
+      { resource: { type: 'page', id: 'payableRecons' }, actions: ['access'] },
+      { resource: { type: 'page', id: 'saleInvoiceRecords' }, actions: ['access'] },
+      { resource: { type: 'page', id: 'expenses' }, actions: ['access'] },
+      { resource: { type: 'page', id: 'financeRequests' }, actions: ['access'] },
+    ],
+  };
+  const quickOnly = {
+    widgets: [{ id: 'quickActions' as const, collapsed: false }],
+  };
+
+  it('B1-F07：对账入口指向应收对账单页面，不再指向请款页', async () => {
+    await renderControlledDashboard(
+      financePages,
+      <Dashboard roleKey='finance' preference={quickOnly} />,
+    );
+    const link = await screen.findByRole(
+      'link', { name: enUS.dashboard.quick.receivableRecons }, WAIT,
+    );
+    expect(link).toHaveAttribute('href', '/receivable-recons');
+    const hrefs = screen.getAllByRole('link').map((entry) => entry.getAttribute('href'));
+    expect(hrefs).not.toContain('/finance-requests');
+  });
+
+  it('B3-F09：开票记录、应收对账单、应付对账单三个入口都能直达', async () => {
+    await renderControlledDashboard(
+      financePages,
+      <Dashboard roleKey='finance' preference={quickOnly} />,
+    );
+    expect(
+      await screen.findByRole('link', { name: enUS.dashboard.quick.saleInvoiceRecords }, WAIT),
+    ).toHaveAttribute('href', '/sale-invoice-records');
+    expect(
+      screen.getByRole('link', { name: enUS.dashboard.quick.receivableRecons }),
+    ).toHaveAttribute('href', '/receivable-recons');
+    expect(
+      screen.getByRole('link', { name: enUS.dashboard.quick.payableRecons }),
+    ).toHaveAttribute('href', '/payable-recons');
+  });
+});

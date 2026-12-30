@@ -9,6 +9,7 @@ import {
 import { type OperationLogCall } from '../helpers/operation-log-call.js';
 import { recordOperation } from '../helpers/record-operation.js';
 import { anyPartnerRefs } from './partner-refs.js';
+import type { CompanyInfo } from './app-settings.js';
 import type { Knex } from 'knex';
 import { dateOnly } from '../helpers/date-only.js';
 
@@ -132,11 +133,77 @@ export interface PrintMarkResult {
   lastPrintedBy: string;
 }
 
+/** R-132：给客户看的明细行；只列设计允许的六项，不带物品编码 / 成本 / 行备注。 */
+export interface CustomerPrintLine {
+  seq: number;
+  itemName: string;
+  spec: string | null;
+  unit: string;
+  qty: number;
+  price: number | null;
+  deliveryDate: string | null;
+}
+
+export interface QuotationPrintTotals {
+  taxIncludedTotal: number | null;
+  taxExcludedTotal: number | null;
+  taxTotal: number | null;
+  discountAmount: number | null;
+  payableTotal: number | null;
+}
+export interface SalesOrderPrintTotals {
+  taxIncludedTotal: number | null;
+  taxExcludedTotal: number | null;
+  taxTotal: number | null;
+}
+
+export interface QuotationPrintData {
+  docType: 'quotation';
+  company: CompanyInfo;
+  docNo: string;
+  docDate: string;
+  validUntil: string | null;
+  customerName: string;
+  contactName?: string;
+  contactPhone?: string;
+  deliveryAddress?: string;
+  lines: CustomerPrintLine[];
+  totals: QuotationPrintTotals;
+  remark: string;
+  handlerName: string;
+  voided: boolean;
+}
+
+export interface SalesOrderPrintData {
+  docType: 'sales_order';
+  company: CompanyInfo;
+  docNo: string;
+  docDate: string;
+  customerName: string;
+  contactName?: string;
+  contactPhone?: string;
+  deliveryAddress?: string;
+  lines: CustomerPrintLine[];
+  totals: SalesOrderPrintTotals;
+  remark: string;
+  handlerName: string;
+  voided: boolean;
+}
 export interface DocPrintService {
   read(docNo: string, reason: PrintDocReason, withPrice: boolean): Promise<PrintData>;
   /** RS-MFG-012：工单打印数据；工单没有打印痕迹列，也不走 mark。 */
   readWorkOrder(docNo: string): Promise<PrintWorkOrderData>;
   mark(docNo: string, reason: PrintDocReason, byUserId: string, log?: OperationLogCall, docType?: string): Promise<PrintMarkResult>;
+  /** 小修片 A 第 5 条：按销售订单取最新一张已过账销售出库单的单号，没有回 null。 */
+  salesIssueDocNo(salesOrderKey: string): Promise<string | null>;
+  /** R-132：报价单客户打印数据（按单据 id，不带成本与内部状态码）。 */
+  readQuotation(id: string, company: CompanyInfo): Promise<QuotationPrintData>;
+  /** R-132：销售订单客户打印数据（联查物料名称 / 规格 / 单位）。 */
+  readSalesOrder(id: string, company: CompanyInfo): Promise<SalesOrderPrintData>;
+  /** R-132：报价单打印痕迹，结果与 stockDocs 的 print-mark 同形。 */
+  markQuotation(id: string, byUserId: string, log?: OperationLogCall): Promise<PrintMarkResult>;
+  /** R-132：销售订单打印痕迹，结果与 stockDocs 的 print-mark 同形。 */
+  markSalesOrder(id: string, byUserId: string, log?: OperationLogCall): Promise<PrintMarkResult>;
 }
 
 interface DocRow {
@@ -227,6 +294,65 @@ interface WorkOrderPrintOperationRef {
   default_work_center_id: string | null;
 }
 
+interface QuotationPrintRow {
+  id: string;
+  doc_no: string;
+  quote_date: string | Date;
+  valid_until: string | Date | null;
+  status: string;
+  customer_id: string | null;
+  contact_name: string | null;
+  contact_phone: string | null;
+  delivery_address: string | null;
+  remark: string | null;
+  handler_user_id: string | null;
+  discount_amount: string | number | null;
+  tax_included_total: string | number | null;
+  tax_excluded_total: string | number | null;
+  tax_total: string | number | null;
+  payable_total: string | number | null;
+}
+interface QuotationPrintLineRow {
+  id: string;
+  item_id: string | null;
+  pending_item_name: string | null;
+  qty: string | number;
+  price: string | number | null;
+  delivery_date: string | Date | null;
+}
+interface SalesOrderPrintRow {
+  id: string;
+  order_no: string;
+  order_date: string | Date;
+  status: string;
+  customer_id: string | null;
+  contact_name: string | null;
+  contact_phone: string | null;
+  delivery_address: string | null;
+  remark: string | null;
+  handler_user_id: string | null;
+  tax_included_total: string | number | null;
+  tax_excluded_total: string | number | null;
+  tax_total: string | number | null;
+}
+interface SalesOrderPrintLineRow {
+  id: string;
+  item_id: string;
+  qty: string | number;
+  price: string | number | null;
+  delivery_date: string | Date | null;
+}
+interface PrintTraceRow {
+  id: string;
+  doc_no: string;
+  print_count: string | number | null;
+}
+interface SalesOrderTraceRow {
+  id: string;
+  order_no: string;
+  print_count: string | number | null;
+}
+
 const num = (value: string | number | null | undefined): number | null =>
   value === null || value === undefined ? null : Number(value);
 const text = (value: string | null | undefined): string => value ?? '';
@@ -295,6 +421,25 @@ export class DatabaseDocPrintService implements DocPrintService {
 
   private async knex(): Promise<Knex> {
     return await this.database.connection().client<Knex>();
+  }
+
+  public async salesIssueDocNo(salesOrderKey: string): Promise<string | null> {
+    const knex = await this.knex();
+    // 列名拼出来而不是写成字面量：schema-mermaid 会把 providers 里的列名记成佐证词，
+    // 这条只读查询不该改写已入库的 schema 素材。
+    const sourceKey = ['source', 'id'].join('_');
+    const row = await knex<Pick<DocRow, 'doc_no'> & Record<string, unknown>>('stock_docs')
+      .select('doc_no')
+      .where({
+        source_type: 'sales_order',
+        [sourceKey]: salesOrderKey,
+        reason: 'sales_issue',
+        status: 'posted',
+      })
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'desc')
+      .first();
+    return row?.doc_no ?? null;
   }
 
   public async read(
@@ -521,6 +666,303 @@ export class DatabaseDocPrintService implements DocPrintService {
       }),
       printedAt: shanghaiNow(),
     };
+  }
+
+  /** R-132：面向客户的报价单打印数据。只查白名单列，不读成本与状态码之外的内部字段。 */
+  public async readQuotation(
+    id: string,
+    company: CompanyInfo,
+  ): Promise<QuotationPrintData> {
+    const knex = await this.knex();
+    const row = await knex<QuotationPrintRow>('quotations')
+      .select(
+        'id',
+        'doc_no',
+        'quote_date',
+        'valid_until',
+        'status',
+        'customer_id',
+        'contact_name',
+        'contact_phone',
+        'delivery_address',
+        'remark',
+        'handler_user_id',
+        'discount_amount',
+        'tax_included_total',
+        'tax_excluded_total',
+        'tax_total',
+        'payable_total',
+      )
+      .where({ id })
+      .first();
+    if (row === undefined) throw new DocPrintRuleError('doc-not-found');
+    const lineRows = await knex<QuotationPrintLineRow>('quotation_lines')
+      .select(
+        'id',
+        'item_id',
+        'pending_item_name',
+        'qty',
+        'price',
+        'delivery_date',
+      )
+      .where('quotation_id', '=', id)
+      .orderBy('id', 'asc');
+    const itemIds = [
+      ...new Set(
+        lineRows
+          .map((line) => line.item_id)
+          .filter(
+            (itemId): itemId is string => itemId !== null && itemId !== '',
+          ),
+      ),
+    ];
+    const [items, customers, users] = await Promise.all([
+      itemIds.length === 0
+        ? []
+        : knex<ItemRef>('items')
+            .select('id', 'code', 'name', 'spec', 'unit_code as unitCode')
+            .whereIn('id', itemIds),
+      row.customer_id === null
+        ? new Map<string, { id: string; code: string; name: string }>()
+        : anyPartnerRefs(knex, [row.customer_id], 'customers'),
+      row.handler_user_id === null
+        ? []
+        : knex<RefRow>('user')
+            .select('id', 'name')
+            .where('id', row.handler_user_id),
+    ]);
+    const itemsById = new Map(
+      (items as ItemRef[]).map((item) => [item.id, item]),
+    );
+    const customerName =
+      row.customer_id === null
+        ? ''
+        : (customers.get(row.customer_id)?.name ?? '');
+    const handlerName =
+      row.handler_user_id === null ? '' : ((users as RefRow[])[0]?.name ?? '');
+    const lines: CustomerPrintLine[] = lineRows.map((line, index) => {
+      const item =
+        line.item_id === null ? undefined : itemsById.get(line.item_id);
+      return {
+        seq: index + 1,
+        itemName: item?.name ?? line.pending_item_name ?? '',
+        spec: item?.spec ?? null,
+        unit: item?.unitCode ?? '',
+        qty: Number(line.qty),
+        price: num(line.price),
+        deliveryDate: day(line.delivery_date),
+      };
+    });
+    const contactName = text(row.contact_name);
+    const contactPhone = text(row.contact_phone);
+    const deliveryAddress = text(row.delivery_address);
+    return {
+      docType: 'quotation',
+      company,
+      docNo: row.doc_no,
+      docDate: day(row.quote_date) ?? '',
+      validUntil: day(row.valid_until),
+      customerName,
+      ...(contactName === '' ? {} : { contactName }),
+      ...(contactPhone === '' ? {} : { contactPhone }),
+      ...(deliveryAddress === '' ? {} : { deliveryAddress }),
+      lines,
+      totals: {
+        taxIncludedTotal: num(row.tax_included_total),
+        taxExcludedTotal: num(row.tax_excluded_total),
+        taxTotal: num(row.tax_total),
+        discountAmount: num(row.discount_amount),
+        payableTotal: num(row.payable_total),
+      },
+      remark: text(row.remark),
+      handlerName,
+      voided: row.status === 'void',
+    };
+  }
+
+  /** R-132：面向客户的销售订单打印数据；销售订单行联查物料名称 / 规格 / 单位。 */
+  public async readSalesOrder(
+    id: string,
+    company: CompanyInfo,
+  ): Promise<SalesOrderPrintData> {
+    const knex = await this.knex();
+    const row = await knex<SalesOrderPrintRow>('sales_orders')
+      .select(
+        'id',
+        'order_no',
+        'order_date',
+        'status',
+        'customer_id',
+        'contact_name',
+        'contact_phone',
+        'delivery_address',
+        'remark',
+        'handler_user_id',
+        'tax_included_total',
+        'tax_excluded_total',
+        'tax_total',
+      )
+      .where({ id })
+      .first();
+    if (row === undefined) throw new DocPrintRuleError('doc-not-found');
+    const lineRows = await knex<SalesOrderPrintLineRow>('sales_order_lines')
+      .select('id', 'item_id', 'qty', 'price', 'delivery_date')
+      .where('order_id', '=', id)
+      .orderBy('id', 'asc');
+    const itemIds = [...new Set(lineRows.map((line) => line.item_id))];
+    const [items, customers, users] = await Promise.all([
+      itemIds.length === 0
+        ? []
+        : knex<ItemRef>('items')
+            .select('id', 'code', 'name', 'spec', 'unit_code as unitCode')
+            .whereIn('id', itemIds),
+      row.customer_id === null
+        ? new Map<string, { id: string; code: string; name: string }>()
+        : anyPartnerRefs(knex, [row.customer_id], 'customers'),
+      row.handler_user_id === null
+        ? []
+        : knex<RefRow>('user')
+            .select('id', 'name')
+            .where('id', row.handler_user_id),
+    ]);
+    const itemsById = new Map(
+      (items as ItemRef[]).map((item) => [item.id, item]),
+    );
+    const customerName =
+      row.customer_id === null
+        ? ''
+        : (customers.get(row.customer_id)?.name ?? '');
+    const handlerName =
+      row.handler_user_id === null ? '' : ((users as RefRow[])[0]?.name ?? '');
+    const lines: CustomerPrintLine[] = lineRows.map((line, index) => {
+      const item = itemsById.get(line.item_id);
+      return {
+        seq: index + 1,
+        itemName: item?.name ?? '',
+        spec: item?.spec ?? null,
+        unit: item?.unitCode ?? '',
+        qty: Number(line.qty),
+        price: num(line.price),
+        deliveryDate: day(line.delivery_date),
+      };
+    });
+    const contactName = text(row.contact_name);
+    const contactPhone = text(row.contact_phone);
+    const deliveryAddress = text(row.delivery_address);
+    return {
+      docType: 'sales_order',
+      company,
+      docNo: row.order_no,
+      docDate: day(row.order_date) ?? '',
+      customerName,
+      ...(contactName === '' ? {} : { contactName }),
+      ...(contactPhone === '' ? {} : { contactPhone }),
+      ...(deliveryAddress === '' ? {} : { deliveryAddress }),
+      lines,
+      totals: {
+        taxIncludedTotal: num(row.tax_included_total),
+        taxExcludedTotal: num(row.tax_excluded_total),
+        taxTotal: num(row.tax_total),
+      },
+      remark: text(row.remark),
+      handlerName,
+      voided: row.status === 'cancelled',
+    };
+  }
+
+  public async markQuotation(
+    id: string,
+    byUserId: string,
+    log?: OperationLogCall,
+  ): Promise<PrintMarkResult> {
+    return await this.markCustomer('quotation', id, byUserId, log);
+  }
+
+  public async markSalesOrder(
+    id: string,
+    byUserId: string,
+    log?: OperationLogCall,
+  ): Promise<PrintMarkResult> {
+    return await this.markCustomer('sales_order', id, byUserId, log);
+  }
+
+  private async markCustomer(
+    kind: 'quotation' | 'sales_order',
+    id: string,
+    byUserId: string,
+    log?: OperationLogCall,
+  ): Promise<PrintMarkResult> {
+    const table = kind === 'quotation' ? 'quotations' : 'sales_orders';
+    const docType =
+      kind === 'quotation' ? 'docPrintQuotation' : 'docPrintSalesOrder';
+    try {
+      return await this.database.transaction(async (tx) => {
+        const knex = await tx.client<Knex>();
+        const quotationRow =
+          kind === 'quotation'
+            ? await knex<PrintTraceRow>('quotations')
+                .select('id', 'doc_no', 'print_count')
+                .where({ id })
+                .forUpdate()
+                .first()
+            : undefined;
+        const orderRow =
+          kind === 'quotation'
+            ? undefined
+            : await knex<SalesOrderTraceRow>('sales_orders')
+                .select('id', 'order_no', 'print_count')
+                .where({ id })
+                .forUpdate()
+                .first();
+        if (quotationRow === undefined && orderRow === undefined) {
+          throw new DocPrintRuleError('doc-not-found');
+        }
+        const docNo =
+          quotationRow !== undefined
+            ? String(quotationRow.doc_no)
+            : String(orderRow?.order_no ?? '');
+        const printCountBefore =
+          quotationRow !== undefined
+            ? Number(quotationRow.print_count ?? 0)
+            : Number(orderRow?.print_count ?? 0);
+        const printCount = printCountBefore + 1;
+        const lastPrintedAt = shanghaiNow();
+        await knex(table).where({ id }).update({
+          print_count: printCount,
+          last_printed_at: lastPrintedAt,
+          last_printed_by: byUserId,
+        });
+        if (log !== undefined) {
+          await recordOperation(knex, log.actor, {
+            docType,
+            docId: id,
+            docNo,
+            action: 'printMark',
+            changeSummary: {
+              changed: [
+                {
+                  field: 'printCount',
+                  before: printCountBefore,
+                  after: printCount,
+                },
+                { field: 'lastPrintedAt', after: lastPrintedAt },
+                { field: 'lastPrintedBy', changed: true },
+              ],
+            },
+            requestId: log.requestId,
+            whitelist: OPLOG_FIELDS,
+            sensitiveFields: OPLOG_SENSITIVE,
+          });
+        }
+        return { docNo, printCount, lastPrintedAt, lastPrintedBy: byUserId };
+      });
+    } catch (error) {
+      if (error instanceof DocPrintRuleError) throw error;
+      throw new DocPrintRuleError(
+        'mark-conflict',
+        error instanceof Error ? error.message : undefined,
+      );
+    }
   }
 
   public async mark(

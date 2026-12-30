@@ -15,6 +15,22 @@ const pageSize = z.coerce.number().int().min(1).max(100).default(20);
 const isoDate = z.string().datetime({ offset: true });
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 const id = z.string().min(1).max(64);
+/**
+ * 往来单位入参：省略保持 undefined（更新时「没带这个键」）；null、空串或纯空白
+ * 一律归一成 null，与服务层 normalizePartnerId 与迁移的空串规范化同口径。
+ */
+const partnerIdInput = z
+  .string()
+  .max(64)
+  .nullable()
+  .optional()
+  .transform((value) =>
+    value === undefined
+      ? undefined
+      : value === null || value.trim() === ''
+        ? null
+        : value,
+  );
 const remark = z.string().max(1000);
 
 const purchaseStatus = z.enum([
@@ -80,6 +96,8 @@ export const SalesOrderListQuery = z.object({
   currencyCode: id.optional(),
   // R-022 复刻补齐（第三批）RS-SAL-004：按销售方字典码筛选。
   salesPartyCode: id.optional(),
+  // R-134：按客户确认是否已登记筛选。
+  customerConfirmed: z.enum(['yes', 'no']).optional(),
   // RS-SAL-019②：可排的列名与前端列 id 同名；只放表头真实存在的列，非法值由 zod 挡成 400。
   sort: z.enum(['orderNo', 'orderDate', 'payableTotal']).optional(),
   order: z.enum(['asc', 'desc']).optional(),
@@ -97,7 +115,7 @@ export const SalesOrderNarrowQuery =
   SalesOrderListQuery.omit({ sort: true, order: true }).extend(narrowExtras);
 
 export const CreatePurchaseOrderBody = z.object({
-  supplierId: id,
+  supplierId: partnerIdInput,
   orderDate: day,
   remark: remark.optional(),
   ...headerExtras,
@@ -106,7 +124,7 @@ export const CreatePurchaseOrderBody = z.object({
   lines: z.array(lineInput).default([]),
 });
 export const UpdatePurchaseOrderBody = z.object({
-  supplierId: id.optional(),
+  supplierId: partnerIdInput,
   orderDate: day.optional(),
   remark: remark.optional(),
   ...headerExtras,
@@ -114,7 +132,7 @@ export const UpdatePurchaseOrderBody = z.object({
   lines: z.array(lineInput).optional(),
 });
 export const CreateSalesOrderBody = z.object({
-  customerId: id,
+  customerId: partnerIdInput,
   orderDate: day,
   remark: remark.optional(),
   customerOrderNo: z.string().max(64).nullable().optional(),
@@ -123,12 +141,27 @@ export const CreateSalesOrderBody = z.object({
   ...headerExtras,
   lines: z.array(lineInput).default([]),
 });
+/** R-134：确认订单时可选带上的客户确认登记；方式码的取值在服务层校验。 */
+export const CustomerConfirmationBody = z.object({
+  method: z.string().min(1).max(32),
+  confirmedAt: isoDate.optional(),
+  note: z.string().max(1000).nullable().optional(),
+  fileIds: FileIdsSchema,
+});
+/** R-134：确认订单的请求体；customerConfirmation 可省略（选「还没确认，先提交」）。 */
+export const SubmitSalesOrderBody = z.object({
+  customerConfirmation: CustomerConfirmationBody.optional(),
+});
+/** R-134：清除客户确认 / 撤回提交都必须带原因。 */
+export const ReasonedOrderActionBody = z.object({
+  reason: z.string().trim().min(1).max(200),
+});
 /** R-022 第三批 RS-SAL-016：复制只收一个新日期；空 body 合法。 */
 export const CopySalesOrderBody = z.object({
   orderDate: day.optional(),
 });
 export const UpdateSalesOrderBody = z.object({
-  customerId: id.optional(),
+  customerId: partnerIdInput,
   orderDate: day.optional(),
   remark: remark.optional(),
   customerOrderNo: z.string().max(64).nullable().optional(),
@@ -150,11 +183,22 @@ const partnerSummary = z.object({
   name: z.string(),
   status: z.enum(['active', 'inactive']),
 });
+const stockSatisfaction = z.object({
+  status: z.enum(['sufficient', 'shortage', 'untracked']),
+  shortageQty: z.number().nullable(),
+  scope: z.enum(['warehouse', 'all']),
+});
 const orderLine = z.object({
   id: z.string(),
   orderId: z.string(),
   itemId: z.string(),
   qty: z.number(),
+  // A2-F01：只在销售订单详情读响应回（采购订单与写端点不带这个键）。
+  stockSatisfaction: stockSatisfaction.optional(),
+  // R-022 R022-02：现存量，只给持 inventory.balanceView 的销售订单详情；服务类物料不带这个键。
+  onHandQty: z.number().optional(),
+  // R-130 第一片：关联到这一行的在途请购数量；与 stockSatisfaction 同一个开关。
+  purchaseRequestedQty: z.number().optional(),
   price: z.number().nullable().optional(),
   taxRate: z.number().nullable().optional(),
   taxExcludedPrice: z.number().nullable().optional(),
@@ -169,6 +213,7 @@ const orderLine = z.object({
   auxUnit: z.string().nullable().optional(),
   receivedQty: z.number().optional(),
   shippedQty: z.number().optional(),
+  returnedQty: z.number().optional(),
   remainingQty: z.number(),
 });
 const commonOrder = {
@@ -198,8 +243,11 @@ const commonOrder = {
   payableTotal: z.number().nullable().optional(),
   paidAmount: z.number().optional(),
   invoicedAmount: z.number().optional(),
+  refundedAmount: z.number().optional(),
   files: z.array(z.object({
     id: z.string(), name: z.string(), contentType: z.string(), size: z.number(),
+    // R-134：附件类别（客户确认凭据为 customer_confirmation）；通用附件为 null。
+    category: z.string().nullable().optional(),
   })).optional(),
   legacyLinks: z.array(z.object({
     relation: z.string(), domain: z.string(), docNo: z.string(), id: z.string().nullable(),
@@ -229,6 +277,16 @@ const salesOrder = z.object({
   customer: partnerSummary.nullable(),
   // R-022 复刻波 1：报价转出的订单才有值；空值是 null，老客户端形状不变。
   quotationId: z.string().nullable(),
+  // R-022 补记：销售订单头上各行已发 / 退货之和。
+  shippedQty: z.number().optional(),
+  returnedQty: z.number().optional(),
+  // R-134：客户确认的四个登记字段与登记人；撤回提交当前是否可用。
+  customerConfirmedAt: z.string().nullable().optional(),
+  customerConfirmMethod: z.string().nullable().optional(),
+  customerConfirmNote: z.string().nullable().optional(),
+  customerConfirmedById: z.string().nullable().optional(),
+  customerConfirmedBy: z.object({ userId: z.string(), name: z.string() }).nullable().optional(),
+  withdrawable: z.boolean().optional(),
   lines: z.array(orderLine),
 });
 

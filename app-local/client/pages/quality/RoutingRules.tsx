@@ -1,9 +1,9 @@
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
-import { Loader2 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 
+import { PendingButton } from '#components/pending-button';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#components/ui/card';
@@ -265,10 +265,9 @@ function RoutingRulesEditor({
         <Button variant='outline' size='sm' onClick={() => setEditing(false)} disabled={saving}>
           {t('quality.routingRules.cancel')}
         </Button>
-        <Button size='sm' onClick={() => void save()} disabled={saving}>
-          {saving ? <Loader2 className='size-4 animate-spin' /> : null}
+        <PendingButton size='sm' onClick={() => void save()} busy={saving}>
           {t('quality.routingRules.save')}
-        </Button>
+        </PendingButton>
       </div>
     </div>
   );

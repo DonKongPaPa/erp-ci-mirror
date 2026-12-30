@@ -13,7 +13,7 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -217,5 +217,58 @@ describe('R-117 OQC 详情的挂点', () => {
       name: oqc.stockDoc.docNo,
     }, WAIT);
     expect(link).toHaveAttribute('href', expect.stringContaining('/outbound-orders/out-1'));
+  });
+});
+
+describe('r9 片 B 检验单校验定位', () => {
+  it('保存被拦：滚到第一个出错字段并聚焦、标 aria-invalid；补齐日期后旧错清除', async () => {
+    const scroll = vi.fn();
+    const proto = HTMLElement.prototype as { scrollIntoView?: unknown };
+    const previous = proto.scrollIntoView;
+    proto.scrollIntoView = scroll;
+    try {
+      const user = userEvent.setup();
+      await renderAt('/inspections/new?scene=free');
+      const date = await screen.findByLabelText(
+        new RegExp(enUS.inspections.fields.inspectionDate, 'u'),
+        {},
+        WAIT,
+      );
+      fireEvent.change(date, { target: { value: '' } });
+      await user.click(
+        await screen.findByRole(
+          'button',
+          { name: enUS.inspections.actions.save },
+          WAIT,
+        ),
+      );
+      const message = enUS.inspections.errors.dateRequired;
+      await screen.findByText(message, {}, WAIT);
+      await waitFor(() => {
+        expect(date).toHaveFocus();
+        expect(date).toHaveAttribute('aria-invalid', 'true');
+        const described = (date.getAttribute('aria-describedby') ?? '')
+          .split(/\s+/u)
+          .filter(Boolean);
+        expect(
+          described.some((id) =>
+            document.getElementById(id)?.textContent?.includes(message),
+          ),
+        ).toBe(true);
+        expect(scroll).toHaveBeenCalledWith(
+          expect.objectContaining({ block: 'center' }),
+        );
+      }, WAIT);
+      expect(postCalls()).toHaveLength(0);
+
+      fireEvent.change(date, { target: { value: '2026-12-04' } });
+      await waitFor(() => {
+        expect(screen.queryByText(message)).not.toBeInTheDocument();
+        expect(date).not.toHaveAttribute('aria-invalid', 'true');
+      }, WAIT);
+    } finally {
+      if (previous === undefined) delete proto.scrollIntoView;
+      else proto.scrollIntoView = previous;
+    }
   });
 });

@@ -1,0 +1,219 @@
+/* R-132：给客户看的单据和打印预览共用同一份 DOM；A4 纵向，明细表头跨页重复。 */
+.customer-print-page {
+  position: relative;
+  color: #000;
+  background: #fff;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+.customer-print-sheet {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6mm 4mm;
+  overflow: hidden;
+}
+
+.customer-print-header {
+  margin-bottom: 4mm;
+}
+
+.customer-print-company {
+  display: flex;
+  flex-direction: column;
+  gap: 1mm;
+  margin-bottom: 3mm;
+  font-size: 10pt;
+  text-align: center;
+}
+
+.customer-print-company-name {
+  font-size: 15pt;
+  font-weight: 700;
+}
+
+.customer-print-meta {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1mm 3mm;
+  margin: 0 0 4mm;
+  font-size: 10pt;
+}
+
+@media (min-width: 640px) {
+  .customer-print-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.customer-print-meta-row {
+  display: flex;
+  min-width: 0;
+  gap: 2mm;
+}
+
+.customer-print-meta-row dt {
+  min-width: 18mm;
+  color: #444;
+}
+
+.customer-print-meta-row dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.customer-print-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 10pt;
+}
+
+.customer-print-table thead {
+  display: table-header-group;
+}
+
+.customer-print-table th,
+.customer-print-table td {
+  border: 1px solid #333;
+  padding: 1.5mm 1mm;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.customer-print-table th:nth-child(1) {
+  width: 7%;
+}
+
+.customer-print-table th:nth-child(2) {
+  width: 25%;
+}
+
+.customer-print-table th:nth-child(3) {
+  width: 15%;
+}
+
+.customer-print-table th:nth-child(4) {
+  width: 9%;
+}
+
+.customer-print-table th:nth-child(5) {
+  width: 11%;
+}
+
+.customer-print-table th:nth-child(6) {
+  width: 17%;
+}
+
+.customer-print-table th:nth-child(7) {
+  width: 16%;
+}
+
+.customer-print-table tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.customer-print-wrap {
+  word-break: break-word;
+}
+
+.customer-print-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.customer-print-totals {
+  display: flex;
+  flex-direction: column;
+  gap: 1mm;
+  margin-top: 3mm;
+  font-size: 10pt;
+}
+
+.customer-print-totals > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4mm;
+}
+
+.customer-print-totals > div > span:first-child {
+  color: #444;
+}
+
+.customer-print-remark {
+  margin: 3mm 0 0;
+  font-size: 10pt;
+  overflow-wrap: anywhere;
+}
+
+.customer-print-signoff {
+  display: flex;
+  flex-direction: column;
+  gap: 1mm;
+  margin-top: 6mm;
+  font-size: 10pt;
+}
+
+.customer-print-signoff p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.customer-print-watermark {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  color: rgba(180, 0, 0, 0.22);
+  font-size: 96pt;
+  font-weight: 800;
+  letter-spacing: 10mm;
+  transform: rotate(-24deg);
+  user-select: none;
+}
+
+@media print {
+  /* 只在这张客户单据在页面里时收起应用外壳：打印 / 另存 PDF 只留单据本身。 */
+  html:has(.customer-print-page),
+  body:has(.customer-print-page) {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  body:has(.customer-print-page) [data-slot='sidebar-wrapper'] {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  body:has(.customer-print-page) [data-slot='sidebar'],
+  body:has(.customer-print-page) header:not(.customer-print-header),
+  body:has(.customer-print-page) [data-slot='toast-portal'],
+  body:has(.customer-print-page) main > svg {
+    display: none !important;
+  }
+
+  body:has(.customer-print-page) main {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body:has(.customer-print-page) [data-testid='app-main-scroll'] {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .customer-print-sheet {
+    padding: 0;
+    overflow: visible;
+  }
+}

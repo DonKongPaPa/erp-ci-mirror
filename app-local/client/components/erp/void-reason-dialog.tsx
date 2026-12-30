@@ -1,6 +1,7 @@
 import { useTranslation } from '@nocobase/i18n/client';
 import { useState, type ReactElement, type ReactNode } from 'react';
 
+import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import {
   Dialog,
@@ -26,10 +27,20 @@ export interface VoidReasonDialogProps {
   readonly open: boolean;
   /** 单据摘要（一般传单号），写进「作废 {{summary}}？」这句标题。 */
   readonly summary: string;
-  /** 同一套必填原因弹窗也给撤回用：只换文案键，不改交互。缺省仍是作废。 */
-  readonly reasonKind?: 'void' | 'withdraw';
+  /** 同一套必填原因弹窗也给撤回、取消用：只换文案键，不改交互。缺省仍是作废。 */
+  readonly reasonKind?:
+    | 'void'
+    | 'withdraw'
+    | 'correction-withdraw'
+    | 'revokeComplete'
+    | 'cancel-order'
+    | 'stocktaking-cancel';
+  /** 调用方补充的一句后果说明（例如取消订单后退回来源请购单）；缺省不显示。 */
+  readonly note?: ReactNode;
   readonly busy?: boolean;
   readonly error?: ReactNode;
+  /** R-138：作废前金额后果；没有时只显示通用说明。 */
+  readonly details?: ReactNode;
   readonly onCancel: () => void;
   /** 只有 reason 去掉首尾空白后非空才调用；传出去的是 trim 后的文本。 */
   readonly onConfirm: (reason: string) => void | Promise<void>;
@@ -45,15 +56,28 @@ export function VoidReasonDialog({
   open,
   summary,
   reasonKind = 'void',
+  note,
   busy = false,
   error,
+  details,
   onCancel,
   onConfirm,
 }: VoidReasonDialogProps): ReactElement {
   const { t } = useTranslation();
   const [reason, setReason] = useState('');
   const trimmed = reason.trim();
-  const keys = reasonKind === 'withdraw' ? 'withdrawReason' : 'voidReason';
+  const keys =
+    reasonKind === 'correction-withdraw'
+      ? 'documentCorrections.withdraw'
+      : reasonKind === 'revokeComplete'
+        ? 'revokeCompleteReason'
+        : reasonKind === 'withdraw'
+          ? 'withdrawReason'
+          : reasonKind === 'cancel-order'
+            ? 'cancelOrderReason'
+            : reasonKind === 'stocktaking-cancel'
+              ? 'stocktaking.cancelConfirm'
+              : 'voidReason';
   return (
     <Dialog
       open={open}
@@ -67,8 +91,12 @@ export function VoidReasonDialog({
         <DialogHeader>
           <DialogTitle>{t(`${keys}.title`, { summary })}</DialogTitle>
           <DialogDescription>{t(`${keys}.description`)}</DialogDescription>
+          {note === undefined ? null : (
+            <p className='text-sm text-muted-foreground'>{note}</p>
+          )}
         </DialogHeader>
         <div className='flex flex-col gap-3'>
+          {details}
           <div className='flex flex-wrap gap-2'>
             {QUICK_REASONS.map(({ key, label }) => (
               <Button
@@ -104,17 +132,18 @@ export function VoidReasonDialog({
           >
             {t(`${keys}.cancel`)}
           </Button>
-          <Button
+          <PendingButton
             type='button'
             variant='destructive'
-            disabled={busy || trimmed === ''}
+            busy={busy}
+            disabled={trimmed === ''}
             data-testid='void-reason-confirm'
             onClick={() => {
               if (trimmed !== '') void onConfirm(trimmed);
             }}
           >
             {t(`${keys}.confirm`)}
-          </Button>
+          </PendingButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

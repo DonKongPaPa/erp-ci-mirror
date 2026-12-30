@@ -180,7 +180,14 @@ async function renderAt(route: string, grants: AuthorizationSnapshot) {
 
 const lookups = (call: ApiCall): unknown => {
   if (call.path === 'customers/c1') return detail();
-  if (call.path === 'biz-dict/entries') return pageOf([]);
+  if (call.path === 'biz-dict/entries') {
+    if (call.query?.dictType === 'income_type')
+      return pageOf([{
+        id: 'dict-it-01', dictType: 'income_type', code: 'IT-01', name: 'Sample income type',
+        rate: null, isDefault: true, sort: 0,
+      }]);
+    return pageOf([]);
+  }
   if (call.path.startsWith('person-options')) return pageOf([]);
   if (call.path.startsWith('reconciliation/partners'))
     return pageOf([customer, secondCustomer]);
@@ -203,6 +210,12 @@ afterEach(() => {
   mounted = [];
   vi.unstubAllGlobals();
 });
+
+/** #1056 起收入类型是必填项：新建收入记录的保存先选类型，既有断言不变。 */
+async function chooseIncomeType(): Promise<void> {
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Income type' }, WAIT));
+  await userEvent.click(await screen.findByRole('option', { name: 'Sample income type' }, WAIT));
+}
 
 async function openDrawer(grants: AuthorizationSnapshot): Promise<HTMLElement> {
   await renderAt('/customers/c1', grants);
@@ -296,7 +309,7 @@ describe('R-096 第二批 客户详情往来页签', () => {
     expect(calls('stock-docs')).toHaveLength(0);
   });
 
-  it('invoice and receipt tabs use the narrow ledger for sales: four columns, no doc list requests', async () => {
+  it('invoice and receipt tabs use the narrow ledger for sales: five columns including isRefund, no doc list requests', async () => {
     answer = (call) => {
       if (call.path === `customers/${customer.id}/finance-ledger`) {
         return pageOf([{
@@ -330,6 +343,45 @@ describe('R-096 第二批 客户详情往来页签', () => {
     const narrow = calls(`customers/${customer.id}/finance-ledger`);
     expect(narrow[narrow.length - 1]?.query?.kind).toBe('income');
     expect(calls('income-records')).toHaveLength(0);
+  });
+
+  it('receipts tab shows refunds as negative red amounts with a Refund badge in narrow and full modes', async () => {
+    answer = (call) => {
+      if (call.path === `customers/${customer.id}/finance-ledger`) {
+        return pageOf([
+          { docNo: 'INCM-20261104-0002', date: '2026-11-04', amount: -200, isRefund: true, remark: 'Sample refund note' },
+          { docNo: 'INCM-20261104-0001', date: '2026-11-03', amount: 1000, isRefund: false, remark: 'Sample receipt note' },
+        ]);
+      }
+      if (call.path === 'income-records') {
+        return pageOf([
+          { id: 'ir2', docNo: 'INCM-20261104-0002', date: '2026-11-04', totalAmount: 200, isRefund: true, remark: 'Sample refund note' },
+          { id: 'ir1', docNo: 'INCM-20261104-0001', date: '2026-11-03', totalAmount: 1000, isRefund: false, remark: 'Sample receipt note' },
+        ]);
+      }
+      return lookups(call);
+    };
+    const narrowDrawer = await openDrawer(snapshot(
+      permission('customers', ['view', 'financeLedgerView']),
+    ));
+    await userEvent.click(within(narrowDrawer).getByRole('tab', { name: 'Receipts' }));
+    expect(await within(narrowDrawer).findByText('INCM-20261104-0002', {}, WAIT)).toBeVisible();
+    const narrowRefund = await within(narrowDrawer).findByText('-¥200.00', {}, WAIT);
+    expect(narrowRefund).toBeVisible();
+    expect(narrowRefund.className).toContain('text-destructive');
+    expect(within(narrowDrawer).getAllByText('Refund').length).toBeGreaterThan(0);
+    expect(within(narrowDrawer).getByText('¥1,000.00')).toBeVisible();
+
+    const fullDrawer = await openDrawer(snapshot(
+      permission('customers', ['view']),
+      permission('incomeRecords', ['view']),
+    ));
+    await userEvent.click(within(fullDrawer).getByRole('tab', { name: 'Receipts' }));
+    expect(await within(fullDrawer).findByText('INCM-20261104-0002', {}, WAIT)).toBeVisible();
+    const fullRefund = await within(fullDrawer).findByText('-¥200.00', {}, WAIT);
+    expect(fullRefund).toBeVisible();
+    expect(fullRefund.className).toContain('text-destructive');
+    expect(within(fullDrawer).getAllByText('Refund').length).toBeGreaterThan(0);
   });
 
   it('without the invoice view or the narrow action a finance tab shows the no-permission state and sends no request', async () => {
@@ -383,6 +435,7 @@ describe('R-022 第 8 条 收入记录新建页预填', () => {
       .toHaveTextContent('No binding');
     const customerSelect = await screen.findByRole('combobox', { name: 'Customer' }, WAIT);
     await waitFor(() => expect(customerSelect).toHaveTextContent(customer.name), WAIT);
+    await chooseIncomeType();
 
     await userEvent.type(
       await screen.findByRole('textbox', { name: 'Total amount' }, WAIT),
@@ -425,6 +478,7 @@ describe('R-022 第 8 条 收入记录新建页预填', () => {
     expect(
       await screen.findByRole('textbox', { name: 'Upstream document' }, WAIT),
     ).toHaveValue('XS-20261102-0001');
+    await chooseIncomeType();
 
     await userEvent.type(
       await screen.findByRole('textbox', { name: 'Income amount' }, WAIT),

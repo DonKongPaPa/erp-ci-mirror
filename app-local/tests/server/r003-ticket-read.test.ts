@@ -67,7 +67,7 @@ const createUser = async (
   admin: TestSession,
   name: string,
   roleScopes: Record<string, string[]> = { app: [] },
-): Promise<{ id: string; username: string }> => {
+): Promise<{ id: string; username: string; name: string }> => {
   const response = await admin.fetch(
     '/users',
     json({
@@ -80,7 +80,10 @@ const createUser = async (
   );
   const text = await response.text();
   expect(response.status, `${text}`).toBe(201);
-  return (JSON.parse(text) as { data: { id: string; username: string } }).data;
+  const data = (JSON.parse(text) as {
+    data: { id: string; username: string; name?: string };
+  }).data;
+  return { id: data.id, username: data.username, name: data.name ?? '' };
 };
 
 const signInAs = (app: any, username: string) =>
@@ -410,6 +413,53 @@ describe('R-003 S6 工单列表与详情', () => {
     );
     expect(full.data.reviews.length).toBe(1);
     expect(full.data.transitions).toEqual(expect.any(Array));
+  });
+
+  test('G28：流转历史返回 lifecycle 实际字段并解析操作人姓名、带关闭备注', async ({
+    testApp,
+    connection,
+  }) => {
+    const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+    const user = await createUser(admin, uniq('r003rt'), {
+      app: ['quality_manager'],
+    });
+    const session = await signInAs(testApp, user.username);
+    const ticket = await insertTicket(connection);
+    const fire = async (name: string, input: unknown = {}): Promise<void> => {
+      await expectJson(
+        await session.fetch(
+          `/quality/tickets/${ticket.id}/transitions`,
+          json({ name, input }),
+        ),
+        200,
+      );
+    };
+    await fire('accept');
+    await fire('resolve', { resolution: '已调整公差' });
+    await fire('close', { note: '已核对退货入库' });
+    const detail = await expectJson(
+      await session.fetch(`/quality/tickets/${ticket.id}`),
+      200,
+    );
+    const transitions = detail.data.transitions as Record<string, unknown>[];
+    expect(transitions).toHaveLength(3);
+    expect(transitions[0]).toMatchObject({
+      transition: 'accept',
+      from: 'open',
+      to: 'in_progress',
+      actorId: user.id,
+      actorName: user.name,
+      input: {},
+    });
+    expect(typeof transitions[0]!.at).toBe('string');
+    expect(transitions[2]).toMatchObject({
+      transition: 'close',
+      from: 'resolved',
+      to: 'closed',
+      actorId: user.id,
+      actorName: user.name,
+      input: { note: '已核对退货入库' },
+    });
   });
 });
 

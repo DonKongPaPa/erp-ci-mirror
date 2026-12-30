@@ -66,7 +66,9 @@ export function FinanceRequestHeaderFields({
       ? {
           label: t('financeRequestDocs.fields.approval'),
           value: (
-            <Link to={`/approvals/${request.approvalId}`}>
+            <Link
+              to={`/approvals/${request.approvalId}?from=financeRequests&fromId=${encodeURIComponent(request.id)}`}
+            >
               {t('financeRequestDocs.actions.openApproval')}
             </Link>
           ),

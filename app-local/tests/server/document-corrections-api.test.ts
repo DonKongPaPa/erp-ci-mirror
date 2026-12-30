@@ -11,8 +11,10 @@ import { expect } from 'vitest';
 import { createAppTest } from '../helpers/test-app.js';
 import { createItem } from '../helpers/inventory.js';
 import {
+  createDictEntry,
   createEmployee,
   createOrder,
+  createWarehouse,
   get,
   jsonOf,
   makeRoleUser,
@@ -24,7 +26,10 @@ import { createStandaloneServer } from '../../server/standalone.js';
 
 /**
  * R-080 一期第二片验收 1/2/4/5/7（真 Postgres）：发起与重复、可改单据、通过落
- * correct 行、驳回不留行、撤回三种、明细裁剪。数据一律编造。
+ * correct 行、驳回不留行、撤回三种、明细裁剪。
+ * R-137 第一片更新：状态改白名单（草稿也回 DOC_CORRECTION_STATUS_NOT_ALLOWED）、
+ * 字段只收 A 类（B 类回 DOC_CORRECTION_FIELD_NOT_CORRECTABLE）、通过后回写原单。
+ * 数据一律编造。
  */
 const test = createAppTest({
   createServer: createStandaloneServer,
@@ -109,6 +114,7 @@ async function submittedOrder(session: TestSession, connection: Conn): Promise<R
     id: String(order.id),
     docNo: String(body.orderNo ?? order.orderNo ?? ''),
     orderDate: String(body.orderDate ?? order.orderDate ?? ''),
+    remark: '更正测试订单',
   };
 }
 
@@ -121,7 +127,7 @@ async function requestCorrection(
     docType: 'purchaseOrders',
     docId: doc.id,
     reason: '数量填错需要更正',
-    details: [{ field: 'remark', before: '旧备注', after: '新备注' }],
+    details: [{ field: 'remark', before: '更正测试订单', after: '新备注' }],
     ...override,
   }));
 }
@@ -181,7 +187,7 @@ test('发起：同事务建审批单与 create 留痕；同单重复发起 422 C
   expect((await jsonOf(again)).error?.reason).toBe('CORRECTION_IN_PROGRESS');
 }, TIMEOUT);
 
-test('可改的单据不许更正：草稿 → 422 CORRECTION_DOC_EDITABLE', async ({ testApp, connection }) => {
+test('可改的单据不许更正：草稿 → 422 DOC_CORRECTION_STATUS_NOT_ALLOWED', async ({ testApp, connection }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const { applicant } = await setup(admin, testApp, connection);
   const item = await createItem(connection);
@@ -190,10 +196,10 @@ test('可改的单据不许更正：草稿 → 422 CORRECTION_DOC_EDITABLE', asy
   });
   const refused = await requestCorrection(applicant.session, { id: String(order.id) });
   expect(refused.status).toBe(422);
-  expect((await jsonOf(refused)).error?.reason).toBe('CORRECTION_DOC_EDITABLE');
+  expect((await jsonOf(refused)).error?.reason).toBe('DOC_CORRECTION_STATUS_NOT_ALLOWED');
 }, TIMEOUT);
 
-test('审批通过 → approved 且 operation_logs 多一行 correct；驳回只改状态', async ({
+test('审批通过 → 回写原单、appliedAt 有值、correct 行写明改前改后；驳回不改原单', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -209,12 +215,25 @@ test('审批通过 → approved 且 operation_logs 多一行 correct；驳回只
     `/approvals/tasks/${String(taskA.id)}/approve`, write({ comment: '同意' }),
   );
   expect(approved.status, `审批通过失败：${await approved.clone().text()}`).toBe(200);
-  expect((await correctionOf(connection, idA)).status).toBe('approved');
+  const approvedRow = await correctionOf(connection, idA);
+  expect(approvedRow.status).toBe('approved');
+  expect(approvedRow.appliedAt).not.toBeNull();
+  const updatedOrder = await jsonOf(
+    await first.applicant.session.fetch(`/purchase-orders/${String(orderA.id)}`, get()),
+  );
+  expect(updatedOrder.remark).toBe('新备注');
   const correct = (await logsOf(connection, 'purchaseOrders', orderA.id))
     .filter((entry) => entry.action === 'correct');
   expect(correct).toHaveLength(1);
   expect(correct[0]?.reason).toBe('数量填错需要更正');
   expect(correct[0]?.docId).toBe(orderA.id);
+  const summary = JSON.parse(String(correct[0]?.changeSummary)) as {
+    changed: { field: string; before?: unknown; after?: unknown; changed?: boolean }[];
+  };
+  expect(summary.changed.find((entry) => entry.field === 'remark')).toEqual({
+    field: 'remark', before: '更正测试订单', after: '新备注',
+  });
+  expect(String(correct[0]?.actorId)).toBe(first.applicant.id);
 
   const second = await setup(admin, testApp, connection);
   const orderB = await submittedOrder(second.applicant.session, connection);
@@ -225,7 +244,13 @@ test('审批通过 → approved 且 operation_logs 多一行 correct；驳回只
     `/approvals/tasks/${String(taskB.id)}/reject`, write({ comment: '不同意' }),
   );
   expect(rejected.status, `审批驳回失败：${await rejected.clone().text()}`).toBe(200);
-  expect((await correctionOf(connection, String(dataB.id))).status).toBe('rejected');
+  const rejectedRow = await correctionOf(connection, String(dataB.id));
+  expect(rejectedRow.status).toBe('rejected');
+  expect(rejectedRow.appliedAt).toBeNull();
+  const unchangedOrder = await jsonOf(
+    await second.applicant.session.fetch(`/purchase-orders/${String(orderB.id)}`, get()),
+  );
+  expect(unchangedOrder.remark).toBe('更正测试订单');
   expect((await logsOf(connection, 'purchaseOrders', orderB.id))
     .filter((entry) => entry.action === 'correct')).toHaveLength(0);
 }, TIMEOUT);
@@ -266,60 +291,23 @@ test('撤回三种：无人处理带原因 → withdrawn；已处理 → 422；�
   expect((await jsonOf(blocked)).error?.reason).toBe('CORRECTION_NOT_WITHDRAWABLE');
 }, TIMEOUT);
 
-test('明细裁剪：没有价格动作的申请人读详情只回改过，敏感值不入库', async ({
+test('明细只收 A 类字段：嵌套路径、未知字段与 B 类字段都 422', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const { applicant } = await setup(admin, testApp, connection);
   const order = await submittedOrder(applicant.session, connection);
 
-  // 只给单据读动作与更正申请动作，不给 purchaseOrders.viewPrice。
-  const limited = await makeRoleUser(admin, testApp, 'r080noprice', [
-    { resource: { type: 'composite', id: 'purchaseOrders' }, actions: [{ action: 'view' }] },
-    { resource: { type: 'composite', id: 'documentCorrections' }, actions: [{ action: 'request' }, { action: 'view' }] },
-  ]);
-  const secretPhone = 'SENSITIVE-PHONE-DO-NOT-STORE';
-  const created = await limited.session.fetch(PATH, write({
-    docType: 'purchaseOrders',
-    docId: order.id,
-    reason: '价格与联系方式裁剪',
-    details: [
-      { field: 'discountAmount', before: 100, after: 200 },
-      { field: 'contactPhone', before: secretPhone, after: secretPhone },
-    ],
-  }));
-  expect(created.status, `发起失败：${await created.clone().text()}`).toBe(201);
-  const id = String(((await jsonOf(created)).data as Row).id);
-
-  const detail = await limited.session.fetch(`${PATH}/${id}`, get());
-  expect(detail.status).toBe(200);
-  const details = (((await jsonOf(detail)).data as Row).details as { changed: Row[] }).changed;
-  expect(details.find((entry) => entry.field === 'discountAmount')).toMatchObject({ changed: true });
-  expect(details.find((entry) => entry.field === 'discountAmount')).not.toHaveProperty('before');
-  expect(details.find((entry) => entry.field === 'contactPhone')).toMatchObject({ changed: true });
-
-  const raw = await connection.query.selectFrom('documentCorrections')
-    .select('details').where('id', '=', id).executeTakeFirst();
-  expect(String(raw?.details)).not.toContain(secretPhone);
-}, TIMEOUT);
-
-test('明细只收该单据类型已登记的表头字段：嵌套路径与未知字段 422', async ({
-  testApp, connection,
-}) => {
-  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
-  const { applicant } = await setup(admin, testApp, connection);
-  const order = await submittedOrder(applicant.session, connection);
-
-  // 明细行的嵌套路径与编造的字段都不在登记表里；字段值的类型先不校验，先看字段键。
-  for (const field of ['lines.0.qty', 'lines[0].qty', 'notAField']) {
+  // 明细行的嵌套路径、编造的字段与 B 类字段都不在白名单里；先看字段键。
+  for (const field of ['lines.0.qty', 'lines[0].qty', 'notAField', 'orderDate', 'discountAmount']) {
     const refused = await requestCorrection(applicant.session, order, {
-      details: [{ field, after: 1 }],
+      details: [{ field, before: 0, after: 1 }],
     });
     expect(
       refused.status,
       `${field} 应当 422：${await refused.clone().text()}`,
     ).toBe(422);
-    expect((await jsonOf(refused)).error?.reason).toBe('CORRECTION_FIELD_UNSUPPORTED');
+    expect((await jsonOf(refused)).error?.reason).toBe('DOC_CORRECTION_FIELD_NOT_CORRECTABLE');
   }
 
   const rows = await connection.query.selectFrom('documentCorrections')
@@ -327,37 +315,477 @@ test('明细只收该单据类型已登记的表头字段：嵌套路径与未�
   expect(rows, '被拒绝的申请不落库').toHaveLength(0);
 }, TIMEOUT);
 
-test('明细的值类型要跟字段类型匹配：日期 / 金额字段各一条，合法值仍可发起', async ({
+test('明细的值类型要跟字段类型匹配：非标量 422，合法 A 类字段仍可发起', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const { applicant } = await setup(admin, testApp, connection);
   const order = await submittedOrder(applicant.session, connection);
 
-  const badDate = await requestCorrection(applicant.session, order, {
-    details: [{ field: 'orderDate', before: order.orderDate, after: '不是日期' }],
+  const badValue = await requestCorrection(applicant.session, order, {
+    details: [{ field: 'remark', before: '更正测试订单', after: { nested: true } }],
   });
-  expect(badDate.status, `日期字段收非法值应当 422：${await badDate.clone().text()}`).toBe(422);
-  expect((await jsonOf(badDate)).error?.reason).toBe('CORRECTION_FIELD_TYPE_MISMATCH');
-
-  const badAmount = await requestCorrection(applicant.session, order, {
-    details: [{ field: 'discountAmount', before: 0, after: 'abc' }],
-  });
-  expect(badAmount.status, `金额字段收非数字应当 422：${await badAmount.clone().text()}`).toBe(422);
-  expect((await jsonOf(badAmount)).error?.reason).toBe('CORRECTION_FIELD_TYPE_MISMATCH');
+  expect(badValue.status, `非标量应当 422：${await badValue.clone().text()}`).toBe(422);
+  expect((await jsonOf(badValue)).error?.reason).toBe('CORRECTION_FIELD_TYPE_MISMATCH');
 
   const good = await requestCorrection(applicant.session, order, {
     details: [
-      { field: 'orderDate', before: order.orderDate, after: '2026-12-31' },
-      { field: 'discountAmount', before: 0, after: 12.5 },
+      { field: 'remark', before: '更正测试订单', after: '新备注' },
     ],
   });
   expect(good.status, `合法明细应当 201：${await good.clone().text()}`).toBe(201);
   const details = (((await jsonOf(good)).data as Row).details as { changed: Row[] }).changed;
-  expect(details.find((entry) => entry.field === 'orderDate')).toMatchObject({
-    before: order.orderDate, after: '2026-12-31',
+  expect(details.find((entry) => entry.field === 'remark')).toMatchObject({
+    before: '更正测试订单', after: '新备注',
   });
-  expect(details.find((entry) => entry.field === 'discountAmount')).toMatchObject({
-    before: 0, after: 12.5,
+}, TIMEOUT);
+
+test('A 类敏感字段（联系电话）的改前改后保留在申请明细里，回写需要按值核对与写入', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const { applicant } = await setup(admin, testApp, connection);
+  const order = await submittedOrder(applicant.session, connection);
+
+  const limited = await makeRoleUser(admin, testApp, 'r080noprice', [
+    { resource: { type: 'composite', id: 'purchaseOrders' }, actions: [{ action: 'view' }] },
+    { resource: { type: 'composite', id: 'documentCorrections' }, actions: [{ action: 'request' }, { action: 'view' }] },
+  ]);
+  const oldPhone = '000-1111';
+  const newPhone = '000-2222';
+  const created = await limited.session.fetch(PATH, write({
+    docType: 'purchaseOrders',
+    docId: order.id,
+    reason: '联系方式更正',
+    details: [{ field: 'contactPhone', before: oldPhone, after: newPhone }],
+  }));
+  expect(created.status, `发起失败：${await created.clone().text()}`).toBe(201);
+  const id = String(((await jsonOf(created)).data as Row).id);
+
+  const detail = await limited.session.fetch(`${PATH}/${id}`, get());
+  expect(detail.status).toBe(200);
+  const details = (((await jsonOf(detail)).data as Row).details as { changed: Row[] }).changed;
+  expect(details.find((entry) => entry.field === 'contactPhone')).toMatchObject({
+    before: oldPhone, after: newPhone,
   });
+
+  const raw = await connection.query.selectFrom('documentCorrections')
+    .select('details').where('id', '=', id).executeTakeFirst();
+  expect(String(raw?.details)).toContain(newPhone);
+}, TIMEOUT);
+
+async function requestCorrectionApply(
+  session: TestSession,
+  docType: string,
+  docId: string,
+  details: readonly Row[],
+  reason = 'R137 更正测试',
+): Promise<Response> {
+  return await session.fetch(PATH, write({ docType, docId, reason, details }));
+}
+
+async function createdOf(response: Response): Promise<Row> {
+  const text = await response.clone().text();
+  expect(response.status, `发起更正失败：${text}`).toBe(201);
+  return (await jsonOf(response)).data as Row;
+}
+
+async function correctionRow(connection: Conn, id: string): Promise<Row> {
+  const row = await connection.query.selectFrom('document_corrections')
+    .selectAll().where('id', '=', id).executeTakeFirst();
+  expect(row, `更正申请 ${id} 应存在`).toBeDefined();
+  return row as Row;
+}
+
+async function taskRow(
+  connection: Conn,
+  approvalId: string,
+  assigneeId: string,
+): Promise<Row> {
+  const rows = await connection.query
+    .selectFrom('approvalRecords')
+    .innerJoin('approvalRounds', 'approvalRecords.roundId', 'approvalRounds.id')
+    .select([
+      'approvalRecords.id as id',
+      'approvalRecords.assigneeId as assigneeId',
+      'approvalRecords.status as status',
+    ])
+    .where('approvalRounds.approvalId', '=', approvalId).execute();
+  const mine = rows.find((row) => String(row.assigneeId) === assigneeId);
+  expect(mine, `审批单 ${approvalId} 应有分配给申请人的任务`).toBeDefined();
+  return mine as Row;
+}
+
+async function approveCorrection(
+  session: TestSession,
+  connection: Conn,
+  created: Row,
+): Promise<Response> {
+  const task = await taskRow(connection, String(created.approvalId), String(session.user.id));
+  return await session.fetch(
+    `/approvals/tasks/${String(task.id)}/approve`, write({ comment: '同意' }),
+  );
+}
+
+async function correctLogs(connection: Conn, docId: string): Promise<Row[]> {
+  return await connection.query.selectFrom('operationLogs').selectAll()
+    .where('docId', '=', docId).where('action', '=', 'correct').execute() as Row[];
+}
+
+function changedOf(log: Row): readonly Row[] {
+  return (JSON.parse(String(log.changeSummary)) as { changed: readonly Row[] }).changed;
+}
+
+test('销售订单：批准后回写联系电话，写 appliedAt，correct 写明旧 → 新', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const order = await createOrder(admin, 'sales', {
+    contactName: '旧联系人',
+    contactPhone: '000-1111',
+    remark: '旧备注',
+    lines: [{ itemId: item, qty: 2, price: 3 }],
+  });
+  const orderId = String(order.id);
+  expect((await admin.fetch(`/sales-orders/${orderId}/submit`, write())).status).toBe(200);
+  const before = await jsonOf(await admin.fetch(`/sales-orders/${orderId}`, get()));
+  expect(before.contactPhone).toBe('000-1111');
+  const oldUpdatedAt = new Date('2026-12-01T00:00:00.000Z');
+  await connection.query.updateTable('sales_orders').set({ updatedAt: oldUpdatedAt })
+    .where('id', '=', orderId).execute();
+
+  const created = await createdOf(await requestCorrectionApply(admin, 'salesOrders', orderId, [
+    { field: 'contactPhone', before: '000-1111', after: '000-2222' },
+    { field: 'contactName', before: '旧联系人', after: '新联系人' },
+  ]));
+  const approved = await approveCorrection(admin, connection, created);
+  expect(approved.status, `审批通过失败：${await approved.clone().text()}`).toBe(200);
+
+  const detail = await jsonOf(await admin.fetch(`/sales-orders/${orderId}`, get()));
+  expect(detail.contactPhone).toBe('000-2222');
+  expect(detail.contactName).toBe('新联系人');
+  expect(detail.remark).toBe('旧备注');
+
+  const afterRow = await connection.query.selectFrom('sales_orders')
+    .select('updated_at').where('id', '=', orderId).executeTakeFirstOrThrow();
+  expect(new Date(String(afterRow.updated_at)).getTime()).toBeGreaterThan(oldUpdatedAt.getTime());
+
+  const row = await correctionRow(connection, String(created.id));
+  expect(row.status).toBe('approved');
+  expect(row.appliedAt).not.toBeNull();
+  const view = (await jsonOf(await admin.fetch(`${PATH}/${String(created.id)}`, get()))).data as Row;
+  expect(view.appliedAt).not.toBeNull();
+
+  const logs = await correctLogs(connection, orderId);
+  expect(logs).toHaveLength(1);
+  const changed = changedOf(logs[0]!);
+  expect(changed.find((entry) => entry.field === 'contactPhone')).toEqual({
+    field: 'contactPhone', before: '000-1111', after: '000-2222',
+  });
+  expect(changed.find((entry) => entry.field === 'contactName')).toEqual({
+    field: 'contactName', before: '旧联系人', after: '新联系人',
+  });
+  expect(String(logs[0]!.actorId)).toBe(String(admin.user.id));
+}, TIMEOUT);
+
+test('库存单据：已过账改备注，批准后回写且记 correct', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const itemId = await createItem(connection);
+  const warehouseId = String((await createWarehouse(admin)).id);
+  const created = await admin.fetch('/stock-docs', write({
+    docType: 'in',
+    reason: 'purchase_receipt',
+    remark: '旧库存备注',
+    lines: [{ itemId, warehouseId, qty: 5 }],
+  }));
+  expect(created.status, `建库存单失败：${await created.clone().text()}`).toBe(201);
+  const docId = String(((await jsonOf(created)).id));
+  expect((await admin.fetch(`/stock-docs/${docId}/post`, write())).status).toBe(200);
+
+  const request = await createdOf(await requestCorrectionApply(admin, 'stockDocs', docId, [
+    { field: 'remark', before: '旧库存备注', after: '新库存备注' },
+  ]));
+  const approved = await approveCorrection(admin, connection, request);
+  expect(approved.status, `审批通过失败：${await approved.clone().text()}`).toBe(200);
+
+  const detail = await jsonOf(await admin.fetch(`/stock-docs/${docId}`, get()));
+  expect(detail.remark).toBe('新库存备注');
+  expect((await correctionRow(connection, String(request.id))).appliedAt).not.toBeNull();
+  const logs = await correctLogs(connection, docId);
+  expect(logs).toHaveLength(1);
+  expect(changedOf(logs[0]!).find((entry) => entry.field === 'remark')).toEqual({
+    field: 'remark', before: '旧库存备注', after: '新库存备注',
+  });
+}, TIMEOUT);
+
+test('收入记录：已确认改付款方与项目，批准后回写两列', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const oldProject = unique('PRJOLD');
+  const newProject = unique('PRJNEW');
+  await createDictEntry(connection, 'project', oldProject);
+  await createDictEntry(connection, 'project', newProject);
+  const created = await admin.fetch('/income-records', write({
+    incomeDate: '2026-11-28',
+    bindMode: 'none',
+    amount: 100,
+    payerName: '旧付款方',
+    projectCode: oldProject,
+    remark: '旧收入备注',
+    confirm: true,
+  }));
+  expect(created.status, `建收入记录失败：${await created.clone().text()}`).toBe(201);
+  const docId = String(((await jsonOf(created)).id));
+
+  const request = await createdOf(await requestCorrectionApply(admin, 'incomeRecords', docId, [
+    { field: 'payerName', before: '旧付款方', after: '新付款方' },
+    { field: 'projectCode', before: oldProject, after: newProject },
+  ]));
+  const approved = await approveCorrection(admin, connection, request);
+  expect(approved.status, `审批通过失败：${await approved.clone().text()}`).toBe(200);
+
+  const detail = await jsonOf(await admin.fetch(`/income-records/${docId}`, get()));
+  expect(detail.payerName).toBe('新付款方');
+  expect(detail.projectCode).toBe(newProject);
+  expect((await correctionRow(connection, String(request.id))).appliedAt).not.toBeNull();
+  const logs = await correctLogs(connection, docId);
+  expect(logs).toHaveLength(1);
+  const changed = changedOf(logs[0]!);
+  expect(changed.find((entry) => entry.field === 'payerName')).toEqual({
+    field: 'payerName', before: '旧付款方', after: '新付款方',
+  });
+  expect(changed.find((entry) => entry.field === 'projectCode')).toEqual({
+    field: 'projectCode', before: oldProject, after: newProject,
+  });
+}, TIMEOUT);
+
+test('应收对账单：已确认改联系人，批准后回写', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const docId = `recon-${randomUUID()}`;
+  const now = new Date();
+  await connection.query.insertInto('receivable_recons').values({
+    id: docId,
+    doc_no: unique('RX'),
+    recon_date: '2026-11-28',
+    customer_id: 'customer-r137-test',
+    contact_name: '旧对账联系人',
+    phone: '000-3333',
+    period_amount: 100,
+    status: 'confirmed',
+    recon_status: 'unsettled',
+    reconciled_income_amount: 0,
+    reconciled_invoice_amount: 0,
+    project_code: null,
+    remark: '旧对账备注',
+    created_by_id: 'r137-test',
+    confirmed_at: now,
+    created_at: now,
+    updated_at: now,
+  }).execute();
+
+  const request = await createdOf(await requestCorrectionApply(admin, 'receivableRecons', docId, [
+    { field: 'contactName', before: '旧对账联系人', after: '新对账联系人' },
+  ]));
+  const approved = await approveCorrection(admin, connection, request);
+  expect(approved.status, `审批通过失败：${await approved.clone().text()}`).toBe(200);
+
+  const detail = await jsonOf(await admin.fetch(`/receivable-recons/${docId}`, get()));
+  expect(detail.contactName).toBe('新对账联系人');
+  expect((await correctionRow(connection, String(request.id))).appliedAt).not.toBeNull();
+  const logs = await correctLogs(connection, docId);
+  expect(logs).toHaveLength(1);
+  expect(changedOf(logs[0]!).find((entry) => entry.field === 'contactName')).toEqual({
+    field: 'contactName', before: '旧对账联系人', after: '新对账联系人',
+  });
+}, TIMEOUT);
+
+test('单据类型不支持：报价单、检验单、请购单 422 DOC_CORRECTION_DOC_TYPE_UNSUPPORTED', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  for (const docType of ['quotations', 'inspectionOrders', 'purchaseRequests']) {
+    const refused = await requestCorrectionApply(admin, docType, `missing-${docType}`, [
+      { field: 'remark', before: 'a', after: 'b' },
+    ]);
+    expect(refused.status, `${docType} 应当 422`).toBe(422);
+    const body = await jsonOf(refused);
+    expect(body.error?.reason).toBe('DOC_CORRECTION_DOC_TYPE_UNSUPPORTED');
+    const error = body.error as Row | undefined;
+    const localized = error?.localizedMessage as Row | undefined;
+    expect(String(localized?.message ?? '').length).toBeGreaterThan(0);
+  }
+  const rows = await connection.query.selectFrom('document_corrections')
+    .select('id')
+    .where('doc_type', 'in', ['quotations', 'inspectionOrders', 'purchaseRequests'])
+    .execute();
+  expect(rows).toHaveLength(0);
+}, TIMEOUT);
+
+test('字段不在 A 类：orderDate、discountAmount、lines.0.qty 422 DOC_CORRECTION_FIELD_NOT_CORRECTABLE', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const order = await createOrder(admin, 'sales', {
+    remark: '旧备注',
+    lines: [{ itemId: item, qty: 2, price: 3 }],
+  });
+  const orderId = String(order.id);
+  expect((await admin.fetch(`/sales-orders/${orderId}/submit`, write())).status).toBe(200);
+  for (const [field, before, after] of [
+    ['orderDate', '2026-11-27', '2026-12-31'],
+    ['discountAmount', 0, 12.5],
+    ['lines.0.qty', 2, 3],
+  ] as const) {
+    const refused = await requestCorrectionApply(admin, 'salesOrders', orderId, [
+      { field, before, after },
+    ]);
+    expect(refused.status, `${field} 应当 422`).toBe(422);
+    expect((await jsonOf(refused)).error?.reason).toBe('DOC_CORRECTION_FIELD_NOT_CORRECTABLE');
+  }
+  const rows = await connection.query.selectFrom('document_corrections')
+    .select('id').where('doc_id', '=', orderId).execute();
+  expect(rows).toHaveLength(0);
+}, TIMEOUT);
+
+test('状态不在白名单：已取消的订单、已作废的库存单据 422 DOC_CORRECTION_STATUS_NOT_ALLOWED', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const order = await createOrder(admin, 'sales', {
+    remark: '待取消', lines: [{ itemId: item, qty: 1 }],
+  });
+  const orderId = String(order.id);
+  expect((await admin.fetch(`/sales-orders/${orderId}/submit`, write())).status).toBe(200);
+  const cancelled = await admin.fetch(
+    `/sales-orders/${orderId}/cancel`, write({ reason: '取消测试' }),
+  );
+  expect(cancelled.status, `取消失败：${await cancelled.clone().text()}`).toBe(200);
+  const refusedOrder = await requestCorrectionApply(admin, 'salesOrders', orderId, [
+    { field: 'remark', before: '待取消', after: '新备注' },
+  ]);
+  expect(refusedOrder.status).toBe(422);
+  expect((await jsonOf(refusedOrder)).error?.reason).toBe('DOC_CORRECTION_STATUS_NOT_ALLOWED');
+
+  const warehouseId = String((await createWarehouse(admin)).id);
+  const stock = await admin.fetch('/stock-docs', write({
+    docType: 'in', reason: 'purchase_receipt', remark: '待作废',
+    lines: [{ itemId: item, warehouseId, qty: 1 }],
+  }));
+  expect(stock.status).toBe(201);
+  const stockId = String(((await jsonOf(stock)).id));
+  expect((await admin.fetch(`/stock-docs/${stockId}/void`, write({ reason: '作废测试' }))).status).toBe(200);
+  const refusedStock = await requestCorrectionApply(admin, 'stockDocs', stockId, [
+    { field: 'remark', before: '待作废', after: '新备注' },
+  ]);
+  expect(refusedStock.status).toBe(422);
+  expect((await jsonOf(refusedStock)).error?.reason).toBe('DOC_CORRECTION_STATUS_NOT_ALLOWED');
+}, TIMEOUT);
+
+async function orderForDecision(
+  admin: TestSession, connection: Conn, remark: string,
+): Promise<string> {
+  const item = await createItem(connection);
+  const order = await createOrder(admin, 'sales', {
+    remark, lines: [{ itemId: item, qty: 1 }],
+  });
+  const orderId = String(order.id);
+  expect((await admin.fetch(`/sales-orders/${orderId}/submit`, write())).status).toBe(200);
+  return orderId;
+}
+
+test('驳回与退回：原单一个字段都不变、没有 correct、appliedAt 为空', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const rejectOrder = await orderForDecision(admin, connection, '驳回订单旧备注');
+  const rejectReq = await createdOf(await requestCorrectionApply(admin, 'salesOrders', rejectOrder, [
+    { field: 'remark', before: '驳回订单旧备注', after: '不该写回' },
+  ]));
+  const rejectTask = await taskRow(connection, String(rejectReq.approvalId), String(admin.user.id));
+  expect((await admin.fetch(
+    `/approvals/tasks/${String(rejectTask.id)}/reject`, write({ comment: '不同意' }),
+  )).status).toBe(200);
+  expect((await jsonOf(await admin.fetch(`/sales-orders/${rejectOrder}`, get()))).remark)
+    .toBe('驳回订单旧备注');
+  expect((await correctionRow(connection, String(rejectReq.id))).appliedAt).toBeNull();
+  expect(await correctLogs(connection, rejectOrder)).toHaveLength(0);
+
+  const returnOrder = await orderForDecision(admin, connection, '退回订单旧备注');
+  const returnReq = await createdOf(await requestCorrectionApply(admin, 'salesOrders', returnOrder, [
+    { field: 'remark', before: '退回订单旧备注', after: '不该写回' },
+  ]));
+  const returnTask = await taskRow(connection, String(returnReq.approvalId), String(admin.user.id));
+  expect((await admin.fetch(
+    `/approvals/tasks/${String(returnTask.id)}/return`, write({ comment: '退回修改' }),
+  )).status).toBe(200);
+  expect((await jsonOf(await admin.fetch(`/sales-orders/${returnOrder}`, get()))).remark)
+    .toBe('退回订单旧备注');
+  expect((await correctionRow(connection, String(returnReq.id))).appliedAt).toBeNull();
+  expect(await correctLogs(connection, returnOrder)).toHaveLength(0);
+}, TIMEOUT);
+
+test('改前值对不上：审批通过 409 DOC_CORRECTION_SOURCE_CHANGED，原单与申请都不变', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const orderId = await orderForDecision(admin, connection, '申请时旧备注');
+  const request = await createdOf(await requestCorrectionApply(admin, 'salesOrders', orderId, [
+    { field: 'remark', before: '申请时旧备注', after: '批准后新备注' },
+  ]));
+  await connection.query.updateTable('sales_orders').set({ remark: '审批前被别处改过' })
+    .where('id', '=', orderId).execute();
+
+  const task = await taskRow(connection, String(request.approvalId), String(admin.user.id));
+  const failed = await admin.fetch(
+    `/approvals/tasks/${String(task.id)}/approve`, write({ comment: '同意' }),
+  );
+  expect(failed.status, `应当 409：${await failed.clone().text()}`).toBe(409);
+  const body = await jsonOf(failed);
+  expect(body.error?.reason).toBe('DOC_CORRECTION_SOURCE_CHANGED');
+
+  const orderAfter = await jsonOf(await admin.fetch(`/sales-orders/${orderId}`, get()));
+  expect(orderAfter.remark).toBe('审批前被别处改过');
+  const correctionAfter = await correctionRow(connection, String(request.id));
+  expect(correctionAfter.status).toBe('requested');
+  expect(correctionAfter.appliedAt).toBeNull();
+  expect(await correctLogs(connection, orderId)).toHaveLength(0);
+  const approval = await connection.query.selectFrom('approvals')
+    .select('status').where('id', '=', String(request.approvalId)).executeTakeFirstOrThrow();
+  expect(String(approval.status)).not.toBe('approved');
+  const taskAfter = await taskRow(connection, String(request.approvalId), String(admin.user.id));
+  expect(String(taskAfter.status)).not.toBe('approved');
+}, TIMEOUT);
+
+test('迁移前已批准的旧记录：appliedAt 为空，原单不动', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const order = await createOrder(admin, 'sales', {
+    remark: '旧记录原单备注', lines: [{ itemId: item, qty: 1 }],
+  });
+  const orderId = String(order.id);
+  expect((await admin.fetch(`/sales-orders/${orderId}/submit`, write())).status).toBe(200);
+  const requestId = `legacy-${randomUUID()}`;
+  await connection.query.insertInto('document_corrections').values({
+    id: requestId,
+    doc_type: 'salesOrders',
+    doc_id: orderId,
+    doc_no: String(order.orderNo ?? ''),
+    reason: '迁移前的已批准更正',
+    details: JSON.stringify({ changed: [{ field: 'remark', changed: true }] }),
+    status: 'approved',
+    approval_id: null,
+    requested_by_user_id: String(admin.user.id),
+    request_id: `req-${randomUUID()}`,
+    created_at: new Date(Date.now() - 86_400_000),
+    decided_at: new Date(Date.now() - 86_400_000),
+    applied_at: null,
+  }).execute();
+
+  const detail = (await jsonOf(await admin.fetch(`${PATH}/${requestId}`, get()))).data as Row;
+  expect(detail.status).toBe('approved');
+  expect(detail.appliedAt).toBeNull();
+  expect((await jsonOf(await admin.fetch(`/sales-orders/${orderId}`, get()))).remark)
+    .toBe('旧记录原单备注');
 }, TIMEOUT);

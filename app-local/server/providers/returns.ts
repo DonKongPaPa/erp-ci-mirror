@@ -96,18 +96,26 @@ export type ReturnRuleCode =
   | 'insufficient'
   | 'empty-update';
 
+export interface ReturnLimitDetail {
+  readonly max: number;
+  readonly sourceQty: number;
+  readonly returnedQty: number;
+  readonly sourceKind: 'received' | 'shipped';
+}
+
 export class ReturnRuleError extends Error {
   public constructor(
     readonly code: ReturnRuleCode,
     readonly detail?: string,
+    readonly limit?: ReturnLimitDetail,
   ) {
     super(detail ?? `Return rule violated: ${code}`);
     this.name = 'ReturnRuleError';
   }
 }
 
-function fail(code: ReturnRuleCode, detail?: string): never {
-  throw new ReturnRuleError(code, detail);
+function fail(code: ReturnRuleCode, detail?: string, limit?: ReturnLimitDetail): never {
+  throw new ReturnRuleError(code, detail, limit);
 }
 
 export type ReturnKind = 'purchase' | 'sales';
@@ -156,6 +164,7 @@ export interface SourceOptionQuery extends PageQuery {
 export interface FinanceOptionQuery extends PageQuery {
   readonly customerId?: string;
   readonly q?: string;
+  readonly salesOrderId?: string;
 }
 export interface Page<T> {
   readonly items: readonly T[];
@@ -186,6 +195,8 @@ export interface ReturnDocRecord {
   readonly docType: ReturnKind;
   readonly sourceType: ReturnSourceType;
   readonly sourceId: string;
+  /** 来源单据的单号（订单号或出入库单号）；页面显示与链接用，不暴露内部 id。 */
+  readonly sourceDocNo: string | null;
   readonly status: ReturnStatus;
   readonly partner: { id: string; code: string; name: string } | null;
   readonly handler: { userId: string; name: string } | null;
@@ -196,15 +207,41 @@ export interface ReturnDocRecord {
   readonly lines: readonly ReturnLineRecord[];
   readonly files: readonly DocFileView[];
 }
+export interface SourceOptionLine {
+  readonly sourceLineId: string;
+  readonly itemId: string;
+  readonly itemCode: string;
+  readonly itemName: string;
+  readonly unitCode: string;
+  readonly warehouseId: string;
+  readonly batchNo: string;
+  /** 来源单据上的来源数量（毛数，不扣已过账退货与草稿）；页面只读回显。 */
+  readonly qty: number;
+  /** 尚可退数量：与服务端建单校验的上限同一个数。 */
+  readonly remainQty: number;
+  /** 已收 / 已发数量（毛数），给验收提示用。 */
+  readonly doneQty: number;
+  /** 已退数量（已过账 + 未作废草稿），给验收提示用。 */
+  readonly returnedQty: number;
+}
 export interface SourceOption {
   readonly id: string;
   readonly docNo: string;
   readonly docDate: string | null;
   readonly partner: { id: string; code: string; name: string } | null;
-  readonly lines: readonly {
-    sourceLineId: string; itemId: string; warehouseId: string;
-    batchNo: string; remainQty: number;
-  }[];
+  readonly lines: readonly SourceOptionLine[];
+}
+export interface OrderOptionQuery extends PageQuery {
+  readonly q?: string;
+  readonly orderId?: string;
+}
+export interface OrderSourceOption {
+  readonly id: string;
+  readonly orderNo: string;
+  readonly orderDate: string;
+  readonly warehouseId: string | null;
+  readonly updatedAt: string;
+  readonly lines: readonly SourceOptionLine[];
 }
 export interface FinanceOption {
   readonly id: string;
@@ -212,6 +249,7 @@ export interface FinanceOption {
   readonly returnDate: string | null;
   readonly status: ReturnStatus;
   readonly customerId: string | null;
+  readonly amount: number;
   readonly lines: readonly { itemId: string; qty: number }[];
 }
 export interface PostResult {
@@ -223,6 +261,7 @@ export interface ReturnsReader {
   list(kind: ReturnKind, query: ReturnListQuery): Promise<Page<ReturnDocRecord>>;
   detail(kind: ReturnKind, id: string): Promise<ReturnDocRecord | undefined>;
   sourceOptions(kind: ReturnKind, query: SourceOptionQuery): Promise<Page<SourceOption>>;
+  orderOptions(kind: ReturnKind, query: OrderOptionQuery): Promise<Page<OrderSourceOption>>;
   financeOptions(query: FinanceOptionQuery): Promise<Page<FinanceOption>>;
 }
 export interface ReturnsMutations {
@@ -289,6 +328,8 @@ interface LineRow {
   qty: string | number;
   return_qty: string | number;
   note: string | null;
+  tax_included_price?: string | number | null;
+  tax_rate?: string | number | null;
 }
 interface ResolvedLine {
   readonly sourceLineId: string;
@@ -299,6 +340,11 @@ interface ResolvedLine {
   readonly returnQty: number;
   readonly note: string | null;
   readonly partnerId: string | null;
+  readonly taxIncludedPrice: number | null;
+  readonly taxRate: number | null;
+  /** 已收 / 已发毛数（订单来源的销售是 shipped_qty）；错误提示带出的数。 */
+  readonly doneQty: number;
+  readonly postedReturnedQty: number;
 }
 interface RefRow { id: string; name: string | null; code?: string }
 interface ItemRow {
@@ -368,10 +414,12 @@ async function lockSourceQty(
   const table = sourceType === 'stock_doc'
     ? 'stock_doc_lines'
     : kind === 'purchase' ? 'purchase_order_lines' : 'sales_order_lines';
-  const column = sourceType === 'stock_doc' ? 'qty'
-    : kind === 'purchase' ? 'received_qty' : 'shipped_qty';
+  // R-022 补记：销售订单行已发不冲减，退货记在 returned_qty；可退上限看净值。
+  const expression = sourceType === 'stock_doc'
+    ? 'qty'
+    : kind === 'purchase' ? 'received_qty' : 'shipped_qty - returned_qty';
   const result = await knex.raw<{ rows?: readonly { qty: string | number }[] }>(
-    `select ${column} as qty from ${table} where id = ? for update`,
+    `select ${expression} as qty from ${table} where id = ? for update`,
     [sourceLineId],
   );
   const row = result.rows?.[0];
@@ -412,7 +460,7 @@ async function resolveLines(
     }
     const ids = [...wanted.keys()];
     const rows = await knex<LineRow>('stock_doc_lines')
-      .select('id', 'item_id', 'warehouse_id', 'batch_no', 'qty')
+      .select('id', 'item_id', 'warehouse_id', 'batch_no', 'qty', 'tax_included_price', 'tax_rate')
       .where({ doc_id: sourceId }).whereIn('id', ids);
     const byId = new Map(rows.map((row) => [row.id, row]));
     for (const [sourceLineId, returnQty] of wanted) {
@@ -427,6 +475,11 @@ async function resolveLines(
         returnQty,
         note: inputs.find((line) => line.sourceLineId === sourceLineId)?.note ?? null,
         partnerId: header.partner_id,
+        taxIncludedPrice: row.tax_included_price === null || row.tax_included_price === undefined
+          ? null : num(row.tax_included_price),
+        taxRate: row.tax_rate === null || row.tax_rate === undefined ? null : num(row.tax_rate),
+        doneQty: num(row.qty),
+        postedReturnedQty: 0,
       });
     }
   } else {
@@ -439,8 +492,14 @@ async function resolveLines(
       .where({ id: sourceId }).first();
     if (header === undefined || header.status === 'cancelled') return fail('source-invalid', sourceId);
     const orderPartnerId: string | null = header[partnerColumn] ?? null;
+    // R-022 补记：销售订单的已发数量不冲减退货，快照数量与可退上限用净发（已发 − 退货）。
+    const progressSelect = kind === 'sales'
+      ? knex.raw('shipped_qty - returned_qty as progress_qty')
+      : `${progressColumn} as progress_qty`;
     const rows = await knex<Record<string, string | number | null>>(lineTable)
-      .select('id', 'item_id', progressColumn).where({ order_id: sourceId })
+      .select('id', 'item_id', progressSelect, 'price', 'tax_rate')
+      .select(kind === 'sales' ? ['shipped_qty', 'returned_qty'] : [])
+      .where({ order_id: sourceId })
       .whereIn('id', [...wanted.keys()]);
     const byId = new Map(rows.map((row) => [String(row.id), row]));
     for (const [sourceLineId, returnQty] of wanted) {
@@ -454,10 +513,14 @@ async function resolveLines(
         itemId: String(row.item_id),
         warehouseId,
         batchNo: '',
-        qty: num(row[progressColumn]),
+        qty: num(row.progress_qty),
         returnQty,
         note: inputs.find((line) => line.sourceLineId === sourceLineId)?.note ?? null,
         partnerId: orderPartnerId,
+        taxIncludedPrice: row.price === null || row.price === undefined ? null : num(row.price),
+        taxRate: row.tax_rate === null || row.tax_rate === undefined ? null : num(row.tax_rate),
+        doneQty: kind === 'sales' ? num(row.shipped_qty) : num(row.progress_qty),
+        postedReturnedQty: kind === 'sales' ? num(row.returned_qty) : 0,
       });
     }
   }
@@ -468,13 +531,22 @@ async function resolveLines(
   for (const warehouseId of warehouses) await requireWarehouse(knex, warehouseId);
   await requireItems(knex, resolved.map((line) => line.itemId));
   for (const line of resolved) {
-    // 订单行的进度已是净值：已过账退货被 syncOrderProgress 减过一次，不能再扣。
+    // 订单行的可退上限已是净值（采购：已收已扣退货；销售：已发 − 退货），再扣草稿占用；
+    // 出入库单来源扣掉全部未作废占用（草稿 + 已过账）。显示、校验与提示共用这一组数。
     const consumed = await consumedOf(knex, line.sourceLineId, {
       excludeDocId,
       ...(sourceType === 'order' ? { draftsOnly: true } : {}),
     });
-    if (line.returnQty > Math.max(0, line.qty - consumed)) {
-      return fail('qty-exceed', line.sourceLineId);
+    const max = Math.max(0, line.qty - consumed);
+    if (line.returnQty > max) {
+      return fail('qty-exceed', line.sourceLineId, {
+        max,
+        sourceQty: sourceType === 'order' && kind === 'sales' ? line.doneQty : line.qty,
+        returnedQty: sourceType === 'order' && kind === 'sales'
+          ? line.postedReturnedQty + consumed
+          : consumed,
+        sourceKind: kind === 'purchase' ? 'received' : 'shipped',
+      });
     }
   }
   return resolved;
@@ -555,6 +627,11 @@ export class DatabaseReturnsReader implements ReturnsReader {
       : await knex<LineRow>('stock_doc_lines')
         .select('id', 'doc_id', 'item_id', 'warehouse_id', 'batch_no', 'qty')
         .whereIn('doc_id', ids).orderBy('id', 'asc') as LineRow[];
+    const itemIds = [...new Set(lines.map((line) => line.item_id))];
+    const itemRows = itemIds.length === 0 ? []
+      : await knex<ItemRow>('items')
+        .select('id', 'code', 'name', 'unit_code').whereIn('id', itemIds);
+    const itemMap = new Map(itemRows.map((item) => [item.id, item]));
     const consumed = new Map<string, number>();
     for (const line of lines) {
       if (!consumed.has(line.id)) consumed.set(line.id, await consumedOf(knex, line.id));
@@ -568,17 +645,115 @@ export class DatabaseReturnsReader implements ReturnsReader {
       docDate: day(doc.doc_date),
       partner: partners.partners.get(doc.partner_id ?? '') ?? null,
       lines: lines.filter((line) => line.doc_id === doc.id)
-        .map((line) => ({
-          sourceLineId: line.id,
-          itemId: line.item_id,
-          warehouseId: line.warehouse_id,
-          batchNo: line.batch_no,
-          remainQty: Math.max(0, num(line.qty) - (consumed.get(line.id) ?? 0)),
-        }))
+        .map((line) => {
+          const gross = num(line.qty);
+          const used = consumed.get(line.id) ?? 0;
+          const item = itemMap.get(line.item_id);
+          return {
+            sourceLineId: line.id,
+            itemId: line.item_id,
+            itemCode: item?.code ?? '',
+            itemName: item?.name ?? '',
+            unitCode: item?.unit_code ?? '',
+            warehouseId: line.warehouse_id,
+            batchNo: line.batch_no,
+            qty: gross,
+            remainQty: Math.max(0, gross - used),
+            doneQty: gross,
+            returnedQty: used,
+          };
+        })
         .filter((line) => line.remainQty > 0),
     })).filter((doc) => doc.lines.length > 0);
     const start = (query.page - 1) * query.pageSize;
     return { items: all.slice(start, start + query.pageSize), total: all.length };
+  }
+
+  /**
+   * 订单来源选项：与 sourceOptions 同一口径的明细（扣草稿后的尚可退、已收 / 已发与已退），
+   * 供来源弹窗与订单预填共用；只回显示与建单需要的列，不带价格、备注与人员信息。
+   */
+  public async orderOptions(
+    kind: ReturnKind,
+    query: OrderOptionQuery,
+  ): Promise<Page<OrderSourceOption>> {
+    const knex = await this.knex();
+    const headerTable = kind === 'purchase' ? 'purchase_orders' : 'sales_orders';
+    const lineTable = kind === 'purchase' ? 'purchase_order_lines' : 'sales_order_lines';
+    const orders = await knex<{
+      id: string; order_no: string; order_date: string | Date;
+      warehouse_id: string | null; updated_at: string | Date;
+    }>(headerTable)
+      .select('id', 'order_no', 'order_date', 'warehouse_id', 'updated_at')
+      .modify((builder) => {
+        if (query.q !== undefined && query.q !== '') {
+          void builder.whereILike('order_no', `%${query.q}%`);
+        }
+        if (query.orderId !== undefined) void builder.where('id', query.orderId);
+      })
+      .orderBy('created_at', 'desc') as {
+        id: string; order_no: string; order_date: string | Date;
+        warehouse_id: string | null; updated_at: string | Date;
+      }[];
+    const items: OrderSourceOption[] = [];
+    for (const order of orders) {
+      const rawLines = await knex<Record<string, string | number | null>>(lineTable)
+        .select('id', 'item_id', 'qty')
+        .select(kind === 'sales' ? ['shipped_qty', 'returned_qty'] : ['received_qty'])
+        .where({ order_id: order.id }).orderBy('id', 'asc');
+      if (rawLines.length === 0) continue;
+      const itemIds = [...new Set(rawLines.map((line) => String(line.item_id)))];
+      const itemRows = await knex<ItemRow>('items')
+        .select('id', 'code', 'name', 'unit_code').whereIn('id', itemIds);
+      const itemMap = new Map(itemRows.map((item) => [item.id, item]));
+      const lines: SourceOptionLine[] = [];
+      for (const raw of rawLines) {
+        const lineId = String(raw.id);
+        const draft = await consumedOf(knex, lineId, { draftsOnly: true });
+        const item = itemMap.get(String(raw.item_id));
+        let qty: number;
+        let remainQty: number;
+        let doneQty: number;
+        let returnedQty: number;
+        if (kind === 'sales') {
+          doneQty = num(raw.shipped_qty);
+          const posted = num(raw.returned_qty);
+          qty = doneQty;
+          returnedQty = posted + draft;
+          remainQty = Math.max(0, doneQty - posted - draft);
+        } else {
+          doneQty = num(raw.received_qty);
+          qty = doneQty;
+          returnedQty = draft;
+          remainQty = Math.max(0, qty - draft);
+        }
+        if (qty <= 0) continue;
+        lines.push({
+          sourceLineId: lineId,
+          itemId: String(raw.item_id),
+          itemCode: item?.code ?? '',
+          itemName: item?.name ?? '',
+          unitCode: item?.unit_code ?? '',
+          warehouseId: order.warehouse_id ?? '',
+          batchNo: '',
+          qty,
+          remainQty,
+          doneQty,
+          returnedQty,
+        });
+      }
+      if (lines.length === 0) continue;
+      items.push({
+        id: order.id,
+        orderNo: order.order_no,
+        orderDate: day(order.order_date) ?? '',
+        warehouseId: order.warehouse_id,
+        updatedAt: String(iso(order.updated_at)),
+        lines,
+      });
+    }
+    const start = (query.page - 1) * query.pageSize;
+    return { items: items.slice(start, start + query.pageSize), total: items.length };
   }
 
   public async financeOptions(query: FinanceOptionQuery): Promise<Page<FinanceOption>> {
@@ -589,18 +764,46 @@ export class DatabaseReturnsReader implements ReturnsReader {
       .modify((builder) => {
         if (query.customerId !== undefined) void builder.where('partner_id', query.customerId);
         if (query.q !== undefined && query.q !== '') void builder.whereILike('doc_no', `%${query.q}%`);
+        if (query.salesOrderId !== undefined && query.salesOrderId !== '') {
+          void builder.where((inner) => {
+            inner.where((direct) => {
+              void direct.where('source_type', 'order').where('source_id', query.salesOrderId);
+            }).orWhere((viaDoc) => {
+              void viaDoc.where('source_type', 'stock_doc').whereIn(
+                'source_id',
+                knex('stock_docs').select('id')
+                  .where('source_type', 'sales_order')
+                  .where('source_id', query.salesOrderId),
+              );
+            });
+          });
+        }
       }).orderBy('created_at', 'desc') as HeaderRow[];
     const ids = docs.map((row) => row.id);
     const lines = ids.length === 0 ? []
       : await knex<LineRow>('return_doc_lines')
         .select('id', 'doc_id', 'item_id', 'return_qty')
         .whereIn('doc_id', ids).orderBy('id', 'asc') as LineRow[];
+    const amounts = new Map<string, number>();
+    if (ids.length > 0) {
+      const rows = await knex('stock_docs as d')
+        .join('stock_doc_lines as l', 'l.doc_id', 'd.id')
+        .select(
+          'd.return_doc_id as return_doc_id',
+          knex.raw('coalesce(sum(coalesce(l.tax_included_amount, l.tax_included_price * l.qty, 0)), 0) as total'),
+        )
+        .whereIn('d.return_doc_id', ids)
+        .groupBy('d.return_doc_id') as unknown as
+        readonly { return_doc_id: string; total: string | number }[];
+      for (const row of rows) amounts.set(row.return_doc_id, num(row.total));
+    }
     const all = docs.map((doc) => ({
       id: doc.id,
       docNo: doc.doc_no,
       returnDate: shanghaiDate(doc.posted_at ?? doc.created_at),
       status: doc.status as ReturnStatus,
       customerId: doc.partner_id,
+      amount: amounts.get(doc.id) ?? 0,
       lines: lines.filter((line) => line.doc_id === doc.id)
         .map((line) => ({ itemId: line.item_id, qty: num(line.return_qty) })),
     }));
@@ -642,6 +845,26 @@ async function warehouseOf(knex: Knex, id: string): Promise<{ id: string; name: 
   return row === undefined ? null : { id: row.id, name: row.name ?? '' };
 }
 
+async function sourceDocNoOf(
+  knex: Knex,
+  kind: ReturnKind,
+  sourceType: ReturnSourceType,
+  sourceId: string,
+): Promise<string | null> {
+  if (sourceType === 'order') {
+    const table = kind === 'purchase' ? 'purchase_orders' : 'sales_orders';
+    const row = await knex<{ id: string; order_no: string }>(table)
+      .select('order_no').where({ id: sourceId }).first();
+    return row?.order_no ?? null;
+  }
+  if (sourceType === 'stock_doc') {
+    const row = await knex<{ id: string; doc_no: string }>('stock_docs')
+      .select('doc_no').where({ id: sourceId }).first();
+    return row?.doc_no ?? null;
+  }
+  return null;
+}
+
 async function viewOf(
 knex: Knex,
 docFiles: DocFiles,
@@ -675,6 +898,12 @@ refs: Refs,
     docType: row.doc_type as ReturnKind,
     sourceType: row.source_type as ReturnSourceType,
     sourceId: row.source_id,
+    sourceDocNo: await sourceDocNoOf(
+      knex,
+      row.doc_type as ReturnKind,
+      row.source_type as ReturnSourceType,
+      row.source_id,
+    ),
     status: row.status as ReturnStatus,
     partner: refs.partners.get(row.partner_id ?? '') ?? null,
     handler: refs.handlers.get(row.handler_user_id ?? '') ?? null,
@@ -841,15 +1070,48 @@ export class DatabaseReturnsMutations implements ReturnsMutations {
         const table = kind === 'purchase' ? 'purchase_orders' : 'sales_orders';
         await knex.raw(`select id from ${table} where id = ? for update`, [header.source_id]);
       }
+      const sourceLineIds = lines.map((line) => String(line.source_line_id ?? '')).filter((one) => one !== '');
+      const sourcePrices = new Map<string, { taxIncludedPrice: number | null; taxRate: number | null }>();
+      if (sourceLineIds.length > 0) {
+        if (sourceType === 'stock_doc') {
+          const rows = await knex<LineRow>('stock_doc_lines')
+            .select('id', 'tax_included_price', 'tax_rate')
+            .where({ doc_id: header.source_id }).whereIn('id', sourceLineIds);
+          for (const row of rows) {
+            sourcePrices.set(row.id, {
+              taxIncludedPrice: row.tax_included_price === null || row.tax_included_price === undefined
+                ? null : num(row.tax_included_price),
+              taxRate: row.tax_rate === null || row.tax_rate === undefined ? null : num(row.tax_rate),
+            });
+          }
+        } else {
+          const lineTable = kind === 'purchase' ? 'purchase_order_lines' : 'sales_order_lines';
+          const rows = await knex<Record<string, string | number | null>>(lineTable)
+            .select('id', 'price', 'tax_rate')
+            .where('order_id', header.source_id).whereIn('id', sourceLineIds);
+          for (const row of rows) {
+            sourcePrices.set(String(row.id), {
+              taxIncludedPrice: row.price === null || row.price === undefined ? null : num(row.price),
+              taxRate: row.tax_rate === null || row.tax_rate === undefined ? null : num(row.tax_rate),
+            });
+          }
+        }
+      }
       const generated = await this.stockMutations.createDoc({
         docType: kind === 'purchase' ? 'out' : 'in',
         reason: kind === 'purchase' ? 'purchase_return' : 'sales_return',
-        lines: lines.map((line) => ({
-          itemId: line.item_id,
-          warehouseId: line.warehouse_id,
-          batchNo: line.batch_no,
-          qty: num(line.return_qty),
-        })),
+        ...(header.partner_id === null ? {} : { partnerId: header.partner_id }),
+        lines: lines.map((line) => {
+          const price = sourcePrices.get(String(line.source_line_id ?? ''));
+          return {
+            itemId: line.item_id,
+            warehouseId: line.warehouse_id,
+            batchNo: line.batch_no,
+            qty: num(line.return_qty),
+            taxIncludedPrice: price?.taxIncludedPrice ?? null,
+            taxRate: price?.taxRate ?? null,
+          };
+        }),
       }, byUserId, tx, op === undefined ? undefined : {
         ...op, generatedReason: `退货过账生成（退货单 ${id}）`,
       });

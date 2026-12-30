@@ -14,6 +14,12 @@ import { Link, Outlet, useLocation } from 'react-router';
 
 import { PageContainer } from '#components/page-container';
 import { PageHeader } from '#components/page-header';
+import {
+  RecordCardDetails,
+  RecordCardShell,
+  RecordCardSkeleton,
+} from '#components/erp/record-card';
+import { RecordLink } from '#components/record-link';
 import { StatusBadge } from '#components/status-badge';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Button } from '#components/ui/button';
@@ -30,30 +36,92 @@ import { Skeleton } from '#components/ui/skeleton';
 
 import { dateTimeText } from '#lib/format';
 
-import { useFeedbackColumns } from './columns.js';
-import { FeedbackClient, type FeedbackListQuery, type FeedbackRow } from './client.js';
+import { useFeedbackColumns, useMyFeedbackColumns } from './columns.js';
+import {
+  FeedbackClient,
+  type FeedbackListQuery,
+  type FeedbackProgressFilter,
+  type FeedbackRow,
+} from './client.js';
 import { DiscardControl } from './discard.js';
 import { FQC_RESOURCE } from './page-id.js';
+import { FeedbackProgressCell, FeedbackProgressDetails } from './progress.js';
 import { feedbackErrorText } from './reasons.js';
 
 // min-h 钉住行高：骨架末格是 h-3 骨架块（约 12px），数据末格是 h-7 的操作按钮（约 28px），
 // 两态的内容高度不同。共享行类给一个足够容纳按钮的最小高度，替换时每一行 y 都不动（R-026）。
-const ROW_CLASS =
-  'grid min-h-14 grid-cols-6 items-center gap-2 border-b border-border px-3 py-3 text-sm';
+// 列宽按字段用途分给 fr，操作列独占 auto，业务单号列留出更宽的一格并允许换行，
+// 避免长单号溢出压到状态徽标或与操作按钮挤在一起（1366 与 150% 走查修复）。
+const rowGridColumns: Readonly<Record<number, string>> = {
+  7: 'grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_minmax(0,0.7fr)_minmax(0,1.4fr)_minmax(0,0.9fr)_auto]',
+  6: 'grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.6fr)_minmax(0,0.75fr)_minmax(0,1fr)_auto]',
+};
+const rowClass = (columnCount: number): string =>
+  `grid min-h-14 ${rowGridColumns[columnCount] ?? 'grid-cols-6'} items-center gap-2 border-b border-border px-3 py-3 text-sm`;
 const SKELETON_ROWS = 8;
 const PAGE_SIZE = 20;
+const PROGRESS_OPTIONS = ['all', 'pending-review', 'in-progress', 'closed'] as const;
 
 type StatusFilter = 'all' | 'open' | 'discarded';
+type ProgressFilter = 'all' | FeedbackProgressFilter;
 
 interface Filters {
   readonly status: StatusFilter;
+  readonly progress: ProgressFilter;
   readonly pending: boolean;
   readonly overdue: boolean;
   readonly q: string;
 }
 
+function progressFilterLabel(
+  t: (key: string) => string,
+  value: ProgressFilter,
+): string {
+  switch (value) {
+    case 'all':
+      return t('feedbacks.filters.progressAll');
+    case 'pending-review':
+      return t('feedbacks.filters.progressPendingReview');
+    case 'in-progress':
+      return t('feedbacks.filters.progressInProgress');
+    case 'closed':
+      return t('feedbacks.filters.progressClosed');
+  }
+}
+
+/** 手机视口；matchMedia 不可用时按桌面处理，不给测试环境添前置条件。 */
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(
+    () =>
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 767px)').matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 767px)');
+    const onChange = (): void => setPhone(mql.matches);
+    mql.addEventListener?.('change', onChange);
+    return () => mql.removeEventListener?.('change', onChange);
+  }, []);
+  return phone;
+}
+
 function formatTime(value: string, locale: string): string {
   return dateTimeText(value, locale);
+}
+
+/** 列表与手机卡片共用的业务单号单元格：类型词条 + 单号，两者都空时给破折号。 */
+function bizDocText(
+  item: FeedbackRow,
+  t: (key: string, options?: { defaultValue?: string }) => string,
+): string {
+  const type = item.bizDocType
+    ? t(`feedbacks.bizDocTypes.${item.bizDocType}`, {
+        defaultValue: item.bizDocType,
+      })
+    : '';
+  const parts = [type, item.bizDocNo].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : '-';
 }
 
 /**
@@ -67,10 +135,14 @@ export default function FeedbackListPage(): ReactElement {
   const client = useMemo(() => new FeedbackClient(api), [api]);
   const submit = useCan({ resource: FQC_RESOURCE, action: 'submit' });
   const maintain = useCan({ resource: FQC_RESOURCE, action: 'maintain' });
-  const columns = useFeedbackColumns();
+  const feedbackColumns = useFeedbackColumns();
+  const myColumns = useMyFeedbackColumns();
+  const columns = maintain.can ? feedbackColumns : myColumns;
+  const isPhone = usePhone();
 
   const [filters, setFilters] = useState<Filters>({
     status: 'all',
+    progress: 'all',
     pending: false,
     overdue: false,
     q: '',
@@ -97,14 +169,18 @@ export default function FeedbackListPage(): ReactElement {
 
   const load = useCallback(async () => {
     const query: FeedbackListQuery = {
-      ...(filters.status === 'all' ? {} : { status: filters.status }),
       ...(maintain.can
         ? {
+            ...(filters.status === 'all' ? {} : { status: filters.status }),
             ...(filters.pending ? { pending: true } : {}),
             ...(filters.overdue ? { overdue: true } : {}),
             ...(filters.q.trim() ? { q: filters.q.trim() } : {}),
           }
-        : {}),
+        : {
+            ...(filters.progress === 'all'
+              ? {}
+              : { progress: filters.progress }),
+          }),
       page,
       pageSize: PAGE_SIZE,
     };
@@ -241,7 +317,40 @@ export default function FeedbackListPage(): ReactElement {
                 className='max-w-64'
               />
             </div>
-          ) : null}
+          ) : (
+            <div className='flex flex-wrap items-center gap-2'>
+              <label className='flex items-center gap-2 text-sm'>
+                {t('feedbacks.filters.progress')}
+                <Select
+                  items={PROGRESS_OPTIONS.map((value) => ({
+                    value,
+                    label: progressFilterLabel(t, value),
+                  }))}
+                  value={filters.progress}
+                  onValueChange={(value) =>
+                    setFilters((previous) => ({
+                      ...previous,
+                      progress: value as ProgressFilter,
+                    }))
+                  }
+                >
+                  <SelectTrigger
+                    aria-label={t('feedbacks.filters.progress')}
+                    className='w-32'
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROGRESS_OPTIONS.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {progressFilterLabel(t, value)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </label>
+            </div>
+          )}
 
           {error ? (
             <Alert variant='destructive' role='alert'>
@@ -257,61 +366,131 @@ export default function FeedbackListPage(): ReactElement {
               </CardTitle>
             </CardHeader>
             <CardContent className='p-0'>
-              <div role='table'>
-                <div className={ROW_CLASS} role='row'>
-                {columns.map((column) => (
-                  <span
-                    key={column.key}
-                    role='columnheader'
-                    className='text-xs font-medium text-muted-foreground'
-                  >
-                    {t(column.labelKey)}
-                  </span>
-                ))}
-                <span role='columnheader' className='sr-only'>
-                  {t('feedbacks.list.actions')}
-                </span>
-              </div>
-
-              {showSkeleton ? (
-                <div aria-busy='true'>
-                  {Array.from({ length: SKELETON_ROWS }, (_, index) => (
-                    <div
-                      key={index}
-                      data-testid='feedback-skeleton-row'
-                      aria-hidden='true'
-                      className={ROW_CLASS}
-                    >
-                      <span className='text-sm text-muted-foreground'>
-                        {t('feedbacks.loadingRowLabel')}
-                      </span>
-                      {columns.slice(1).map((column) => (
-                        <Skeleton key={column.key} className='h-3 w-full' />
+              {isPhone && !maintain.can ? (
+                <div className='p-3'>
+                  {showSkeleton ? (
+                    <div aria-busy='true' className='flex flex-col gap-2'>
+                      {Array.from({ length: SKELETON_ROWS }, (_, index) => (
+                        <RecordCardSkeleton key={index} />
                       ))}
-                      <Skeleton className='h-3 w-8' />
                     </div>
-                  ))}
+                  ) : rows.length === 0 ? (
+                    <p className='p-6 text-sm text-muted-foreground'>
+                      {t('feedbacks.empty')}
+                    </p>
+                  ) : (
+                    <ul className='flex flex-col gap-2'>
+                      {rows.map((item) => (
+                        <li key={item.id}>
+                          <RecordCardShell
+                            to={item.id}
+                            data-slot='record-card'
+                            className='flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-4 text-sm'
+                          >
+                            <div className='flex min-w-0 items-start justify-between gap-2'>
+                              <RecordLink to={item.id} className='min-w-0 break-words'>
+                                {item.customerName ?? item.content}
+                              </RecordLink>
+                              <div className='min-w-0 shrink-0'>
+                                <StatusBadge
+                                  tone={item.status === 'open' ? 'info' : 'neutral'}
+                                  size='sm'
+                                >
+                                  {t(`feedbacks.status.${item.status}`)}
+                                </StatusBadge>
+                              </div>
+                            </div>
+                            <RecordCardDetails
+                              fields={[
+                                {
+                                  label: t('feedbacks.list.progress'),
+                                  value: (
+                                    <FeedbackProgressCell
+                                      progress={item.progress}
+                                    />
+                                  ),
+                                },
+                                {
+                                  label: t('feedbacks.list.product'),
+                                  value: item.productName ?? '—',
+                                },
+                                {
+                                  label: t('feedbacks.list.batch'),
+                                  value: item.batchNo ?? '—',
+                                },
+                                {
+                                  label: t('feedbacks.list.bizDocNo'),
+                                  value: bizDocText(item, t),
+                                },
+                                {
+                                  label: t('feedbacks.list.createdAt'),
+                                  value: formatTime(item.createdAt, locale),
+                                },
+                              ]}
+                            />
+                          </RecordCardShell>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-              ) : rows.length === 0 ? (
-                <p className='p-6 text-sm text-muted-foreground'>
-                  {t('feedbacks.empty')}
-                </p>
               ) : (
-                <ul>
-                  {rows.map((item) => (
-                    <FeedbackRowItem
-                      key={item.id}
-                      item={item}
-                      columns={columns}
-                      canMaintain={maintain.can}
-                      locale={locale}
-                      client={client}
-                      onDiscarded={refresh}
-                    />
-                  ))}
-                </ul>
+                <div role='table'>
+                  <div className={rowClass(columns.length)} role='row'>
+                    {columns.map((column) => (
+                      <span
+                        key={column.key}
+                        role='columnheader'
+                        className='block min-w-0 text-xs font-medium text-muted-foreground'
+                      >
+                        {t(column.labelKey)}
+                      </span>
+                    ))}
+                    <span role='columnheader' className='sr-only'>
+                      {t('feedbacks.list.actions')}
+                    </span>
+                  </div>
+
+                  {showSkeleton ? (
+                    <div aria-busy='true'>
+                      {Array.from({ length: SKELETON_ROWS }, (_, index) => (
+                        <div
+                          key={index}
+                          data-testid='feedback-skeleton-row'
+                          aria-hidden='true'
+                          className={rowClass(columns.length)}
+                        >
+                          <span className='text-sm text-muted-foreground'>
+                            {t('feedbacks.loadingRowLabel')}
+                          </span>
+                          {columns.slice(1).map((column) => (
+                            <Skeleton key={column.key} className='h-3 w-full' />
+                          ))}
+                          <Skeleton className='h-3 w-8' />
+                        </div>
+                      ))}
+                    </div>
+                  ) : rows.length === 0 ? (
+                    <p className='p-6 text-sm text-muted-foreground'>
+                      {t('feedbacks.empty')}
+                    </p>
+                  ) : (
+                    <ul>
+                      {rows.map((item) => (
+                        <FeedbackRowItem
+                          key={item.id}
+                          item={item}
+                          columns={columns}
+                          canMaintain={maintain.can}
+                          locale={locale}
+                          client={client}
+                          onDiscarded={refresh}
+                        />
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
-              </div>
             </CardContent>
           </Card>
 
@@ -366,19 +545,31 @@ function FeedbackRowItem({
   const cell = (key: string): ReactElement => {
     switch (key) {
       case 'customerName':
-        return <span className='truncate'>{item.customerName ?? item.content}</span>;
+        return <span className='block truncate'>{item.customerName ?? item.content}</span>;
       case 'productName':
-        return <span className='truncate'>{item.productName ?? '-'}</span>;
+        return <span className='block truncate'>{item.productName ?? '-'}</span>;
       case 'batchNo':
-        return <span className='truncate'>{item.batchNo ?? '-'}</span>;
+        return <span className='block truncate'>{item.batchNo ?? '-'}</span>;
+      case 'bizDocNo':
+        return (
+          <span className='block whitespace-normal break-words'>
+            {bizDocText(item, t)}
+          </span>
+        );
       case 'status':
         return (
           <StatusBadge tone={item.status === 'open' ? 'info' : 'neutral'} size='sm'>
             {t(`feedbacks.status.${item.status}`)}
           </StatusBadge>
         );
+      case 'progress':
+        return <FeedbackProgressCell progress={item.progress} />;
       case 'createdAt':
-        return <span className='text-xs text-muted-foreground'>{formatTime(item.createdAt, locale)}</span>;
+        return (
+          <span className='block text-xs text-muted-foreground'>
+            {formatTime(item.createdAt, locale)}
+          </span>
+        );
       default:
         return <span />;
     }
@@ -386,9 +577,11 @@ function FeedbackRowItem({
 
   return (
     <li data-testid='feedback-row' className='flex flex-col'>
-      <div data-testid='feedback-row-cells' className={ROW_CLASS}>
+      <div data-testid='feedback-row-cells' className={rowClass(columns.length)}>
         {columns.map((column) => (
-          <div key={column.key}>{cell(column.key)}</div>
+          <div key={column.key} className='min-w-0'>
+            {cell(column.key)}
+          </div>
         ))}
         <div className='flex items-center justify-end gap-1'>
           <Button
@@ -400,6 +593,16 @@ function FeedbackRowItem({
           >
             {expanded ? '−' : '+'}
           </Button>
+          {!canMaintain ? (
+            <Button
+              nativeButton={false}
+              render={<Link to={item.id} />}
+              size='sm'
+              variant='outline'
+            >
+              {t('feedbacks.list.detail')}
+            </Button>
+          ) : null}
           {canMaintain && item.canEdit ? (
             <Button nativeButton={false} render={<Link to={item.id} />} size='sm'>
               {t('feedbacks.list.edit')}
@@ -444,7 +647,9 @@ function FeedbackRowItem({
                 </StatusBadge>
               ) : null}
             </div>
-          ) : null}
+          ) : (
+            <FeedbackProgressDetails progress={item.progress} locale={locale} />
+          )}
         </div>
       ) : null}
     </li>

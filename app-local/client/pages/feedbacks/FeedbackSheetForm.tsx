@@ -2,6 +2,7 @@ import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import { X } from 'lucide-react';
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -13,24 +14,30 @@ import {
   type AttachmentFile,
 } from '#components/attachment-list';
 import { Alert, AlertDescription } from '#components/ui/alert';
+import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
+import { Field, FieldLabel } from '#components/ui/field';
 import { Input } from '#components/ui/input';
 
 import { dateTimeText } from '#lib/format';
+import { FormSelect } from '#components/erp/form-select';
+import { useValidationFocus } from '#components/erp/use-validation-focus';
 import { Label } from '#components/ui/label';
 import { RadioGroup, RadioGroupItem } from '#components/ui/radio-group';
-import { Spinner } from '#components/ui/spinner';
 import { Textarea } from '#components/ui/textarea';
 
 import { feedbackAttachmentLabels } from './attachment-labels.js';
 import {
+  FEEDBACK_BIZ_DOC_TYPES,
   FeedbackClient,
+  type FeedbackBizDocType,
   type FeedbackRow,
   type UploadedFeedbackFile,
 } from './client.js';
 import { feedbackErrorText } from './reasons.js';
 
 const MAX_ATTACHMENTS = 10;
+const MAX_BIZ_DOC_NO_LENGTH = 64;
 
 /** S2b：没传上的文件留在面板上，带服务端原因码翻成的一句话与重试入口。 */
 interface FailedUpload {
@@ -55,6 +62,8 @@ export interface FeedbackFormValues {
   readonly productName?: string | null;
   readonly model?: string | null;
   readonly batchNo?: string | null;
+  readonly bizDocType?: FeedbackBizDocType | null;
+  readonly bizDocNo?: string | null;
   readonly content: string;
   readonly note?: string | null;
   readonly attachmentIds: readonly string[];
@@ -94,6 +103,8 @@ export function FeedbackSheetForm({
   const [productName, setProductName] = useState(feedback?.productName ?? '');
   const [model, setModel] = useState(feedback?.model ?? '');
   const [batchNo, setBatchNo] = useState(feedback?.batchNo ?? '');
+  const [bizDocType, setBizDocType] = useState(feedback?.bizDocType ?? '');
+  const [bizDocNo, setBizDocNo] = useState(feedback?.bizDocNo ?? '');
   const [content, setContent] = useState(feedback?.content ?? '');
   const [note, setNote] = useState(feedback?.note ?? '');
   const [files, setFiles] = useState<readonly FormAttachment[]>(
@@ -111,6 +122,15 @@ export function FeedbackSheetForm({
   const [uploading, setUploading] = useState<readonly UploadingFile[]>([]);
   const [failed, setFailed] = useState<readonly FailedUpload[]>([]);
   const [validationError, setValidationError] = useState<string>();
+  const [validationField, setValidationField] = useState<string>();
+  const { focusKey } = useValidationFocus('feedback');
+  // 聚焦到出错控件之后，把底部的校验提示也滚进视口（手机上提示区在首屏外）。
+  useEffect(() => {
+    if (!validationError || !validationField) return;
+    document
+      .getElementById(`feedback-${validationField}-error`)
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [validationError, validationField]);
   const [serverError, setServerError] = useState<string>();
   const formRef = useRef<HTMLFormElement>(null);
   const failureKeyRef = useRef(0);
@@ -195,14 +215,25 @@ export function FeedbackSheetForm({
     }));
 
   const submit = async (): Promise<void> => {
+    if (busy) return;
     setValidationError(undefined);
+    setValidationField(undefined);
     setServerError(undefined);
+    const fail = (field: string, message: string): void => {
+      setValidationField(field);
+      setValidationError(message);
+      focusKey(field);
+    };
     if (proxy && !customerName.trim()) {
-      setValidationError(t('feedbacks.errors.customerRequired'));
+      fail('customerName', t('feedbacks.errors.customerRequired'));
       return;
     }
     if (mode === 'create' && !content.trim()) {
-      setValidationError(t('feedbacks.form.contentRequired'));
+      fail('content', t('feedbacks.form.contentRequired'));
+      return;
+    }
+    if (bizDocNo.trim().length > MAX_BIZ_DOC_NO_LENGTH) {
+      fail('bizDocNo', t('feedbacks.form.bizDocNoTooLong'));
       return;
     }
     // 服务端「不带键是不动、传 null 是清掉」：编辑态把清空的文本字段显式发 null，
@@ -210,6 +241,10 @@ export function FeedbackSheetForm({
     const textValue = (value: string): string | null | undefined => {
       const trimmed = value.trim();
       if (trimmed) return trimmed;
+      return mode === 'edit' ? null : undefined;
+    };
+    const selectValue = (value: string): FeedbackBizDocType | null | undefined => {
+      if (value) return value as FeedbackBizDocType;
       return mode === 'edit' ? null : undefined;
     };
     const values: FeedbackFormValues = {
@@ -224,6 +259,8 @@ export function FeedbackSheetForm({
       productName: textValue(productName),
       model: textValue(model),
       batchNo: textValue(batchNo),
+      bizDocType: selectValue(bizDocType),
+      bizDocNo: textValue(bizDocNo),
       content: mode === 'create' ? content.trim() : content,
       note: textValue(note),
       attachmentIds: files.map((file) => file.id),
@@ -250,21 +287,45 @@ export function FeedbackSheetForm({
     }
   };
 
+  const clearFieldError = useCallback(
+    (field: string): void => {
+      if (validationField !== field) return;
+      setValidationField(undefined);
+      setValidationError(undefined);
+    },
+    [validationField],
+  );
+
   const fields = useMemo(() => {
     const text = (
       key: string,
       value: string,
       change: (next: string) => void,
-    ) => (
-      <div className='flex flex-col gap-1' key={key}>
-        <Label htmlFor={`feedback-${key}`}>{t(`feedbacks.form.${key}`)}</Label>
-        <Input
-          id={`feedback-${key}`}
-          value={value}
-          onChange={(event) => change(event.target.value)}
-        />
-      </div>
-    );
+    ) => {
+      const invalid = validationField === key;
+      return (
+        <div className='flex flex-col gap-1' key={key}>
+          <Label htmlFor={`feedback-${key}`}>{t(`feedbacks.form.${key}`)}</Label>
+          <Input
+            id={`feedback-${key}`}
+            value={value}
+            aria-invalid={invalid || undefined}
+            aria-describedby={invalid ? `feedback-${key}-error` : undefined}
+            onChange={(event) => {
+              clearFieldError(key);
+              change(event.target.value);
+            }}
+          />
+        </div>
+      );
+    };
+    const typeOptions = [
+      { value: '', label: t('feedbacks.form.bizDocTypeNone') },
+      ...FEEDBACK_BIZ_DOC_TYPES.map((value) => ({
+        value,
+        label: t(`feedbacks.bizDocTypes.${value}`),
+      })),
+    ];
     return (
       <div data-testid='feedback-form-fields' className='grid gap-3 sm:grid-cols-2'>
         {proxy
@@ -277,9 +338,51 @@ export function FeedbackSheetForm({
         {text('productName', productName, setProductName)}
         {text('model', model, setModel)}
         {text('batchNo', batchNo, setBatchNo)}
+        <Field key='bizDocType'>
+          <FieldLabel htmlFor='feedback-bizDocType'>
+            {t('feedbacks.form.bizDocType')}
+          </FieldLabel>
+          <FormSelect
+            id='feedback-bizDocType'
+            invalid={false}
+            value={bizDocType}
+            options={typeOptions}
+            onChange={setBizDocType}
+            ariaLabel={t('feedbacks.form.bizDocType')}
+          />
+        </Field>
+        <Field key='bizDocNo'>
+          <FieldLabel htmlFor='feedback-bizDocNo'>
+            {t('feedbacks.form.bizDocNo')}
+          </FieldLabel>
+          <Input
+            id='feedback-bizDocNo'
+            maxLength={MAX_BIZ_DOC_NO_LENGTH}
+            value={bizDocNo}
+            aria-invalid={validationField === 'bizDocNo' || undefined}
+            aria-describedby={validationField === 'bizDocNo' ? 'feedback-bizDocNo-error' : undefined}
+            onChange={(event) => {
+              clearFieldError('bizDocNo');
+              setBizDocNo(event.target.value);
+            }}
+          />
+        </Field>
       </div>
     );
-  }, [proxy, customerName, senderName, senderContact, productName, model, batchNo, t]);
+  }, [
+    proxy,
+    customerName,
+    senderName,
+    senderContact,
+    productName,
+    model,
+    batchNo,
+    bizDocType,
+    bizDocNo,
+    validationField,
+    clearFieldError,
+    t,
+  ]);
 
   return (
     <form
@@ -298,7 +401,11 @@ export function FeedbackSheetForm({
           <RadioGroup
             className='flex flex-row gap-4'
             value={channel}
-            onValueChange={(value) => setChannel(value as 'web' | 'proxy')}
+            onValueChange={(value) => {
+              setChannel(value as 'web' | 'proxy');
+              setValidationField(undefined);
+              setValidationError(undefined);
+            }}
           >
             <label className='flex items-center gap-2 text-sm'>
               <RadioGroupItem
@@ -338,7 +445,12 @@ export function FeedbackSheetForm({
           <Textarea
             id='feedback-content'
             value={content}
-            onChange={(event) => setContent(event.target.value)}
+            aria-invalid={validationField === 'content' || undefined}
+            aria-describedby={validationField === 'content' ? 'feedback-content-error' : undefined}
+            onChange={(event) => {
+              clearFieldError('content');
+              setContent(event.target.value);
+            }}
             rows={5}
             className='resize-y'
           />
@@ -450,7 +562,11 @@ export function FeedbackSheetForm({
       >
         {validationError ? (
           <Alert variant='destructive' role='alert'>
-            <AlertDescription>{validationError}</AlertDescription>
+            <AlertDescription>
+              <span id={validationField ? `feedback-${validationField}-error` : undefined}>
+                {validationError}
+              </span>
+            </AlertDescription>
           </Alert>
         ) : null}
         {serverError ? (
@@ -465,12 +581,9 @@ export function FeedbackSheetForm({
         data-testid='feedback-form-actions'
         className='sticky bottom-0 z-10 flex items-center gap-2 bg-popover'
       >
-        <Button type='submit' disabled={busy}>
-          {busy ? (
-            <Spinner data-icon='inline-start' aria-hidden='true' />
-          ) : null}
+        <PendingButton type='submit' busy={busy}>
           {submitLabel}
-        </Button>
+        </PendingButton>
         <Button type='button' variant='outline' onClick={onCancel}>
           {t('actions.cancel')}
         </Button>

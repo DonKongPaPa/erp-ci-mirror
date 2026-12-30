@@ -1,6 +1,7 @@
 import { ApiClientError } from '@nocobase/app-client';
 import { useFieldArray, useForm } from 'react-hook-form';
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { I18nRuntime } from '@nocobase/i18n';
 import { I18nProvider } from '@nocobase/i18n/client';
 import {
@@ -594,4 +595,42 @@ describe('feedback forms', () => {
     // eslint-disable-next-line app-local/no-sync-query-after-action -- 查的是组件本地 state，交互后同步重渲染，不依赖异步请求
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
+  it('ignores a submit event bubbling from a nested form (R-150)', async () => {
+    const outer = vi.fn();
+    const inner = vi.fn();
+    await mount(
+      <FeedbackForm onSubmit={outer}>
+        <label htmlFor='outer-value'>Outer value</label>
+        <input id='outer-value' name='outerValue' defaultValue='kept' />
+        {createPortal(
+          <FeedbackForm
+            onSubmit={(event) => {
+              event.preventDefault();
+              inner();
+            }}
+          >
+            <label htmlFor='picker-search'>Picker search</label>
+            <input id='picker-search' name='q' defaultValue='Draft text' />
+            <button type='submit'>Filter picker</button>
+          </FeedbackForm>,
+          document.body,
+        )}
+        <button type='submit'>Save outer</button>
+      </FeedbackForm>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter picker' }));
+    await waitFor(() => expect(inner).toHaveBeenCalledTimes(1));
+
+    // 筛选表单的提交被自己的表单接住，外层表单的回调没有被调用，外层输入也没有被清空或报错。
+    expect(outer).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Picker search')).toHaveValue('Draft text');
+    expect(screen.getByLabelText('Outer value')).toHaveValue('kept');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // 外层表单自己的提交仍然正常。
+    fireEvent.click(screen.getByRole('button', { name: 'Save outer' }));
+    await waitFor(() => expect(outer).toHaveBeenCalledTimes(1));
+  });
+
 });

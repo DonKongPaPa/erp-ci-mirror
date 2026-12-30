@@ -125,11 +125,25 @@ test('规则码：往来单位与物料校验、重复物料、空明细、空 P
   });
   await reject(base(unique('NO-CUSTOMER'), [{ itemId: item, qty: 1 }]), 'PARTNER_NOT_FOUND', 404);
   await reject(base(supplier.id, [{ itemId: item, qty: 1 }]), 'PARTNER_NOT_CUSTOMER');
-  await reject(base(customer.id, []), 'ORDER_LINE_INVALID');
   await reject(base(customer.id, [{ itemId: item, qty: -1 }]), 'ORDER_LINE_INVALID');
   await reject(base(customer.id, [{ itemId: item, qty: 1 }, { itemId: item, qty: 2 }]), 'ORDER_LINE_DUPLICATED');
   await reject(base(customer.id, [{ itemId: unique('NO-ITEM'), qty: 1 }]), 'ITEM_NOT_FOUND', 404);
-  await reject(base(customer.id, [{ itemId: inactiveItem, qty: 1 }]), 'ITEM_INACTIVE');
+
+  // 草稿放宽：空明细与停用物料都 201；拒绝移到提交。
+  const draft = async (body: unknown): Promise<Row> => {
+    const response = await admin.fetch(PATH, write(body));
+    expect(response.status, `草稿应 201：${await response.clone().text()}`).toBe(201);
+    return await jsonOf(response);
+  };
+  const drafts = [
+    [await draft(base(customer.id, [])), 'ORDER_LINES_REQUIRED'],
+    [await draft(base(customer.id, [{ itemId: inactiveItem, qty: 1 }])), 'ITEM_INACTIVE'],
+  ] as const;
+  for (const [row, reason] of drafts) {
+    const submitted = await admin.fetch(`${PATH}/${String(row.id)}/submit`, write());
+    expect(submitted.status, `提交应 422 ${reason}：${await submitted.clone().text()}`).toBe(422);
+    expect((await jsonOf(submitted)).error?.reason).toBe(reason);
+  }
 
   const order = await createOrder(admin, 'sales', { lines: [{ itemId: item, qty: 1 }] });
   const empty = await admin.fetch(`${PATH}/${String(order.id)}`, write({}, 'PATCH'));
@@ -322,10 +336,32 @@ test('加片拒绝路径与价格反向：仅 view 的会话读列表与详情�
     expect((await jsonOf(response)).error?.reason).toBe(reason);
   };
   await reject({ lines: [{ itemId: item, qty: 1, taxExcludedPrice: 10 }] }, 'ORDER_LINE_PRICE_INVALID');
-  await reject({ lines: [{ itemId: item, qty: 1, price: 226, taxRate: 13 }], discountAmount: 500 }, 'ORDER_DISCOUNT_INVALID');
-  await reject({ settlementCode: 'OFF-SET' }, 'ORDER_DICT_CODE_INVALID');
   // A 方案下经办人只能写登录人本人；这里用 root 自己的 id 走到「不是在职员工」那条。
   await reject({ handlerUserId: admin.user.id }, 'ORDER_PERSON_INVALID');
+
+  // 优惠超合计与停用字典码：草稿保存原值/允许停用引用，提交时才拦。
+  const over = await admin.fetch('/sales-orders', write({
+    ...base,
+    lines: [{ itemId: item, qty: 1, price: 226, taxRate: 13 }],
+    discountAmount: 500,
+  }));
+  expect(over.status, `优惠超合计草稿应 201：${await over.clone().text()}`).toBe(201);
+  const overDraft = await jsonOf(over);
+  expect(overDraft.discountAmount).toBe(500);
+  const overSubmit = await admin.fetch(`/sales-orders/${String(overDraft.id)}/submit`, write());
+  expect(overSubmit.status).toBe(422);
+  expect((await jsonOf(overSubmit)).error?.reason).toBe('ORDER_DISCOUNT_INVALID');
+
+  const off = await admin.fetch('/sales-orders', write({
+    ...base,
+    settlementCode: 'OFF-SET',
+    lines: [{ itemId: item, qty: 1 }],
+  }));
+  expect(off.status, `停用字典码草稿应 201：${await off.clone().text()}`).toBe(201);
+  const offDraft = await jsonOf(off);
+  const offSubmit = await admin.fetch(`/sales-orders/${String(offDraft.id)}/submit`, write());
+  expect(offSubmit.status).toBe(422);
+  expect((await jsonOf(offSubmit)).error?.reason).toBe('ORDER_DICT_CODE_INVALID');
 
   const order = await createOrder(admin, 'sales', {
     lines: [{ itemId: item, qty: 5, price: 226, taxRate: 13 }],
@@ -363,7 +399,7 @@ test('加片拒绝路径与价格反向：仅 view 的会话读列表与详情�
   }
 }, TIMEOUT);
 
-test('经办人缺省：非员工建单留空且能改草稿；在职员工取登录人；显式离职员工仍被拒', async ({
+test('经办人缺省：非员工建单留空且能改草稿；在职员工取登录人；显式离职员工草稿可存、提交被拒', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -413,7 +449,7 @@ test('经办人缺省：非员工建单留空且能改草稿；在职员工取�
   expect(staffOrder.handler).toMatchObject({ userId });
   expect(staffOrder.handlerUserId).toBe(userId);
 
-  // 显式把自己的 id 写成经办人，但本人已离职：仍是 ORDER_PERSON_INVALID。
+  // 显式把自己的 id 写成经办人，但本人已离职：草稿可以存，提交才是 ORDER_PERSON_INVALID。
   const leftName = unique('r022left');
   const leftPassword = 'R022-left-123!';
   const leftCreated = await admin.fetch('/users', write({
@@ -424,8 +460,12 @@ test('经办人缺省：非员工建单留空且能改草稿；在职员工取�
   const leftId = String((await jsonOf(leftCreated)).data?.id);
   await createEmployee(connection, leftId, 'left');
   const leftSession = await signIn(testApp, { username: leftName, password: leftPassword });
-  const rejected = await leftSession.fetch('/sales-orders', write({ ...base, handlerUserId: leftId }));
-  expect(rejected.status, `离职员工把自己写成经办人应当被拒：${await rejected.clone().text()}`).toBe(422);
+  const saved = await leftSession.fetch('/sales-orders', write({ ...base, handlerUserId: leftId }));
+  expect(saved.status, `离职员工把自己写成经办人的草稿应 201：${await saved.clone().text()}`).toBe(201);
+  const savedBody = await jsonOf(saved);
+  expect(savedBody.handlerUserId).toBe(leftId);
+  const rejected = await leftSession.fetch(`/sales-orders/${String(savedBody.id)}/submit`, write());
+  expect(rejected.status, `离职员工草稿提交应当被拒：${await rejected.clone().text()}`).toBe(422);
   expect((await jsonOf(rejected)).error?.reason).toBe('ORDER_PERSON_INVALID');
 }, TIMEOUT);
 
@@ -673,7 +713,7 @@ test('RS-SAL-004：销售方存字典码，详情与列表回名称，按码筛�
   expect(purchaseStored).not.toHaveProperty('salesPartyCode');
 }, TIMEOUT);
 
-test('RS-SAL-004：字典里没有或已停用的销售方码被拒（422），字段落回 ORDER_DICT_CODE_INVALID', async ({
+test('RS-SAL-004：字典里没有或已停用的销售方码草稿放行停用、提交被拒（422），字段落回 ORDER_DICT_CODE_INVALID', async ({
   testApp, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
@@ -699,8 +739,11 @@ test('RS-SAL-004：字典里没有或已停用的销售方码被拒（422），�
     salesPartyCode: inactiveCode,
     lines,
   }));
-  expect(inactive.status).toBe(422);
-  expect((await jsonOf(inactive)).error?.reason).toBe('ORDER_DICT_CODE_INVALID');
+  expect(inactive.status, `停用销售方码草稿应 201：${await inactive.clone().text()}`).toBe(201);
+  const inactiveDraft = await jsonOf(inactive);
+  const submitInactive = await admin.fetch(`${PATH}/${String(inactiveDraft.id)}/submit`, write());
+  expect(submitInactive.status).toBe(422);
+  expect((await jsonOf(submitInactive)).error?.reason).toBe('ORDER_DICT_CODE_INVALID');
 }, TIMEOUT);
 
 test('RS-SAL-005：明细单位关系 / 基本单位数量 / 辅助单位新建与更新原样回读，且不改数量与金额', async ({

@@ -269,6 +269,7 @@ export default function FinanceRequestsPage(): ReactElement {
       }
     >
       <DataTable<RequestSummary>
+        rowLink={(row) => (skeleton ? undefined : `/finance-requests/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), writable)

@@ -253,6 +253,11 @@ describe('R-071 检验侧条目 6：采购检验结果只读列表', () => {
     expect(within(card as HTMLElement).getByText(L.status.partial)).toBeVisible();
     expect(within(card as HTMLElement).getByText(`${ITEM.code} ${ITEM.name}`)).toBeVisible();
     expect(within(card as HTMLElement).getByText('2026-12-01')).toBeVisible();
+    // R-070 / R-101：手机卡片字段带列名，供应商也能看到。
+    expect(within(card as HTMLElement).getByText(L.fields.itemSummary)).toBeVisible();
+    expect(within(card as HTMLElement).getByText(L.fields.supplier)).toBeVisible();
+    expect(within(card as HTMLElement).getByText(SUPPLIER.name)).toBeVisible();
+    expect(within(card as HTMLElement).getByText(L.fields.inspectionDate)).toBeVisible();
   });
 
   it('检验单列表页头有检验结果入口，只给持 view 的会话', async () => {

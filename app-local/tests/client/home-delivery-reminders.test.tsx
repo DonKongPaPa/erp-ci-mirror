@@ -33,7 +33,11 @@ const reader: AuthorizationSnapshot = {
   permissions: [
     {
       resource: { type: 'composite', id: 'salesOrders' },
-      actions: ['ledgerView'],
+      actions: ['ledgerView', 'view'],
+    },
+    {
+      resource: { type: 'page', id: 'salesOrders' },
+      actions: ['access'],
     },
   ],
 };

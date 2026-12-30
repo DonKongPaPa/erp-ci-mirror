@@ -29,6 +29,7 @@ import {
   ComboboxTrigger,
 } from '#components/ui/combobox';
 
+import { ArchivePickerFilter } from './filter-panel.js';
 import {
   personOptionLabel,
   usePersonOptions,
@@ -114,7 +115,11 @@ export function PersonSelect({
       {...props}
       value={value}
       onChange={(next) => {
-        setPicked(next === '' ? null : (rows.find((row) => row.userId === next) ?? null));
+        setPicked(
+          next === ''
+            ? null
+            : (rows.find((row) => row.userId === next) ?? null),
+        );
         onChange(next);
       }}
       validationError={validationError}
@@ -122,6 +127,53 @@ export function PersonSelect({
       loading={loading || (term.trim() !== '' && (items ?? []).length === 0)}
       loadError={error}
       onRetry={reload}
+      onSearch={setTerm}
+    />
+  );
+}
+
+/**
+ * 筛选面板里的选人：控件换成 ArchivePicker，人员仍走收窄的 `person-options`
+ * （先输入再搜索，不回邮箱、手机号与工号）；已选的人由 `selected` 回显姓名。
+ */
+export function PersonPickerFilter({
+  id = 'person-picker',
+  label,
+  values,
+  unit,
+  onChange,
+  enabled = true,
+  selected = [],
+}: {
+  readonly id?: string;
+  readonly label: string;
+  readonly values: readonly string[];
+  readonly unit: string;
+  readonly onChange: (values: readonly string[]) => void;
+  readonly enabled?: boolean;
+  readonly selected?: readonly SelectedPerson[];
+}): ReactElement {
+  const [term, setTerm] = useState('');
+  const { items } = usePersonOptions(enabled, term);
+  const choices = useMemo<SearchChoice[]>(() => {
+    const rows = new Map<string, PersonOption>();
+    for (const person of selected) {
+      rows.set(person.userId, selectedRow(person));
+    }
+    for (const row of items ?? []) rows.set(row.userId, row);
+    return [...rows.values()].map((row) => {
+      const text = personOptionLabel(row);
+      return { value: row.userId, label: text, search: text };
+    });
+  }, [items, selected]);
+  return (
+    <ArchivePickerFilter
+      id={id}
+      label={label}
+      values={values}
+      choices={choices}
+      unit={unit}
+      onChange={onChange}
       onSearch={setTerm}
     />
   );
@@ -227,7 +279,9 @@ export function PersonMultiSelect({
         filter={null}
         itemToStringLabel={(userId) => {
           const person = byValue.get(String(userId));
-          return person === undefined ? String(userId) : personOptionLabel(person);
+          return person === undefined
+            ? String(userId)
+            : personOptionLabel(person);
         }}
         multiple
         value={[...value]}
@@ -278,12 +332,18 @@ export function PersonMultiSelect({
             showTrigger={false}
           />
           {!ready && searchPrompt !== undefined ? (
-            <div role='status' className='px-2 py-1.5 text-sm text-muted-foreground'>
+            <div
+              role='status'
+              className='px-2 py-1.5 text-sm text-muted-foreground'
+            >
               {searchPrompt}
             </div>
           ) : null}
           {ready && loading ? (
-            <div role='status' className='px-2 py-1.5 text-sm text-muted-foreground'>
+            <div
+              role='status'
+              className='px-2 py-1.5 text-sm text-muted-foreground'
+            >
               {loadingLabel}
             </div>
           ) : null}
@@ -305,7 +365,9 @@ export function PersonMultiSelect({
                 return (
                   <ComboboxItem key={userId} value={userId}>
                     <span className='min-w-0 whitespace-normal break-words'>
-                      {person === undefined ? userId : personOptionLabel(person)}
+                      {person === undefined
+                        ? userId
+                        : personOptionLabel(person)}
                     </span>
                   </ComboboxItem>
                 );

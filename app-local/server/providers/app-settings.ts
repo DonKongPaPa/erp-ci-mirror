@@ -18,6 +18,8 @@ export const NOTIFICATION_RULES_CODE = 'notification.rules';
 export const PRECISION_QTY_CODE = 'precision.qty';
 export const PRECISION_PRICE_CODE = 'precision.price';
 export const DOC_PRINT_DEFAULTS_CODE = 'docPrint.defaultTemplates';
+/** R-132：给客户看的单据上的公司抬头与落款（名称 / 地址 / 电话 / 开户行 / 账号，五项都可空）。 */
+export const COMPANY_INFO_CODE = 'company.info';
 
 export const REMINDER_DAY_KEYS = [
   'salesDelivery',
@@ -131,6 +133,14 @@ export class PrecisionError extends Error {
 /** docType 路径段 → 内置模板编码；只存映射，不存模板内容。 */
 export type DefaultTemplates = Readonly<Record<string, string>>;
 
+/** R-132：公司信息五项都是字符串，未填就是空串；没有预置行。 */
+export const COMPANY_INFO_KEYS = ['name', 'address', 'phone', 'bankName', 'accountNo'] as const;
+export type CompanyInfoKey = (typeof COMPANY_INFO_KEYS)[number];
+export type CompanyInfo = Readonly<Record<CompanyInfoKey, string>>;
+export const EMPTY_COMPANY_INFO: CompanyInfo = {
+  name: '', address: '', phone: '', bankName: '', accountNo: '',
+};
+
 export interface AppSettingsService {
   reminderDays(): Promise<ReminderDays>;
   setReminderDays(value: ReminderDays, updatedById?: string): Promise<ReminderDays>;
@@ -138,6 +148,8 @@ export interface AppSettingsService {
   setPrecision(patch: Partial<Precision>, updatedById?: string): Promise<Precision>;
   defaultTemplates(): Promise<DefaultTemplates>;
   setDefaultTemplate(docType: string, templateCode: string, updatedById?: string): Promise<DefaultTemplates>;
+  companyInfo(): Promise<CompanyInfo>;
+  setCompanyInfo(patch: Partial<CompanyInfo>, updatedById?: string): Promise<CompanyInfo>;
   rules(): Promise<readonly NotificationRule[]>;
   createRule(input: {
     readonly docType: NotificationDocType;
@@ -172,6 +184,19 @@ const isReminderDays = (value: unknown): value is ReminderDays => {
 
 const isPrecisionValue = (value: unknown): value is number =>
   Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 6;
+
+function companyInfoOf(value: unknown): CompanyInfo {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { ...EMPTY_COMPANY_INFO };
+  }
+  const raw = value as Record<string, unknown>;
+  const result = { ...EMPTY_COMPANY_INFO };
+  for (const key of COMPANY_INFO_KEYS) {
+    const one = raw[key];
+    if (typeof one === 'string') result[key] = one;
+  }
+  return result;
+}
 
 const isDocType = (value: string): value is NotificationDocType =>
   (NOTIFICATION_DOC_TYPES as readonly string[]).includes(value);
@@ -272,6 +297,24 @@ export class DatabaseAppSettingsService implements AppSettingsService {
   ): Promise<DefaultTemplates> {
     const next = { ...(await this.defaultTemplates()), [docType]: templateCode };
     await this.write(DOC_PRINT_DEFAULTS_CODE, next, updatedById);
+    return next;
+  }
+
+  public async companyInfo(): Promise<CompanyInfo> {
+    return companyInfoOf(await this.read(COMPANY_INFO_CODE));
+  }
+
+  public async setCompanyInfo(
+    patch: Partial<CompanyInfo>,
+    updatedById?: string,
+  ): Promise<CompanyInfo> {
+    const current = await this.companyInfo();
+    const next = { ...current };
+    for (const key of COMPANY_INFO_KEYS) {
+      const value = patch[key];
+      if (value !== undefined) next[key] = value;
+    }
+    await this.write(COMPANY_INFO_CODE, next, updatedById);
     return next;
   }
 

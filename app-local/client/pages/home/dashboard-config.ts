@@ -7,11 +7,14 @@ import {
   Boxes,
   ClipboardCheck,
   ClipboardList,
+  Coins,
+  FileCheck2,
   FileText,
-  Handshake,
+  HandCoins,
   MessageSquareWarning,
   PackagePlus,
   ReceiptText,
+  RotateCcw,
   ShieldCheck,
   ShoppingCart,
   TrendingDown,
@@ -197,6 +200,8 @@ export const QUICK_ACTIONS: Readonly<Record<string, readonly QuickAction[]>> = {
   sales: [
     { id: 'newSalesOrder', titleKey: 'dashboard.quick.newSalesOrder', path: '/sales-orders', icon: ReceiptText, requirement: page('salesOrders') },
     { id: 'orderReview', titleKey: 'dashboard.quick.orderReview', path: '/order-ledger', icon: ClipboardCheck, requirement: page('orderLedger') },
+    // R-153：销售退货原本只在侧栏「物料与库存」分组里、需展开；首页磁贴让它不必展开分组就能看到。
+    { id: 'salesReturns', titleKey: 'dashboard.quick.salesReturns', path: '/sales-returns', icon: RotateCcw, requirement: page('salesReturns') },
   ],
   warehouse: [
     { id: 'inventoryInbound', titleKey: 'dashboard.quick.inventoryInbound', path: '/inbound-orders', icon: ACTION_ICONS.create, requirement: page('inboundOrders') },
@@ -204,7 +209,9 @@ export const QUICK_ACTIONS: Readonly<Record<string, readonly QuickAction[]>> = {
     { id: 'stocktaking', titleKey: 'dashboard.quick.stocktaking', path: '/stocktakings', icon: ClipboardList, requirement: page('stocktakings') },
   ],
   finance: [
-    { id: 'reconciliation', titleKey: 'dashboard.quick.reconciliation', path: '/finance-requests', icon: Handshake, requirement: page('financeRequests') },
+    { id: 'receivableRecons', titleKey: 'dashboard.quick.receivableRecons', path: '/receivable-recons', icon: HandCoins, requirement: page('receivableRecons') },
+    { id: 'payableRecons', titleKey: 'dashboard.quick.payableRecons', path: '/payable-recons', icon: Coins, requirement: page('payableRecons') },
+    { id: 'saleInvoiceRecords', titleKey: 'dashboard.quick.saleInvoiceRecords', path: '/sale-invoice-records', icon: FileCheck2, requirement: page('saleInvoiceRecords') },
     { id: 'expenses', titleKey: 'dashboard.quick.expenses', path: '/expenses', icon: Wallet, requirement: page('expenses') },
   ],
   planning: [
@@ -241,6 +248,8 @@ export const INVENTORY_SHORTCUTS: readonly InventoryShortcut[] = [
   { id: 'stock', path: '/stock', titleKey: 'navigation.stock', icon: Boxes, requirement: page('stock') },
   { id: 'stocktakings', path: '/stocktakings', titleKey: 'navigation.stocktakings', icon: ClipboardList, requirement: page('stocktakings') },
   { id: 'transfers', path: '/transfers', titleKey: 'navigation.transfers', icon: ArrowLeftRight, requirement: page('transfers') },
+  // R-153：仓管待过账退货单不再需要在侧栏深分组里找，也不再需要手输 /main/sales-returns。
+  { id: 'salesReturns', path: '/sales-returns', titleKey: 'navigation.salesReturns', icon: RotateCcw, requirement: page('salesReturns') },
   // R-086 第三批复刻（RS-HOM-003）：库存状态入口，跳物品列表并把筛选写进 URL。
   { id: 'stockBelowMin', path: '/items?stockStatus=belowMin', titleKey: 'dashboard.inventory.belowMin', icon: TrendingDown, requirement: page('items') },
   { id: 'stockAboveMax', path: '/items?stockStatus=aboveMax', titleKey: 'dashboard.inventory.aboveMax', icon: TrendingUp, requirement: page('items') },

@@ -19,7 +19,9 @@ import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
+import zhCN from '../../client/locales/zh-CN.js';
 import InspectionDetailPage from '../../client/pages/inspections/detail.js';
+import InspectionEditPage from '../../client/pages/inspections/edit.js';
 import InspectionNewPage from '../../client/pages/inspections/new.js';
 import InspectionsPage from '../../client/pages/inspections/index.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
@@ -55,14 +57,14 @@ const CASES = [
   },
   {
     scene: 'fqc',
-    path: 'inspections/source-production-receipts',
-    id: 'rk-1',
-    docNo: 'RK-20261204-0001',
+    path: 'inspections/source-fqc-work-orders',
+    id: 'wo-fqc-1',
+    docNo: 'GD-20261204-0002',
     option: {
-      id: 'rk-1', docNo: 'RK-20261204-0001', docDate: '2026-12-04',
-      warehouseName: 'Sample warehouse',
+      id: 'wo-fqc-1', docNo: 'GD-20261204-0002', status: 'completed',
+      product: { code: 'PRD-1', name: 'Sample product' },
     },
-    field: L.fields.stockDoc,
+    field: L.fields.source,
   },
   {
     scene: 'oqc',
@@ -89,7 +91,7 @@ function dispatch(call: ApiCall): unknown {
 }
 const getSession = vi.fn(async () => ({ data: null }));
 
-async function renderAt(route: string) {
+async function renderAt(route: string, locale: 'en-US' | 'zh-CN' = 'en-US') {
   permissions = admin;
   return renderWithApp(
     <AuthenticationProvider>
@@ -97,13 +99,14 @@ async function renderAt(route: string) {
         <Route path='/inspections' element={<InspectionsPage />}>
           <Route path='new' element={<InspectionNewPage />} />
           <Route path=':inspectionId' element={<InspectionDetailPage />} />
+          <Route path=':inspectionId/edit' element={<InspectionEditPage />} />
         </Route>
       </Routes>
     </AuthenticationProvider>,
     {
       route,
       namespace: packageMetadata.name,
-      namespaces: { [packageMetadata.name]: enUS },
+      namespaces: { [packageMetadata.name]: locale === 'zh-CN' ? zhCN : enUS },
       fetch: answerApi(api),
       services: (app) => {
         app.container.instance(authenticationClientToken, { getSession });
@@ -164,6 +167,21 @@ describe('三种场景的来源单据选择器', () => {
       expect(
         await screen.findByRole('columnheader', { name: L.fields.docNo }, WAIT),
       ).toBeVisible();
+      if (current.scene === 'fqc') {
+        const sourceType = screen.getByRole('combobox', { name: L.fields.sourceType });
+        expect(sourceType).toHaveTextContent(L.sourceKind.workOrder);
+        expect(sourceType).not.toHaveTextContent('work_order');
+        expect(screen.queryByText('production_receipt')).not.toBeInTheDocument();
+      }
+      if (current.scene !== 'oqc') {
+        const status = current.option.status;
+        expect(screen.queryByText(status)).not.toBeInTheDocument();
+        expect(
+          screen.getByText(
+            enUS.workOrders.status[status as keyof typeof enUS.workOrders.status],
+          ),
+        ).toBeVisible();
+      }
       await user.click(
         await screen.findByRole('button', {
           name: L.pickSource.replace('{{docNo}}', current.docNo),
@@ -185,6 +203,17 @@ describe('三种场景的来源单据选择器', () => {
       await user.click(
         await screen.findByRole('button', { name: L.actions.addLine }, WAIT),
       );
+      // R-070：手工加行的三个数量留空，保存前必须自己填。
+      for (const name of [
+        L.fields.receivedQtyLine,
+        L.fields.inspectionQtyLine,
+        L.fields.qualifiedQtyLine,
+      ]) {
+        fireEvent.change(
+          await screen.findByRole('textbox', { name: name.replace('{{n}}', '1') }, WAIT),
+          { target: { value: '1' } },
+        );
+      }
       await user.click(
         await screen.findByRole('button', { name: L.actions.save }, WAIT),
       );
@@ -194,4 +223,204 @@ describe('三种场景的来源单据选择器', () => {
       expect(created?.sourceId).not.toBe(current.docNo);
     });
   }
+
+  it('fqc 可切换来源类型到已过账生产入库单，标签随来源显示', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET inspections/source-production-receipts': () => pageOf([{
+        id: 'rk-1', docNo: 'RK-0001', docDate: '2026-12-04',
+        warehouseName: 'Sample warehouse',
+      }]),
+    };
+    await renderAt('/inspections/new?scene=fqc');
+    await user.click(await screen.findByRole('button', { name: L.actions.pickSource }, WAIT));
+    const sourceType = await screen.findByRole('combobox', { name: L.fields.sourceType }, WAIT);
+    expect(sourceType).toHaveTextContent(L.sourceKind.workOrder);
+    await user.click(sourceType);
+    await user.click(await screen.findByRole('option', {
+      name: L.sourceKind.productionReceipt,
+    }, WAIT));
+    expect(sourceType).toHaveTextContent(L.sourceKind.productionReceipt);
+    expect(sourceType).not.toHaveTextContent('production_receipt');
+    await user.click(await screen.findByRole('button', {
+      name: L.pickSource.replace('{{docNo}}', 'RK-0001'),
+    }, WAIT));
+    expect(
+      await screen.findByRole('textbox', { name: L.fields.stockDoc }, WAIT),
+    ).toHaveValue('RK-0001');
+    expect(screen.queryByDisplayValue('rk-1')).not.toBeInTheDocument();
+  });
+
+  it('fqc 来源类型与工单状态在中文界面也显示中文，不上屏原始键和枚举码', async () => {
+    const user = userEvent.setup();
+    await renderAt('/inspections/new?scene=fqc', 'zh-CN');
+    await user.click(
+      await screen.findByRole('button', { name: zhCN.inspections.actions.pickSource }, WAIT),
+    );
+    const sourceType = await screen.findByRole('combobox', {
+      name: zhCN.inspections.fields.sourceType,
+    }, WAIT);
+    expect(sourceType).toHaveTextContent(zhCN.inspections.sourceKind.workOrder);
+    expect(sourceType).not.toHaveTextContent('work_order');
+    expect(
+      screen.getByText(zhCN.workOrders.status.completed),
+    ).toBeVisible();
+    expect(screen.queryByText('completed')).not.toBeInTheDocument();
+    expect(screen.queryByText('work_order')).not.toBeInTheDocument();
+  });
+
+  it('fqc 编辑历史入库单来源的待检单时标签显示完工入库单号', async () => {
+    handlers = {
+      ...handlers,
+      'GET inspections/ins-hist': () => ({
+        ...inspectionOf('fqc', 'rk-1'),
+        id: 'ins-hist',
+        docNo: 'JY-HIST-0001',
+        stockDoc: { id: 'rk-1', docNo: 'RK-0001', status: 'posted' },
+      }),
+    };
+    await renderAt('/inspections/ins-hist/edit');
+    expect(
+      await screen.findByRole('textbox', { name: L.fields.stockDoc }, WAIT),
+    ).toHaveValue('RK-0001');
+    expect(
+      screen.queryByRole('textbox', { name: L.fields.workOrder }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('R-150：检验单选单弹窗点「筛选」不提交外层表单', () => {
+  const postCalls = () =>
+    api.mock.calls.filter(([call]) => call.method === 'POST' && call.path === 'inspections');
+
+  it('来源弹窗空表单：点「筛选」不触发外层校验，也不保存', async () => {
+    const user = userEvent.setup();
+    await renderAt('/inspections/new?scene=ipqc');
+    await user.click(await screen.findByRole('button', { name: L.actions.pickSource }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: L.pickSourceSearch }, WAIT),
+      'GD',
+    );
+    await user.click(await screen.findByRole('button', { name: enUS.erp.list.filters }, WAIT));
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'inspections/source-work-orders' &&
+              call.query?.q === 'GD',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(screen.queryByText(enUS.erp.form.required)).not.toBeInTheDocument();
+    expect(postCalls()).toEqual([]);
+  });
+
+  it('来源弹窗已选：点「筛选」不提交外层表单，已选来源不丢', async () => {
+    const user = userEvent.setup();
+    const current = CASES[0]!;
+    await renderAt('/inspections/new?scene=ipqc');
+    await user.click(await screen.findByRole('button', { name: L.actions.pickSource }, WAIT));
+    await user.click(
+      await screen.findByRole('button', {
+        name: L.pickSource.replace('{{docNo}}', current.docNo),
+      }, WAIT),
+    );
+    expect(await screen.findByDisplayValue(current.docNo, {}, WAIT)).toBeVisible();
+
+    await user.click(await screen.findByRole('button', { name: L.actions.pickSource }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: L.pickSourceSearch }, WAIT),
+      'GD',
+    );
+    await user.click(await screen.findByRole('button', { name: enUS.erp.list.filters }, WAIT));
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'inspections/source-work-orders' &&
+              call.query?.q === 'GD',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(postCalls()).toEqual([]);
+    expect(screen.queryByText(enUS.erp.form.required)).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: enUS.actions.close }));
+    expect(await screen.findByDisplayValue(current.docNo, {}, WAIT)).toBeVisible();
+  });
+
+  it('采购订单弹窗（IQC）空表单与已选：点「筛选」不提交外层表单', async () => {
+    const ORDER_OPTION = {
+      id: 'po1',
+      orderNo: 'PO-0001',
+      orderDate: '2026-11-27',
+      supplier: { name: 'Sample Supplier' },
+      lines: [{
+        itemId: 'i1',
+        item: { code: 'P1', name: 'Sample Part', unitCode: 'PCS' },
+        purchaseQty: 10,
+        receivedRemainQty: 8,
+      }],
+    };
+    handlers = {
+      ...handlers,
+      'GET inspections/order-options': () => pageOf([ORDER_OPTION]),
+    };
+    const user = userEvent.setup();
+    await renderAt('/inspections/new');
+    await user.click(await screen.findByRole('button', { name: L.actions.pickOrder }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: L.pickOrderSearch }, WAIT),
+      'PO',
+    );
+    await user.click(await screen.findByRole('button', { name: enUS.erp.list.filters }, WAIT));
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'inspections/order-options' &&
+              call.query?.q === 'PO',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(screen.queryByText(enUS.erp.form.required)).not.toBeInTheDocument();
+    expect(postCalls()).toEqual([]);
+    await user.click(
+      await screen.findByRole('button', {
+        name: L.pickOrder.replace('{{orderNo}}', ORDER_OPTION.orderNo),
+      }, WAIT),
+    );
+    expect(await screen.findByDisplayValue(ORDER_OPTION.orderNo, {}, WAIT)).toBeVisible();
+
+    await user.click(await screen.findByRole('button', { name: L.actions.pickOrder }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: L.pickOrderSearch }, WAIT),
+      'PO',
+    );
+    await user.click(await screen.findByRole('button', { name: enUS.erp.list.filters }, WAIT));
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.filter(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'inspections/order-options' &&
+              call.query?.q === 'PO',
+          ).length,
+        ).toBeGreaterThan(1),
+      WAIT,
+    );
+    expect(postCalls()).toEqual([]);
+    await user.click(await screen.findByRole('button', { name: enUS.actions.close }));
+    expect(await screen.findByDisplayValue(ORDER_OPTION.orderNo, {}, WAIT)).toBeVisible();
+  });
 });

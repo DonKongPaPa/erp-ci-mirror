@@ -60,7 +60,7 @@ async function seedRows(
   }
 }
 
-test('销售经窄读端点只回本客户的开票与收款，每行恰好四列；别客户的不出现', async ({ testApp }) => {
+test('销售经窄读端点只回本客户的开票与收款，每行恰好五列（多 isRefund）；别客户的不出现', async ({ testApp }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const mine = await createPartner(admin, { isCustomer: true });
   const theirs = await createPartner(admin, { isCustomer: true });
@@ -78,7 +78,10 @@ test('销售经窄读端点只回本客户的开票与收款，每行恰好四�
     const page = await jsonOf(response);
     expect(page.total, `${kind} 只回本客户的一条`).toBe(1);
     const row: Row = page.items[0]!;
-    expect(Object.keys(row).sort(), `${kind} 每行恰好四列`).toEqual(['amount', 'date', 'docNo', 'remark']);
+    expect(Object.keys(row).sort(), `${kind} 每行恰好五列：原四列 + isRefund`).toEqual([
+      'amount', 'date', 'docNo', 'isRefund', 'remark',
+    ]);
+    expect(row.isRefund, `${kind} 非退款行 isRefund=false`).toBe(false);
     expect(row.remark).toBe('编造本客户备注');
     expect(row.amount).toBe(kind === 'income' ? 8 : 9);
     expect(String(row.docNo)).toMatch(kind === 'income' ? /^INCM-/u : /^[A-Z]+-/u);

@@ -5,6 +5,7 @@ import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Link, useParams } from 'react-router';
 
+import { DetailFields } from '#components/erp/detail';
 import { RouteDialog } from '#components/route-dialog';
 import { dateTimeText } from '#lib/format';
 import { useRouteOverlay } from '#components/use-route-overlay';
@@ -20,11 +21,13 @@ import {
   type FeedbackFormValues,
 } from './FeedbackSheetForm.js';
 import { FQC_RESOURCE } from './page-id.js';
+import { FeedbackProgressDetails } from './progress.js';
 import { feedbackErrorText } from './reasons.js';
 
 /**
- * 详情与编辑。只持「提交反馈」的人进不来：看到一句说明，不发业务请求，也没有会落库的按钮。
- * 原文只读，更正走备注；改字段与丢弃只在 `maintain` 且端点算出的 `canEdit` / `canDiscard` 为真时出现。
+ * 详情与编辑。持「维护反馈单」的人可以改字段与丢弃；只持「提交反馈」的人打开的是
+ * 自己那张单的只读详情（按建单人本人判），没有会落库的按钮。两个动作都没有时只看到一句说明。
+ * 原文只读，更正走备注。
  */
 export default function FeedbackDetailPage(): ReactElement {
   const { t } = useTranslation();
@@ -44,6 +47,7 @@ function FeedbackDetailSheet(): ReactElement {
   const { close } = useRouteOverlay();
   const client = useMemo(() => new FeedbackClient(api), [api]);
   const maintain = useCan({ resource: FQC_RESOURCE, action: 'maintain' });
+  const submit = useCan({ resource: FQC_RESOURCE, action: 'submit' });
 
   const [item, setItem] = useState<FeedbackRow>();
   const [error, setError] = useState<string>();
@@ -52,13 +56,16 @@ function FeedbackDetailSheet(): ReactElement {
   /** 详情每次真正换成新数据就自增；表单以它为 key，状态跟着新详情重建。 */
   const [formVersion, setFormVersion] = useState(0);
 
+  const permissionsReady = !maintain.isPending && !submit.isPending;
+  const allowed = permissionsReady && (maintain.can || submit.can);
+
   const load = useCallback(
-    () => client.get(feedbackId),
-    [client, feedbackId],
+    () => (maintain.can ? client.get(feedbackId) : client.mineDetail(feedbackId)),
+    [client, feedbackId, maintain.can],
   );
 
   useEffect(() => {
-    if (!maintain.can) return;
+    if (!allowed) return;
     let active = true;
     load().then(
       (result) => {
@@ -74,7 +81,7 @@ function FeedbackDetailSheet(): ReactElement {
     return () => {
       active = false;
     };
-  }, [load, maintain.can, reloadToken, t]);
+  }, [allowed, load, reloadToken, t]);
 
   const onSave = async (values: FeedbackFormValues): Promise<void> => {
     if (!item) return;
@@ -110,12 +117,12 @@ function FeedbackDetailSheet(): ReactElement {
   // 页面模块已随入口包就绪；占位只在权限判定与详情读取中出现，高度接近表单即可，不撑满视口。
   return (
     <>
-      {maintain.isPending ? (
+      {!permissionsReady ? (
         <p role='status' className='flex items-center gap-2 text-sm'>
           <Loader2 className='size-4 animate-spin' />
           {t('feedbacks.loading')}
         </p>
-      ) : !maintain.can ? (
+      ) : !allowed ? (
         <p role='status' className='text-sm text-muted-foreground'>
           {t('feedbacks.detailNoAccess')}
         </p>
@@ -132,6 +139,68 @@ function FeedbackDetailSheet(): ReactElement {
             <Skeleton className='h-4 w-2/3' />
           </div>
         )
+      ) : !maintain.can ? (
+        <div className='flex flex-col gap-4'>
+          {error ? (
+            <Alert variant='destructive' role='alert'>
+              <AlertTriangle className='size-4' />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
+          <div className='flex flex-wrap items-center gap-2'>
+            <StatusBadge tone={item.status === 'open' ? 'info' : 'neutral'} size='sm'>
+              {t(`feedbacks.status.${item.status}`)}
+            </StatusBadge>
+            <span className='text-xs text-muted-foreground'>
+              {dateTimeText(item.createdAt, locale)}
+            </span>
+          </div>
+          <FeedbackProgressDetails progress={item.progress} locale={locale} />
+          <DetailFields
+            fields={[
+              { label: t('feedbacks.form.customerName'), value: item.customerName },
+              { label: t('feedbacks.form.productName'), value: item.productName },
+              { label: t('feedbacks.form.model'), value: item.model },
+              { label: t('feedbacks.form.batchNo'), value: item.batchNo },
+              {
+                label: t('feedbacks.form.bizDocType'),
+                value: item.bizDocType
+                  ? t(`feedbacks.bizDocTypes.${item.bizDocType}`, {
+                      defaultValue: item.bizDocType,
+                    })
+                  : null,
+              },
+              { label: t('feedbacks.form.bizDocNo'), value: item.bizDocNo },
+              {
+                label: t('feedbacks.form.content'),
+                value: (
+                  <p className='whitespace-pre-wrap leading-6'>{item.content}</p>
+                ),
+                wide: true,
+              },
+            ]}
+          />
+          {item.attachments.length > 0 ? (
+            <ul className='flex flex-wrap gap-3 text-sm'>
+              {item.attachments.map((file) => (
+                <li key={file.id}>
+                  {file.purgedAt ? (
+                    <span className='text-muted-foreground'>
+                      {file.filename} ·{' '}
+                      {t('feedbacks.attachmentPurged', {
+                        date: dateTimeText(file.purgedAt, locale),
+                      })}
+                    </span>
+                  ) : (
+                    <a className='underline' href={file.url}>
+                      {file.filename}
+                    </a>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       ) : (
         <div className='flex flex-col gap-4'>
           {error ? (

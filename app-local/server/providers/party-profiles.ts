@@ -134,6 +134,29 @@ export interface CustomerListRow {
   readonly updatedAt: string;
 }
 
+/**
+ * R-028 售后加片：只持 customers.viewContacts 时列表与详情共用的裁剪形状。
+ * 只有客户标识、编码、名称、联系人的四列与地址；不含任何被裁掉的档案字段。
+ */
+export interface CustomerNarrowContact {
+  readonly name: string;
+  readonly title: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+}
+
+export interface CustomerNarrowAddress {
+  readonly address: string;
+}
+
+export interface CustomerNarrowRow {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly contacts: readonly CustomerNarrowContact[];
+  readonly addresses: readonly CustomerNarrowAddress[];
+}
+
 export interface CustomerDetailView {
   readonly id: string;
   readonly code: string;
@@ -970,6 +993,136 @@ class CustomerService {
       })),
       total,
     };
+  }
+
+  /**
+   * R-028 售后加片：只读联系方式的窄列表。
+   * 只查 id/code/name 与联系人、地址两类小表；非 q 的档案筛选一律不按它过滤，
+   * 既避免把被裁字段变成可探测的条件，也与界面（窄模式不画筛选）一致。
+   */
+  public async listContacts(query: CustomerListQuery): Promise<{
+    readonly items: readonly CustomerNarrowRow[];
+    readonly total: number;
+  }> {
+    const knex = await this.knex();
+    const base = knex('customers as c')
+      .join('business_entities as e', 'e.id', 'c.entity_id')
+      .select('c.id as id', 'c.code as code', 'e.name as name');
+    termFilters(base, { name: 'e', code: 'c' }, query.q);
+    const total = await countOf(base);
+    const { start, take } = pageOf(query);
+    const rows = (await base
+      .clone()
+      .orderBy('c.code', 'asc')
+      .limit(take)
+      .offset(start)) as readonly { readonly id: string; readonly code: string; readonly name: string }[];
+    const ids = rows.map((row) => row.id);
+    const emptyContacts = new Map<string, CustomerNarrowContact[]>();
+    const emptyAddresses = new Map<string, CustomerNarrowAddress[]>();
+    const [contacts, addresses] = ids.length === 0
+      ? [emptyContacts, emptyAddresses] as const
+      : await Promise.all([
+          this.narrowContactsOf(knex, ids),
+          this.narrowAddressesOf(knex, ids),
+        ]);
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        code: row.code,
+        name: row.name,
+        contacts: contacts.get(row.id) ?? [],
+        addresses: addresses.get(row.id) ?? [],
+      })),
+      total,
+    };
+  }
+
+  /** R-028 售后加片：只读联系方式的窄详情；客户不存在返回 undefined。 */
+  public async detailContacts(id: string): Promise<CustomerNarrowRow | undefined> {
+    const knex = await this.knex();
+    const row = (await knex('customers as c')
+      .join('business_entities as e', 'e.id', 'c.entity_id')
+      .where('c.id', '=', id)
+      .select('c.id as id', 'c.code as code', 'e.name as name')
+      .first()) as { readonly id: string; readonly code: string; readonly name: string } | undefined;
+    if (row === undefined) return undefined;
+    const [contacts, addresses] = await Promise.all([
+      this.narrowContactsOf(knex, [row.id]),
+      this.narrowAddressesOf(knex, [row.id]),
+    ]);
+    return {
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      contacts: contacts.get(row.id) ?? [],
+      addresses: addresses.get(row.id) ?? [],
+    };
+  }
+
+  private async narrowContactsOf(
+    knex: Knex,
+    ids: readonly string[],
+  ): Promise<Map<string, CustomerNarrowContact[]>> {
+    const rows = (await knex('contacts')
+      .where('owner_type', '=', 'customer')
+      .whereIn('owner_id', ids)
+      .select(
+        'owner_id as owner_id',
+        'id as id',
+        'name as name',
+        'title as title',
+        'phone as phone',
+        'email as email',
+        'is_primary as is_primary',
+      )
+      .orderBy('owner_id', 'asc')
+      .orderBy('is_primary', 'desc')
+      .orderBy('id', 'asc')) as readonly {
+        readonly owner_id: string;
+        readonly name: string;
+        readonly title: string | null;
+        readonly phone: string | null;
+        readonly email: string | null;
+      }[];
+    const grouped = new Map<string, CustomerNarrowContact[]>();
+    for (const row of rows) {
+      const list = grouped.get(row.owner_id) ?? [];
+      list.push({
+        name: row.name,
+        title: row.title ?? null,
+        phone: row.phone ?? null,
+        email: row.email ?? null,
+      });
+      grouped.set(row.owner_id, list);
+    }
+    return grouped;
+  }
+
+  private async narrowAddressesOf(
+    knex: Knex,
+    ids: readonly string[],
+  ): Promise<Map<string, CustomerNarrowAddress[]>> {
+    const rows = (await knex('customer_addresses')
+      .whereIn('customer_id', ids)
+      .select(
+        'customer_id as customer_id',
+        'id as id',
+        'address as address',
+        'is_default as is_default',
+      )
+      .orderBy('customer_id', 'asc')
+      .orderBy('is_default', 'desc')
+      .orderBy('id', 'asc')) as readonly {
+        readonly customer_id: string;
+        readonly address: string;
+      }[];
+    const grouped = new Map<string, CustomerNarrowAddress[]>();
+    for (const row of rows) {
+      const list = grouped.get(row.customer_id) ?? [];
+      list.push({ address: row.address });
+      grouped.set(row.customer_id, list);
+    }
+    return grouped;
   }
 
   public async options(query: PartyOptionsQuery): Promise<{

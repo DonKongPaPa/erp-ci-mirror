@@ -70,17 +70,26 @@ const approved = {
   ],
   status: 'approved',
   approvalId: 'a1',
+  approvalStatus: 'approved',
   requestedByUserId: 'u1',
   requestId: 'req-1',
   createdAt: CREATED,
   decidedAt: CREATED,
+  appliedAt: CREATED,
   applicant: { userId: 'u1', name: 'Sample Applicant' },
+};
+const legacyApproved = {
+  ...approved,
+  id: 'c-legacy',
+  appliedAt: null,
 };
 const requested = {
   ...approved,
   id: 'c2',
   status: 'requested',
-  approvalId: null,
+  approvalId: 'a2',
+  approvalStatus: 'submitted',
+  appliedAt: null,
 };
 
 /** 申请更正的选择项：标签给人看，原始值自动带进「改前」。 */
@@ -131,6 +140,7 @@ async function renderAt(
               correction={{
                 docType: 'purchaseOrders',
                 docId: 'o1',
+                status: 'ordered',
                 editable: false,
                 fields: correctionFields,
               }}
@@ -144,7 +154,63 @@ async function renderAt(
           element={
             <DocumentPage
               title='PO-2'
-              correction={{ docType: 'purchaseOrders', docId: 'o2', editable: true }}
+              correction={{
+                docType: 'purchaseOrders',
+                docId: 'o2',
+                status: 'ordered',
+                editable: true,
+                fields: correctionFields,
+              }}
+            >
+              <p>body content</p>
+            </DocumentPage>
+          }
+        />
+        <Route
+          path='/doc-no-fields'
+          element={
+            <DocumentPage
+              title='PO-3'
+              correction={{
+                docType: 'purchaseOrders',
+                docId: 'o3',
+                status: 'ordered',
+                editable: false,
+              }}
+            >
+              <p>body content</p>
+            </DocumentPage>
+          }
+        />
+        <Route
+          path='/doc-status'
+          element={
+            <DocumentPage
+              title='PO-4'
+              correction={{
+                docType: 'purchaseOrders',
+                docId: 'o4',
+                status: 'cancelled',
+                editable: false,
+                fields: correctionFields,
+              }}
+            >
+              <p>body content</p>
+            </DocumentPage>
+          }
+        />
+        <Route
+          path='/doc-unsupported'
+          element={
+            <DocumentPage
+              title='QT-1'
+              correction={{
+                docType: 'quotations',
+                docId: 'q1',
+                status: 'confirmed',
+                editable: false,
+                fields: correctionFields,
+              }}
             >
               <p>body content</p>
             </DocumentPage>
@@ -157,7 +223,13 @@ async function renderAt(
               <CorrectionReadyProbe docId='o1' />
               <DocumentPage
                 title='PO-1'
-                correction={{ docType: 'purchaseOrders', docId: 'o1', editable: true }}
+                correction={{
+                  docType: 'purchaseOrders',
+                  docId: 'o1',
+                  status: 'ordered',
+                  editable: true,
+                  fields: correctionFields,
+                }}
               >
                 <p>body content</p>
               </DocumentPage>
@@ -218,6 +290,30 @@ describe('发起更正对话框 (R-080)', () => {
 
   it('单据还能直接改时不显示按钮', async () => {
     await renderAt('/doc-editable', full);
+    expect(await screen.findByText('body content', {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByTestId('correction-request-button'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('没有可更正字段时不显示按钮（没传 fields 的页面自然收口）', async () => {
+    await renderAt('/doc-no-fields', full);
+    expect(await screen.findByText('body content', {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByTestId('correction-request-button'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('状态不在白名单时不显示按钮', async () => {
+    await renderAt('/doc-status', full);
+    expect(await screen.findByText('body content', {}, WAIT)).toBeVisible();
+    expect(
+      screen.queryByTestId('correction-request-button'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('不支持的单据类型即使有字段与权限也不显示按钮', async () => {
+    await renderAt('/doc-unsupported', full);
     expect(await screen.findByText('body content', {}, WAIT)).toBeVisible();
     expect(
       screen.queryByTestId('correction-request-button'),
@@ -333,8 +429,95 @@ describe('单据详情的更正标注 (R-080)', () => {
     expect(
       screen.getByText(new RegExp(enUS.documentCorrections.changed, 'u')),
     ).toBeVisible();
+    expect(screen.getByText(enUS.documentCorrections.records.applied)).toBeVisible();
     expect(document.body.textContent).not.toMatch(/@/u);
     expect(document.body.textContent).not.toMatch(/1[3-9]\d{9}/u);
+  });
+
+  it('appliedAt 为空的旧记录显示「仅记录，未改单据」', async () => {
+    answer = (call) =>
+      call.path === 'document-corrections' && call.method === 'GET'
+        ? { items: [legacyApproved], total: 1, page: 1, pageSize: 20 }
+        : new Response(null, { status: 404 });
+    await renderAt('/doc', full);
+    expect(
+      await screen.findByText(enUS.documentCorrections.records.recordOnly, {}, WAIT),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(enUS.documentCorrections.records.applied),
+    ).not.toBeInTheDocument();
+  });
+
+  it('单据详情同时列出当前用户的在途申请（申请中 + 撤回申请），已通过仍显示已回写', async () => {
+    getSession.mockImplementation(async () => ({
+      data: { user: { id: 'u1' }, session: { id: 's1' } },
+    }));
+    const mineRequested = {
+      ...requested,
+      reason: '待批的更正原因',
+      applicant: { userId: 'u1', name: 'Sample Applicant' },
+    };
+    const otherRequested = {
+      ...requested,
+      id: 'c3',
+      reason: '别人的在途更正',
+      requestedByUserId: 'u2',
+      applicant: { userId: 'u2', name: 'Other Applicant' },
+    };
+    answer = (call) => {
+      if (call.path === 'document-corrections' && call.method === 'GET') {
+        if (call.query?.status === 'requested')
+          return {
+            items: [mineRequested, otherRequested],
+            total: 2,
+            page: 1,
+            pageSize: 100,
+          };
+        if (call.query?.status === 'approved')
+          return { items: [approved], total: 1, page: 1, pageSize: 100 };
+      }
+      if (
+        call.path === 'document-corrections/c2/withdraw' &&
+        call.method === 'POST'
+      )
+        return { data: { ...mineRequested, status: 'withdrawn' } };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/doc', full, zhCN);
+
+    expect(
+      await screen.findByTestId('correction-in-flight-status', {}, WAIT),
+    ).toHaveTextContent(zhCN.documentCorrections.status.requested);
+    expect(screen.getByText('待批的更正原因')).toBeVisible();
+    expect(screen.queryByText('别人的在途更正')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('correction-in-flight-status')).toHaveLength(1);
+    expect(screen.getByTestId('correction-applied')).toHaveTextContent(
+      zhCN.documentCorrections.records.applied,
+    );
+
+    const user = userEvent.setup();
+    const button = await screen.findByTestId(
+      'correction-withdraw-button',
+      {},
+      WAIT,
+    );
+    await user.click(button);
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    await user.type(
+      within(dialog).getByTestId('void-reason-input'),
+      '填错了，撤回',
+    );
+    await user.click(within(dialog).getByTestId('void-reason-confirm'));
+    await waitFor(
+      () =>
+        expect(callsTo('document-corrections/c2/withdraw')).toContainEqual(
+          expect.objectContaining({
+            method: 'POST',
+            json: { reason: '填错了，撤回' },
+          }),
+        ),
+      WAIT,
+    );
   });
 
   it('草稿态没有已通过的更正时，「更正记录」整块不渲染（连空表都不留）', async () => {
@@ -418,6 +601,7 @@ describe('更正申请列表与详情 (R-080)', () => {
     const panel = await screen.findByTestId('correction-detail', {}, WAIT);
     await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
     expect(screen.getByText(approved.reason)).toBeVisible();
+    expect(screen.getByText(enUS.documentCorrections.records.applied)).toBeVisible();
     expect(screen.getByText(/OldText.*NewText/u)).toBeVisible();
     expect(screen.getByText('a1')).toBeVisible();
     expect(screen.getByText('processing')).toBeVisible();
@@ -452,6 +636,74 @@ describe('更正申请列表与详情 (R-080)', () => {
     ).toBeVisible();
     expect(document.body.textContent).not.toContain(
       'The requested record was not found.',
+    );
+  });
+
+  it('申请人自己的未处理更正显示「撤回申请」并发送 POST withdraw', async () => {
+    getSession.mockImplementation(async () => ({
+      data: { user: { id: 'u1' }, session: { id: 's1' } },
+    }));
+    answer = (call) => {
+      if (call.path === 'document-corrections' && call.method === 'GET')
+        return { items: [requested], total: 1, page: 1, pageSize: 20 };
+      if (call.path === 'document-corrections/c2/withdraw' && call.method === 'POST')
+        return { data: { ...requested, status: 'withdrawn' } };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/document-corrections?tab=submitted', full);
+    const user = userEvent.setup();
+    const button = await screen.findByTestId('correction-withdraw-button', {}, WAIT);
+    await user.click(button);
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    const input = within(dialog).getByTestId('void-reason-input');
+    await user.type(input, '填错了，撤回');
+    await user.click(within(dialog).getByTestId('void-reason-confirm'));
+    await waitFor(
+      () =>
+        expect(callsTo('document-corrections/c2/withdraw')).toContainEqual(
+          expect.objectContaining({
+            method: 'POST',
+            json: { reason: '填错了，撤回' },
+          }),
+        ),
+      WAIT,
+    );
+  });
+
+  it('不是本人提交或审批已有人处理时，不显示「撤回申请」', async () => {
+    getSession.mockImplementation(async () => ({
+      data: { user: { id: 'u2' }, session: { id: 's2' } },
+    }));
+    answer = (call) =>
+      call.path === 'document-corrections' && call.method === 'GET'
+        ? { items: [requested], total: 1, page: 1, pageSize: 20 }
+        : new Response(null, { status: 404 });
+    await renderAt('/document-corrections?tab=submitted', viewOnly);
+    const link = await screen.findByTestId('correction-link', {}, WAIT);
+    expect(link).toBeVisible();
+    expect(
+      screen.queryByTestId('correction-withdraw-button'),
+    ).not.toBeInTheDocument();
+
+    getSession.mockImplementation(async () => ({
+      data: { user: { id: 'u1' }, session: { id: 's1' } },
+    }));
+    answer = (call) =>
+      call.path === 'document-corrections' && call.method === 'GET'
+        ? {
+            items: [{ ...requested, approvalStatus: 'processing' }],
+            total: 1,
+            page: 1,
+            pageSize: 20,
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/document-corrections?tab=submitted', full);
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByTestId('correction-withdraw-button'),
+        ).not.toBeInTheDocument(),
+      WAIT,
     );
   });
 });

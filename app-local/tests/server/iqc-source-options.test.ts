@@ -217,11 +217,12 @@ test('OQC 来源窄读：只列已过账的销售出库，客户只回名字', a
   }
 }, 60_000);
 
-test('授权：选来源 = 建检验单，仓管没有 create 拿不到三个窄读', async ({ testApp }) => {
+test('授权：选来源 = 建检验单，仓管没有 create 拿不到四个窄读', async ({ testApp }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const keeper = await makeRoleUser(admin, testApp, 'srckeeper', 'warehouse');
   for (const path of [
-    'source-work-orders', 'source-production-receipts', 'source-sales-issues',
+    'source-work-orders', 'source-fqc-work-orders',
+    'source-production-receipts', 'source-sales-issues',
   ]) {
     const response = await keeper.session.fetch(`/inspections/${path}`);
     expect(response.status, `${path} 不该给仓管`).toBe(403);

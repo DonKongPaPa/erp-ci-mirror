@@ -105,9 +105,10 @@ test('财务拿不到销售订单的列表与详情，窄读只有八列头与�
     expect(Object.keys(row), `${key} 不该出现在窄读响应里`).not.toContain(key);
   }
   expect(Object.keys(row.customer as Row).sort()).toEqual(['code', 'id', 'name']);
+  // 退款与退货腿片：订单响应多 refundedAmount（退款合计），窄读只多这一列。
   expect(Object.keys(row).sort()).toEqual([
     'customer', 'customerId', 'id', 'invoicedAmount', 'orderDate', 'orderNo',
-    'payableTotal', 'receivedAmount', 'status',
+    'payableTotal', 'receivedAmount', 'refundedAmount', 'status',
   ]);
 
   for (const path of [

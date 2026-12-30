@@ -230,8 +230,13 @@ describe('R-101 打样页：筛选等于高级搜索', () => {
     expect(within(card).getByText('华东精工材料（样例）')).toBeVisible();
     expect(within(card).queryByText('供应商')).toBeNull();
     const actions = within(card).getByTestId('dense-card-actions');
-    expect(actions).toHaveClass('min-h-10', 'min-w-10');
-    expect(actions).toHaveClass('[&_button]:min-h-10');
+    expect(actions).toHaveClass(
+      'min-h-[var(--card-action-target)]',
+      'min-w-[var(--card-action-target)]',
+    );
+    expect(actions).toHaveClass(
+      '[&_button]:min-h-[var(--card-action-target)]',
+    );
     // 手机卡片是三张以上依次排；第一屏能看到的张数要靠浏览器量，jsdom 没有布局，不在这里断言。
     expect(
       screen.getAllByTestId(/^order-card-/u).length,

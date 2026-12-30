@@ -19,7 +19,9 @@ import {
 import { Hono, type Context } from 'hono';
 
 import {
+  CUSTOMER_DOC_PRINT_TYPES,
   PRINT_DOC_TYPES,
+  type CustomerDocPrintPath,
   type PrintDocTypePath,
   type StockPrintDocTypePath,
 } from '../doc-print-resources.js';
@@ -40,12 +42,17 @@ import {
 } from '../providers/app-settings.js';
 import { operationLogCallOf } from '../helpers/operation-log-call.js';
 import {
+  CustomerDocParam,
   DefaultTemplatesResultSchema,
   DocPrintTemplatesSchema,
   PrintDataSchema,
   PrintDocParam,
   PrintMarkSchema,
   PrintWorkOrderDataSchema,
+  QuotationPrintDataSchema,
+  SalesIssueDocLookupParam,
+  SalesIssueDocLookupSchema,
+  SalesOrderPrintDataSchema,
   SetDefaultTemplateBody,
 } from './doc-print-schemas.js';
 
@@ -132,26 +139,24 @@ function actorOf(context: PrintContext): string {
   return session.user.id;
 }
 
-type StockPrintConfig = {
-  readonly resource: string;
-  readonly reason: PrintDocReason;
-  readonly action: 'print';
-};
+type PrintMarkTarget =
+  | { readonly kind: 'stock'; readonly resource: string; readonly reason: PrintDocReason; readonly docNo: string }
+  | { readonly kind: 'customer'; readonly resource: string; readonly customerKind: 'quotation' | 'sales_order'; readonly id: string };
 
-function configOf(context: PrintContext): {
-  readonly config: StockPrintConfig;
-  readonly docNo: string;
-} {
-  const docType = context.req.param('docType');
+function configOf(context: PrintContext): PrintMarkTarget {
+  const docType = context.req.param('docType') ?? '';
+  const target = context.req.param('docNo') ?? '';
   const config = PRINT_DOC_TYPES[docType as PrintDocTypePath];
-  // 工单打印没有痕迹列：mark 只认三种库存单据。
-  if (config === undefined || config.action !== 'print') {
-    throw ruleError(new DocPrintRuleError('doc-type-invalid', docType));
+  if (config !== undefined && config.action === 'print') {
+    return { kind: 'stock', resource: config.resource, reason: config.reason, docNo: target };
   }
-  return {
-    config,
-    docNo: context.req.param('docNo') ?? '',
-  };
+  // R-132：客户单据的 print-mark 沿用同一个路径段，只是目标是单据 id 而不是单号。
+  const customer = CUSTOMER_DOC_PRINT_TYPES[docType as CustomerDocPrintPath];
+  if (customer !== undefined) {
+    return { kind: 'customer', resource: customer.resource, customerKind: customer.kind, id: target };
+  }
+  // 工单打印没有痕迹列：mark 只认三种库存单据与两张客户单据。
+  throw ruleError(new DocPrintRuleError('doc-type-invalid', docType));
 }
 
 /**
@@ -257,7 +262,9 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             const data = await service.read(context.req.param('docNo') ?? '', config.reason, withPrice);
             // 按默认模板的 maxLines 截断明细；默认不存在时用第一张内置模板。
             const maxLines = maxLinesOf(docType, await settings.defaultTemplates());
-            return context.json({ ...data, lines: data.lines.slice(0, maxLines) });
+            // R-132：销售出库单落款改用公司信息 + 发货人；内部领用与采购入库模板不动。
+            const company = docType === 'sales-issue' ? { company: await settings.companyInfo() } : {};
+            return context.json({ ...data, lines: data.lines.slice(0, maxLines), ...company });
           } catch (error) {
             throw ruleError(error);
           }
@@ -268,6 +275,91 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     readRoute('/doc-print/internal-use/:docNo', 'internal-use', 'getInternalUsePrintData', 'Print data of one internal issue');
     readRoute('/doc-print/sales-issue/:docNo', 'sales-issue', 'getSalesIssuePrintData', 'Print data of one sales issue');
     readRoute('/doc-print/purchase-receipt/:docNo', 'purchase-receipt', 'getPurchaseReceiptPrintData', 'Print data of one purchase receipt');
+
+    // 小修片 A 第 5 条：销售没有库存单据读授权，订单详情要一个只回出库单号的窄读出口。
+    router.get(
+      '/doc-print/sales-issue-doc/:orderId',
+      describeRoute({
+        tags: ['Document print'],
+        summary: 'Find the latest posted sales issue document number of a sales order',
+        description:
+          'Requires docPrintSalesIssue.print. Returns only the document number of the latest posted sales issue of that sales order, or null when none exists; no lines, prices or other document data.',
+        operationId: 'getSalesIssueDoc',
+        responses: {
+          '200': objectResponse(SalesIssueDocLookupSchema, 'The posted sales issue document number, or null'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      apiValidator('param', SalesIssueDocLookupParam),
+      async (context) => {
+        await authorizePrint(
+          context,
+          PRINT_DOC_TYPES['sales-issue'].resource,
+          'print',
+        );
+        const docNo = await service.salesIssueDocNo(context.req.param('orderId') ?? '');
+        return context.json({ docNo });
+      },
+    );
+
+    // R-132：给客户看的报价单与销售订单打印数据；只回白名单字段，先授权后读内容。
+    router.get(
+      '/doc-print/quotation/:id',
+      describeRoute({
+        tags: ['Document print'],
+        summary: 'Customer print data of one quotation',
+        description:
+          'Requires docPrintQuotation.print. Returns only customer-facing fields: company information, document number and dates, customer name and document contact fields when present, lines, totals, remark, handler name and the voided flag. Never returns costs, stock, internal status codes, creator accounts or other documents.',
+        operationId: 'getQuotationPrintData',
+        responses: {
+          '200': objectResponse(QuotationPrintDataSchema, 'The customer-ready quotation'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      apiValidator('param', CustomerDocParam),
+      async (context) => {
+        await authorizePrint(context, 'docPrintQuotation', 'print');
+        try {
+          const company = await settings.companyInfo();
+          return context.json(await service.readQuotation(context.req.param('id') ?? '', company));
+        } catch (error) {
+          throw ruleError(error);
+        }
+      },
+    );
+
+    router.get(
+      '/doc-print/sales-order/:id',
+      describeRoute({
+        tags: ['Document print'],
+        summary: 'Customer print data of one sales order',
+        description:
+          'Requires docPrintSalesOrder.print. Returns only customer-facing fields: company information, order number and date, customer name and order contact fields when present, lines joined with item name / specification / unit, three totals, remark, handler name and the voided flag. Never returns costs, stock satisfaction, internal status codes, creator accounts or other documents.',
+        operationId: 'getSalesOrderPrintData',
+        responses: {
+          '200': objectResponse(SalesOrderPrintDataSchema, 'The customer-ready sales order'),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      apiValidator('param', CustomerDocParam),
+      async (context) => {
+        await authorizePrint(context, 'docPrintSalesOrder', 'print');
+        try {
+          const company = await settings.companyInfo();
+          return context.json(await service.readSalesOrder(context.req.param('id') ?? '', company));
+        } catch (error) {
+          throw ruleError(error);
+        }
+      },
+    );
 
     // RS-MFG-012：工单打印沿用 workOrders.view，只读版式，没有价格与打印痕迹。
     router.get(
@@ -316,14 +408,17 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       apiValidator('param', PrintDocParam),
       async (context) => {
         // docType 非法先回 404，不给内容；合法时再按对应资源授权。
-        const { config, docNo } = configOf(context);
-        await authorizePrint(context, config.resource, 'print');
+        const target = configOf(context);
+        await authorizePrint(context, target.resource, 'print');
         try {
-          return context.json(
-            await service.mark(
-              docNo, config.reason, actorOf(context), operationLogCallOf(context), config.resource),
-            201,
-          );
+          const actor = actorOf(context);
+          const log = operationLogCallOf(context);
+          const marked = target.kind === 'stock'
+            ? await service.mark(target.docNo, target.reason, actor, log, target.resource)
+            : target.customerKind === 'quotation'
+              ? await service.markQuotation(target.id, actor, log)
+              : await service.markSalesOrder(target.id, actor, log);
+          return context.json(marked, 201);
         } catch (error) {
           throw ruleError(error);
         }

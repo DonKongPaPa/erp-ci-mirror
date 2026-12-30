@@ -17,7 +17,7 @@ import {
  *            派单规则只读类别与责任部门；不写
  * - `handle` 五张表都读；初筛表只改三列；工单建行与改判时改类别、严重度；确认记录建行。
  *            读不是可选的：响应里的 `review` 要读刚写的那一行，派单还要读最近一次确认记录
- * - `intake` 两张表各建一行（消息表十六列），另给初筛表逐列的修改权，不读。
+ * - `intake` 两张表各建一行（消息表十九列），另给初筛表逐列的修改权，不读。
  *            工单表的建已收掉：投递不建单，已有的投递权限集要由 upgrade-r003
  *            把 `fqcTickets` 从 scopes 里删掉，否则整条授权会被跳过、投递被拒
  * - `ticket` 处理工单：工单表全列读；改经办人、处理说明、重开次数、责任部门、关闭时间
@@ -76,7 +76,8 @@ const INTAKE_SCREENING_UPDATE_FIELDS = [
 ] as const;
 
 /**
- * 「查看」读消息表的九列：迁移 202611220001 的十一列去掉发件人姓名与联系方式。
+ * 「查看」读消息表的十一列：迁移 202611220001 的十一列去掉发件人姓名与联系方式，
+ * 再按 R-026 第二片加上业务单据类型与业务单号。
  * 这两列只给持「处理」的人；带「查看」范围的查询从 SQL 的 select 里就没有它们。
  */
 const VIEW_MESSAGE_READ_FIELDS = [
@@ -87,17 +88,20 @@ const VIEW_MESSAGE_READ_FIELDS = [
   'rawContentType',
   'receivedAt',
   'status',
+  'bizDocType',
+  'bizDocNo',
   'createdAt',
   'updatedAt',
 ] as const;
 
-/** 「提交反馈」读消息表的十九列：全部二十一列去掉 `note` 与 `discardedBy`。 */
+/** 「提交反馈」读消息表的二十二列：全部二十四列去掉 `note` 与 `discardedBy`。 */
 const SUBMIT_MESSAGE_READ_FIELDS = [
   'id',
   'channel',
   'externalId',
   'senderName',
   'senderContact',
+  'senderGroupId',
   'content',
   'rawContentType',
   'receivedAt',
@@ -106,6 +110,8 @@ const SUBMIT_MESSAGE_READ_FIELDS = [
   'productName',
   'model',
   'batchNo',
+  'bizDocType',
+  'bizDocNo',
   'attachmentIds',
   'ownerId',
   'discardedAt',
@@ -115,7 +121,7 @@ const SUBMIT_MESSAGE_READ_FIELDS = [
 ] as const;
 
 /**
- * 「提交反馈」建消息表的十七列：全部二十一列去掉 `note` 与丢弃的三列；
+ * 「提交反馈」建消息表的二十列：全部二十四列去掉 `note` 与丢弃的三列；
  * 其中 `ownerId` 由服务端写。`content` 等原文列在建列里 —— 提交本来就要写原文。
  */
 const SUBMIT_MESSAGE_CREATE_FIELDS = [
@@ -124,6 +130,7 @@ const SUBMIT_MESSAGE_CREATE_FIELDS = [
   'externalId',
   'senderName',
   'senderContact',
+  'senderGroupId',
   'content',
   'rawContentType',
   'receivedAt',
@@ -132,23 +139,27 @@ const SUBMIT_MESSAGE_CREATE_FIELDS = [
   'productName',
   'model',
   'batchNo',
+  'bizDocType',
+  'bizDocNo',
   'attachmentIds',
   'ownerId',
   'createdAt',
   'updatedAt',
 ] as const;
 
-/** 「投递」建消息表的十六列：提交反馈的十七列再去掉 `ownerId`（机器入口没有提交人）。 */
+/** 「投递」建消息表的十九列：提交反馈的二十列再去掉 `ownerId`（机器入口没有提交人）。 */
 const INTAKE_MESSAGE_CREATE_FIELDS = SUBMIT_MESSAGE_CREATE_FIELDS.filter(
   (field) => field !== 'ownerId',
 );
 
-/** 「维护反馈单」改消息表的十一列：表单字段、附件、备注、状态与丢弃的三列。 */
+/** 「维护反馈单」改消息表的十三列：表单字段、附件、备注、状态与丢弃的三列。 */
 const MAINTAIN_MESSAGE_UPDATE_FIELDS = [
   'customerName',
   'productName',
   'model',
   'batchNo',
+  'bizDocType',
+  'bizDocNo',
   'attachmentIds',
   'note',
   'status',

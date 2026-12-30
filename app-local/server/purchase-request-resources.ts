@@ -25,23 +25,32 @@ const orderLineTitle = title('authorization.purchaseOrders.tables.lines');
 
 /** 与接口契约的 PurchaseRequest 窄列一致；不含 createdById、电话、邮箱。 */
 const REQUEST_READ = [
-  'id', 'docNo', 'requestDate', 'departmentId', 'requesterUserId',
+  'id', 'docNo', 'requestDate',
+  // R-130 补记：需求日期（可空）。
+  'requiredDate',
+  'departmentId', 'requesterUserId',
   'projectCode', 'customText1', 'customText2', 'description', 'status',
   'approvalId', 'convertedOrderId', 'totalQty', 'estimatedTotal',
   // R-019 波 3 加片二：转出请购单的缺料回链列。
   'shortageQueryId',
+  // R-130 第一片：来源销售订单的窄引用。
+  'salesOrderId',
   'createdAt', 'updatedAt',
 ] as const;
 const REQUEST_CREATE = [...REQUEST_READ, 'createdById'] as const;
 const REQUEST_UPDATE = [
-  'requestDate', 'departmentId', 'requesterUserId', 'projectCode',
+  'requestDate', 'requiredDate', 'departmentId', 'requesterUserId', 'projectCode',
   'customText1', 'customText2', 'description', 'status', 'approvalId',
-  'convertedOrderId', 'totalQty', 'estimatedTotal', 'updatedAt',
+  'convertedOrderId', 'totalQty', 'estimatedTotal', 'salesOrderId', 'updatedAt',
 ] as const;
 const LINE_READ = [
   'id', 'requestId', 'itemId', 'qty', 'expectedPrice', 'expectedAmount',
+  // R-130 第一片：这一行对应的来源销售订单行。
+  'salesOrderLineId',
 ] as const;
-const LINE_CREATE = ['requestId', 'itemId', 'qty', 'expectedPrice', 'expectedAmount'] as const;
+const LINE_CREATE = [
+  'requestId', 'itemId', 'qty', 'expectedPrice', 'expectedAmount', 'salesOrderLineId',
+] as const;
 
 /** 转出来的订单草稿：采购随后按既有流程补供应商与价格。 */
 const CONVERT_ORDER_CREATE = [

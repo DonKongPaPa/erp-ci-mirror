@@ -4,6 +4,7 @@ import {
   isUniqueConstraintViolation,
   type DatabaseConnection,
   type DatabaseManager,
+  type RepositoryPolicy,
 } from '@nocobase/db';
 import {
   createServiceToken,
@@ -14,6 +15,19 @@ import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
 
 import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
+import { approvalsServiceToken, type ApprovalRow, type ApprovalsService } from '../approvals-service.js';
+import { approverResolutionServiceToken, type ApproverResolutionService } from './approver-resolution.js';
+import {
+  APPROVAL_COLUMN,
+  approvalFieldsOf,
+  approvalStatusOf,
+  recordStockApprovalSubmitted,
+  recordStockDocApprovalFinal,
+  stockApprovalSnapshot,
+  userNameOf,
+  type StockApprovalFields,
+  type StockDocApprovalFinalEvent,
+} from './stock-approval.js';
 
 import { legacyLinksOf, type LegacyDocLinkView } from '../legacy-doc-links.js';
 import {
@@ -126,6 +140,8 @@ export type StockRuleCode =
   | 'source-line-invalid'
   | 'source-qty-exceeds'
   | 'source-not-allowed'
+  // R-119 第二片：公开建单 / 改单不得写入系统来源类型或系统来源字段。
+  | 'source-system-reserved'
   | 'taker-required'
   | 'partner-mismatch'
   | 'line-price-invalid'
@@ -133,7 +149,15 @@ export type StockRuleCode =
   | 'dict-code-invalid'
   | 'person-invalid'
   | 'receipt-no-good'
-  | 'receipt-exceed-good';
+  | 'receipt-exceed-good'
+  // R-119 第二片：手工新建的其他出库先审批后过账。
+  | 'approval-scope-invalid'
+  | 'approval-required'
+  | 'approval-not-approved'
+  | 'approval-rejected'
+  | 'approval-pending'
+  | 'approval-approved'
+  | 'approval-failed';
 
 export class StockRuleError extends Error {
   public constructor(
@@ -147,6 +171,42 @@ export class StockRuleError extends Error {
 
 function fail(code: StockRuleCode, detail?: string): never {
   throw new StockRuleError(code, detail);
+}
+
+interface ApprovalScopeRow {
+  readonly doc_type: string;
+  readonly reason: string;
+  readonly stocktaking_id: string | null;
+  readonly transfer_doc_id: string | null;
+  readonly outsourcing_order_id: string | null;
+  readonly source_type: string | null;
+  readonly source_system: string | null;
+}
+
+/**
+ * R-119 第二片：只管手工新建、原因为其他出库的出库单。
+ * 盘点 / 调拨 / 委外 / 旧数据导入带来的 other_out 各有系统写入的来源标记，不走审批。
+ * 注意：source_type 可由公开请求写入，不能当豁免依据；委外只认 outsourcing_order_id。
+ */
+function isManualOtherOutRow(row: ApprovalScopeRow): boolean {
+  return row.doc_type === 'out' &&
+    row.reason === 'other_out' &&
+    (row.stocktaking_id === null || row.stocktaking_id === undefined) &&
+    (row.transfer_doc_id === null || row.transfer_doc_id === undefined) &&
+    (row.outsourcing_order_id === null || row.outsourcing_order_id === undefined) &&
+    String(row.source_system ?? '') !== 'legacy';
+}
+
+async function assertApprovalForPost(
+  knex: Knex,
+  approvalRef: string | null,
+): Promise<void> {
+  if (approvalRef === null || approvalRef === '') fail('approval-required');
+  const status = await approvalStatusOf(knex, approvalRef, true);
+  if (status === 'approved') return;
+  if (status === 'rejected' || status === 'returned') fail('approval-rejected');
+  if (status === 'submitted' || status === 'processing') fail('approval-not-approved');
+  fail('approval-required');
 }
 
 /**
@@ -219,6 +279,22 @@ export type SourceType =
   | 'workOrder';
 export type WarehouseStatus = 'active' | 'inactive';
 
+/** 服务到服务调用的审批授权：端点已对库存过账动作授权，这里只补建单所需的库范围。 */
+const INTERNAL_APPROVAL_POLICY: RepositoryPolicy = {
+  read: true,
+  create: true,
+  update: true,
+  delete: false,
+};
+
+/** R-119 第二片：过账闸门的调用来源。 */
+export interface PostOptions {
+  /** 操作人是管理员（root / unrestricted 权限集）时直通审批闸门。 */
+  readonly directPost?: boolean;
+  /** 系统内部冲回单（FQC 完工入库作废冲回）不经过审批闸门。 */
+  readonly systemGenerated?: boolean;
+}
+
 export interface WarehouseRecord {
   readonly id: string;
   readonly code: string;
@@ -260,7 +336,7 @@ export interface StockDocLineRecord {
   readonly taxIncludedAmount?: number | null;
 }
 
-export interface StockDocRecord {
+export interface StockDocRecord extends StockApprovalFields {
   readonly id: string;
   readonly docNo: string;
   readonly docType: DocType;
@@ -489,6 +565,8 @@ export interface CreateDocInput extends DocExtraInput {
   readonly remark?: string;
   readonly sourceType?: SourceType;
   readonly sourceId?: string;
+  /** R-119 第二片：导入工具建单时写来源标记（source_system，目前用 legacy）；普通建单不带。 */
+  readonly sourceSystem?: string;
   readonly lines: readonly StockLineInput[];
 }
 export interface UpdateDocInput extends DocExtraInput {
@@ -557,7 +635,17 @@ export interface StockMutations {
     op?: OperationContext,
     /** R-117 特批：必须带原因，留痕由 recordOperation 在同一事务里守。 */
     waiver?: { readonly reason: string },
+    options?: PostOptions,
   ): Promise<StockDocRecord>;
+  /** R-119 第二片：手工新建的其他出库提交审批（写审批单标识并建审批单）。 */
+  submitApproval(
+    id: string,
+    byUserId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<StockDocRecord>;
+  /** R-119 第二片：审批终态在转移事务里给业务单补一条审批通过 / 驳回记录。 */
+  onApprovalFinal(event: StockDocApprovalFinalEvent): Promise<void>;
   void(
     id: string,
     byUserId: string,
@@ -1286,12 +1374,11 @@ interface SourcePriceRow {
 
 /**
  * R-020 验收标准 5：从订单生成的草稿要带入订单行的价格。
- * 出入库表单选行只带 sourceId 与行的 itemId/qty，不带单价、税率写的是统一默认值；
- * 服务端按源单行补齐并覆盖价格三键，让两条建单路径产生的行逐字段一致。
- * 只对「只给了税率、没给单价」的表单选行生效；订单详情生成路径已算好的价格原样保留，
- * 不带任何价格键的老请求也不动。匹配键用 itemId，与 assertSourceRules 的来源校验同一口径；
- * 订单本身不许重复物料。价格从库里读、客户端改不了，窄读端点仍不带价格；
- * 单据读的价格裁剪仍走 stockPriceView。
+ * 出入库表单选行只带 sourceId 与行的 itemId/qty，单价、税率界面没填时省略键或发 null；
+ * 服务端把缺键与 null 都当「没给」，按源单行补齐并覆盖价格三键，让两条建单路径产生的行逐字段一致。
+ * 任一单价已经给了（订单详情生成路径已算好的价格、手工填价）原样保留。匹配键用 itemId，
+ * 与 assertSourceRules 的来源校验同一口径；订单本身不许重复物料。价格从库里读、客户端改不了，
+ * 窄读端点仍不带价格；单据读的价格裁剪仍走 stockPriceView。
  */
 async function pricedLinesFromSource(
   knex: Knex,
@@ -1308,11 +1395,12 @@ async function pricedLinesFromSource(
     .select('item_id', 'price', 'tax_rate', 'tax_excluded_price')
     .where({ order_id: input.sourceId });
   const byItem = new Map(rows.map((row) => [row.item_id, row]));
+  const given = (value: unknown): boolean => value !== undefined && value !== null;
   return input.lines.map((line) => {
     const source = byItem.get(line.itemId);
-    // 表单选行的形状：有税率、两个单价都没给。别的形状（服务端已定价、老客户端）不碰。
-    if (source === undefined || line.taxRate === undefined ||
-        line.taxIncludedPrice !== undefined || line.taxExcludedPrice !== undefined) return line;
+    // 表单选行的形状：两个单价都没给（缺键或 null）。任一单价已经给了或不是订单来源不碰。
+    if (source === undefined || given(line.taxIncludedPrice) || given(line.taxExcludedPrice))
+      return line;
     const hasPrice = source.price !== null && source.price !== undefined;
     const hasTaxRate = source.tax_rate !== null && source.tax_rate !== undefined;
     return {
@@ -1516,7 +1604,10 @@ export class DatabaseStockReader implements StockReader {
       .where({ doc_id: id })
       .orderBy('id', 'asc');
     const refs = await refsOf(knex, [row]);
-    const doc = docView(row, lines, refs, withPrice);
+    const doc = {
+      ...docView(row, lines, refs, withPrice),
+      ...(await approvalFieldsOf(knex, id)),
+    };
     const domain = row.doc_type === 'in' ? 'stock_in' : 'stock_out';
     return {
       ...doc,
@@ -1575,6 +1666,8 @@ export class DatabaseStockMutations implements StockMutations {
     private readonly codes: CodeService,
     private readonly docFiles: DocFiles,
     private readonly productUnits: Pick<ProductUnitsMutations, 'bindReceipt' | 'assertCodesReceivable'>,
+    private readonly approvals: ApprovalsService,
+    private readonly approvers: ApproverResolutionService,
   ) {}
 
   private async knex(tx?: DatabaseConnection): Promise<Knex> {
@@ -1778,6 +1871,7 @@ export class DatabaseStockMutations implements StockMutations {
           remark: input.remark ?? '',
           source_type: sourceType ?? null,
           source_id: sourceId ?? null,
+          ...(input.sourceSystem === undefined ? {} : { source_system: input.sourceSystem }),
           created_by_id: byUserId,
           doc_date: input.docDate ?? today(),
           partner_id: input.partnerId ?? null,
@@ -1863,7 +1957,15 @@ export class DatabaseStockMutations implements StockMutations {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
       // 先看单据状态，再校验内容：已过账的草稿无论带什么内容都回 doc-not-draft。
-      await this.requireDraft(knex, id);
+      const currentState = await this.requireDraft(knex, id);
+      // R-119 第二片：审批中与已通过的其他出库草稿锁改（驳回后才放回可改）。
+      if (isManualOtherOutRow(currentState)) {
+        const approvalStatus = await approvalStatusOf(knex, currentState.approval_ref);
+        if (approvalStatus === 'submitted' || approvalStatus === 'processing') {
+          fail('approval-pending');
+        }
+        if (approvalStatus === 'approved') fail('approval-approved');
+      }
       validateDoc(input);
       // RS-INV-002：显式手填时改草稿的单号；勾选（或缺省）时忽略传入的 docNo，原号不动。
       const handDocNo = handDocNoOf(input);
@@ -2003,10 +2105,20 @@ export class DatabaseStockMutations implements StockMutations {
     op?: OperationContext,
     /** R-117 特批：只由持窄动作的端点传入，必须带原因，落库前写操作记录。 */
     waiver?: { readonly reason: string },
+    options?: PostOptions,
   ): Promise<StockDocRecord> {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireDraft(knex, id);
+      // R-119 第二片：手工新建的其他出库必须审批通过才能过账；管理员直通，
+      // 系统生成的其他出库由来源标记排除在外，不必走到这里。
+      if (
+        isManualOtherOutRow(header) &&
+        options?.directPost !== true &&
+        options?.systemGenerated !== true
+      ) {
+        await assertApprovalForPost(knex, header.approval_ref);
+      }
       // R1：销售出库过账必须有来源销售订单，而且订单还在可发货状态。
       if (header.reason === 'sales_issue') {
         if (header.source_type !== 'sales_order' || header.source_id === null) {
@@ -2118,12 +2230,114 @@ export class DatabaseStockMutations implements StockMutations {
       await syncOrderProgress(knex, header);
       // R-094：委外来源单据过账时按行核对上限并推进委外单状态，同事务回滚。
       await syncOutsourcingProgress(knex, header, lines);
+      // R-119 第二片：管理员直通一张审批中的其他出库时，同事务结束未完成审批。
+      if (options?.directPost === true) {
+        await this.abortOpenApproval(
+          tx, knex, header.approval_ref, byUserId, op, '管理员直通',
+        );
+      }
       await logOperation(knex, op, {
         docType: 'stockDocs', docId: id, docNo: String(header.doc_no), action: 'post',
         changeSummary: { changed: [{ field: 'status', before: 'draft', after: 'posted' }] },
       });
       return await this.detailIn(tx, id, true, this.docFiles);
     });
+  }
+
+  /**
+   * R-119 第二片：手工新建的其他出库提交审批。
+   * 锁定单据行后检查状态、解析审批人（部门主管链，回落 root）、建审批单并写审批单标识；
+   * 同一张单的并发提交串行化，只有一次会建单。
+   */
+  public async submitApproval(
+    id: string,
+    byUserId: string,
+    transaction?: DatabaseConnection,
+    op?: OperationContext,
+  ): Promise<StockDocRecord> {
+    return await this.inTransaction(transaction, async (tx) => {
+      const knex = await this.knex(tx);
+      const header = await this.requireDraft(knex, id);
+      if (!isManualOtherOutRow(header)) fail('approval-scope-invalid');
+      const currentStatus = await approvalStatusOf(knex, header.approval_ref);
+      if (currentStatus === 'submitted' || currentStatus === 'processing') {
+        fail('approval-pending');
+      }
+      if (currentStatus === 'approved') fail('approval-approved');
+
+      const actorName = op?.actor.actorName ?? (await userNameOf(knex, byUserId)) ?? byUserId;
+      const approvers = await this.approvers.resolveApplicantDepartment(tx, byUserId);
+      if (approvers.length === 0) fail('approval-failed');
+      const snapshot = await stockApprovalSnapshot(
+        knex, id, header, approvers, actorName, dayString, num,
+      );
+
+      let approvalRef = '';
+      try {
+        const approval = await this.approvals.create({
+          collectionName: 'stockDocs',
+          dataKey: id,
+          workflowKey: 'stock_doc_other_out',
+          data: snapshot,
+          submit: true,
+        }, {
+          id: byUserId,
+          name: actorName,
+          ...(op?.requestId === undefined ? {} : { requestId: op.requestId }),
+        }, INTERNAL_APPROVAL_POLICY, tx, false);
+        approvalRef = approval.id;
+      } catch (error) {
+        if (error instanceof StockRuleError) throw error;
+        fail('approval-failed', error instanceof Error ? error.message : String(error));
+      }
+
+      await knex('stock_docs').where({ id }).update({
+        [APPROVAL_COLUMN]: approvalRef,
+        updated_at: new Date(),
+      });
+      await recordStockApprovalSubmitted(
+        knex, op, byUserId, actorName, id, String(header.doc_no), approvalRef,
+      );
+      return await this.detailIn(tx, id, true, this.docFiles);
+    });
+  }
+
+  /** R-119 第二片：审批终态在转移事务里补一条操作记录（通过 / 驳回）。 */
+  public async onApprovalFinal(event: StockDocApprovalFinalEvent): Promise<void> {
+    const tx = event.transactionHandle as DatabaseConnection;
+    const knex = await this.knex(tx);
+    await recordStockDocApprovalFinal(knex, event);
+  }
+
+  /**
+   * R-119 第二片：作废 / 管理员直通时结束仍挂在这张单上的未完成审批。
+   * 同一事务里由审批服务 abort：轮次与待办收场、审批单进终态 aborted，
+   * 审批人不能再批；已终态（approved/rejected/returned）不动。
+   */
+  private async abortOpenApproval(
+    tx: DatabaseConnection,
+    knex: Knex,
+    approvalRef: string | null,
+    byUserId: string,
+    op: OperationContext | undefined,
+    reason: string,
+  ): Promise<boolean> {
+    if (approvalRef === null || approvalRef === '') return false;
+    const status = await approvalStatusOf(knex, approvalRef, true);
+    if (status !== 'draft' && status !== 'submitted' && status !== 'processing') return false;
+    const found = await tx.repository<ApprovalRow>('approvals')
+      .withPolicy(INTERNAL_APPROVAL_POLICY)
+      .findOne({ filter: { id: approvalRef } });
+    if (found === null || found === undefined || typeof found.id !== 'string') return false;
+    const approval = found as ApprovalRow;
+    const actorName = op?.actor.actorName ?? await userNameOf(knex, byUserId) ?? byUserId;
+    await this.approvals.abort(
+      approval,
+      { id: byUserId, name: actorName, ...(op === undefined ? {} : { requestId: op.requestId }) },
+      reason,
+      tx,
+    );
+    return true;
   }
 
   public async void(
@@ -2136,6 +2350,12 @@ export class DatabaseStockMutations implements StockMutations {
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireVoidable(knex, id);
+      await this.abortOpenApproval(
+        tx, knex, header.approval_ref, byUserId, op,
+        reason === undefined || reason.trim() === ''
+          ? '出库单作废'
+          : `出库单作废：${reason.trim()}`,
+      );
       if (header.status === 'posted') {
         // 加片二：带 FQC 的已过账完工入库作废必须冲回库存与流水，不能只翻状态放回占用。
         // 照 R-020 加片三的做法生成一张反向出库单走过账，fqcInspectionId 留在原单上。
@@ -2150,7 +2370,7 @@ export class DatabaseStockMutations implements StockMutations {
         });
         await this.post(String(reverse.id), byUserId, tx, op === undefined ? undefined : {
           ...op, generatedReason: `FQC 完工入库作废冲回生成（${id}）`,
-        });
+        }, undefined, { systemGenerated: true });
       }
       await knex('stock_docs').where({ id }).update({
         status: 'void',
@@ -2170,14 +2390,24 @@ export class DatabaseStockMutations implements StockMutations {
     knex: Knex,
     id: string,
   ): Promise<{
-    doc_no: string; status: string; reason: string; fqc_inspection_id: string | null;
+    doc_no: string;
+    status: string;
+    reason: string;
+    fqc_inspection_id: string | null;
+    approval_ref: string | null;
   }> {
     const result = await knex.raw<{
       rows?: readonly {
-        doc_no: string; status: string; reason: string; fqc_inspection_id: string | null;
+        doc_no: string;
+        status: string;
+        reason: string;
+        fqc_inspection_id: string | null;
+        approval_ref: string | null;
       }[];
     }>(
-      `select doc_no, status, reason, fqc_inspection_id from stock_docs where id = ? for update`,
+      `select doc_no, status, reason, fqc_inspection_id,
+              ${APPROVAL_COLUMN} as approval_ref
+         from stock_docs where id = ? for update`,
       [id],
     );
     const row = result.rows?.[0];
@@ -2203,6 +2433,13 @@ export class DatabaseStockMutations implements StockMutations {
     reason: string;
     source_type: string | null;
     source_id: string | null;
+    doc_date: string | Date | null;
+    remark: string;
+    approval_ref: string | null;
+    stocktaking_id: string | null;
+    transfer_doc_id: string | null;
+    outsourcing_order_id: string | null;
+    source_system: string | null;
     taker_department_id: string | null;
     taker_user_id: string | null;
     work_order_id: string | null;
@@ -2216,6 +2453,13 @@ export class DatabaseStockMutations implements StockMutations {
         reason: string;
         source_type: string | null;
         source_id: string | null;
+        doc_date: string | Date | null;
+        remark: string;
+        approval_ref: string | null;
+        stocktaking_id: string | null;
+        transfer_doc_id: string | null;
+        outsourcing_order_id: string | null;
+        source_system: string | null;
         taker_department_id: string | null;
         taker_user_id: string | null;
         work_order_id: string | null;
@@ -2223,6 +2467,9 @@ export class DatabaseStockMutations implements StockMutations {
       }[];
     }>(
       `select doc_no, doc_type, status, reason, source_type, source_id,
+              doc_date, remark, ${APPROVAL_COLUMN} as approval_ref,
+              stocktaking_id, transfer_doc_id,
+              outsourcing_order_id, source_system,
               taker_department_id, taker_user_id, work_order_id, oqc_inspection_id
          from stock_docs where id = ? for update`,
       [id],
@@ -2300,7 +2547,10 @@ export class DatabaseStockMutations implements StockMutations {
       .where({ doc_id: id })
       .orderBy('id', 'asc');
     const refs = await refsOf(knex, [row]);
-    const doc = docView(row, lines, refs, withPrice);
+    const doc = {
+      ...docView(row, lines, refs, withPrice),
+      ...(await approvalFieldsOf(knex, id)),
+    };
     return docFiles === undefined
       ? doc
       : { ...doc, files: await docFiles.filesOf(knex, 'stock_doc', id) };
@@ -2326,6 +2576,8 @@ export default class InventoryProvider extends ServiceProvider<Application> {
       return new DatabaseStockMutations(
         database, codes, this.app.container.resolve(docFilesToken),
         this.app.container.resolve(productUnitsToken),
+        this.app.container.resolve(approvalsServiceToken),
+        this.app.container.resolve(approverResolutionServiceToken),
       );
     });
   }

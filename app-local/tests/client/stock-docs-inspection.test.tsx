@@ -203,3 +203,91 @@ describe('R-070 入库建单带检验单', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('R-150：检验单弹窗点「筛选」不提交外层表单', () => {
+  async function choosePurchaseReceipt(
+    user: ReturnType<typeof userEvent.setup>,
+  ): Promise<void> {
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    await user.click(
+      await screen.findByRole('combobox', { name: enUS.stockDocs.fields.reason }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('option', { name: enUS.stockDocs.reasons.purchase_receipt }, WAIT),
+    );
+  }
+
+  it('空表单：检验单弹窗点「筛选」不触发外层校验，也不保存', async () => {
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', keeper);
+    await choosePurchaseReceipt(user);
+    await user.click(
+      await screen.findByRole('button', { name: enUS.stockDocs.pickInspection }, WAIT),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: enUS.stockDocs.pickInspectionSearch }, WAIT),
+      'JY-20261128',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'inspections/receivable-options' &&
+              call.query?.q === 'JY-20261128',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(screen.queryByText('Required.')).not.toBeInTheDocument();
+    expect(calls('POST', 'stock-docs')).toEqual([]);
+  });
+
+  it('已选检验单：点「筛选」不提交外层表单，已填内容不丢', async () => {
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', keeper);
+    await choosePurchaseReceipt(user);
+    await user.click(
+      await screen.findByRole('button', { name: enUS.stockDocs.pickInspection }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('button', {
+        name: enUS.stockDocs.pickInspectionLine.replace('{{docNo}}', receivable.docNo),
+      }, WAIT),
+    );
+    expect(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+    ).toHaveValue('7');
+
+    await user.click(
+      await screen.findByRole('button', { name: enUS.stockDocs.pickInspection }, WAIT),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: enUS.stockDocs.pickInspectionSearch }, WAIT),
+      'JY-20261128',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'inspections/receivable-options' &&
+              call.query?.q === 'JY-20261128',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(calls('POST', 'stock-docs')).toEqual([]);
+    expect(screen.queryByText('Required.')).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+    ).toHaveValue('7');
+  });
+});

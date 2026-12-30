@@ -98,6 +98,9 @@ const ROLE_ENTRIES = [
   ['演示 · 仓管', 'Warehouse keeper'],
   ['演示 · 采购', 'Purchasing'],
   ['演示 · 销售', 'Sales'],
+  ['演示 · 售后', 'After-sales'],
+  ['演示 · 财务', 'Finance'],
+  ['演示 · 计划', 'Planning'],
   ['演示 · 工艺', 'Craft'],
   ['演示 · 生产', 'Production'],
 ] as const;

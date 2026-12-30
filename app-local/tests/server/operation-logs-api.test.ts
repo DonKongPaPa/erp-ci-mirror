@@ -5,6 +5,7 @@ import {
   DEFAULT_ADMIN_CREDENTIALS,
   signIn,
 } from '@nocobase/app-plugin-authentication/testing';
+import type { DatabaseConnection } from '@nocobase/db';
 import { expect } from 'vitest';
 
 import { createAppTest } from '../helpers/test-app.js';
@@ -43,6 +44,61 @@ async function countLogs(connection: DatabaseConnection): Promise<number> {
   // 测试数据量很小，直接数行；避开 kysely count 的方言细节。
   const rows = await connection.query.selectFrom('operationLogs').selectAll().execute();
   return rows.length;
+}
+
+interface InsertLogInput {
+  readonly id: string;
+  readonly at: string;
+  readonly actorId?: string;
+  readonly actorName?: string;
+  readonly docType?: string;
+  readonly docId?: string | null;
+  readonly docNo?: string | null;
+  readonly action?: string;
+  readonly changeSummary?: unknown;
+  readonly reason?: string | null;
+  readonly requestId?: string;
+}
+
+async function insertLog(
+  connection: DatabaseConnection,
+  input: InsertLogInput,
+): Promise<void> {
+  await connection.query
+    .insertInto('operationLogs')
+    .values({
+      id: input.id,
+      at: input.at,
+      actorId: input.actorId ?? 'u1',
+      actorName: input.actorName ?? 'Fixture Operator',
+      docType: input.docType ?? 'purchaseOrders',
+      docId: input.docId ?? 'doc-1',
+      docNo: input.docNo ?? null,
+      action: input.action ?? 'submit',
+      changeSummary:
+        input.changeSummary === undefined ? null : JSON.stringify(input.changeSummary),
+      reason: input.reason ?? null,
+      requestId: input.requestId ?? `req-${input.id}`,
+    })
+    .execute();
+}
+
+async function queryItems(
+  session: {
+    fetch: (path: string, init?: RequestInit) => Promise<Response>;
+  },
+  query: string,
+): Promise<Row[]> {
+  const response = await session.fetch(`/operation-logs/query?${query}`, {
+    method: 'GET',
+  });
+  expect(response.status, `查询 ${query}：${await response.clone().text()}`).toBe(200);
+  const body = await jsonOf(response);
+  return body.items as Row[];
+}
+
+function idsOf(items: readonly Row[]): string[] {
+  return items.map((item) => String(item.id));
 }
 
 it('同事务：成功多一行且字段对应，业务在提交前抛错则一行不多', async ({ testApp, connection }) => {
@@ -224,4 +280,133 @@ it('OperationLog 形状：actor 只有两个键；没有 PATCH / DELETE 端点',
     const byId = await admin.fetch('/operation-logs/doc/items/item-shape', { method });
     expect([403, 404, 405], `${method} 不可删记录`).toContain(byId.status);
   }
+});
+
+it('全局查询时间范围：from / to 精确到秒，止点含该秒内全部记录', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  await insertLog(connection, { id: 'sec-before', at: '2026-01-15T01:59:59.999Z' });
+  await insertLog(connection, { id: 'sec-at', at: '2026-01-15T02:00:00.000Z' });
+  await insertLog(connection, { id: 'sec-mid', at: '2026-01-15T02:00:00.500Z' });
+  await insertLog(connection, { id: 'sec-next', at: '2026-01-15T02:00:01.000Z' });
+
+  const query = new URLSearchParams({
+    from: '2026-01-15T10:00:00+08:00',
+    to: '2026-01-15T10:00:00+08:00',
+    pageSize: '100',
+  }).toString();
+  const ids = idsOf(await queryItems(admin, query));
+  expect(ids, '止点 10:00:00 含 .000 与 .500，不含前一秒与下一秒').toEqual(
+    expect.arrayContaining(['sec-at', 'sec-mid']),
+  );
+  expect(ids).not.toContain('sec-before');
+  expect(ids).not.toContain('sec-next');
+});
+
+it('全局查询时间范围：to=YYYY-MM-DD 含该天全天（Asia/Shanghai 自然日）', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  await insertLog(connection, { id: 'day-prev', at: '2026-01-15T15:59:59.999Z' });
+  await insertLog(connection, { id: 'day-start', at: '2026-01-15T16:00:00.000Z' });
+  await insertLog(connection, { id: 'day-noon', at: '2026-01-16T04:00:00.000Z' });
+  await insertLog(connection, { id: 'day-end', at: '2026-01-16T15:59:59.999Z' });
+  await insertLog(connection, { id: 'day-next', at: '2026-01-16T16:00:00.000Z' });
+
+  const query = new URLSearchParams({
+    from: '2026-01-16',
+    to: '2026-01-16',
+    pageSize: '100',
+  }).toString();
+  const ids = idsOf(await queryItems(admin, query));
+  expect(ids, '整天 00:00:00 到 23:59:59.999 都包含').toEqual(
+    expect.arrayContaining(['day-start', 'day-noon', 'day-end']),
+  );
+  expect(ids).not.toContain('day-prev');
+  expect(ids).not.toContain('day-next');
+});
+
+it('全局查询参数校验：from 晚于 to、格式不对、q 超长或为空都回 400', async ({ testApp }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const badQueries = [
+    'from=2026-01-16&to=2026-01-15',
+    'from=2026-01-15T10%3A00%3A00%2B08%3A00&to=2026-01-15T09%3A59%3A59%2B08%3A00',
+    'from=2026-01-15T10%3A00%3A00',
+    'to=not-a-date',
+    'from=2026-02-30',
+    'order=name',
+    'q=',
+    `q=${'a'.repeat(101)}`,
+  ];
+  for (const query of badQueries) {
+    const response = await admin.fetch(`/operation-logs/query?${query}`, {
+      method: 'GET',
+    });
+    expect(response.status, `${query} 应当 400：${await response.clone().text()}`).toBe(400);
+  }
+});
+
+it('全局查询 q：对单据号、原因、操作人姓名不区分大小写包含匹配', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const suffix = randomUUID().slice(0, 8).toUpperCase();
+  const docToken = `DOC${suffix}`;
+  const reasonToken = `REASON${suffix}`;
+  const actorToken = `ACTOR${suffix}`;
+  await insertLog(connection, {
+    id: `q-doc-${suffix}`, at: '2026-01-17T02:00:00.000Z', docNo: `PO-${docToken}`,
+  });
+  await insertLog(connection, {
+    id: `q-reason-${suffix}`, at: '2026-01-17T02:00:00.000Z', reason: `Reason ${reasonToken}`,
+  });
+  await insertLog(connection, {
+    id: `q-actor-${suffix}`, at: '2026-01-17T02:00:00.000Z', actorName: `Operator ${actorToken}`,
+  });
+  await insertLog(connection, {
+    id: `q-none-${suffix}`, at: '2026-01-17T02:00:00.000Z',
+  });
+
+  const queryFor = (q: string): string =>
+    new URLSearchParams({
+      from: '2026-01-17',
+      to: '2026-01-17',
+      q,
+      pageSize: '100',
+    }).toString();
+
+  const docIds = idsOf(await queryItems(admin, queryFor(`  ${docToken.toLowerCase()}  `)));
+  expect(docIds).toContain(`q-doc-${suffix}`);
+  expect(docIds).not.toContain(`q-reason-${suffix}`);
+  expect(docIds).not.toContain(`q-actor-${suffix}`);
+  expect(docIds).not.toContain(`q-none-${suffix}`);
+
+  const reasonIds = idsOf(await queryItems(admin, queryFor(reasonToken.toLowerCase())));
+  expect(reasonIds).toContain(`q-reason-${suffix}`);
+  expect(reasonIds).not.toContain(`q-doc-${suffix}`);
+
+  const actorIds = idsOf(await queryItems(admin, queryFor(actorToken.toLowerCase())));
+  expect(actorIds).toContain(`q-actor-${suffix}`);
+  expect(actorIds).not.toContain(`q-doc-${suffix}`);
+
+  const noneIds = idsOf(await queryItems(admin, queryFor(`nomatch${suffix}`)));
+  expect(noneIds).toEqual([]);
+});
+
+it('全局查询排序：order 默认 desc，asc / desc 只按时间与 id 排', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  await insertLog(connection, { id: 'ord-a', at: '2026-01-18T02:00:00.000Z' });
+  await insertLog(connection, { id: 'ord-b', at: '2026-01-18T02:00:00.000Z' });
+  await insertLog(connection, { id: 'ord-c', at: '2026-01-18T02:00:01.000Z' });
+
+  const base = new URLSearchParams({
+    from: '2026-01-18',
+    to: '2026-01-18',
+    pageSize: '100',
+  });
+  const defaultIds = idsOf(await queryItems(admin, base.toString()));
+  expect(defaultIds).toEqual(['ord-c', 'ord-b', 'ord-a']);
+
+  const asc = new URLSearchParams(base);
+  asc.set('order', 'asc');
+  expect(idsOf(await queryItems(admin, asc.toString()))).toEqual(['ord-a', 'ord-b', 'ord-c']);
+
+  const desc = new URLSearchParams(base);
+  desc.set('order', 'desc');
+  expect(idsOf(await queryItems(admin, desc.toString()))).toEqual(['ord-c', 'ord-b', 'ord-a']);
 });

@@ -68,6 +68,13 @@ export interface BomExploder {
     levels: number,
     includeCost: boolean,
   ): Promise<ExplodeResult>;
+  /** R-133：按指定 BOM 版本展开（BOM 详情的成本块要按当前看的版本算，不另写递归）。 */
+  explodeBom(
+    bomId: string,
+    asOf: string,
+    levels: number,
+    includeCost: boolean,
+  ): Promise<ExplodeResult>;
 }
 
 export class DatabaseBomExploder implements BomExploder {
@@ -87,6 +94,27 @@ export class DatabaseBomExploder implements BomExploder {
   ): Promise<ExplodeResult> {
     const root = await this.store.effective(productId, asOf);
     if (root === undefined) throw new BomRuleError('not-effective');
+    return await this.explodeFrom(root, productId, asOf, levels, includeCost);
+  }
+
+  public async explodeBom(
+    bomId: string,
+    asOf: string,
+    levels: number,
+    includeCost: boolean,
+  ): Promise<ExplodeResult> {
+    const root = await this.store.header(bomId);
+    if (root === undefined) throw new BomRuleError('bom-not-found');
+    return await this.explodeFrom(root, root.productId, asOf, levels, includeCost);
+  }
+
+  private async explodeFrom(
+    root: BomHeader,
+    productId: string,
+    asOf: string,
+    levels: number,
+    includeCost: boolean,
+  ): Promise<ExplodeResult> {
     const cap = Math.min(Math.max(1, levels), MAX_DEPTH);
     type Node = ExplodeResult['nodes'][number];
     const nodes: Node[] = [];

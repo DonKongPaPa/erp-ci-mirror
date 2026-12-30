@@ -74,6 +74,7 @@ test('供应商附件：建/改动作可上传绑定，内容按 suppliers.view 
   const body = await jsonOf(created);
   expect(body.files).toEqual([{
     id: file.id, name: 'supplier.pdf', contentType: 'application/pdf', size: 24,
+    category: null,
   }]);
 
   // 上传人有 view：内容能读回。

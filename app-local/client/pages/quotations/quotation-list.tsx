@@ -133,7 +133,10 @@ export default function QuotationListPage(): ReactElement {
         cell: ({ row }) => {
           const items = row.original.itemSummary ?? [];
           if (items.length === 0) return <span className='text-muted-foreground'>—</span>;
-          const shown = items.slice(0, 2).map((item) => item.name).join('、');
+          const shown = items
+            .slice(0, 2)
+            .map((item) => item.name || '—')
+            .join('、');
           const extra = items.length > 2 ? ` +${items.length - 2}` : '';
           return <span className='wrap-anywhere'>{shown}{extra}</span>;
         },
@@ -286,6 +289,7 @@ export default function QuotationListPage(): ReactElement {
       actions={actions}
     >
       <DataTable<Quotation>
+        rowLink={(row) => (skeleton ? undefined : `/quotations/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={skeleton ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), false) : columns}
         data={skeleton ? skeletonRows<Quotation>(SKELETON_ROW_COUNT) : list.rows}
         getRowId={(row, index) => (skeleton ? `skeleton-${index}` : row.id)}

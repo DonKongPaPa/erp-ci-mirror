@@ -61,6 +61,8 @@ const LINE_PRICE_READ = [
 const LINE_WRITE = [...LINE_READ, ...LINE_PRICE_READ] as const;
 const BALANCE_READ = ['itemId', 'warehouseId', 'batchNo', 'qty'] as const;
 const BALANCE_COST_READ = [...BALANCE_READ, 'openingCost', 'openingCostCurrency'] as const;
+/** R-022 R022-02：只读按物料汇总的现存量，不含仓库明细、批次与成本。 */
+const BALANCE_SUMMARY_READ = ['itemId', 'qty'] as const;
 const TRANSACTION_READ = [
   'id', 'docId', 'docLineId', 'docNo', 'itemId', 'warehouseId', 'batchNo',
   'qtyDelta', 'balanceAfter', 'at', 'byUserId',
@@ -110,6 +112,9 @@ const readBalances = defineDatabasePermission((permission) =>
 );
 const readBalancesWithCost = defineDatabasePermission((permission) =>
   permission.collection('stockBalances').title(balanceTitle).read(BALANCE_COST_READ),
+);
+const readBalanceSummary = defineDatabasePermission((permission) =>
+  permission.collection('stockBalances').title(balanceTitle).read(BALANCE_SUMMARY_READ),
 );
 const readTransactions = defineDatabasePermission((permission) =>
   permission.collection('stockTransactions').title(transactionTitle).read(TRANSACTION_READ),
@@ -166,6 +171,12 @@ export const inventory = defineCompositeResource('inventory', (resource) =>
       action
         .title(title('authorization.inventory.actions.costView'))
         .grant('stockBalances', readBalancesWithCost),
+    )
+    // R-022 R022-02：最窄的库存只读动作，只读按物料汇总的现存量（itemId / qty）。
+    .action('balanceView', (action) =>
+      action
+        .title(title('authorization.inventory.actions.balanceView'))
+        .grant('stockBalances', readBalanceSummary),
     )
     .action('stockPriceView', (action) =>
       action

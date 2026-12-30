@@ -15,6 +15,7 @@
  */
 import { useMemo } from 'react';
 
+import { ArchivePickerFilter } from './filter-panel.js';
 import { useOptionPage } from './options.js';
 import {
   SearchSelect,
@@ -30,13 +31,10 @@ interface WorkOrderRow {
 
 export type WorkOrderSelectProps = ArchiveSelectProps;
 
-export function WorkOrderSelect({
-  error: validationError,
-  ...props
-}: WorkOrderSelectProps) {
+function useWorkOrderChoices(enabled: boolean) {
   const { items, error, loading, reload } = useOptionPage<WorkOrderRow>(
     'work-orders',
-    true,
+    enabled,
   );
   const choices = useMemo<SearchChoice[]>(
     () =>
@@ -51,6 +49,14 @@ export function WorkOrderSelect({
       }),
     [items],
   );
+  return { choices, error, loading, reload };
+}
+
+export function WorkOrderSelect({
+  error: validationError,
+  ...props
+}: WorkOrderSelectProps) {
+  const { choices, error, loading, reload } = useWorkOrderChoices(true);
   return (
     <SearchSelect
       {...props}
@@ -59,6 +65,35 @@ export function WorkOrderSelect({
       loading={loading}
       loadError={error}
       onRetry={reload}
+    />
+  );
+}
+
+/** 筛选面板里的工单多选：选项来自同一份窄端点，控件是 ArchivePicker。 */
+export function WorkOrderPickerFilter({
+  id = 'work-order-picker',
+  label,
+  values,
+  unit,
+  onChange,
+  enabled = true,
+}: {
+  readonly id?: string;
+  readonly label: string;
+  readonly values: readonly string[];
+  readonly unit: string;
+  readonly onChange: (values: readonly string[]) => void;
+  readonly enabled?: boolean;
+}) {
+  const { choices } = useWorkOrderChoices(enabled);
+  return (
+    <ArchivePickerFilter
+      id={id}
+      label={label}
+      values={values}
+      choices={choices}
+      unit={unit}
+      onChange={onChange}
     />
   );
 }

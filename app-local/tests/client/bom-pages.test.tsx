@@ -136,14 +136,14 @@ function explodeResult(overrides: Raw = {}): Raw {
 const grant = (id: string, actions: string[]) => ({ resource: { type: 'composite', id }, actions });
 /** 管理员：页面全动作。 */
 const admin: AuthorizationSnapshot = { unrestricted: true, permissions: [] };
-/** 工艺：只有 BOM 的 view / explode，加物料 view 供下拉。 */
+/** 工艺：BOM 可读、可展开、可新建（小修片 B 的 boms.create），不能改/作废；加物料 view 供下拉。 */
 const craft: AuthorizationSnapshot = {
   unrestricted: false,
-  permissions: [grant('boms', ['view', 'explode']), grant('items', ['view'])],
+  permissions: [grant('boms', ['view', 'explode', 'create']), grant('items', ['view'])],
 };
 /** 没有任何 BOM 动作：列表与详情都不该出现导出入口。 */
 const nobody: AuthorizationSnapshot = { unrestricted: false, permissions: [] };
-/** 计划经理：与工艺同样的读权限。 */
+/** 计划经理：与工艺同样的读权限，没有新建。 */
 const planning: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [grant('boms', ['view', 'explode']), grant('items', ['view'])],
@@ -301,7 +301,7 @@ describe('R-019 波 2 BOM 页面', () => {
   });
 
   it('RS-ITM-023：没有 boms.create 的会话看不到复制按钮', async () => {
-    await renderAt('/boms/b1', craft);
+    await renderAt('/boms/b1', planning);
     expect(await screen.findByText('BOM-20261128-0001', {}, WAIT)).toBeVisible();
     expect(
       screen.queryByRole('button', { name: L.actions.copy }),
@@ -665,12 +665,105 @@ describe('R-019 波 2 BOM 页面', () => {
     expect(screen.queryByText(L.fields.basePurchasePrice)).toBeNull();
   });
 
+  it('R-133：详情成本块显示材料合计、工序合计与合计，不完整时列出原因', async () => {
+    handlers = {
+      ...handlers,
+      'GET boms/b1': () => rawBom({
+        lines: [],
+        operations: [],
+        unitCost: {
+          materialCost: 27,
+          operationCost: 8.5,
+          totalCost: 35.5,
+          complete: true,
+          bomDocNo: 'BOM-20261128-0001',
+          messages: [],
+        },
+      }),
+    };
+    await renderAt('/boms/b1', admin);
+    expect(await screen.findByText(L.unitCost.title, {}, WAIT)).toBeVisible();
+    expect(screen.getByText(L.unitCost.material)).toBeVisible();
+    expect(screen.getByText(L.unitCost.operation)).toBeVisible();
+    expect(screen.getByText(L.unitCost.total)).toBeVisible();
+    expect(screen.getByText(/27\.00/u)).toBeVisible();
+    expect(screen.getByText(/8\.50/u)).toBeVisible();
+    expect(screen.getByText(/35\.50/u)).toBeVisible();
+
+    handlers = {
+      ...handlers,
+      'GET boms/b1': () => rawBom({
+        lines: [],
+        operations: [],
+        unitCost: {
+          materialCost: 10,
+          operationCost: 5,
+          totalCost: 15,
+          complete: false,
+          bomDocNo: 'BOM-20261128-0001',
+          messages: ['missing-purchase-price', 'missing-operation-price'],
+        },
+      }),
+    };
+    await renderAt('/boms/b1', admin);
+    expect(
+      await screen.findByText(L.unitCost.messages.missingPurchasePrice, {}, WAIT),
+    ).toBeVisible();
+    expect(screen.getByText(L.unitCost.messages.missingOperationPrice)).toBeVisible();
+  });
+
+  it('R-133：没有 items.viewPurchasePrice 时材料合计与合计显示无权查看，工序合计照常显示', async () => {
+    handlers = {
+      ...handlers,
+      'GET boms/b1': () => rawBom({
+        lines: [],
+        operations: [],
+        unitCost: {
+          operationCost: 8.5,
+          complete: true,
+          bomDocNo: 'BOM-20261128-0001',
+          messages: [],
+        },
+      }),
+    };
+    await renderAt('/boms/b1', craft);
+    expect(await screen.findByText(L.unitCost.title, {}, WAIT)).toBeVisible();
+    expect(screen.getAllByText(L.unitCost.hidden)).toHaveLength(2);
+    expect(screen.getByText(/8\.50/u)).toBeVisible();
+  });
+
+  it('R-133：展开结构持有采购价动作时带 includeCost=1，没有时不带；等权限判定后只发一次请求', async () => {
+    const user = userEvent.setup();
+    await renderAt('/boms/b1', admin);
+    await user.click(await screen.findByRole('button', { name: L.actions.explode }, WAIT));
+    await screen.findByRole('dialog', { name: L.explode.title }, WAIT);
+    await waitFor(
+      () => expect(calls('GET', 'boms/explode')).toHaveLength(1),
+      WAIT,
+    );
+    expect(calls('GET', 'boms/explode')[0]?.query?.includeCost).toBe('1');
+
+    const before = calls('GET', 'boms/explode').length;
+    await renderAt('/boms/b1', craft);
+    await user.click(await screen.findByRole('button', { name: L.actions.explode }, WAIT));
+    await screen.findByRole('dialog', { name: L.explode.title }, WAIT);
+    await waitFor(
+      () => expect(calls('GET', 'boms/explode').length).toBe(before + 1),
+      WAIT,
+    );
+    expect(calls('GET', 'boms/explode').at(-1)?.query).not.toHaveProperty('includeCost');
+  });
+
+  it('R-133：加工单价列标明按件计价', () => {
+    expect(enUS.boms.fields.unitPriceInRow).toContain('yuan/piece');
+  });
+
   it.each([
     [admin, true, true, true, true],
-    [craft, false, false, false, true],
+    [craft, true, false, false, true],
     [planning, false, false, false, true],
   ] as const)(
-    '详情的维护入口按角色显隐（管理员全开，工艺与计划只读）',
+    '详情的维护入口按角色显隐（管理员全开，工艺只能新建，计划只读）',
     async (grants, createChild, edit, voiding, explode) => {
       await renderAt('/boms/b1', grants);
       expect(await screen.findByText('BOM-20261128-0001', {}, WAIT)).toBeVisible();
@@ -894,7 +987,7 @@ describe('BOM 页面的内容自适应', () => {
 
   it('没有新建权限时空态不放新建入口', async () => {
     handlers = { ...handlers, 'GET boms': () => page() };
-    await renderAt('/boms', craft);
+    await renderAt('/boms', planning);
 
     await screen.findByRole('status', WAIT);
     expect(

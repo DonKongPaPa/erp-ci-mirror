@@ -52,6 +52,11 @@ import {
   BomRuleError,
   type BomRuleCode,
 } from '../providers/boms.js';
+import {
+  unitCostEstimatorToken,
+  type UnitCostEstimator,
+  type UnitCostView,
+} from '../providers/unit-cost.js';
 
 export type BomAction = 'view' | 'explode' | 'create' | 'update' | 'void';
 export type BomContext = Context<AuthEnv & AuthorizationEnv>;
@@ -265,6 +270,24 @@ function operationOf(context: BomContext): {
   };
 }
 
+/** R-133：BOM 详情的成本块；没有 items.viewPurchasePrice 时材料合计与合计两个键不出现。 */
+function projectBomUnitCost(
+  cost: UnitCostView,
+  showPurchasePrice: boolean,
+): Omit<UnitCostView, 'materialCost' | 'totalCost'> & {
+  readonly materialCost?: number | null;
+  readonly totalCost?: number | null;
+} {
+  if (showPurchasePrice) return cost;
+  const messages = cost.messages.filter((message) => message !== 'missing-purchase-price');
+  return {
+    operationCost: cost.operationCost,
+    complete: cost.bomDocNo !== null && messages.length === 0,
+    bomDocNo: cost.bomDocNo,
+    messages,
+  };
+}
+
 export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
   (app) => {
     const router = new Hono<AuthEnv & AuthorizationEnv>();
@@ -273,6 +296,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const reader = app.container.resolve(bomsReaderToken);
     const mutations = app.container.resolve(bomsMutationsToken);
     const exploder = app.container.resolve(bomExploderToken);
+    const unitCosts: UnitCostEstimator = app.container.resolve(unitCostEstimatorToken);
 
     for (const base of ['/boms', '/boms/*']) {
       router.use(base, auth.required(), authz.middleware());
@@ -395,13 +419,14 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           resource: { type: 'composite', id: 'items' },
           action: 'viewPurchasePrice',
         });
+        const showPurchasePrice = priceDecision.effect !== 'deny';
         const row = await withBomErrors(context, async () =>
-          await reader.detail(
-            context.req.param('id'),
-            priceDecision.effect !== 'deny',
-          ));
+          await reader.detail(context.req.param('id'), showPurchasePrice));
         if (row === undefined) throw bomRuleError(context, 'bom-not-found');
-        return context.json(row);
+        // R-133：成本块按当前这一版 BOM 算，材料合计按采购价动作裁列。
+        const cost = await withBomErrors(context, async () =>
+          await unitCosts.estimateBom(row.id, row.effectiveFrom));
+        return context.json({ ...row, unitCost: projectBomUnitCost(cost, showPurchasePrice) });
       },
     );
 

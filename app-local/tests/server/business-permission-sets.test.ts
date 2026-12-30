@@ -53,6 +53,13 @@ import docPrintSeed, {
   salesDocPrintGrants,
   warehouseDocPrintGrants,
 } from '../../database/main/seeds/202611280006_seed_doc_print_grants.js';
+import { salesCustomerDocPrintGrants } from '../../database/main/seeds/202612220003_seed_doc_print_customer_grants.js';
+import { planningStockBalanceViewGrants } from '../../database/main/seeds/202612230001_seed_planning_stock_balance_view_grants.js';
+import { qualitySourceViewGrants } from '../../database/main/seeds/202612230002_seed_quality_source_view_grants.js';
+import { warehouseFqcAndReceiveGrant } from '../../database/main/seeds/202612230004_seed_warehouse_fqc_and_receive_grants.js';
+import {
+  wechatGroupGrantsFor,
+} from '../../database/main/seeds/202612230005_seed_wechat_group_grants.js';
 import { financePageGrants as expectedFinancePageGrants } from '../../database/main/seeds/202611280004_seed_finance_page_grants.js';
 import financeRequestGrantsSeed, {
   financeFinanceRequestGrant,
@@ -155,6 +162,9 @@ import {
   correctionGrant,
   TARGET_ROLES as CORRECTION_ROLES,
 } from '../../database/main/seeds/202611280042_seed_document_correction_grants.js';
+import { planningBizDictShortageGrants } from '../../database/main/seeds/202612200001_seed_planning_bizdict_shortage_grants.js';
+import { craftBomCreateItemsPageGrants } from '../../database/main/seeds/202612210001_seed_craft_bom_create_items_page_grants.js';
+import { craftItemsCreateGrants } from '../../database/main/seeds/202612220001_seed_craft_items_create_grant.js';
 import { planningGapGrants } from '../../database/main/seeds/202611280041_seed_planning_gap_grants.js';
 import { planningReviewGrants } from '../../database/main/seeds/202611280044_seed_planning_review_grants.js';
 import itemViewGrantsSeed, {
@@ -253,6 +263,10 @@ import quotationPageGrantsSeed, {
   quotationPageGrant,
   quotationPagePermissionSet,
 } from '../../database/main/seeds/202611280016_seed_quotation_page_grants.js';
+import {
+  quotationViewCostGrant,
+  quotationViewCostRoles,
+} from '../../database/main/seeds/202612220002_seed_quotation_view_cost_grants.js';
 import returnsSeed, {
   financeSalesReturnGrant,
   persistReturnGrants,
@@ -1028,6 +1042,44 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202612130003_seed_label_template_grants': Object.fromEntries(
     LABEL_TEMPLATE_ROLES.map((role) => [role, [labelTemplateViewGrant]]),
   ),
+  // 2026-12-20 流程体验官 A2-F04 / A2-F01：新种子只给 planning 补 bizDict.view 与缺料页 access。
+  '202612200001_seed_planning_bizdict_shortage_grants': {
+    planning: planningBizDictShortageGrants,
+  },
+  // 2026-12-21 体验官小修片 B：新种子只给 craft 补 boms.create 与 items 页 access。
+  '202612210001_seed_craft_bom_create_items_page_grants': {
+    craft: craftBomCreateItemsPageGrants,
+  },
+  // 2026-12-22 待确认页 R133-02：新种子只给 craft 补 items.create（只能新建、不带价格）。
+  '202612220001_seed_craft_items_create_grant': {
+    craft: craftItemsCreateGrants,
+  },
+  // R-133：新种子只给销售（演示角色里唯一持有 quotations.view 的）补 quotations.viewCost。
+  '202612220002_seed_quotation_view_cost_grants': Object.fromEntries(
+    quotationViewCostRoles.map((role) => [role, [quotationViewCostGrant]]),
+  ),
+  // R-132：面向客户的报价单与销售订单打印动作，只给销售。
+  '202612220003_seed_doc_print_customer_grants': {
+    sales: salesCustomerDocPrintGrants,
+  },
+  // R-022 R022-02：只给 planning 补 inventory.balanceView（按物料汇总的现存量只读）。
+  '202612230001_seed_planning_stock_balance_view_grants': {
+    planning: planningStockBalanceViewGrants,
+  },
+  // R-003：质量工单只读来源单据的三个窄读动作，只给两个质量角色。
+  '202612230002_seed_quality_source_view_grants': {
+    quality_manager: qualitySourceViewGrants,
+    quality_inspector: qualitySourceViewGrants,
+  },
+  // R-099 设计更正：一步完工检验并入库的窄动作 workOrders.fqcAndReceive，只给仓管。
+  '202612230004_seed_warehouse_fqc_and_receive_grants': {
+    warehouse: [warehouseFqcAndReceiveGrant],
+  },
+  // R-001 S1：群客户对应表、变更记录与微信接入设置页；质量主管增改与查、质量员只读。
+  '202612230005_seed_wechat_group_grants': {
+    quality_manager: wechatGroupGrantsFor('quality_manager'),
+    quality_inspector: wechatGroupGrantsFor('quality_inspector'),
+  },
 };
 
 /** 基础种子里已有的角色取 expectedRoles；craft 由 022 建、planning 由 003 建、production 由 031 建。 */
@@ -1221,7 +1273,7 @@ test('R-019 波2: the BOM seed declares craft and two read grants only', () => {
   }
 });
 
-test('R-019 波2: fresh database has craft with two read grants; rerun writes nothing', async ({
+test('R-019 波2: fresh database has craft read grants plus later boms.create; rerun writes nothing', async ({
   app,
   connection,
 }) => {
@@ -1232,21 +1284,27 @@ test('R-019 波2: fresh database has craft with two read grants; rerun writes no
     resource: { type: string; id: string };
     actions: { action: string }[];
   }[];
-  const bomGrant = grants.find(
-    (grant) => grant.resource.type === 'composite' && grant.resource.id === 'boms',
-  );
-  expect(bomGrant, 'craft 缺 BOM 业务授权').toBeDefined();
-  expect(bomGrant?.actions.map((action) => action.action).sort()).toEqual([
-    'explode', 'view',
+  const bomActions = (rows: typeof grants): string[] =>
+    rows
+      .filter(
+        (grant) => grant.resource.type === 'composite' && grant.resource.id === 'boms',
+      )
+      .flatMap((grant) => grant.actions.map((action) => action.action))
+      .sort();
+  expect(bomActions(grants), 'craft 缺 BOM 业务授权').toEqual([
+    'create', 'explode', 'view',
   ]);
-  // 维护动作只给 root：两个角色的 BOM 业务授权里都不该出现写动作。
+  // craft 多出的 create 来自 202612210001 小修片 B 种子；planning 仍只有两个读动作，
+  // update / void 两个维护动作只给 root。
   for (const key of ['craft', 'planning'] as const) {
     const set = await stored.get(key);
     const rows = JSON.parse(JSON.stringify(set?.grants ?? [])) as typeof grants;
-    const bom = rows.find(
-      (grant) => grant.resource.type === 'composite' && grant.resource.id === 'boms',
-    );
-    expect(bom?.actions.map((action) => action.action).sort()).toEqual(['explode', 'view']);
+    const actions = bomActions(rows);
+    expect(actions).toContain('explode');
+    expect(actions).toContain('view');
+    expect(actions).not.toContain('update');
+    expect(actions).not.toContain('void');
+    if (key === 'planning') expect(actions).toEqual(['explode', 'view']);
   }
   expect(await persistBomGrants(connection.query)).toEqual({
     created: [],

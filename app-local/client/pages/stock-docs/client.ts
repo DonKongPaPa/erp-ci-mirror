@@ -15,7 +15,21 @@ export type DocReason =
   | 'internal_use'
   | 'purchase_return'
   | 'other_out';
-export type SourceType = 'purchase_order' | 'sales_order';
+export type SourceType =
+  | 'purchase_order'
+  | 'sales_order'
+  | 'outsourcingOrder'
+  | 'productionIssue'
+  | 'materialReturn'
+  | 'workOrder';
+export type StockApprovalStatus =
+  | 'draft'
+  | 'submitted'
+  | 'processing'
+  | 'approved'
+  | 'rejected'
+  | 'returned'
+  | 'aborted';
 
 /** 人员摘要只回标识与姓名；部门只回标识与名称。 */
 export interface PersonSummary {
@@ -121,6 +135,13 @@ export interface StockDoc {
   readonly taxExcludedTotal?: number | null;
   readonly taxTotal?: number | null;
   readonly payableTotal?: number | null;
+  /** R-119 第二片：系统来源回链只在生成单据上出现（判断是否手工建单）。 */
+  readonly stocktakingId?: string | null;
+  readonly transferDocId?: string | null;
+  readonly outsourcingOrderId?: string | null;
+  /** R-119 第二片：手工其他出库提交审批后的审批单标识与状态。 */
+  readonly approvalId?: string | null;
+  readonly approvalStatus?: StockApprovalStatus | null;
   readonly files?: readonly DocFile[];
 }
 
@@ -301,6 +322,10 @@ export class StockDocsClient {
   }
 
   create(input: CreateStockDocInput): Promise<StockDoc> {
+    const publicSourceType =
+      input.sourceType === 'purchase_order' || input.sourceType === 'sales_order'
+        ? input.sourceType
+        : undefined;
     return this.api.request<StockDoc>({
       path: 'stock-docs',
       method: 'POST',
@@ -308,8 +333,8 @@ export class StockDocsClient {
         docType: input.docType,
         reason: input.reason,
         remark: input.remark,
-        ...(input.sourceType && input.sourceId
-          ? { sourceType: input.sourceType, sourceId: input.sourceId }
+        ...(publicSourceType && input.sourceId
+          ? { sourceType: publicSourceType, sourceId: input.sourceId }
           : {}),
         // 不带检验单时不出现这个键，老请求逐字节不变。
         ...(input.inspectionId ? { inspectionId: input.inspectionId } : {}),
@@ -331,6 +356,10 @@ export class StockDocsClient {
 
   /** 只有草稿能改；带了明细就是整单替换。 */
   update(id: string, input: UpdateStockDocInput): Promise<StockDoc> {
+    const publicSourceType =
+      input.sourceType === 'purchase_order' || input.sourceType === 'sales_order'
+        ? input.sourceType
+        : undefined;
     return this.api.request<StockDoc>({
       path: `stock-docs/${encodeURIComponent(id)}`,
       method: 'PATCH',
@@ -340,8 +369,8 @@ export class StockDocsClient {
         ...(input.useSystemNumber === false
           ? { useSystemNumber: false, docNo: input.docNo ?? '' }
           : {}),
-        ...(input.sourceType && input.sourceId
-          ? { sourceType: input.sourceType, sourceId: input.sourceId }
+        ...(publicSourceType && input.sourceId
+          ? { sourceType: publicSourceType, sourceId: input.sourceId }
           : {}),
         ...writeFields(input),
         lines: input.lines.map(lineFields),
@@ -353,6 +382,14 @@ export class StockDocsClient {
   post(id: string): Promise<StockDoc> {
     return this.api.request<StockDoc>({
       path: `stock-docs/${encodeURIComponent(id)}/post`,
+      method: 'POST',
+    });
+  }
+
+  /** R-119 第二片：手工其他出库提交审批（写 approvalId 并建审批单）。 */
+  submitApproval(id: string): Promise<StockDoc> {
+    return this.api.request<StockDoc>({
+      path: `stock-docs/${encodeURIComponent(id)}/submit-approval`,
       method: 'POST',
     });
   }

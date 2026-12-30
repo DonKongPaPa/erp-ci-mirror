@@ -16,6 +16,7 @@ import { codeServiceToken, type CodeService } from './codes.js';
 import { recordOperation } from '../helpers/record-operation.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
 import { partnerRefs } from './partner-refs.js';
+import type { LineViolation } from './line-violations.js';
 
 /**
  * R-070 IQC：采购检验单的读写服务。
@@ -46,11 +47,15 @@ export type IqcRuleCode =
   // R-070 复刻波 3 加片二：同一套检验服务上的新场景与新挂点规则。
   | 'inspection-not-found'
   | 'inspection-not-pending'
+  | 'inspection-not-completed'
+  | 'inspection-referenced'
   | 'inspection-source-invalid'
   | 'inspection-verdict-invalid'
   | 'inspection-releasable-exceed'
   | 'fqc-not-releasable'
   | 'fqc-releasable-exceed'
+  // R-099：工单来源的 FQC 累计检验量不能超过末道工序累计良品。
+  | 'fqc-received-exceed'
   // R-117：OQC 挂点与出库过账闸门。
   | 'oqc-not-releasable'
   | 'oqc-releasable-exceed';
@@ -59,14 +64,19 @@ export class IqcRuleError extends Error {
   public constructor(
     readonly code: IqcRuleCode,
     readonly detail?: string,
+    readonly violations?: readonly LineViolation[],
   ) {
     super(detail ?? `IQC rule violated: ${code}`);
     this.name = 'IqcRuleError';
   }
 }
 
-function fail(code: IqcRuleCode, detail?: string): never {
-  throw new IqcRuleError(code, detail);
+function fail(
+  code: IqcRuleCode,
+  detail?: string,
+  violations?: readonly LineViolation[],
+): never {
+  throw new IqcRuleError(code, detail, violations);
 }
 
 export interface ItemRef {
@@ -335,6 +345,8 @@ export interface InspectionReader {
   orderOptions(query: OrderOptionsQuery): Promise<Page<InspectionOrderOption>>;
   /** 三个来源窄读：能建检验单就能选它的来源单据；只回认单所需的最小字段。 */
   sourceWorkOrders(query: SourceOptionsQuery): Promise<Page<WorkOrderSourceOption>>;
+  /** R-099：FQC 新来源——末道工序已有过账报工的工单。 */
+  sourceFqcWorkOrders(query: SourceOptionsQuery): Promise<Page<WorkOrderSourceOption>>;
   sourceProductionReceipts(query: SourceOptionsQuery): Promise<Page<ProductionReceiptSourceOption>>;
   sourceSalesIssues(query: SourceOptionsQuery): Promise<Page<SalesIssueSourceOption>>;
 }
@@ -350,10 +362,25 @@ const opActor = (actor: InspectionActor) => ({
 const requestIdOf = (actor: InspectionActor): string => actor.requestId ?? randomUUID();
 
 export interface InspectionMutations {
-  create(input: CreateInspectionInput, actor: InspectionActor): Promise<InspectionRecord>;
+  create(
+    input: CreateInspectionInput,
+    actor: InspectionActor,
+    options?: InspectionWriteOptions,
+  ): Promise<InspectionRecord>;
   update(id: string, input: UpdateInspectionInput, actor: InspectionActor): Promise<InspectionRecord>;
-  complete(id: string, actor: InspectionActor): Promise<InspectionRecord>;
+  complete(
+    id: string,
+    actor: InspectionActor,
+    options?: InspectionWriteOptions,
+  ): Promise<InspectionRecord>;
+  revokeComplete(id: string, actor: InspectionActor, reason?: string): Promise<InspectionRecord>;
   void(id: string, actor: InspectionActor, reason?: string): Promise<InspectionRecord>;
+}
+
+/** R-099：一步事务里复用检验单写入；可在外层事务里跑并跳过中间动作的重复留痕。 */
+export interface InspectionWriteOptions {
+  readonly transaction?: DatabaseConnection;
+  readonly skipLog?: boolean;
 }
 
 interface HeaderRow {
@@ -438,38 +465,94 @@ function derivedQuantities(line: InspectionLineInput) {
   };
 }
 
-/** 四个服务端算列永远由收货/检验/合格数量算，不读请求体里的同名字段。 */
+interface QuantityCheckInput {
+  readonly receivedQty: number;
+  readonly inspectionQty: number;
+  readonly qualifiedQty: number;
+  readonly samplingQty: number;
+  readonly samplingQualifiedQty: number;
+  readonly lossQty?: number;
+  readonly retainedQty?: number;
+  readonly inspectionTypeCode?: string;
+}
+
+/** 小修片 A 第 2 条：合格数不得大于检验数、不合格数不得为负；新建/修改/完成共用。 */
+function validateQuantities(line: QuantityCheckInput, lineNo?: number): void {
+  const at = (field: string): LineViolation[] =>
+    lineNo === undefined ? [] : [{ line: lineNo, field }];
+  const quantities = [
+    'receivedQty', 'inspectionQty', 'qualifiedQty',
+    'samplingQty', 'samplingQualifiedQty',
+  ] as const;
+  const nonNegative: { readonly field: string; readonly value: number }[] = [
+    ...quantities.map((field) => ({ field, value: line[field] })),
+    { field: 'lossQty', value: line.lossQty ?? 0 },
+    { field: 'retainedQty', value: line.retainedQty ?? 0 },
+  ];
+  const negative = nonNegative.filter(
+    (entry) => !Number.isFinite(entry.value) || entry.value < 0,
+  );
+  if (negative.length > 0) {
+    return fail(
+      'iqc-qty-invalid',
+      'negative',
+      negative.flatMap((entry) => at(entry.field)),
+    );
+  }
+  if (!(line.receivedQty > 0) || !(line.inspectionQty > 0)) {
+    const violations: LineViolation[] = [
+      ...(!(line.receivedQty > 0) ? at('receivedQty') : []),
+      ...(!(line.inspectionQty > 0) ? at('inspectionQty') : []),
+    ];
+    return fail('iqc-qty-invalid', 'positive', violations);
+  }
+  if (line.inspectionQty > line.receivedQty) {
+    return fail('iqc-qty-invalid', 'qualified', at('inspectionQty'));
+  }
+  if (line.qualifiedQty > line.inspectionQty) {
+    return fail('iqc-qty-invalid', 'qualified', at('qualifiedQty'));
+  }
+  if (line.samplingQty > line.inspectionQty) {
+    return fail('iqc-qty-invalid', 'sampling', at('samplingQty'));
+  }
+  if (line.samplingQualifiedQty > line.samplingQty) {
+    return fail('iqc-qty-invalid', 'sampling', at('samplingQualifiedQty'));
+  }
+  if (line.inspectionTypeCode === 'sampling' && !(line.samplingQty > 0)) {
+    return fail('iqc-qty-invalid', 'sampling-required', at('samplingQty'));
+  }
+}
+
+/**
+ * 三个原始数量（收货/检验/合格）必填，另四个数量与抽检下限照旧；
+ * 每条失败尽量带 { line, field }，页面据此把提示落到具体那一行那一格。
+ */
 function validateLines(lines: readonly InspectionLineInput[]): void {
   if (lines.length === 0) return fail('iqc-qty-invalid', 'lines');
   const seen = new Set<string>();
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
+    const lineNo = index + 1;
     if (typeof line.itemId !== 'string' || line.itemId.trim() === '') {
-      return fail('iqc-qty-invalid', 'itemId');
+      return fail('iqc-qty-invalid', 'itemId', [{ line: lineNo, field: 'itemId' }]);
     }
-    if (seen.has(line.itemId)) return fail('iqc-duplicate-item', line.itemId);
+    if (seen.has(line.itemId)) {
+      return fail('iqc-duplicate-item', line.itemId, [{ line: lineNo, field: 'itemId' }]);
+    }
     seen.add(line.itemId);
-    const values = [
-      line.receivedQty, line.inspectionQty, line.qualifiedQty,
-      line.samplingQty, line.samplingQualifiedQty,
-      line.lossQty ?? 0, line.retainedQty ?? 0,
-    ];
-    if (values.some((value) => !Number.isFinite(value) || value < 0)) {
-      return fail('iqc-qty-invalid', 'negative');
+
+    const required = (['receivedQty', 'inspectionQty', 'qualifiedQty'] as const)
+      .filter((field) => !Number.isFinite(line[field]));
+    if (required.length > 0) {
+      return fail(
+        'iqc-qty-invalid',
+        'required',
+        required.map((field) => ({ line: lineNo, field })),
+      );
     }
-    if (!(line.receivedQty > 0) || !(line.inspectionQty > 0)) {
-      return fail('iqc-qty-invalid', 'positive');
+    validateQuantities(line, lineNo);
+    if ((line.note ?? '').length > 500) {
+      return fail('iqc-qty-invalid', 'note', [{ line: lineNo, field: 'note' }]);
     }
-    if (line.inspectionQty > line.receivedQty || line.qualifiedQty > line.inspectionQty) {
-      return fail('iqc-qty-invalid', 'qualified');
-    }
-    if (line.samplingQty > line.inspectionQty ||
-        line.samplingQualifiedQty > line.samplingQty) {
-      return fail('iqc-qty-invalid', 'sampling');
-    }
-    if (line.inspectionTypeCode === 'sampling' && !(line.samplingQty > 0)) {
-      return fail('iqc-qty-invalid', 'sampling-required');
-    }
-    if ((line.note ?? '').length > 500) return fail('iqc-qty-invalid', 'note');
   }
 }
 
@@ -509,7 +592,7 @@ async function requireOrder(
   lines: readonly InspectionLineInput[],
 ): Promise<OrderRow> {
   const order = await knex<OrderRow & { status: string }>('purchase_orders')
-    .select('id', 'order_no', 'order_date', 'warehouse_id', 'status')
+    .select('id', 'order_no', 'order_date', 'warehouse_id', 'status', 'supplier_id')
     .where({ id: purchaseOrderId }).first();
   if (order === undefined || order.status === 'draft' || order.status === 'cancelled') {
     return fail('iqc-order-invalid', purchaseOrderId);
@@ -577,27 +660,93 @@ async function requireIpqcSource(
   }
 }
 
-/** FQC 的挂点：入库单必须已过账的完工入库；明细行必须属于这张入库单。 */
+/** 工单来源 FQC：该工单下未作废 FQC 的累计收货（检验批量），排除正在改的这一张。 */
+async function occupiedFqcReceived(
+  knex: Knex,
+  workOrderId: string,
+  excludeOrderId?: string,
+): Promise<number> {
+  const result = await knex.raw<{ rows?: readonly { qty: string | number | null }[] }>(
+    `select coalesce(sum(il.received_qty), 0) as qty
+       from inspection_lines il
+       join inspection_orders io on io.id = il.order_id
+      where io.scene = 'fqc' and io.status <> 'void'
+        and (?::text is null or io.id <> ?)
+        and (
+          io.source_id = ?
+          or io.source_id in (
+            select sd.id from stock_docs sd where sd.work_order_id = ?
+          )
+        )`,
+    [excludeOrderId ?? null, excludeOrderId ?? null, workOrderId, workOrderId],
+  );
+  return num(result.rows?.[0]?.qty ?? 0);
+}
+
+/**
+ * R-099：FQC 的挂点同时认两种来源。
+ * - 历史来源：已过账的完工入库单（produce_receipt / posted），明细行按 sourceLineId 归属校验；
+ * - 新来源：末道工序已有过账报工的工单（online / completed），明细行必须是工单产品、
+ *   且累计检验数量（received）不能超过末道工序累计良品。
+ */
 async function requireFqcSource(
   knex: Knex,
   sourceId: string | null | undefined,
   lines: readonly InspectionLineInput[],
+  excludeOrderId?: string,
 ): Promise<void> {
   if (sourceId === undefined || sourceId === null || sourceId.trim() === '') {
     return fail('inspection-source-invalid', 'sourceId');
   }
   const doc = await knex<{ id: string; reason: string; status: string }>('stock_docs')
     .select('id', 'reason', 'status').where({ id: sourceId }).first();
-  if (doc === undefined || doc.reason !== 'production_receipt' || doc.status !== 'posted') {
+  if (doc !== undefined) {
+    if (doc.reason !== 'production_receipt' || doc.status !== 'posted') {
+      return fail('inspection-source-invalid', sourceId);
+    }
+    for (const line of lines) {
+      if (line.sourceLineId === undefined || line.sourceLineId === null) continue;
+      const docLine = await knex<{ id: string; item_id: string; doc_id: string }>('stock_doc_lines')
+        .select('item_id').where({ id: line.sourceLineId, doc_id: sourceId }).first();
+      if (docLine === undefined || docLine.item_id !== line.itemId) {
+        return fail('inspection-source-invalid', line.sourceLineId);
+      }
+    }
+    return;
+  }
+  // 工单来源：先锁工单头再算累计上限；与一步事务同一把锁，并发的第二张 FQC
+  // 会等第一张提交后再读已占用数量并被 FQC_RECEIVED_EXCEED 拦住。
+  const order = await knex<{ id: string; product_id: string; status: string }>('work_orders')
+    .select('id', 'product_id', 'status').where({ id: sourceId }).forUpdate().first();
+  if (order === undefined || !['online', 'completed'].includes(order.status)) {
     return fail('inspection-source-invalid', sourceId);
   }
+  const operations = await knex<{ id: string; step_no: number; good_qty: string | number }>(
+    'work_order_operations',
+  ).select('id', 'step_no', 'good_qty').where('work_order_id', sourceId);
+  if (operations.length === 0) return fail('inspection-source-invalid', sourceId);
+  const lastStep = Math.max(...operations.map((row) => Number(row.step_no)));
+  const lastOperations = operations.filter((row) => Number(row.step_no) === lastStep);
+  const lastGood = lastOperations.reduce((sum, row) => sum + num(row.good_qty), 0);
+  const postedReport = await knex<{ id: string }>('work_reports')
+    .select('id')
+    .whereIn('work_order_operation_id', lastOperations.map((row) => row.id))
+    .where('status', 'posted')
+    .first();
+  if (postedReport === undefined) return fail('inspection-source-invalid', sourceId);
+  let wanted = 0;
   for (const line of lines) {
-    if (line.sourceLineId === undefined || line.sourceLineId === null) continue;
-    const docLine = await knex<{ id: string; item_id: string; doc_id: string }>('stock_doc_lines')
-      .select('item_id').where({ id: line.sourceLineId, doc_id: sourceId }).first();
-    if (docLine === undefined || docLine.item_id !== line.itemId) {
+    if (line.itemId !== order.product_id) {
+      return fail('inspection-source-invalid', line.itemId);
+    }
+    if (line.sourceLineId !== undefined && line.sourceLineId !== null) {
       return fail('inspection-source-invalid', line.sourceLineId);
     }
+    wanted += line.receivedQty;
+  }
+  const occupied = await occupiedFqcReceived(knex, sourceId, excludeOrderId);
+  if (!(wanted > 0) || wanted + occupied > lastGood) {
+    return fail('fqc-received-exceed', sourceId);
   }
 }
 
@@ -658,10 +807,14 @@ function summaryOf(
     purchaseOrder,
     workOrder: row.scene === 'ipqc' && sourceId !== null
       ? (sources.workOrders.get(sourceId) ?? { id: sourceId, docNo: sourceId, status: '' })
-      : null,
-    stockDoc: (row.scene === 'fqc' || row.scene === 'oqc') && sourceId !== null
+      : row.scene === 'fqc' && sourceId !== null && sources.workOrders.has(sourceId)
+        ? sources.workOrders.get(sourceId)!
+        : null,
+    stockDoc: row.scene === 'oqc' && sourceId !== null
       ? (sources.stockDocs.get(sourceId) ?? { id: sourceId, docNo: sourceId, status: '' })
-      : null,
+      : row.scene === 'fqc' && sourceId !== null && !sources.workOrders.has(sourceId)
+        ? (sources.stockDocs.get(sourceId) ?? { id: sourceId, docNo: sourceId, status: '' })
+        : null,
     supplier: sources.suppliers.get(row.supplier_id ?? '') ?? null,
     inspector: sources.people.get(row.inspector_user_id) ?? null,
     remark: row.remark,
@@ -720,7 +873,8 @@ async function refsOf(knex: Knex, rows: readonly HeaderRow[]): Promise<{
     row.inspector_user_id, row.created_by_id,
   ]))];
   const workOrderIds = [...new Set(rows.flatMap((row) =>
-    row.scene === 'ipqc' && row.source_id !== null ? [row.source_id] : []))];
+    (row.scene === 'ipqc' || row.scene === 'fqc') && row.source_id !== null
+      ? [row.source_id] : []))];
   const stockDocIds = [...new Set(rows.flatMap((row) =>
     (row.scene === 'fqc' || row.scene === 'oqc') && row.source_id !== null
       ? [row.source_id] : []))];
@@ -1035,14 +1189,20 @@ export class DatabaseInspectionReader implements InspectionReader {
     const knex = await this.knex();
     const rows = await knex<LineRow>('inspection_lines as il')
       .select('il.*', 'io.doc_no', 'io.inspection_date', 'io.status as order_status',
-        'io.source_id', 'sd.work_order_id', 'sd.doc_no as source_doc_no')
+        'io.source_id', 'sd.id as source_doc_id', 'sd.work_order_id as doc_work_order_id',
+        'wo.id as wo_id')
       .join('inspection_orders as io', 'io.id', 'il.order_id')
-      .join('stock_docs as sd', 'sd.id', 'io.source_id')
+      .leftJoin('stock_docs as sd', 'sd.id', 'io.source_id')
+      .leftJoin('work_orders as wo', 'wo.id', 'io.source_id')
       .where('io.scene', 'fqc')
       .whereIn('io.status', ['passed', 'partial'])
+      .whereRaw('(sd.id is not null or wo.id is not null)')
       .modify((builder) => {
         if (query.workOrderId !== undefined) {
-          void builder.where('sd.work_order_id', query.workOrderId);
+          const wanted = query.workOrderId;
+          void builder.where((inner) => {
+            inner.where('sd.work_order_id', wanted).orWhere('wo.id', wanted);
+          });
         }
         if (query.q !== undefined && query.q !== '') {
           void builder.whereILike('io.doc_no', `%${query.q}%`);
@@ -1053,8 +1213,9 @@ export class DatabaseInspectionReader implements InspectionReader {
         inspection_date: string | Date;
         order_status: string;
         source_id: string;
-        work_order_id: string | null;
-        source_doc_no: string;
+        source_doc_id: string | null;
+        doc_work_order_id: string | null;
+        wo_id: string | null;
       })[];
 
     const used = new Map<string, number>();
@@ -1074,7 +1235,8 @@ export class DatabaseInspectionReader implements InspectionReader {
       }
     }
 
-    const sourceIds = [...new Set(rows.map((row) => row.source_id))];
+    const sourceIds = [...new Set(rows.flatMap((row) =>
+      row.source_doc_id === null ? [] : [row.source_doc_id]))];
     const sourceLines = sourceIds.length === 0 ? [] : await knex<{
       doc_id: string; item_id: string; warehouse_id: string; batch_no: string;
     }>('stock_doc_lines').select('doc_id', 'item_id', 'warehouse_id', 'batch_no')
@@ -1095,12 +1257,14 @@ export class DatabaseInspectionReader implements InspectionReader {
           inspectionDate: dayString(row.inspection_date),
           status: row.order_status as 'passed' | 'partial',
           sourceId: row.source_id,
-          workOrderId: row.work_order_id ?? null,
+          workOrderId: row.doc_work_order_id ?? row.wo_id ?? null,
           lines: [],
         };
         grouped.set(row.order_id, order);
       }
-      const location = locations.get(`${row.source_id}:${row.item_id}`);
+      const location = row.source_doc_id === null
+        ? undefined
+        : locations.get(`${row.source_doc_id}:${row.item_id}`);
       (order.lines as {
         inspectionLineId: string; itemId: string; warehouseId: string; batchNo: string;
         releasableQty: number; remainQty: number;
@@ -1317,6 +1481,60 @@ export class DatabaseInspectionReader implements InspectionReader {
     };
   }
 
+  /**
+   * R-099 FQC 新来源的窄读：只列末道工序已有过账报工、且未关闭的工单。
+   * 回标识、单号、产品摘要与状态；授权沿用例 inspectionOrders.create。
+   */
+  public async sourceFqcWorkOrders(
+    query: SourceOptionsQuery,
+  ): Promise<Page<WorkOrderSourceOption>> {
+    const knex = await this.knex();
+    const base = knex<{ id: string; doc_no: string; product_id: string; status: string }>(
+      'work_orders as wo',
+    )
+      .select('wo.id', 'wo.doc_no', 'wo.product_id', 'wo.status')
+      .whereIn('wo.status', ['online', 'completed'])
+      .whereExists(
+        knex('work_order_operations as op')
+          .join('work_reports as wr', 'wr.work_order_operation_id', 'op.id')
+          .select(knex.raw('1'))
+          .whereRaw('op.work_order_id = wo.id')
+          .where('wr.status', 'posted')
+          .whereRaw(`op.step_no = (
+            select max(step_no) from work_order_operations where work_order_id = wo.id
+          )`),
+      )
+      .modify((builder) => {
+        if (query.q !== undefined && query.q !== '') {
+          void builder.whereILike('wo.doc_no', `%${query.q}%`);
+        }
+      });
+    const total = await countOf(base);
+    const rows = (await base.clone()
+      .orderBy('wo.doc_no', 'asc')
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize)) as {
+      id: string; doc_no: string; product_id: string; status: string;
+    }[];
+    const productIds = [...new Set(rows.map((row) => row.product_id))];
+    const products = productIds.length === 0
+      ? []
+      : await knex<ItemRow>('items').select('id', 'code', 'name').whereIn('id', productIds);
+    const byProduct = new Map(products.map((item) => [item.id, item]));
+    return {
+      items: rows.map((row) => {
+        const product = byProduct.get(row.product_id);
+        return {
+          id: row.id,
+          docNo: row.doc_no,
+          product: { code: product?.code ?? '', name: product?.name ?? '' },
+          status: row.status,
+        };
+      }),
+      total,
+    };
+  }
+
   /** OQC 窄读：已过账的销售出库，客户只回名字，不回电话、地址与联系方式。 */
   public async sourceSalesIssues(
     query: SourceOptionsQuery,
@@ -1381,6 +1599,7 @@ export class DatabaseInspectionMutations implements InspectionMutations {
     sourceId: string | null | undefined,
     purchaseOrderId: string | null | undefined,
     lines: readonly InspectionLineInput[],
+    excludeOrderId?: string,
   ): Promise<string | null> {
     if (scene === 'free') return null;
     if (scene === 'iqc') {
@@ -1392,18 +1611,22 @@ export class DatabaseInspectionMutations implements InspectionMutations {
     }
     if (scene === 'ipqc') await requireIpqcSource(knex, sourceId, lines);
     else if (scene === 'oqc') await requireOqcSource(knex, sourceId, lines);
-    else await requireFqcSource(knex, sourceId, lines);
+    else await requireFqcSource(knex, sourceId, lines, excludeOrderId);
     return null;
   }
 
-  public async create(input: CreateInspectionInput, actor: InspectionActor): Promise<InspectionRecord> {
+  public async create(
+    input: CreateInspectionInput,
+    actor: InspectionActor,
+    options?: InspectionWriteOptions,
+  ): Promise<InspectionRecord> {
     const byUserId = actor.id;
     validateLines(input.lines);
     if ((input.remark ?? '').length > 1000) return fail('iqc-qty-invalid', 'remark');
     const scene = requireScene(input.scene);
     validateVerdict(input.verdict);
     const verdict = (input.verdict ?? null) as InspectionVerdict | null;
-    return await this.inTransaction(undefined, async (tx) => {
+    return await this.inTransaction(options?.transaction, async (tx) => {
       const knex = await this.knex(tx);
       const supplierId = await this.requireSource(
         knex, scene, input.sourceId, input.purchaseOrderId, input.lines,
@@ -1441,19 +1664,21 @@ export class DatabaseInspectionMutations implements InspectionMutations {
       await this.insertLines(
         knex, id, scene, scene === 'iqc' ? input.purchaseOrderId ?? null : null, input.lines,
       );
-      await recordOperation(knex, opActor(actor), {
-        docType: 'inspectionOrders', docId: id, docNo,
-        action: 'create',
-        changeSummary: { changed: [
-          { field: 'scene', after: scene },
-          { field: 'lineCount', after: input.lines.length },
-          { field: 'inspectionDate', after: input.inspectionDate ?? today() },
-          ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
-        ] },
-        requestId: requestIdOf(actor),
-        whitelist: ['scene', 'inspectionDate', 'remark', 'verdict', 'lineCount'],
-        sensitiveFields: [],
-      });
+      if (options?.skipLog !== true) {
+        await recordOperation(knex, opActor(actor), {
+          docType: 'inspectionOrders', docId: id, docNo,
+          action: 'create',
+          changeSummary: { changed: [
+            { field: 'scene', after: scene },
+            { field: 'lineCount', after: input.lines.length },
+            { field: 'inspectionDate', after: input.inspectionDate ?? today() },
+            ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
+          ] },
+          requestId: requestIdOf(actor),
+          whitelist: ['scene', 'inspectionDate', 'remark', 'verdict', 'lineCount'],
+          sensitiveFields: [],
+        });
+      }
       await this.docFiles.bind(knex, 'inspection', id, input.fileIds, byUserId);
       return await this.detailIn(tx, id, scene);
     });
@@ -1480,7 +1705,7 @@ export class DatabaseInspectionMutations implements InspectionMutations {
       if (input.lines !== undefined) {
         validateLines(input.lines);
         await this.requireSource(
-          knex, row.scene, row.source_id, row.purchase_order_id, input.lines,
+          knex, row.scene, row.source_id, row.purchase_order_id, input.lines, id,
         );
         await requireItems(knex, input.lines.map((line) => line.itemId));
       }
@@ -1516,12 +1741,29 @@ export class DatabaseInspectionMutations implements InspectionMutations {
     });
   }
 
-  public async complete(id: string, actor: InspectionActor): Promise<InspectionRecord> {
-    return await this.inTransaction(undefined, async (tx) => {
+  public async complete(
+    id: string,
+    actor: InspectionActor,
+    options?: InspectionWriteOptions,
+  ): Promise<InspectionRecord> {
+    return await this.inTransaction(options?.transaction, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requirePending(knex, id);
       const lines = await knex<LineRow>('inspection_lines').where({ order_id: id });
       if (lines.length === 0) return fail('iqc-qty-invalid', 'lines');
+      // 完成时再校验一遍库里已有的明细数量，不放过存量不合法的行。
+      for (const [index, line] of lines.entries()) {
+        validateQuantities({
+          receivedQty: num(line.received_qty),
+          inspectionQty: num(line.inspection_qty),
+          qualifiedQty: num(line.qualified_qty),
+          samplingQty: num(line.sampling_qty),
+          samplingQualifiedQty: num(line.sampling_qualified_qty),
+          lossQty: num(line.loss_qty),
+          retainedQty: num(line.retained_qty),
+          inspectionTypeCode: line.inspection_type_code,
+        }, index + 1);
+      }
       const qualifiedAll = lines.every((line) =>
         num(line.qualified_qty) === num(line.inspection_qty));
       const qualifiedNone = lines.every((line) => num(line.qualified_qty) === 0);
@@ -1547,18 +1789,66 @@ export class DatabaseInspectionMutations implements InspectionMutations {
       await knex('inspection_orders').where({ id }).update({
         status, verdict, completed_at: new Date(), updated_at: new Date(),
       });
+      if (options?.skipLog !== true) {
+        await recordOperation(knex, opActor(actor), {
+          docType: 'inspectionOrders', docId: id, docNo: header.doc_no,
+          action: 'complete',
+          changeSummary: { changed: [
+            { field: 'status', before: header.status, after: status },
+            { field: 'verdict', before: header.verdict, after: verdict },
+          ] },
+          requestId: requestIdOf(actor),
+          whitelist: ['status', 'verdict'],
+          sensitiveFields: [],
+        });
+      }
+      return await this.detailIn(tx, id, header.scene);
+    });
+  }
+
+  public async revokeComplete(
+    id: string,
+    actor: InspectionActor,
+    reason?: string,
+  ): Promise<InspectionRecord> {
+    return await this.inTransaction(undefined, async (tx) => {
+      const knex = await this.knex(tx);
+      const result = await knex.raw<{ rows?: readonly HeaderRow[] }>(
+        `select * from inspection_orders where id = ? for update`, [id],
+      );
+      const row = result.rows?.[0];
+      if (row === undefined) return fail('iqc-not-found', id);
+      if (row.status !== 'passed' && row.status !== 'partial' && row.status !== 'failed') {
+        return fail('inspection-not-completed', id);
+      }
+      // 三类库存回链：未作废的都算，已过账的即使作废了也算（与占用口径一致）。
+      const refs = await knex.raw<{ rows?: readonly { doc_no: string }[] }>(
+        `select doc_no from stock_docs
+          where (inspection_id = ? or fqc_inspection_id = ? or oqc_inspection_id = ?)
+            and (status <> 'void' or posted_at is not null)
+          limit 1`,
+        [id, id, id],
+      );
+      const blocking = refs.rows?.[0];
+      if (blocking !== undefined) return fail('inspection-referenced', blocking.doc_no);
+      await knex('inspection_orders').where({ id }).update({
+        status: 'pending',
+        verdict: null,
+        completed_at: null,
+        updated_at: new Date(),
+      });
       await recordOperation(knex, opActor(actor), {
-        docType: 'inspectionOrders', docId: id, docNo: header.doc_no,
-        action: 'complete',
+        docType: 'inspectionOrders', docId: id, docNo: row.doc_no,
+        action: 'revokeComplete', reason: reason?.trim(),
         changeSummary: { changed: [
-          { field: 'status', before: header.status, after: status },
-          { field: 'verdict', before: header.verdict, after: verdict },
+          { field: 'status', before: row.status, after: 'pending' },
+          { field: 'verdict', before: row.verdict, after: null },
         ] },
         requestId: requestIdOf(actor),
         whitelist: ['status', 'verdict'],
         sensitiveFields: [],
       });
-      return await this.detailIn(tx, id, header.scene);
+      return await this.detailIn(tx, id, row.scene);
     });
   }
 
@@ -1732,10 +2022,19 @@ export async function reserveFqcInspection(
     return fail('fqc-not-releasable', input.fqcInspectionId);
   }
   if (input.workOrderId !== undefined && input.workOrderId !== null) {
-    const source = await knex<{ id: string; work_order_id: string | null }>('stock_docs')
+    // R-099：FQC 来源可能是历史入库单（取它的 work_order_id），也可能是工单本身。
+    const sourceDoc = await knex<{ id: string; work_order_id: string | null }>('stock_docs')
       .select('work_order_id').where({ id: order.source_id ?? '' }).first();
-    if (source === undefined || source.work_order_id !== input.workOrderId) {
-      return fail('fqc-not-releasable', 'workOrder');
+    if (sourceDoc !== undefined) {
+      if (sourceDoc.work_order_id !== input.workOrderId) {
+        return fail('fqc-not-releasable', 'workOrder');
+      }
+    } else {
+      const sourceOrder = await knex<{ id: string }>('work_orders')
+        .select('id').where({ id: order.source_id ?? '' }).first();
+      if (sourceOrder === undefined || sourceOrder.id !== input.workOrderId) {
+        return fail('fqc-not-releasable', 'workOrder');
+      }
     }
   }
   const locked = await knex.raw<{ rows?: readonly LineRow[] }>(

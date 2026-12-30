@@ -26,9 +26,11 @@
 @theme {
   --font-heading: var(--font-sans);
   /* Touch targets stay fixed in both density presets: --spacing scales, these do not.
-     --tap-target is the phone minimum (§3.3); --tap-target-desktop is the ≥32px common control. */
+     --tap-target is the phone minimum (§3.3); --tap-target-desktop is the ≥32px common control;
+     --card-action-target is the fixed 40px ⋮ target inside dense mobile cards. */
   --tap-target: 44px;
   --tap-target-desktop: 32px;
+  --card-action-target: 40px;
   /* These names are implemented below as runtime-variable utilities. */
   --shadow-2xs: initial;
   --shadow-xs: initial;
@@ -691,5 +693,56 @@ label:has(> .sr-only:focus-visible),
         transparent
       )
       transparent;
+  }
+}
+
+/* Tables draw their own always-visible horizontal scrollbars above and below
+   the scroll container (TableScrollbars in client/components/ui/table.tsx),
+   so the container's native horizontal bar is hidden to keep a single pair of
+   bars. The container still owns native scrolling for touch, trackpad, wheel
+   and keyboard. The custom bar uses the shared theme tokens, so both themes
+   follow the palette; its thumb has no movement animation (and only a short
+   colour fade that prefers-reduced-motion turns off). */
+[data-slot='table-container'] {
+  scrollbar-width: none;
+}
+[data-slot='table-container']::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+[data-slot='table-scrollbar-top'],
+[data-slot='table-scrollbar-bottom'] {
+  border-radius: 9999px;
+  background-color: color-mix(
+    in oklab,
+    var(--muted-foreground) 8%,
+    transparent
+  );
+  cursor: pointer;
+}
+[data-slot='table-scrollbar-thumb'] {
+  border-radius: 9999px;
+  background-color: color-mix(
+    in oklab,
+    var(--muted-foreground) 30%,
+    transparent
+  );
+  cursor: grab;
+  transition: background-color 120ms ease;
+}
+[data-slot='table-scrollbar-thumb']:hover {
+  background-color: color-mix(
+    in oklab,
+    var(--muted-foreground) 45%,
+    transparent
+  );
+}
+[data-slot='table-scrollbar-thumb']:active {
+  cursor: grabbing;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='table-scrollbar-thumb'] {
+    transition: none;
   }
 }

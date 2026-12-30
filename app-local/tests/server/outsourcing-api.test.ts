@@ -166,12 +166,13 @@ function fixtureBody(fix: Fixture): Row {
 }
 
 test('R-094: 发料按行累计不超原料明细，跨两张出库单 60+40 后再发 1 被拒', async ({
-  testApp, connection,
+  testApp, app, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const fix = await fixture(admin, connection);
   const order = await createOrder(admin, fix);
   const issue = await stockDocOf(admin, String(order.id), 'other_out');
+  const stock = app.container.resolve(stockMutationsToken) as StockMutations;
 
   // 把建单生成的草稿改为发 60，再过账。
   const trimmed = await admin.fetch(`/stock-docs/${String(issue.id)}`, write({
@@ -181,22 +182,21 @@ test('R-094: 发料按行累计不超原料明细，跨两张出库单 60+40 后
   expect((await admin.fetch(`/stock-docs/${String(issue.id)}/post`, write())).status).toBe(200);
   expect((await jsonOf(await admin.fetch(`/outsourcing-orders/${String(order.id)}`, get()))).status).toBe('issued');
 
-  // 第二张出库单发 40：走既有 POST /stock-docs，带委外来源，不写回链列。
-  const second = await admin.fetch('/stock-docs', write({
-    docType: 'out', reason: 'other_out', partnerId: fix.partner.id,
-    sourceType: 'outsourcingOrder', sourceId: order.id,
-    lines: [{ itemId: fix.materialItem, warehouseId: fix.sourceWarehouse.id, qty: 40 }],
-  }));
-  expect(second.status).toBe(201);
-  expect((await admin.fetch(`/stock-docs/${String((await jsonOf(second)).id)}/post`, write())).status).toBe(200);
+  // 第二张出库单发 40：公开端点不再允许手工写委外来源，夹具直接走库存服务建系统来源草稿。
+  const second = await stock.createDoc({
+    docType: 'out', reason: 'other_out', partnerId: String(fix.partner.id),
+    sourceType: 'outsourcingOrder', sourceId: String(order.id),
+    lines: [{ itemId: fix.materialItem, warehouseId: String(fix.sourceWarehouse.id), qty: 40 }],
+  }, admin.user.id);
+  expect(second.status).toBe('draft');
+  expect((await admin.fetch(`/stock-docs/${String(second.id)}/post`, write())).status).toBe(200);
 
-  const over = await admin.fetch('/stock-docs', write({
-    docType: 'out', reason: 'other_out', partnerId: fix.partner.id,
-    sourceType: 'outsourcingOrder', sourceId: order.id,
-    lines: [{ itemId: fix.materialItem, warehouseId: fix.sourceWarehouse.id, qty: 1 }],
-  }));
-  const overId = String((await jsonOf(over)).id);
-  const posted = await admin.fetch(`/stock-docs/${overId}/post`, write());
+  const over = await stock.createDoc({
+    docType: 'out', reason: 'other_out', partnerId: String(fix.partner.id),
+    sourceType: 'outsourcingOrder', sourceId: String(order.id),
+    lines: [{ itemId: fix.materialItem, warehouseId: String(fix.sourceWarehouse.id), qty: 1 }],
+  }, admin.user.id);
+  const posted = await admin.fetch(`/stock-docs/${String(over.id)}/post`, write());
   expect(posted.status).toBe(422);
   expect((await jsonOf(posted)).error?.reason).toBe('OUTSOURCE_ISSUE_EXCEED');
 
@@ -209,7 +209,7 @@ test('R-094: 发料按行累计不超原料明细，跨两张出库单 60+40 后
 });
 
 test('R-094: 同一物料在原料明细占两行 60+40，累计发 100 成功，再发 1 被拒', async ({
-  testApp, connection,
+  testApp, app, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const fix = await fixture(admin, connection);
@@ -229,18 +229,19 @@ test('R-094: 同一物料在原料明细占两行 60+40，累计发 100 成功�
   const progressed = await jsonOf(await admin.fetch(`/outsourcing-orders/${orderId}`, get()));
   expect(progressed.status).toBe('issued');
 
-  const over = await admin.fetch('/stock-docs', write({
-    docType: 'out', reason: 'other_out', partnerId: fix.partner.id,
-    sourceType: 'outsourcingOrder', sourceId: order.id,
-    lines: [{ itemId: fix.materialItem, warehouseId: fix.sourceWarehouse.id, qty: 1 }],
-  }));
-  const posted = await admin.fetch(`/stock-docs/${String((await jsonOf(over)).id)}/post`, write());
+  const stock = app.container.resolve(stockMutationsToken) as StockMutations;
+  const over = await stock.createDoc({
+    docType: 'out', reason: 'other_out', partnerId: String(fix.partner.id),
+    sourceType: 'outsourcingOrder', sourceId: orderId,
+    lines: [{ itemId: fix.materialItem, warehouseId: String(fix.sourceWarehouse.id), qty: 1 }],
+  }, admin.user.id);
+  const posted = await admin.fetch(`/stock-docs/${String(over.id)}/post`, write());
   expect(posted.status).toBe(422);
   expect((await jsonOf(posted)).error?.reason).toBe('OUTSOURCE_ISSUE_EXCEED');
 });
 
 test('D-090: 同一物料两行计划 3+4，发料 7 通过、再发 1 被拒', async ({
-  testApp, connection,
+  testApp, app, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const fix = await fixture(admin, connection);
@@ -263,19 +264,20 @@ test('D-090: 同一物料两行计划 3+4，发料 7 通过、再发 1 被拒', 
   expect((await admin.fetch(`/stock-docs/${String(issue.id)}/post`, write())).status).toBe(200);
   expect((await jsonOf(await admin.fetch(`/outsourcing-orders/${orderId}`, get()))).status).toBe('issued');
 
-  const over = await admin.fetch('/stock-docs', write({
-    docType: 'out', reason: 'other_out', partnerId: fix.partner.id,
-    sourceType: 'outsourcingOrder', sourceId: order.id,
-    lines: [{ itemId: fix.materialItem, warehouseId: fix.sourceWarehouse.id, qty: 1 }],
-  }));
-  expect(over.status).toBe(201);
-  const posted = await admin.fetch(`/stock-docs/${String((await jsonOf(over)).id)}/post`, write());
+  const stock = app.container.resolve(stockMutationsToken) as StockMutations;
+  const over = await stock.createDoc({
+    docType: 'out', reason: 'other_out', partnerId: String(fix.partner.id),
+    sourceType: 'outsourcingOrder', sourceId: orderId,
+    lines: [{ itemId: fix.materialItem, warehouseId: String(fix.sourceWarehouse.id), qty: 1 }],
+  }, admin.user.id);
+  expect(over.status).toBe('draft');
+  const posted = await admin.fetch(`/stock-docs/${String(over.id)}/post`, write());
   expect(posted.status).toBe(422);
   expect((await jsonOf(posted)).error?.reason).toBe('OUTSOURCE_ISSUE_EXCEED');
 });
 
 test('R-094: 完成生成 other_in 入库草稿；回厂按行累计 60+40 后再入 1 被拒', async ({
-  testApp, connection,
+  testApp, app, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const fix = await fixture(admin, connection);
@@ -303,20 +305,21 @@ test('R-094: 完成生成 other_in 入库草稿；回厂按行累计 60+40 后�
   expect((await admin.fetch(`/stock-docs/${String(receipt.id)}/post`, write())).status).toBe(200);
   expect((await jsonOf(await admin.fetch(`/outsourcing-orders/${orderId}`, get()))).status).toBe('completed');
 
-  const second = await admin.fetch('/stock-docs', write({
-    docType: 'in', reason: 'other_in', partnerId: fix.partner.id,
+  const stock = app.container.resolve(stockMutationsToken) as StockMutations;
+  const second = await stock.createDoc({
+    docType: 'in', reason: 'other_in', partnerId: String(fix.partner.id),
     sourceType: 'outsourcingOrder', sourceId: orderId,
-    lines: [{ itemId: fix.productItem, warehouseId: fix.targetWarehouse.id, qty: 40 }],
-  }));
-  expect(second.status).toBe(201);
-  expect((await admin.fetch(`/stock-docs/${String((await jsonOf(second)).id)}/post`, write())).status).toBe(200);
+    lines: [{ itemId: fix.productItem, warehouseId: String(fix.targetWarehouse.id), qty: 40 }],
+  }, admin.user.id);
+  expect(second.status).toBe('draft');
+  expect((await admin.fetch(`/stock-docs/${String(second.id)}/post`, write())).status).toBe(200);
 
-  const over = await admin.fetch('/stock-docs', write({
-    docType: 'in', reason: 'other_in', partnerId: fix.partner.id,
+  const over = await stock.createDoc({
+    docType: 'in', reason: 'other_in', partnerId: String(fix.partner.id),
     sourceType: 'outsourcingOrder', sourceId: orderId,
-    lines: [{ itemId: fix.productItem, warehouseId: fix.targetWarehouse.id, qty: 1 }],
-  }));
-  const posted = await admin.fetch(`/stock-docs/${String((await jsonOf(over)).id)}/post`, write());
+    lines: [{ itemId: fix.productItem, warehouseId: String(fix.targetWarehouse.id), qty: 1 }],
+  }, admin.user.id);
+  const posted = await admin.fetch(`/stock-docs/${String(over.id)}/post`, write());
   expect(posted.status).toBe(422);
   expect((await jsonOf(posted)).error?.reason).toBe('OUTSOURCE_RECEIPT_EXCEED');
 });

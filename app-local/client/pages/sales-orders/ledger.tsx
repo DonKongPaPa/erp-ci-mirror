@@ -32,11 +32,12 @@ function statusCell(status: string, prefix: string, t: Translate): ReactNode {
   );
 }
 
-function amountCell(value: number | undefined, locale: string): ReactNode {
-  return value === undefined ? (
-    <Dash />
-  ) : (
-    <span className='tabular-nums'>{formatAmount(value, locale)}</span>
+function amountCell(value: number | undefined, locale: string, refund: boolean): ReactNode {
+  if (value === undefined) return <Dash />;
+  return (
+    <span className={refund ? 'tabular-nums text-right text-destructive' : 'tabular-nums'}>
+      {`${refund ? '-' : ''}${formatAmount(value, locale)}`}
+    </span>
   );
 }
 
@@ -129,11 +130,17 @@ export function SalesOrderLedgerPanel({
           {
             id: 'docNo',
             header: l('salesOrders.ledger.docNo'),
-            cell: ({ row }) => (
-              <span className='font-medium tabular-nums'>
-                {(row.original as SalesFinanceRow).docNo}
-              </span>
-            ),
+            cell: ({ row }) => {
+              const finance = row.original as SalesFinanceRow;
+              return (
+                <span className='inline-flex flex-wrap items-center gap-2'>
+                  <span className='font-medium tabular-nums'>{finance.docNo}</span>
+                  {finance.isRefund === true ? (
+                    <span className='text-xs font-medium text-destructive'>{l('reconciliation.refund')}</span>
+                  ) : null}
+                </span>
+              );
+            },
           },
           {
             id: 'date',
@@ -148,7 +155,10 @@ export function SalesOrderLedgerPanel({
           {
             id: 'totalAmount',
             header: l('salesOrders.ledger.amount'),
-            cell: ({ row }) => amountCell((row.original as SalesFinanceRow).totalAmount, locale),
+            cell: ({ row }) => {
+              const finance = row.original as SalesFinanceRow;
+              return amountCell(finance.totalAmount, locale, finance.isRefund === true);
+            },
           },
           {
             id: 'status',

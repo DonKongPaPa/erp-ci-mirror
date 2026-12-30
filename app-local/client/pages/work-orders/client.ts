@@ -67,4 +67,21 @@ export class WorkOrdersClient {
       json: body ?? {},
     });
   }
+
+  /** R-099：一个事务里建合格 FQC、建生产入库单并过账。 */
+  fqcAndReceive(
+    id: string,
+    body: { readonly warehouseId: string; readonly batchNo?: string },
+  ): Promise<{
+    readonly inspectionId: string;
+    readonly inspectionDocNo: string;
+    readonly stockDocId: string;
+    readonly stockDocNo: string;
+  }> {
+    return this.api.request({
+      path: `${WORK_ORDERS_ENDPOINT}/${encodeURIComponent(id)}/fqc-and-receive`,
+      method: 'POST',
+      json: body as unknown as Record<string, unknown>,
+    });
+  }
 }

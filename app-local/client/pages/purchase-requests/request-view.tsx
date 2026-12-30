@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- 列定义与只读视图的组件放同一份：单据详情页与审批预览抽屉共用，不另拆文件 */
 import { unitName, useItemDictionaries, ItemDictionaries } from '../items/dictionaries.js';
+import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { type ReactElement, type ReactNode } from 'react';
@@ -76,16 +77,19 @@ export function purchaseRequestLineColumns(
     {
       id: 'qty',
       header: t('purchaseRequests.fields.qty'),
+      meta: { card: 'keep' as const },
       cell: ({ row }) => number(row.original.qty, locale),
     },
     {
       id: 'expectedPrice',
       header: t('purchaseRequests.fields.expectedPrice'),
+      meta: { card: 'keep' as const },
       cell: ({ row }) => money(row.original.expectedPrice, locale, t),
     },
     {
       id: 'expectedAmount',
       header: t('purchaseRequests.fields.expectedAmount'),
+      meta: { card: 'keep' as const },
       cell: ({ row }) => money(row.original.expectedAmount, locale, t),
     },
   ];
@@ -151,10 +155,28 @@ export function PurchaseRequestHeaderFields({
   readonly withRecordLinks?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
+  // R-130 第一片：来源销售订单有 salesOrders.view 才给链接，否则只显示单号。
+  const salesOrderView = useCan({
+    resource: { type: 'composite', id: 'salesOrders' },
+    action: 'view',
+  });
+  const sourceStatus = (status: string): string => {
+    const mapped = status === 'partially_shipped'
+      ? 'partial'
+      : status === 'shipped'
+        ? 'done'
+        : status;
+    return t(`salesOrders.status.${mapped}`, { defaultValue: status });
+  };
+  const sourceNo = request.salesOrderNo ?? request.salesOrderId ?? '';
   const fields: (DetailField | false)[] = [
     {
       label: t('purchaseRequests.fields.requestDate'),
       value: request.requestDate,
+    },
+    {
+      label: t('purchaseRequests.fields.requiredDate'),
+      value: request.requiredDate,
     },
     {
       label: t('purchaseRequests.fields.department'),
@@ -181,11 +203,38 @@ export function PurchaseRequestHeaderFields({
       value: request.description,
       wide: true,
     },
+    request.salesOrderId
+      ? {
+          label: t('purchaseRequests.fields.source'),
+          value: (
+            <span className='flex min-w-0 flex-wrap items-center gap-1'>
+              {salesOrderView.can ? (
+                <Link to={`/sales-orders/${encodeURIComponent(request.salesOrderId)}`}>
+                  {t('purchaseRequests.fields.sourceSalesOrder', { docNo: sourceNo })}
+                </Link>
+              ) : (
+                <span>
+                  {t('purchaseRequests.fields.sourceSalesOrder', { docNo: sourceNo })}
+                </span>
+              )}
+              {request.salesOrderStatus ? (
+                <span className='text-muted-foreground'>
+                  {t('purchaseRequests.fields.sourceOrderStatus', {
+                    status: sourceStatus(request.salesOrderStatus),
+                  })}
+                </span>
+              ) : null}
+            </span>
+          ),
+        }
+      : false,
     withRecordLinks && request.approvalId
       ? {
           label: t('purchaseRequests.fields.approval'),
           value: (
-            <Link to={`/approvals/${request.approvalId}`}>
+            <Link
+              to={`/approvals/${request.approvalId}?from=purchaseRequests&fromId=${encodeURIComponent(request.id)}`}
+            >
               {t('purchaseRequests.actions.openApproval')}
             </Link>
           ),

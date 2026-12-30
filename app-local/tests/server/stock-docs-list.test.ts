@@ -12,6 +12,7 @@ import { createAppTest } from '../helpers/test-app.js';
 import { createItem } from '../helpers/inventory.js';
 import { createOrder, createPartner, makeRoleUser } from '../helpers/orders.js';
 import { createStandaloneServer } from '../../server/standalone.js';
+import { stockMutationsToken, type StockMutations } from '../../server/providers/inventory.js';
 
 /**
  * R-071 条目 4（差距表第 6 条）：出入库列表按仓库 / 物料 / 来源单据筛，
@@ -61,7 +62,7 @@ async function createDoc(
   return await jsonOf(response);
 }
 
-test('R-071 条目 4：仓库 / 物料 / 来源单据筛选收敛，回包带往来单位与物品概要', async ({ testApp, connection }) => {
+test('R-071 条目 4：仓库 / 物料 / 来源单据筛选收敛，回包带往来单位与物品概要', async ({ app, testApp, connection }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const warehouseA = await createWarehouse(admin);
   const warehouseB = await createWarehouse(admin);
@@ -86,13 +87,14 @@ test('R-071 条目 4：仓库 / 物料 / 来源单据筛选收敛，回包带往
     docType: 'in', reason: 'other_in',
     lines: [{ itemId: itemB, warehouseId: String(warehouseB.id), qty: 3 }],
   });
-  // 第二个来源类型 / 来源单据：委外来源不校验订单行，便于单独验证 sourceType 与 sourceId。
+  // 第二个来源类型 / 来源单据：公开接口不再允许手工写委外来源，夹具直接走库存服务建系统来源草稿。
   const outsourcingId = unique('OS');
-  const outsourced = await createDoc(admin, {
+  const stock = app.container.resolve(stockMutationsToken) as StockMutations;
+  const outsourced = await stock.createDoc({
     docType: 'out', reason: 'other_out',
     sourceType: 'outsourcingOrder', sourceId: outsourcingId,
     lines: [{ itemId: itemA, warehouseId: String(warehouseB.id), qty: 1 }],
-  });
+  }, admin.user.id);
 
   const idsOf = async (query: string, docType = 'in'): Promise<string[]> => {
     const page = await jsonOf(await admin.fetch(

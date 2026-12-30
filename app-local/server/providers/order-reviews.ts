@@ -158,6 +158,30 @@ async function operationActor(knex: Knex, userId: string): Promise<OperationActo
   return { actorId: userId, actorName: row?.name ?? userId };
 }
 
+export interface ActiveSalesOrderReviewBlock {
+  readonly reviewerUserId: string | null;
+  readonly reviewedAt: string | Date | null;
+}
+
+/** R-134：撤回提交前查本单未作废的销售订单评审（只读，姓名由调用方解析）。 */
+export async function activeSalesOrderReviewBlocks(
+  knex: Knex,
+  orderId: string,
+): Promise<readonly ActiveSalesOrderReviewBlock[]> {
+  const rows = await knex<{
+    reviewer_user_id: string | null;
+    reviewed_at: string | Date | null;
+  }>('order_reviews')
+    .select('reviewer_user_id', 'reviewed_at')
+    .where('sales_order_id', orderId)
+    .where('kind', 'sales')
+    .whereNot('status', 'void');
+  return rows.map((row) => ({
+    reviewerUserId: row.reviewer_user_id ?? null,
+    reviewedAt: row.reviewed_at ?? null,
+  }));
+}
+
 export interface OrderReviewMutations {
   create(input: CreateReviewInput, actorId: string, requestId: string): Promise<OrderReview>;
   update(id: string, patch: UpdateReviewInput, actorId: string, requestId: string): Promise<OrderReview>;

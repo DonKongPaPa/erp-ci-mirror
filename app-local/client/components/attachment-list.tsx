@@ -51,6 +51,8 @@ export interface AttachmentFile {
   readonly image: boolean;
   /** The reader may remove it. */
   readonly canRemove?: boolean;
+  /** Optional category tag shown on the chip / thumbnail (e.g. customer confirmation). */
+  readonly badge?: string;
 }
 
 export interface AttachmentLabels {
@@ -199,6 +201,11 @@ export function AttachmentList({
                   className='size-full object-cover'
                 />
               </button>
+              {file.badge === undefined ? null : (
+                <span className='pointer-events-none absolute bottom-1 left-1 rounded bg-background px-1 text-xs text-foreground shadow-sm'>
+                  {file.badge}
+                </span>
+              )}
               {removeButton(file, true)}
             </li>
           ))}
@@ -237,6 +244,11 @@ export function AttachmentList({
               <span className='shrink-0 text-xs text-muted-foreground tabular-nums'>
                 {bytes(file.size, locale)}
               </span>
+              {file.badge === undefined ? null : (
+                <span className='shrink-0 rounded border border-border px-1 text-xs text-muted-foreground'>
+                  {file.badge}
+                </span>
+              )}
               <Button
                 variant='ghost'
                 size='icon-xs'

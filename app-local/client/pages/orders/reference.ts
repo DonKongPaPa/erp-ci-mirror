@@ -30,13 +30,8 @@ export interface Item {
   readonly status: 'active' | 'inactive';
 }
 
-/** 往来单位列表行里页面用得到的三列。 */
-export interface PartnerOption {
-  readonly id: string;
-  readonly code: string;
-  readonly name: string;
-  readonly status?: 'active' | 'inactive';
-}
+/** 往来单位列表行里页面用得到的三列；类型定义随选择器放在共用组件里。 */
+export type { PartnerOption } from '#components/erp/partner-picker-dialog';
 
 export interface WarehouseOption {
   readonly id: string;

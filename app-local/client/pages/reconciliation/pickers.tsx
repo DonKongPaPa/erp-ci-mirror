@@ -11,7 +11,7 @@ import {
 } from '#components/ui/dialog';
 import { Input } from '#components/ui/input';
 
-import { ReconciliationClient, type ReceivableOrder, type ReconOption, type SourceDoc } from './client.js';
+import { ReconciliationClient, type ReceivableOrder, type ReconOption, type SalesReturnOption, type SourceDoc } from './client.js';
 import { formatAmount } from '../orders/model.js';
 import type { ReconKind } from './kinds.js';
 import { SALES_ORDERS_RESOURCE } from '../sales-orders/page-id.js';
@@ -21,15 +21,20 @@ import { SALES_ORDERS_RESOURCE } from '../sales-orders/page-id.js';
  * 端点走财务自己的窄读动作，没有明细、单价、经办人。
  */
 export function SourceDocPicker({
-  kind, open, onOpenChange, selected, onPick,
+  kind, open, onOpenChange, selected, onPick, sourceKind, partnerId,
 }: {
   readonly kind: ReconKind;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly selected: readonly string[];
-  readonly onPick: (ids: readonly string[]) => void;
+  readonly onPick: (ids: readonly string[], docs: readonly SourceDoc[]) => void;
+  readonly sourceKind?: 'out' | 'in' | 'return';
+  /** 当前表单选中的客户 / 供应商；服务端按它过滤来源单据。 */
+  readonly partnerId?: string;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
+  const effectiveKind = sourceKind ?? kind.sourceKind;
   const api = useApiClient();
   const client = useMemo(() => new ReconciliationClient(api), [api]);
   const view = useCan({ resource: kind.resource, action: 'view' });
@@ -42,7 +47,9 @@ export function SourceDocPicker({
   useEffect(() => {
     if (!open || !view.can) return;
     const controller = new AbortController();
-    client.sourceDocs(kind.sourceKind, { q: query, pageSize: 100 })
+    client.sourceDocs(effectiveKind, {
+      q: query, ...(partnerId ? { partnerId } : {}), pageSize: 100,
+    })
       .then((page) => {
         if (!controller.signal.aborted) {
           setError(undefined);
@@ -56,7 +63,7 @@ export function SourceDocPicker({
         }
       });
     return () => controller.abort();
-  }, [open, view.can, client, kind.sourceKind, query]);
+  }, [open, view.can, client, effectiveKind, query, partnerId]);
 
   // 打开时按草稿已有的勾选初始化；不用 effect 同步 props，避免级联渲染。
   const changeOpen = (next: boolean): void => {
@@ -64,8 +71,9 @@ export function SourceDocPicker({
     onOpenChange(next);
   };
 
-  const title = t(kind.sourceKind === 'out'
-    ? 'reconciliation.pickOutbound' : 'reconciliation.pickInbound');
+  const title = t(effectiveKind === 'out'
+    ? 'reconciliation.pickOutbound'
+    : effectiveKind === 'return' ? 'reconciliation.pickSalesReturnDoc' : 'reconciliation.pickInbound');
   const toggle = (id: string) => {
     setChecked((old) => old.includes(id) ? old.filter((one) => one !== id) : [...old, id]);
   };
@@ -75,11 +83,11 @@ export function SourceDocPicker({
       <DialogContent className='max-w-3xl'>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{t('reconciliation.pickSourceHint')}</DialogDescription>
+          <DialogDescription>{t(effectiveKind === 'return' ? 'reconciliation.appendReturnHint' : 'reconciliation.pickSourceHint')}</DialogDescription>
         </DialogHeader>
         <FeedbackForm
           className='flex gap-2'
-          onSubmit={(event) => { event.preventDefault(); setQuery(q.trim()); }}
+          onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); setQuery(q.trim()); }}
         >
           <Input
             aria-label={t('reconciliation.pickSourceSearch')}
@@ -105,16 +113,113 @@ export function SourceDocPicker({
                   <span className='font-medium tabular-nums'>{row.docNo}</span>
                   <span className='text-sm text-muted-foreground'>{row.docDate ?? ''}</span>
                   <span className='text-sm text-muted-foreground'>{row.partnerName ?? ''}</span>
+                  {typeof row.amount === 'number' ? (
+                    <span className='ml-auto text-sm tabular-nums'>{formatAmount(row.amount, locale)}</span>
+                  ) : null}
                 </li>
               ))}
             </ul>
             <Button
               type='button'
-              onClick={() => { onPick(checked); changeOpen(false); }}
+              onClick={() => {
+                onPick(checked, rows.filter((row) => checked.includes(row.id)));
+                changeOpen(false);
+              }}
             >
               {t('reconciliation.addSelected')}
             </Button>
           </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** R-138：退款登记选关联退货单，走财务已有的 salesReturns.financeView 窄读。 */
+export function SalesReturnPicker({
+  open, onOpenChange, onPick, customerId, salesOrderId,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly onPick: (option: SalesReturnOption) => void;
+  readonly customerId?: string;
+  readonly salesOrderId?: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  const { locale } = useLocale();
+  const api = useApiClient();
+  const client = useMemo(() => new ReconciliationClient(api), [api]);
+  const view = useCan({ resource: { type: 'composite', id: 'salesReturns' }, action: 'financeView' });
+  const [q, setQ] = useState('');
+  const [query, setQuery] = useState('');
+  const [rows, setRows] = useState<readonly SalesReturnOption[]>([]);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (!open || !view.can) return;
+    const controller = new AbortController();
+    client.salesReturnOptions({
+      ...(customerId ? { customerId } : {}),
+      ...(salesOrderId ? { salesOrderId } : {}),
+      q: query, pageSize: 100,
+    })
+      .then((page) => {
+        if (!controller.signal.aborted) { setError(undefined); setRows(page.items); }
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) {
+          setRows([]);
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      });
+    return () => controller.abort();
+  }, [open, view.can, client, customerId, salesOrderId, query]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className='max-w-3xl'>
+        <DialogHeader>
+          <DialogTitle>{t('reconciliation.pickSalesReturn')}</DialogTitle>
+          <DialogDescription>{t('reconciliation.pickReturnDocHint')}</DialogDescription>
+        </DialogHeader>
+        <FeedbackForm
+          className='flex gap-2'
+          onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); setQuery(q.trim()); }}
+        >
+          <Input
+            aria-label={t('reconciliation.pickReturnDocSearch')}
+            placeholder={t('reconciliation.pickReturnDocSearch')}
+            value={q}
+            onChange={(event) => setQ(event.target.value)}
+          />
+          <Button type='submit' variant='outline'>{t('erp.list.filters')}</Button>
+        </FeedbackForm>
+        {error ? <p role='alert' className='text-sm text-destructive'>{error}</p> : null}
+        {!view.can ? (
+          <p role='status' className='text-sm text-muted-foreground'>{t('erp.errors.denied')}</p>
+        ) : (
+          <ul className='divide-y'>
+            {rows.map((row) => {
+              const qty = row.lines.reduce((sum, line) => sum + line.qty, 0);
+              return (
+                <li key={row.id} className='flex flex-wrap items-center gap-3 py-2'>
+                  <span className='font-medium tabular-nums'>{row.docNo}</span>
+                  <span className='text-sm text-muted-foreground'>{row.returnDate ?? ''}</span>
+                  <span className='text-sm tabular-nums'>{t('reconciliation.returnQty')} {qty}</span>
+                  <span className='text-sm tabular-nums'>
+                    {t('reconciliation.returnAmount')} {formatAmount(row.amount ?? 0, locale)}
+                  </span>
+                  <Button
+                    size='sm' variant='outline' className='ml-auto'
+                    aria-label={t('reconciliation.pickReturnDoc', { docNo: row.docNo })}
+                    onClick={() => { onPick(row); onOpenChange(false); }}
+                  >
+                    {t('reconciliation.pick')}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </DialogContent>
     </Dialog>
@@ -163,7 +268,7 @@ export function ReceivableOrderPicker({
         </DialogHeader>
         <FeedbackForm
           className='flex gap-2'
-          onSubmit={(event) => { event.preventDefault(); setQuery(q.trim()); }}
+          onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); setQuery(q.trim()); }}
         >
           <Input
             aria-label={t('reconciliation.pickOrderSearch')}
@@ -238,12 +343,12 @@ export function ReconPicker({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='max-w-3xl'>
         <DialogHeader>
-          <DialogTitle>{t('reconciliation.pickRecon')}</DialogTitle>
+          <DialogTitle>{t('reconciliation.pickReconTitle')}</DialogTitle>
           <DialogDescription>{t('reconciliation.pickReconHint')}</DialogDescription>
         </DialogHeader>
         <FeedbackForm
           className='flex gap-2'
-          onSubmit={(event) => { event.preventDefault(); setQuery(q.trim()); }}
+          onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); setQuery(q.trim()); }}
         >
           <Input
             aria-label={t('reconciliation.pickReconSearch')}
@@ -259,9 +364,13 @@ export function ReconPicker({
         ) : (
           <ul className='divide-y'>
             {rows.map((row) => (
-              <li key={row.id} className='flex items-center gap-3 py-2'>
+              <li key={row.id} className='flex flex-wrap items-center gap-3 py-2'>
                 <span className='font-medium tabular-nums'>{row.docNo}</span>
                 <span className='text-sm text-muted-foreground'>{row.reconDate}</span>
+                <span className='text-sm text-muted-foreground'>{row.customer?.name ?? ''}</span>
+                <span className='text-sm tabular-nums'>
+                  {t('reconciliation.periodAmount')} {formatAmount(row.periodAmount, locale)}
+                </span>
                 <span className='text-sm tabular-nums'>
                   {t('reconciliation.reconciledIncomeAmount')} {formatAmount(row.reconciledIncomeAmount ?? 0, locale)}
                 </span>

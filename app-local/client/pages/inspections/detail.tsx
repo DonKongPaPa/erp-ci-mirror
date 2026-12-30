@@ -12,6 +12,7 @@ import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useParams, useResolvedPath } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
+import { ConfirmDialog } from '#components/erp/confirm';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentHeaderFields,
@@ -23,12 +24,11 @@ import {
 import type { DetailField } from '#components/erp/detail';
 import { OperationLogPanel } from '#components/erp/operation-log-panel';
 import { errorText } from '#components/erp/messages';
-import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import { TableCell } from '#components/ui/table';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
-import { formatNumber } from '../orders/model.js';
+import { formatDateTime, formatNumber } from '../orders/model.js';
 import {
   InspectionsClient,
   type InspectionLine,
@@ -43,6 +43,7 @@ import {
   INSPECTIONS_LIST_KEYS,
   INSPECTIONS_RESOURCE,
 } from './page-id.js';
+import { completionOutcomeOf } from './model.js';
 import { useInspection } from './record.js';
 
 /** 数量最多四位小数；服务端没算出来的画「—」，不当成 0。 */
@@ -74,6 +75,10 @@ export default function InspectionDetailPage(): ReactElement {
   const record = useInspection(id, view.can);
   const inspection = record.data;
   const editable = inspection?.status === 'pending';
+  const completed = inspection !== undefined && (
+    inspection.status === 'passed' || inspection.status === 'partial' ||
+    inspection.status === 'failed'
+  );
 
   const owner = useResolvedPath('..').pathname;
   const listLevel = {
@@ -89,32 +94,41 @@ export default function InspectionDetailPage(): ReactElement {
   ]);
 
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<'void' | 'revokeComplete' | undefined>();
+  const [confirmComplete, setConfirmComplete] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
-  const act = async (kind: 'complete' | 'void', reason?: string): Promise<void> => {
+  const act = async (
+    kind: 'complete' | 'void' | 'revokeComplete',
+    reason?: string,
+  ): Promise<void> => {
     if (!inspection) return;
     setBusy(true);
     setActionError(undefined);
     try {
       if (kind === 'void') await client.void(inspection.id, reason ?? '');
+      else if (kind === 'revokeComplete')
+        await client.revokeComplete(inspection.id, reason ?? '');
       else await client.complete(inspection.id);
       toaster.show({
         type: 'success',
         title: t(
           kind === 'void'
             ? 'inspections.toasts.voided'
-            : 'inspections.toasts.completed',
+            : kind === 'revokeComplete'
+              ? 'inspections.toasts.revoked'
+              : 'inspections.toasts.completed',
           { name: inspection.docNo },
         ),
       });
-      setConfirming(false);
+      setConfirming(undefined);
     } catch (next) {
       const text = errorText(next, t);
-      if (kind === 'void') setActionError(text);
+      if (kind === 'void' || kind === 'revokeComplete') setActionError(text);
       else toaster.show({ type: 'error', title: text });
     } finally {
       setBusy(false);
+      if (kind === 'complete') setConfirmComplete(false);
       record.reload();
     }
   };
@@ -153,25 +167,28 @@ export default function InspectionDetailPage(): ReactElement {
         header: t('inspections.fields.workOrderOperation'),
         cell: ({ row }) => labelOrDash(row.original.workOrderOperationId),
       },
-      { id: 'purchaseQty', header: t('inspections.fields.purchaseQty'), cell: ({ row }) => number(row.original.purchaseQty, locale) },
-      { id: 'receivedQty', header: t('inspections.fields.receivedQty'), cell: ({ row }) => number(row.original.receivedQty, locale) },
-      { id: 'inspectionQty', header: t('inspections.fields.inspectionQty'), cell: ({ row }) => number(row.original.inspectionQty, locale) },
-      { id: 'qualifiedQty', header: t('inspections.fields.qualifiedQty'), cell: ({ row }) => number(row.original.qualifiedQty, locale) },
-      { id: 'unqualifiedQty', header: t('inspections.fields.unqualifiedQty'), cell: ({ row }) => number(row.original.unqualifiedQty, locale) },
-      { id: 'returnQty', header: t('inspections.fields.returnQty'), cell: ({ row }) => number(row.original.returnQty, locale) },
+      { id: 'purchaseQty', header: t('inspections.fields.purchaseQty'), meta: { card: 'keep' as const }, cell: ({ row }) => number(row.original.purchaseQty, locale) },
+      { id: 'receivedQty', header: t('inspections.fields.receivedQty'), meta: { card: 'keep' as const }, cell: ({ row }) => number(row.original.receivedQty, locale) },
+      { id: 'inspectionQty', header: t('inspections.fields.inspectionQty'), meta: { card: 'keep' as const }, cell: ({ row }) => number(row.original.inspectionQty, locale) },
+      { id: 'qualifiedQty', header: t('inspections.fields.qualifiedQty'), meta: { card: 'keep' as const }, cell: ({ row }) => number(row.original.qualifiedQty, locale) },
+      { id: 'unqualifiedQty', header: t('inspections.fields.unqualifiedQty'), meta: { card: 'keep' as const }, cell: ({ row }) => number(row.original.unqualifiedQty, locale) },
+      { id: 'returnQty', header: t('inspections.fields.returnQty'), meta: { card: 'keep' as const }, cell: ({ row }) => number(row.original.returnQty, locale) },
       {
         id: 'samplingQty',
         header: t('inspections.fields.samplingQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => number(row.original.samplingQty, locale),
       },
       {
         id: 'samplingQualifiedQty',
         header: t('inspections.fields.samplingQualifiedQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => number(row.original.samplingQualifiedQty, locale),
       },
       {
         id: 'lossQty',
         header: t('inspections.fields.lossQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           <span data-testid={`detail-loss-${row.index}`} className='tabular-nums'>
             {number(row.original.lossQty, locale)}
@@ -181,6 +198,7 @@ export default function InspectionDetailPage(): ReactElement {
       {
         id: 'retainedQty',
         header: t('inspections.fields.retainedQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           <span data-testid={`detail-retained-${row.index}`} className='tabular-nums'>
             {number(row.original.retainedQty, locale)}
@@ -190,6 +208,7 @@ export default function InspectionDetailPage(): ReactElement {
       {
         id: 'releasableQty',
         header: t('inspections.fields.releasableQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           <span data-testid={`detail-releasable-${row.index}`} className='font-medium tabular-nums'>
             {number(row.original.releasableQty, locale)}
@@ -226,6 +245,9 @@ export default function InspectionDetailPage(): ReactElement {
 
   const base = `/inspections/${encodeURIComponent(inspection?.id ?? id)}`;
   const scene = inspection?.scene ?? 'iqc';
+  const completeOutcome = inspection
+    ? completionOutcomeOf(inspection.lines)
+    : undefined;
   const fields: (DetailField | false)[] = inspection
     ? [
         { label: t('inspections.fields.scene'), value: <InspectionSceneBadge scene={scene} /> },
@@ -248,8 +270,21 @@ export default function InspectionDetailPage(): ReactElement {
               ),
             }
           : false,
-        scene === 'fqc'
-          ? { label: t('inspections.fields.stockDoc'), value: inspection.stockDoc?.docNo ?? '—' }
+        scene === 'fqc' && inspection.workOrder
+          ? { label: t('inspections.fields.workOrder'), value: inspection.workOrder.docNo }
+          : false,
+        scene === 'fqc' && inspection.stockDoc
+          ? {
+              label: t('inspections.fields.stockDoc'),
+              value: (
+                <Link
+                  data-testid='inspection-fqc-source-receipt'
+                  to={`/inbound-orders/${encodeURIComponent(inspection.stockDoc.id)}`}
+                >
+                  {inspection.stockDoc.docNo}
+                </Link>
+              ),
+            }
           : false,
         // R-117：OQC 挂的是销售出库单；单号可点到出库单详情，不带金额与联系人。
         scene === 'oqc'
@@ -268,7 +303,10 @@ export default function InspectionDetailPage(): ReactElement {
         { label: t('inspections.fields.supplier'), value: inspection.supplier?.name ?? '—' },
         { label: t('inspections.fields.inspector'), value: inspection.inspector?.name ?? '—' },
         { label: t('erp.fields.note'), value: inspection.remark, wide: true },
-        { label: t('inspections.fields.createdAt'), value: inspection.createdAt },
+        {
+          label: t('inspections.fields.createdAt'),
+          value: formatDateTime(inspection.createdAt, locale),
+        },
       ]
     : [];
 
@@ -276,11 +314,6 @@ export default function InspectionDetailPage(): ReactElement {
     <>
       <DocumentPage
         title={inspection?.docNo ?? t('inspections.detailTitle')}
-        correction={
-          inspection
-            ? { docType: 'inspectionOrders', docId: inspection.id, editable }
-            : undefined
-        }
         badge={
           inspection ? (
             <>
@@ -303,18 +336,33 @@ export default function InspectionDetailPage(): ReactElement {
                 </Button>
               ) : null}
               {editable && complete.can ? (
-                <PendingButton busy={busy} action='post' onClick={() => void act('complete')}>
+                <Button disabled={busy} onClick={() => setConfirmComplete(true)}>
                   {t('inspections.actions.complete')}
-                </PendingButton>
+                </Button>
               ) : null}
               {editable && voiding.can ? (
                 <Button
                   variant='outline'
                   disabled={busy}
-                  onClick={() => setConfirming(true)}
+                  onClick={() => {
+                    setActionError(undefined);
+                    setConfirming('void');
+                  }}
                 >
                   <ActionGlyph action='void' />
                   {t('inspections.actions.void')}
+                </Button>
+              ) : null}
+              {completed && voiding.can ? (
+                <Button
+                  variant='outline'
+                  disabled={busy}
+                  onClick={() => {
+                    setActionError(undefined);
+                    setConfirming('revokeComplete');
+                  }}
+                >
+                  {t('inspections.actions.revokeComplete')}
                 </Button>
               ) : null}
             </>
@@ -383,12 +431,32 @@ export default function InspectionDetailPage(): ReactElement {
         ) : null}
       </DocumentPage>
       <VoidReasonDialog
-        open={confirming}
+        open={confirming !== undefined}
+        reasonKind={confirming === 'revokeComplete' ? 'revokeComplete' : 'void'}
         summary={inspection?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
-        onCancel={() => setConfirming(false)}
-        onConfirm={(reason) => void act('void', reason)}
+        onCancel={() => {
+          setConfirming(undefined);
+          setActionError(undefined);
+        }}
+        onConfirm={(reason) => {
+          if (confirming !== undefined) void act(confirming, reason);
+        }}
+      />
+      <ConfirmDialog
+        open={confirmComplete}
+        title={t('inspections.completeConfirm.title', {
+          name: inspection?.docNo ?? '',
+        })}
+        description={completeOutcome ? t('inspections.completeConfirm.description', {
+          verdict: t(`inspections.status.${completeOutcome.status}`),
+          qty: formatNumber(completeOutcome.releasable, locale),
+        }) : ''}
+        confirmLabel={t('inspections.actions.complete')}
+        busy={busy}
+        onCancel={() => setConfirmComplete(false)}
+        onConfirm={() => void act('complete')}
       />
       <Outlet />
     </>

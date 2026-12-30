@@ -1,8 +1,9 @@
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef, Row } from '@tanstack/react-table';
-import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 
+import { RecordCardShell } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { Tabs, TabsList, TabsTrigger } from '#components/ui/tabs';
 
@@ -88,19 +89,24 @@ function QuotationsTab({ customerId }: { readonly customerId: string }): ReactEl
       enabled={!view.isPending && view.can}
       columns={columns}
       rowId={(row) => row.id}
+      rowLink={(row) => `/quotations/${encodeURIComponent(row.original.id)}`}
       columnLabels={{
         docNo: t('quotations.fields.docNo'), quoteDate: t('quotations.fields.quoteDate'),
         payableTotal: t('quotations.fields.payableTotal'), handler: t('quotations.fields.handler'),
       }}
       renderCard={(row) => (
-        <article aria-label={row.original.docNo} className='flex flex-col gap-1 text-sm'>
+        <RecordCardShell
+          to={`/quotations/${encodeURIComponent(row.original.id)}`}
+          aria-label={row.original.docNo}
+          className='flex flex-col gap-1 text-sm'
+        >
           <RecordLink to={`/quotations/${encodeURIComponent(row.original.id)}`}>{row.original.docNo}</RecordLink>
           <span className='text-muted-foreground'>{row.original.quoteDate ?? <Dash />}</span>
           <span className='tabular-nums text-right'>
             {typeof row.original.payableTotal === 'number' ? formatAmount(row.original.payableTotal, locale) : <Dash />}
           </span>
           <span className='text-muted-foreground'>{row.original.handler?.name ?? <Dash />}</span>
-        </article>
+        </RecordCardShell>
       )}
     />
   );
@@ -169,8 +175,15 @@ function StockTab({ customerId }: { readonly customerId: string }): ReactElement
   }, [t, locale, full.can, price.can]);
   const renderCard = (row: Row<StockLedgerView>): ReactNode => {
     const value = amountOf(row.original);
+    const to = full.can && row.original.id
+      ? `/outbound-orders/${encodeURIComponent(row.original.id)}`
+      : undefined;
     return (
-      <article aria-label={row.original.docNo} className='flex flex-col gap-1 text-sm'>
+      <RecordCardShell
+        to={to}
+        aria-label={row.original.docNo}
+        className='flex flex-col gap-1 text-sm'
+      >
         {full.can && row.original.id
           ? <RecordLink to={`/outbound-orders/${encodeURIComponent(row.original.id)}`}>{row.original.docNo}</RecordLink>
           : <span className='font-medium'>{row.original.docNo}</span>}
@@ -182,7 +195,7 @@ function StockTab({ customerId }: { readonly customerId: string }): ReactElement
           </span>
         ) : null}
         {full.can ? <span className='text-muted-foreground'>{row.original.handler?.name ?? <Dash />}</span> : null}
-      </article>
+      </RecordCardShell>
     );
   };
   return (
@@ -191,6 +204,9 @@ function StockTab({ customerId }: { readonly customerId: string }): ReactElement
       enabled={enabled}
       columns={columns}
       rowId={(row) => row.id ?? `${row.docNo}-${row.date ?? row.docDate ?? ''}`}
+      rowLink={(row) => (full.can && row.original.id
+        ? `/outbound-orders/${encodeURIComponent(row.original.id)}`
+        : undefined)}
       columnLabels={{
         docNo: t('stockDocs.columns.docNo'), warehouses: t('stockDocs.columns.warehouse'),
         docDate: t('stockDocs.fields.docDate'), payableTotal: t('quotations.fields.payableTotal'),
@@ -210,6 +226,7 @@ interface FinanceRow {
   readonly date: string;
   readonly totalAmount?: number;
   readonly amount?: number;
+  readonly isRefund?: boolean;
   readonly remark: string;
 }
 
@@ -221,6 +238,7 @@ function FinanceTab({ customerId, kind }: {
   readonly customerId: string; readonly kind: FinanceKind;
 }): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const own = useCan(LEDGER_PERMISSIONS[kind]);
   const narrow = useCan(LEDGER_PERMISSIONS.ledger);
   const full = own.can;
@@ -231,25 +249,54 @@ function FinanceTab({ customerId, kind }: {
   const noLabel = t('reconciliation.docNo');
   const amountLabel = t('reconciliation.totalAmount');
   const remarkLabel = t('erp.fields.note');
-  const amountOf = (row: FinanceRow): number | undefined => row.totalAmount ?? row.amount;
+  const amountOf = useCallback((row: FinanceRow): number | undefined => row.totalAmount ?? row.amount, []);
+  const isRefundRow = useCallback((row: FinanceRow): boolean => {
+    const value = amountOf(row);
+    return kind === 'income' && (row.isRefund === true || (typeof value === 'number' && value < 0));
+  }, [kind, amountOf]);
+  const amountText = useCallback((row: FinanceRow): string | undefined => {
+    const value = amountOf(row);
+    if (typeof value !== 'number') return undefined;
+    const signed = kind === 'income' && row.isRefund === true && value > 0 ? -value : value;
+    return signed < 0 ? `-${formatAmount(Math.abs(signed), locale)}` : formatAmount(signed, locale);
+  }, [kind, locale, amountOf]);
 
   const columns = useMemo<ColumnDef<FinanceRow, unknown>[]>(() => {
     const cols: ColumnDef<FinanceRow, unknown>[] = [{
       id: 'docNo', header: noLabel,
-      cell: ({ row }) => (full && row.original.id
-        ? <RecordLink to={`${base}/${encodeURIComponent(row.original.id)}`}>{row.original.docNo}</RecordLink>
-        : row.original.docNo),
+      cell: ({ row }) => (
+        <span className='inline-flex items-center gap-1'>
+          {full && row.original.id
+            ? <RecordLink to={`${base}/${encodeURIComponent(row.original.id)}`}>{row.original.docNo}</RecordLink>
+            : row.original.docNo}
+          {isRefundRow(row.original)
+            ? <span className='text-xs font-medium text-destructive'>{t('reconciliation.refund')}</span>
+            : null}
+        </span>
+      ),
     }];
     if (kind === 'invoice' && full) cols.push({
       id: 'invoiceNo', header: t('customers.ledger.invoiceNo'), cell: ({ row }) => row.original.invoiceNo ?? <Dash />,
     });
     cols.push(
       { id: 'date', header: dateLabel, cell: ({ row }) => row.original.date ?? <Dash /> },
-      { id: 'amount', header: amountLabel, cell: ({ row }) => amountOf(row.original) ?? <Dash /> },
+      {
+        id: 'amount', header: amountLabel,
+        cell: ({ row }) => {
+          const text = amountText(row.original);
+          if (text === undefined) return <Dash />;
+          return (
+            <span className={isRefundRow(row.original)
+              ? 'tabular-nums text-right text-destructive' : 'tabular-nums text-right'}>
+              {text}
+            </span>
+          );
+        },
+      },
       { id: 'remark', header: remarkLabel, cell: ({ row }) => row.original.remark || <Dash /> },
     );
     return cols;
-  }, [full, base, kind, noLabel, dateLabel, amountLabel, remarkLabel, t]);
+  }, [full, base, kind, noLabel, dateLabel, amountLabel, remarkLabel, t, amountText, isRefundRow]);
   return (
     <LedgerTable<FinanceRow>
       path={full
@@ -257,20 +304,40 @@ function FinanceTab({ customerId, kind }: {
         : `customers/${encodeURIComponent(customerId)}/finance-ledger?kind=${kind}`}
       enabled={enabled}
       columns={columns}
+      rowLink={(row) => (full && row.original.id
+        ? `${base}/${encodeURIComponent(row.original.id)}`
+        : undefined)}
       rowId={(row) => row.id ?? `${row.docNo}-${row.date}`}
       columnLabels={{
         docNo: noLabel, invoiceNo: t('customers.ledger.invoiceNo'), date: dateLabel, amount: amountLabel, remark: remarkLabel,
       }}
-      renderCard={(row) => (
-        <article aria-label={row.original.docNo} className='flex flex-col gap-1 text-sm'>
-          {full && row.original.id
-            ? <RecordLink to={`${base}/${encodeURIComponent(row.original.id)}`}>{row.original.docNo}</RecordLink>
-            : <span className='font-medium'>{row.original.docNo}</span>}
-          <span className='text-muted-foreground'>{row.original.date ?? <Dash />}</span>
-          <span className='tabular-nums text-right'>{amountOf(row.original) ?? <Dash />}</span>
-          {row.original.remark ? <span className='break-words'>{row.original.remark}</span> : null}
-        </article>
-      )}
+      renderCard={(row) => {
+        const text = amountText(row.original);
+        const refund = isRefundRow(row.original);
+        return (
+          <RecordCardShell
+            to={full && row.original.id
+              ? `${base}/${encodeURIComponent(row.original.id)}`
+              : undefined}
+            aria-label={row.original.docNo}
+            className='flex flex-col gap-1 text-sm'
+          >
+            <span className='flex items-center gap-1'>
+              {full && row.original.id
+                ? <RecordLink to={`${base}/${encodeURIComponent(row.original.id)}`}>{row.original.docNo}</RecordLink>
+                : <span className='font-medium'>{row.original.docNo}</span>}
+              {refund
+                ? <span className='text-xs font-medium text-destructive'>{t('reconciliation.refund')}</span>
+                : null}
+            </span>
+            <span className='text-muted-foreground'>{row.original.date ?? <Dash />}</span>
+            {text === undefined
+              ? <Dash />
+              : <span className={refund ? 'tabular-nums text-right text-destructive' : 'tabular-nums text-right'}>{text}</span>}
+            {row.original.remark ? <span className='break-words'>{row.original.remark}</span> : null}
+          </RecordCardShell>
+        );
+      }}
     />
   );
 }

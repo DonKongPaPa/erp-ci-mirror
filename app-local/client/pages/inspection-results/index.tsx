@@ -27,8 +27,8 @@ import {
 import { useEntityList } from '#components/erp/list-state';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { LongTextPreview } from '#components/long-text';
+import { RecordCard, RecordCardSkeleton } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
-import { Skeleton } from '#components/ui/skeleton';
 
 import {
   InspectionsClient,
@@ -203,6 +203,7 @@ export default function InspectionResultsPage(): ReactElement {
       description={t('inspectionResults.description')}
     >
       <DataTable<InspectionSummary>
+        rowLink={(row) => (skeleton ? undefined : `/inspections/${encodeURIComponent(row.original.id)}`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), true)
@@ -232,31 +233,38 @@ export default function InspectionResultsPage(): ReactElement {
         }}
         renderCard={
           skeleton
-            ? () => (
-                <div className='flex flex-col gap-3 rounded-lg border border-border bg-card p-4'>
-                  <Skeleton className='h-5 w-2/5' />
-                  <Skeleton className='h-4 w-3/5' />
-                  <Skeleton className='h-4 w-1/3' />
-                </div>
-              )
+            ? () => <RecordCardSkeleton />
             : (row) => (
-                // 手机卡片（RS-IQC-007 验收第 5 条）：首行单号 + 状态，次行物品概要 + 日期。
-                <article className='flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-sm'>
-                  <div className='flex items-start justify-between gap-2'>
-                    <RecordLink to={`/inspections/${encodeURIComponent(row.original.id)}`}>
-                      {row.original.docNo}
-                    </RecordLink>
-                    <InspectionStatusBadge status={row.original.status} />
-                  </div>
-                  <p className='text-muted-foreground'>
-                    {(row.original.itemSummary ?? [])
-                      .map((item) => `${item.code} ${item.name}`)
-                      .join('、') || <Dash />}
-                  </p>
-                  <span className='text-muted-foreground tabular-nums'>
-                    {row.original.inspectionDate}
-                  </span>
-                </article>
+                // 手机卡片（RS-IQC-007 验收第 5 条 + R-101）：逐字段带列名。
+                <RecordCard
+                  to={`/inspections/${encodeURIComponent(row.original.id)}`}
+                  title={row.original.docNo}
+                  status={<InspectionStatusBadge status={row.original.status} />}
+                  fields={[
+                    {
+                      label: t('inspections.fields.itemSummary'),
+                      value: (
+                        <span className='break-words'>
+                          {(row.original.itemSummary ?? [])
+                            .map((item) => `${item.code} ${item.name}`)
+                            .join('、') || <Dash />}
+                        </span>
+                      ),
+                    },
+                    {
+                      label: t('inspections.fields.supplier'),
+                      value: row.original.supplier?.name ?? <Dash />,
+                    },
+                    {
+                      label: t('inspections.fields.inspectionDate'),
+                      value: (
+                        <span className='tabular-nums'>
+                          {row.original.inspectionDate}
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
               )
         }
         search={

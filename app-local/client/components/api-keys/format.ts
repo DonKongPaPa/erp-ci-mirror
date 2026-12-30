@@ -1,5 +1,7 @@
 /** 两个 API 密钥页面共用的显示规则。 */
 
+import { dateTimeText } from '../../lib/format.js';
+
 export interface ApiKeyTimestamps {
   readonly enabled: boolean;
   readonly expiresAt: string | null;
@@ -23,13 +25,5 @@ export function apiKeyStatus(
  */
 export function formatTimestamp(value: string | null, language: string) {
   if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(language, {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return dateTimeText(value, language);
 }

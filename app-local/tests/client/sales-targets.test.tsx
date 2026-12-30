@@ -335,6 +335,25 @@ describe('RS-SAL-037 员工目标管理页', () => {
         'userId=p2',
       ),
     );
+
+    const chips = await screen.findByTestId('active-filter-chips', {}, WAIT);
+    expect(
+      within(chips).getByRole('button', { name: 'Remove filter: Quantity' }),
+    ).toBeVisible();
+    expect(
+      within(chips).getByRole('button', { name: 'Remove filter: East' }),
+    ).toBeVisible();
+    expect(
+      within(chips).getByRole('button', { name: 'Remove filter: Bob' }),
+    ).toBeVisible();
+    await user.click(
+      within(chips).getByRole('button', { name: 'Remove filter: East' }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('location-search').textContent,
+      ).not.toContain('departmentId=d2'),
+    );
   });
 
   it('shows edit only on the current user rows when the viewer has no viewAll', async () => {

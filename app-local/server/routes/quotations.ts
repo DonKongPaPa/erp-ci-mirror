@@ -35,20 +35,27 @@ import {
   QuotationRuleError,
   quotationMutationsToken,
   quotationReaderToken,
+  today,
   type QuotationRuleCode,
 } from '../providers/quotations.js';
+import {
+  unitCostEstimatorToken,
+  type UnitCostEstimator,
+} from '../providers/unit-cost.js';
 import {
   ConvertResultSchema,
   CreateQuotationBody,
   QuotationListQuery,
   QuotationListSchema,
   QuotationSchemaOut,
+  UnitCostQuery,
+  UnitCostResultSchema,
   UpdateQuotationBody,
 } from './quotation-schemas.js';
 import { VoidReasonBody } from './schemas.js';
 
 /** R-022 复刻波 1：七条报价端点，先授权、后读内容。没有 DELETE 路由。 */
-type QuotationAction = 'view' | 'create' | 'update' | 'confirm' | 'convert' | 'void';
+type QuotationAction = 'view' | 'create' | 'update' | 'confirm' | 'convert' | 'void' | 'viewCost';
 type QuotationContext = Context<AuthEnv & AuthorizationEnv>;
 type QuotationDecision = AuthorizationDecision<CompositeResourceConditions>;
 
@@ -66,6 +73,8 @@ const RULE_STATUS: Readonly<
   'validity-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'discount-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'line-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'line-item-conflict': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'line-item-pending': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'customer-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'dict-code-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
@@ -80,6 +89,8 @@ const RULE_REASON: Readonly<Record<QuotationRuleCode, string>> = {
   'validity-invalid': 'QUOTATION_VALIDITY_INVALID',
   'discount-invalid': 'QUOTATION_DISCOUNT_INVALID',
   'line-invalid': 'QUOTATION_LINE_INVALID',
+  'line-item-conflict': 'QUOTATION_LINE_ITEM_CONFLICT',
+  'line-item-pending': 'QUOTATION_LINE_ITEM_PENDING',
   'customer-invalid': 'QUOTATION_CUSTOMER_INVALID',
   'dict-code-invalid': 'QUOTATION_DICT_CODE_INVALID',
   'person-invalid': 'QUOTATION_PERSON_INVALID',
@@ -114,6 +125,19 @@ function quotationApiError(
   }
   if (!(error instanceof QuotationRuleError)) throw error;
   const rule = RULE_STATUS[error.code];
+  // 「请选物料，或填品名说明」沿用 line-invalid 规则码，细节里带行号，翻成带行号的提示。
+  const lineRequiredPrefix = 'line-required:';
+  const lineRequired = error.code === 'line-invalid' &&
+    error.detail?.startsWith(lineRequiredPrefix) === true;
+  const localized = lineRequired
+    ? translate('quotations.errors.lineItemRequired', {
+        reason: (error.detail ?? '').slice(lineRequiredPrefix.length),
+        defaultValue: error.message,
+      })
+    : translate(`quotations.errors.${camelOf(error.code)}`, {
+        reason: error.detail ?? '',
+        defaultValue: error.message,
+      });
   return new ApiError({
     status: rule.status,
     reason: RULE_REASON[error.code],
@@ -121,10 +145,7 @@ function quotationApiError(
     message: error.message,
     localizedMessage: {
       locale,
-      message: translate(`quotations.errors.${camelOf(error.code)}`, {
-        reason: error.detail ?? '',
-        defaultValue: error.message,
-      }),
+      message: localized,
     },
     metadata: error.detail === undefined ? undefined : { reason: error.detail },
     ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
@@ -142,6 +163,15 @@ async function authorizeQuotation(
   });
   if (decision.effect === 'deny') throw new AuthorizationDeniedError(decision);
   return decision;
+}
+
+/** R-133：没有 viewCost 的响应里不出现成本字段（不当作拒绝，只是裁掉键）。 */
+async function canViewCost(context: QuotationContext): Promise<boolean> {
+  const decision = await context.get('authz').authorize({
+    resource: { type: 'composite', id: RESOURCE_ID },
+    action: 'viewCost',
+  });
+  return decision.effect !== 'deny';
 }
 
 function actorOf(context: QuotationContext): string {
@@ -198,7 +228,8 @@ interface QuotationBody {
   discountAmount?: number;
   fileIds?: string[];
   lines?: {
-    itemId: string; qty: number; price?: number | null; taxExcludedPrice?: number | null;
+    itemId?: string | null; pendingItemName?: string | null;
+    qty: number; price?: number | null; taxExcludedPrice?: number | null;
     taxRate?: number | null; deliveryDate?: string | null; note?: string | null;
   }[];
 }
@@ -212,6 +243,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
     const authz = app.container.resolve(authorizationToken);
     const reader = app.container.resolve(quotationReaderToken);
     const mutations = app.container.resolve(quotationMutationsToken);
+    const unitCosts: UnitCostEstimator = app.container.resolve(unitCostEstimatorToken);
 
     for (const route of [base, `${base}/*`]) {
       router.use(route, auth.required(), authz.middleware());
@@ -255,6 +287,37 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
       },
     );
 
+    // R-133：静态段先注册，避免被 /quotations/:id 抢先匹配。
+    router.get(
+      `${base}/unit-cost`,
+      describeRoute({
+        tags: [TAG],
+        summary: 'Estimate one item unit cost as of a date',
+        description: 'Requires quotations.viewCost. date defaults to today (Asia/Shanghai). Returns unitCost null for pending lines and non-product items.',
+        operationId: 'estimateQuotationUnitCost',
+        responses: {
+          '200': objectResponse(UnitCostResultSchema, 'The estimated unit cost or null'),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeQuotation(context, 'viewCost');
+        await next();
+      },
+      apiValidator('query', UnitCostQuery),
+      async (context) => {
+        await authorizeQuotation(context, 'viewCost');
+        const query = context.req.valid('query');
+        const date = query.date ?? today();
+        const unitCost = await withMappedErrors(context, async () =>
+          await unitCosts.estimateItem(query.itemId, date));
+        return context.json({ unitCost });
+      },
+    );
+
     router.get(
       `${base}/:id`,
       describeRoute({
@@ -272,7 +335,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
       async (context) => {
         await authorizeQuotation(context, 'view');
         const row = await withMappedErrors(context, async () =>
-          reader.detail(context.req.param('id')),
+          reader.detail(context.req.param('id'), await canViewCost(context)),
         );
         if (row === undefined) {
           throw quotationApiError(
@@ -327,7 +390,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,
             lines: body.lines ?? [],
-          }, actorOf(context), requestIdOf(context)),
+          }, actorOf(context), requestIdOf(context), undefined, await canViewCost(context)),
         );
         return context.json(row, 201);
       },
@@ -375,7 +438,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
             discountAmount: body.discountAmount,
             fileIds: body.fileIds,
             lines: body.lines,
-          }, actorOf(context), requestIdOf(context)),
+          }, actorOf(context), requestIdOf(context), await canViewCost(context)),
         );
         return context.json(row);
       },
@@ -399,7 +462,10 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
       async (context) => {
         await authorizeQuotation(context, 'confirm');
         const row = await withMappedErrors(context, async () =>
-          mutations.confirm(context.req.param('id'), actorOf(context), requestIdOf(context)),
+          mutations.confirm(
+            context.req.param('id'), actorOf(context), requestIdOf(context),
+            await canViewCost(context),
+          ),
         );
         return context.json(row);
       },
@@ -424,7 +490,10 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
       async (context) => {
         await authorizeQuotation(context, 'convert');
         const row = await withMappedErrors(context, async () =>
-          mutations.convert(context.req.param('id'), actorOf(context), requestIdOf(context)),
+          mutations.convert(
+            context.req.param('id'), actorOf(context), requestIdOf(context),
+            await canViewCost(context),
+          ),
         );
         return context.json(row);
       },
@@ -457,6 +526,7 @@ export function createQuotationApiRoutes(): AppApiRouteContribution<Application>
           mutations.void(
             context.req.param('id'), actorOf(context), requestIdOf(context),
             context.req.valid('json').reason,
+            await canViewCost(context),
           ),
         );
         return context.json(row);

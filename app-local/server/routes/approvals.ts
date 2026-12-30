@@ -229,6 +229,7 @@ const DOC_NO_COLLECTIONS = [
   'purchaseRequests',
   'financeRequestDocs',
   'documentCorrections',
+  'stockDocs',
 ] as const;
 
 /**
@@ -365,8 +366,9 @@ function snapshotApplicantName(snapshot: unknown): string | null {
 }
 
 /**
- * 我的待办里当前可见的行：待办要连到进行中的审批单才算一条（已撤回、已结束的不算）。
- * 列表与只回计数共用这一份口径；`paged` 给了就只取那一页。
+ * 我的待办里当前可见的行：`pending` 要连到进行中的审批单才算一条（已撤回、已结束的不算）；
+ * `done` 是经办人已办结的记录，天然属于已结束的审批单，不要求审批单仍在进行。
+ * 过滤在分页之前，列表与只回计数共用同一份口径。
  */
 async function visibleTasks(
   database: DatabaseManager,
@@ -390,7 +392,6 @@ async function visibleTasks(
             : ['approved', 'rejected', 'returned', 'delegated', 'unprocessed', 'withdrawn']
           ).map((status) => filter.string('status').eq(status)),
         ),
-      ...paged,
     });
   const rounds = rows.length === 0
     ? []
@@ -423,10 +424,16 @@ async function visibleTasks(
   const roundById = new Map(
     rounds.map((round) => [String(round.id ?? ''), round]),
   );
-  const visible = rows.filter((row) => {
+  const filtered = rows.filter((row) => {
     const round = roundById.get(String(row.roundId ?? ''));
-    return round !== undefined && inProgress.has(String(round.approvalId ?? ''));
+    if (round === undefined) return false;
+    return scope === 'pending'
+      ? inProgress.has(String(round.approvalId ?? ''))
+      : true;
   });
+  const visible = 'limit' in paged
+    ? filtered.slice(paged.offset, paged.offset + paged.limit)
+    : filtered;
   return { visible, rounds, approvals };
 }
 

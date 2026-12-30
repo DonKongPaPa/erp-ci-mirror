@@ -715,6 +715,71 @@ describe('R-017 审批页面', () => {
     ).toHaveAttribute('href', expect.stringContaining('/approvals/a1/preview'));
   });
 
+  it('请购单审批详情显示快照里的需求日期；快照为空时显示未填', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'purchaseRequests',
+              dataKey: 'pr-1',
+              rounds: [{
+                id: 'r1', approvalId: 'a1', round: 1, status: 'processing',
+                snapshot: {
+                  docNo: 'QG-20261222-0001',
+                  requestDate: '2026-12-22',
+                  requiredDate: '2026-12-29',
+                },
+                startedAt: CREATED, endedAt: null,
+              }],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    const view = await renderAt('/approvals/a1', both);
+    let panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    await userEvent.click(
+      within(panel).getByRole('tab', {
+        name: enUS.purchaseRequests.approvalTab.title,
+      }),
+    );
+    expect(
+      await within(panel).findByText(enUS.purchaseRequests.fields.requiredDate, {}, WAIT),
+    ).toBeVisible();
+    expect(within(panel).getByText('2026-12-29')).toBeVisible();
+    view.unmount();
+
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'purchaseRequests',
+              dataKey: 'pr-2',
+              rounds: [{
+                id: 'r1', approvalId: 'a1', round: 1, status: 'processing',
+                snapshot: {
+                  docNo: 'QG-20261222-0002',
+                  requestDate: '2026-12-22',
+                  requiredDate: null,
+                },
+                startedAt: CREATED, endedAt: null,
+              }],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', both);
+    panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    await userEvent.click(
+      within(panel).getByRole('tab', {
+        name: enUS.purchaseRequests.approvalTab.title,
+      }),
+    );
+    expect(
+      await within(panel).findByText(enUS.purchaseRequests.fields.requiredDate, {}, WAIT),
+    ).toBeVisible();
+    expect(within(panel).getByText(enUS.purchaseRequests.notFilled)).toBeVisible();
+  });
+
   // SIMU-F17 复核：旧审批没有快照行时端点回落原单并标 live，页面必须提示不是提交时内容。
   it('明细来自当前原单时显示来源提示', async () => {
     answer = (call) =>
@@ -920,6 +985,457 @@ describe('R-017 审批页面', () => {
     ).toBeVisible();
   });
 
+  it('手机审批详情：请购单明细卡片显示数量、预计单价、预计金额并带列名', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      answer = (call) =>
+        call.path === 'approvals/a1'
+          ? {
+              data: detail({
+                collectionName: 'purchaseRequests',
+                dataKey: 'pr-1',
+                documentLinesSource: 'snapshot',
+                documentLines: [{
+                  itemCode: 'M2611180001',
+                  itemName: 'Sample Steel Sheet',
+                  unitCode: 'KG',
+                  qty: 10,
+                  expectedPrice: 6,
+                  expectedAmount: 60,
+                }],
+                rounds: [{
+                  id: 'r1', approvalId: 'a1', round: 1, status: 'processing',
+                  snapshot: { docNo: 'QG-20261127-0001' },
+                  startedAt: CREATED, endedAt: null,
+                }],
+              }),
+            }
+          : new Response(null, { status: 404 });
+      await renderAt('/approvals/a1', both);
+
+      const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+      await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+      await userEvent.click(
+        within(panel).getByRole('tab', {
+          name: enUS.purchaseRequests.approvalTab.title,
+        }),
+      );
+      const item = await within(panel).findByText('Sample Steel Sheet', {}, WAIT);
+      expect(within(panel).queryByRole('table')).not.toBeInTheDocument();
+      const card = item.closest('article');
+      expect(card, '手机视口应当渲染明细卡片').not.toBeNull();
+      for (const label of [
+        enUS.purchaseRequests.fields.qty,
+        enUS.purchaseRequests.fields.expectedPrice,
+        enUS.purchaseRequests.fields.expectedAmount,
+      ]) {
+        expect(within(card!).getByText(label)).toBeVisible();
+      }
+      expect(within(card!).getByText('10')).toBeVisible();
+      expect(within(card!).getByText('¥6.00')).toBeVisible();
+      expect(within(card!).getByText('¥60.00')).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('手机审批详情：预计单价 / 预计金额为空时仍带列名（与表单卡同一省略规则）', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      answer = (call) =>
+        call.path === 'approvals/a1'
+          ? {
+              data: detail({
+                collectionName: 'purchaseRequests',
+                dataKey: 'pr-1',
+                documentLinesSource: 'snapshot',
+                documentLines: [{
+                  itemCode: 'M2611180001',
+                  itemName: 'Sample Steel Sheet',
+                  unitCode: 'KG',
+                  qty: 10,
+                  expectedPrice: null,
+                  expectedAmount: null,
+                }],
+                rounds: [{
+                  id: 'r1', approvalId: 'a1', round: 1, status: 'processing',
+                  snapshot: { docNo: 'QG-20261127-0001' },
+                  startedAt: CREATED, endedAt: null,
+                }],
+              }),
+            }
+          : new Response(null, { status: 404 });
+      await renderAt('/approvals/a1', both);
+
+      const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+      await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+      await userEvent.click(
+        within(panel).getByRole('tab', {
+          name: enUS.purchaseRequests.approvalTab.title,
+        }),
+      );
+      const item = await within(panel).findByText('Sample Steel Sheet', {}, WAIT);
+      const card = item.closest('article');
+      expect(card).not.toBeNull();
+      for (const label of [
+        enUS.purchaseRequests.fields.qty,
+        enUS.purchaseRequests.fields.expectedPrice,
+        enUS.purchaseRequests.fields.expectedAmount,
+      ]) {
+        expect(within(card!).getByText(label)).toBeVisible();
+      }
+      expect(
+        within(card!).getByText(enUS.purchaseRequests.fields.qty).parentElement,
+      ).toHaveTextContent('10');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('原单 404：提示不在查看范围内请以审批内容为准，并收掉前往单据', async () => {
+    const purchaseView: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        { resource: { type: 'composite', id: 'approval' }, actions: ['submit', 'review'] },
+        { resource: { type: 'composite', id: 'purchaseRequests' }, actions: ['view'] },
+      ],
+    };
+    answer = (call) => {
+      if (call.path === 'approvals/a1')
+        return {
+          data: detail({
+            collectionName: 'purchaseRequests',
+            dataKey: 'pr-1',
+            rounds: [{
+              id: 'r1', approvalId: 'a1', round: 1, status: 'processing',
+              snapshot: { docNo: 'QG-20261202-0001' }, startedAt: CREATED, endedAt: null,
+            }],
+          }),
+        };
+      if (call.path === 'purchase-requests/pr-1')
+        return Response.json(
+          {
+            error: {
+              reason: 'PURCHASE_REQUEST_NOT_FOUND',
+              message: 'The requested record was not found.',
+              localizedMessage: {
+                locale: 'zh-CN',
+                message: '这张请购单不存在。',
+              },
+            },
+          },
+          { status: 404 },
+        );
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/approvals/a1/preview', purchaseView, zhCN);
+
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(
+      await within(dialog).findByText(
+        '原单不在你的查看范围内，请以这里的审批内容为准',
+        {},
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(within(dialog).queryByText('这张请购单不存在。')).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(zhCN.approvals.preview.goToDocument),
+    ).not.toBeInTheDocument();
+  });
+
+  it('预览链接带来源参数；关闭预览后来源参数还在，返回落在审批待办', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'purchaseRequests',
+              dataKey: 'pr-1',
+              documentLines: [],
+              rounds: [
+                {
+                  id: 'r1',
+                  approvalId: 'a1',
+                  round: 1,
+                  status: 'processing',
+                  snapshot: { docNo: 'QG-20261226-0002' },
+                  startedAt: CREATED,
+                  endedAt: null,
+                },
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    const view = await renderAt('/approvals/a1?from=tasks&task=t1', both);
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    await userEvent.click(
+      within(panel).getByRole('tab', {
+        name: enUS.purchaseRequests.approvalTab.title,
+      }),
+    );
+    const preview = await within(panel).findByRole(
+      'button',
+      { name: enUS.purchaseRequests.actions.openRequest },
+      WAIT,
+    );
+    expect(preview).toHaveAttribute(
+      'href',
+      expect.stringContaining('/approvals/a1/preview?from=tasks&task=t1'),
+    );
+
+    await userEvent.click(preview);
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(screen.getByTestId('search')).toHaveTextContent('from=tasks');
+    expect(screen.getByTestId('search')).toHaveTextContent('task=t1');
+
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Close' }),
+    );
+    await waitFor(
+      () => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+      WAIT,
+    );
+    expect(screen.getByTestId('location')).toHaveTextContent('/approvals/a1');
+    expect(screen.getByTestId('search')).toHaveTextContent(
+      '?from=tasks&task=t1',
+    );
+    expect(
+      screen.getByRole('button', { name: enUS.approvals.detail.back }),
+    ).toHaveAttribute('href', '/approvals/tasks');
+    expect(view.getByTestId('approval-detail')).toBeInTheDocument();
+  });
+
+  it('请款审批的预览链接同样带出来源参数', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'financeRequestDocs',
+              dataKey: 'fr-1',
+              rounds: [
+                {
+                  id: 'r1',
+                  approvalId: 'a1',
+                  round: 1,
+                  status: 'processing',
+                  snapshot: {
+                    docNo: 'QK-20261128-0001',
+                    expenseTypeCode: 'TRAVEL',
+                    amount: 420,
+                    reason: 'Sample reason',
+                    handler: { name: 'Sample Handler' },
+                  },
+                  startedAt: CREATED,
+                  endedAt: null,
+                },
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1?from=tasks&task=t1', both);
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    await userEvent.click(
+      within(panel).getByRole('tab', {
+        name: enUS.financeRequestDocs.approvalTab.title,
+      }),
+    );
+    expect(
+      await within(panel).findByRole(
+        'button',
+        { name: enUS.financeRequestDocs.actions.openRequest },
+        WAIT,
+      ),
+    ).toHaveAttribute(
+      'href',
+      expect.stringContaining('/approvals/a1/preview?from=tasks&task=t1'),
+    );
+  });
+
+  it('通过确认框写明批准后不可撤销', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              available: ['approve'],
+              records: [record({ id: 't1', status: 'pending' })],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1?task=t1', both, zhCN);
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    await userEvent.click(
+      within(panel).getByRole('button', { name: zhCN.approvals.actions.approve }),
+    );
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(within(dialog).getByText(zhCN.approvals.dialog.approve)).toHaveTextContent(
+      '批准后不可撤销',
+    );
+  });
+
+  it('已批准的审批详情显示批准后不可撤销的说明，且不出现撤回或反审核入口', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({ status: 'approved', available: [] }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', both, zhCN);
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    expect(
+      await within(panel).findByText(zhCN.approvals.detail.approvedNotice, {}, WAIT),
+    ).toBeVisible();
+    expect(within(panel).getByText(zhCN.approvals.detail.approvedNotice)).toHaveTextContent(
+      '批准后不可撤销',
+    );
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.approvals.actions.withdraw }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(panel).queryByRole('button', { name: zhCN.approvals.actions.abort }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('批准成功的 toast 写清结果，不再只说已保存', async () => {
+    answer = (call) => {
+      if (call.path === 'approvals/a1')
+        return {
+          data: detail({
+            available: ['approve'],
+            records: [record({ id: 't1', status: 'pending' })],
+          }),
+        };
+      if (call.path === 'approvals/tasks/t1/approve')
+        return { data: { id: 'a1', status: 'approved', currentRound: 1, lifecycleVersion: 2 } };
+      return new Response(null, { status: 404 });
+    };
+    const view = await renderAt('/approvals/a1?task=t1', both, zhCN);
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    await userEvent.click(
+      within(panel).getByRole('button', { name: zhCN.approvals.actions.approve }),
+    );
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: zhCN.approvals.actions.confirm }),
+    );
+    await waitFor(
+      () => expect(callsTo('approvals/tasks/t1/approve')).toHaveLength(1),
+      WAIT,
+    );
+    await waitFor(
+      () =>
+        expect(view.toasts().map((toast) => toast.title)).toContain(
+          zhCN.approvals.actions.approveSaved,
+        ),
+      WAIT,
+    );
+    expect(view.toasts().map((toast) => toast.title)).not.toContain(
+      zhCN.approvals.actions.saved,
+    );
+  });
+
+  it('请购单审批页签不显示空的「项目 / 自定义1 / 自定义2」占位字段', async () => {
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'purchaseRequests',
+              dataKey: 'pr-1',
+              rounds: [
+                {
+                  id: 'r1',
+                  approvalId: 'a1',
+                  round: 1,
+                  status: 'processing',
+                  snapshot: {
+                    docNo: 'QG-20261226-0001',
+                    requestDate: '2026-12-26',
+                    requiredDate: '2026-12-31',
+                    projectLabel: '',
+                    customText1: '',
+                    customText2: '',
+                  },
+                  startedAt: CREATED,
+                  endedAt: null,
+                },
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    const view = await renderAt('/approvals/a1', both);
+    let panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    await userEvent.click(
+      within(panel).getByRole('tab', {
+        name: enUS.purchaseRequests.approvalTab.title,
+      }),
+    );
+    expect(await within(panel).findByText('QG-20261226-0001', {}, WAIT)).toBeVisible();
+    for (const label of [
+      enUS.purchaseRequests.fields.project,
+      enUS.purchaseRequests.fields.customText1,
+      enUS.purchaseRequests.fields.customText2,
+    ]) {
+      expect(within(panel).queryByText(label)).not.toBeInTheDocument();
+    }
+    view.unmount();
+
+    answer = (call) =>
+      call.path === 'approvals/a1'
+        ? {
+            data: detail({
+              collectionName: 'purchaseRequests',
+              dataKey: 'pr-2',
+              rounds: [
+                {
+                  id: 'r1',
+                  approvalId: 'a1',
+                  round: 1,
+                  status: 'processing',
+                  snapshot: {
+                    docNo: 'QG-20261226-0002',
+                    projectLabel: 'Sample Project',
+                    customText1: 'Sample one',
+                    customText2: 'Sample two',
+                  },
+                  startedAt: CREATED,
+                  endedAt: null,
+                },
+              ],
+            }),
+          }
+        : new Response(null, { status: 404 });
+    await renderAt('/approvals/a1', both);
+    panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'));
+    await userEvent.click(
+      within(panel).getByRole('tab', {
+        name: enUS.purchaseRequests.approvalTab.title,
+      }),
+    );
+    expect(await within(panel).findByText('QG-20261226-0002', {}, WAIT)).toBeVisible();
+    for (const label of [
+      enUS.purchaseRequests.fields.project,
+      enUS.purchaseRequests.fields.customText1,
+      enUS.purchaseRequests.fields.customText2,
+    ]) {
+      expect(within(panel).getByText(label)).toBeVisible();
+    }
+  });
+
   it('通用快照的键先过词条映射，已知键显示中文而不是裸英文', async () => {
     answer = (call) =>
       call.path === 'approvals/a1'
@@ -962,6 +1478,157 @@ describe('R-017 审批页面', () => {
     }
   });
 
+  it('更正审批详情显示原因与每行改前改后，字段用中文标签且读已有更正详情端点', async () => {
+    answer = (call) => {
+      if (call.path === 'approvals/a1') {
+        return {
+          data: detail({
+            workflowKey: 'document_correction',
+            collectionName: 'documentCorrections',
+            dataKey: 'c1',
+            rounds: [
+              {
+                id: 'r1',
+                approvalId: 'a1',
+                round: 1,
+                status: 'processing',
+                snapshot: {
+                  approvers: ['u2'],
+                  docType: 'salesOrders',
+                  docId: 'so-1',
+                  reason: '客户来电更正联系电话',
+                },
+                startedAt: CREATED,
+                endedAt: null,
+              },
+            ],
+          }),
+        };
+      }
+      if (call.path === 'document-corrections/c1') {
+        return {
+          data: {
+            id: 'c1',
+            docType: 'salesOrders',
+            docId: 'so-1',
+            docNo: 'XS-1',
+            reason: '客户来电更正联系电话',
+            details: {
+              changed: [
+                { field: 'contactPhone', before: '000-1111', after: '000-2222' },
+                { field: 'remark', before: '旧备注', after: '新备注' },
+              ],
+            },
+            status: 'requested',
+            approvalId: 'a1',
+            approvalStatus: 'submitted',
+            requestedByUserId: 'u1',
+            requestId: 'req-1',
+            createdAt: CREATED,
+            decidedAt: null,
+            appliedAt: null,
+          },
+        };
+      }
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/approvals/a1', both, zhCN);
+
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'), WAIT);
+    const details = await within(panel).findByTestId(
+      'approval-correction-details',
+      {},
+      WAIT,
+    );
+    expect(
+      await within(details).findByText(zhCN.documentCorrections.fields.reason, {}, WAIT),
+    ).toBeVisible();
+    expect(within(details).getAllByText('客户来电更正联系电话')).toHaveLength(1);
+    expect(within(details).getByText(zhCN.documentCorrections.fieldLabels.contactPhone)).toBeVisible();
+    expect(within(details).getByText(/000-1111.*000-2222/u)).toBeVisible();
+    expect(within(details).getByText(zhCN.documentCorrections.fieldLabels.remark)).toBeVisible();
+    expect(within(details).queryByText(/contactPhone/u)).not.toBeInTheDocument();
+    expect(callsTo('document-corrections/c1')).toHaveLength(1);
+  });
+
+  it('更正审批详情不渲染原始快照：不出现 salesOrders 原始键、UUID 与内部编号', async () => {
+    const internalUser = '404534113337345';
+    const documentUuid = '21c6b560-1baf-4d03-b6ba-29d2621dd5da';
+    answer = (call) => {
+      if (call.path === 'approvals/a1') {
+        return {
+          data: detail({
+            workflowKey: 'document_correction',
+            collectionName: 'documentCorrections',
+            dataKey: 'c1',
+            rounds: [
+              {
+                id: 'r1',
+                approvalId: 'a1',
+                round: 1,
+                status: 'processing',
+                snapshot: {
+                  approvers: [internalUser],
+                  docType: 'salesOrders',
+                  docId: documentUuid,
+                  reason: '客户来电更正联系电话',
+                },
+                startedAt: CREATED,
+                endedAt: null,
+              },
+            ],
+          }),
+        };
+      }
+      if (call.path === 'document-corrections/c1') {
+        return {
+          data: {
+            id: 'c1',
+            docType: 'salesOrders',
+            docId: documentUuid,
+            docNo: 'XS-1',
+            reason: '客户来电更正联系电话',
+            details: {
+              changed: [
+                { field: 'contactPhone', before: '000-1111', after: '000-2222' },
+              ],
+            },
+            status: 'requested',
+            approvalId: 'a1',
+            approvalStatus: 'submitted',
+            requestedByUserId: 'u1',
+            requestId: 'req-1',
+            createdAt: CREATED,
+            decidedAt: null,
+            appliedAt: null,
+          },
+        };
+      }
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/approvals/a1', both, zhCN);
+
+    const panel = await screen.findByTestId('approval-detail', {}, WAIT);
+    await waitFor(() => expect(panel).not.toHaveAttribute('aria-busy'), WAIT);
+    const details = await within(panel).findByTestId(
+      'approval-correction-details',
+      {},
+      WAIT,
+    );
+    expect(within(details).getByText('客户来电更正联系电话')).toBeVisible();
+    expect(within(details).getByText(zhCN.documentCorrections.fieldLabels.contactPhone)).toBeVisible();
+    expect(within(details).getByText(/000-1111.*000-2222/u)).toBeVisible();
+    const pageText = document.body.textContent ?? '';
+    expect(pageText).not.toContain('salesOrders');
+    expect(pageText).not.toMatch(
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu,
+    );
+    expect(pageText).not.toContain(internalUser);
+    expect(within(panel).queryByText(zhCN.approvals.snapshot.docType)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(zhCN.approvals.snapshot.approvers)).not.toBeInTheDocument();
+  });
+
   it('残缺业务快照的页签对缺字段显示破折号，不回退成裸英文键', async () => {
     answer = (call) =>
       call.path === 'approvals/a1'
@@ -999,7 +1666,7 @@ describe('R-017 审批页面', () => {
 });
 
 
-it('审批详情读不到时显示中文提示，不端出英文原句', async () => {
+it('审批详情读不到时显示不在查看范围内的中文提示，不端出英文原句', async () => {
   answer = (call) =>
     call.path === 'approvals/missing'
       ? Response.json(
@@ -1014,9 +1681,39 @@ it('审批详情读不到时显示中文提示，不端出英文原句', async (
       : new Response(null, { status: 404 });
   await renderAt('/approvals/missing', submitOnly, zhCN);
   expect(
-    await screen.findByText('这条记录不存在，请刷新后重试。', {}, WAIT),
+    await screen.findByText(zhCN.approvals.detail.outOfScope, {}, WAIT),
   ).toBeVisible();
+  expect(screen.getByText(zhCN.approvals.detail.outOfScope)).toHaveTextContent(
+    '不在你的查看范围内',
+  );
+  expect(screen.queryByText(/不存在/)).not.toBeInTheDocument();
   expect(document.body.textContent).not.toContain('The requested record was not found.');
+});
+
+it('从请购单详情打开审批单打不开时返回原单，不落我的申请', async () => {
+  answer = (call) =>
+    call.path === 'approvals/missing'
+      ? Response.json(
+          {
+            error: {
+              reason: 'APPROVAL_NOT_FOUND',
+              message: 'The requested record was not found.',
+            },
+          },
+          { status: 404 },
+        )
+      : new Response(null, { status: 404 });
+  await renderAt(
+    '/approvals/missing?from=purchaseRequests&fromId=pr-1',
+    submitOnly,
+    zhCN,
+  );
+  expect(
+    await screen.findByText(zhCN.approvals.detail.outOfScope, {}, WAIT),
+  ).toBeVisible();
+  const back = screen.getByRole('button', { name: zhCN.approvals.detail.back });
+  expect(back).toHaveAttribute('href', '/purchase-requests/pr-1');
+  expect(back.getAttribute('href')).not.toBe('/approvals/mine');
 });
 
 describe('R-079 审批详情的操作记录页签（D-102）', () => {

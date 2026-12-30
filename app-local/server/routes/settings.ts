@@ -28,6 +28,7 @@ import {
   PrecisionError,
   REMINDER_DAY_KEYS,
   type AppSettingsService,
+  type CompanyInfo,
 } from '../providers/app-settings.js';
 import { peopleQueryServiceToken } from '../providers/departments.js';
 
@@ -95,6 +96,21 @@ export const UpdatePrecisionBody = z.object({
 }).refine((value) => value.qty !== undefined || value.price !== undefined);
 const PrecisionSchema = z.object({ qty: precisionValue, price: precisionValue });
 
+/** R-132：公司信息五项都可空；长度上限挡住任意长文本，空串合法。 */
+const companyText = (max: number) => z.string().max(max);
+const companyFields = {
+  name: companyText(128), address: companyText(512), phone: companyText(64),
+  bankName: companyText(128), accountNo: companyText(64),
+} as const;
+const CompanyInfoSchema = z.object(companyFields);
+export const UpdateCompanyInfoBody = z.object({
+  name: companyFields.name.optional(), address: companyFields.address.optional(),
+  phone: companyFields.phone.optional(), bankName: companyFields.bankName.optional(),
+  accountNo: companyFields.accountNo.optional(),
+}).refine((value) => Object.values(value).some((one) => one !== undefined), {
+  message: 'Give at least one field to change.',
+});
+
 function precisionError(error: unknown): ApiError {
   if (!(error instanceof PrecisionError)) throw error;
   const cannotDecrease = error.code === 'precision-cannot-decrease';
@@ -161,6 +177,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     '/settings/precision',
     '/settings/notification-rules',
     '/settings/notification-rules/*',
+    '/settings/company-info',
   ]) {
     router.use(base, auth.required(), authz.middleware());
   }
@@ -246,6 +263,48 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       } catch (error) {
         throw precisionError(error);
       }
+    },
+  );
+
+  router.get(
+    '/settings/company-info',
+    describeRoute({
+      tags: ['Settings'], summary: 'Get company information printed on customer documents',
+      operationId: 'getCompanyInfo',
+      description: 'Requires bizDict.manage (root). Five text fields, all optional; an unsaved setting reads back as empty strings.',
+      responses: {
+        '200': objectResponse(CompanyInfoSchema, 'The company header and bank details'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      // 只有维护系统设置的 root 需要读这一页；客户打印端点在服务端直接读同一个服务，不经过这里。
+      await authorize(context, 'manage');
+      await next();
+    },
+    async (context) => context.json(await settings.companyInfo()),
+  );
+
+  router.patch(
+    '/settings/company-info',
+    describeRoute({
+      tags: ['Settings'], summary: 'Save company information printed on customer documents',
+      operationId: 'updateCompanyInfo',
+      description: 'Requires bizDict.manage (root). Every field is optional and may be cleared to an empty string.',
+      responses: {
+        '200': objectResponse(CompanyInfoSchema, 'The saved company information'),
+        '400': apiErrorResponse(400), '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      await authorize(context, 'manage');
+      await next();
+    },
+    apiValidator('json', UpdateCompanyInfoBody),
+    async (context) => {
+      const patch = context.req.valid('json') as Partial<CompanyInfo>;
+      return context.json(await settings.setCompanyInfo(patch, actorOf(context)));
     },
   );
 

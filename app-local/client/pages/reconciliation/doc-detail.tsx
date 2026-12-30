@@ -11,6 +11,7 @@ import { Link, Outlet, useLocation, useParams, useResolvedPath } from 'react-rou
 import { ActionGlyph } from '#components/action-glyph';
 import { ConfirmDialog } from '#components/erp/confirm';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
+import { VoidEffectList } from '#components/erp/void-effect-list';
 import {
   DocumentHeaderFields, DocumentPage, DocumentSection, DocumentStatusBar, LinesTable,
 } from '#components/erp/document';
@@ -24,7 +25,7 @@ import { dateTimeText } from '#lib/format';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { formatAmount } from '../orders/model.js';
-import { ReconciliationClient, type DocRecord, type ReconciliationLine } from './client.js';
+import { ReconciliationClient, type DocRecord, type ReconciliationLine, type VoidPreviewTarget } from './client.js';
 import { Dash, DocStatusBadge } from './fields.js';
 import type { DocKind } from './kinds.js';
 import { financeErrorText } from './model.js';
@@ -58,6 +59,18 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
   const [confirming, setConfirming] = useState<'confirm' | 'void'>();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const [voidEffects, setVoidEffects] = useState<readonly VoidPreviewTarget[]>([]);
+
+  const openVoid = (): void => {
+    setConfirming('void');
+    setVoidEffects([]);
+    if (!doc || doc.status !== 'confirmed') return;
+    const docType = kind.id === 'income' ? 'incomeRecords' : 'saleInvoiceRecords';
+    void client.voidPreview(docType, doc.id)
+      .then((result) => setVoidEffects(result.targets))
+      // 预览拿不到时退回通用文案，不拦作废。
+      .catch(() => undefined);
+  };
 
   const act = async (action: 'confirm' | 'void', reason?: string): Promise<void> => {
     if (!doc) return;
@@ -86,14 +99,16 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
   const columns = useMemo<ColumnDef<ReconciliationLine>[]>(() => [
     {
       id: 'upstream', header: t('reconciliation.upstream'),
-      cell: ({ row }) => firstLabel(row.original.salesOrderId, row.original.receivableReconId),
+      cell: ({ row }) => firstLabel(row.original.salesOrderNo, row.original.receivableReconNo),
     },
     {
       id: 'payable', header: t('reconciliation.orderPayable'),
+      meta: { card: 'keep' as const },
       cell: ({ row }) => <span className='tabular-nums'>{formatAmount(row.original.orderPayableAmount, locale)}</span>,
     },
     {
       id: 'before', header: t(kind.id === 'income' ? 'reconciliation.receivedBefore' : 'reconciliation.invoicedBefore'),
+      meta: { card: 'keep' as const },
       cell: ({ row }) => (
         <span className='tabular-nums'>
           {formatAmount(kind.id === 'income' ? row.original.receivedBefore ?? 0 : row.original.invoicedBefore ?? 0, locale)}
@@ -102,10 +117,15 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
     },
     {
       id: 'amount', header: t(kind.id === 'income' ? 'reconciliation.incomeAmount' : 'reconciliation.invoiceAmount'),
-      cell: ({ row }) => <span className='tabular-nums'>{formatAmount(row.original.amount, locale)}</span>,
+      meta: { card: 'keep' as const },
+      cell: ({ row }) => (
+        <span className={doc?.isRefund ? 'tabular-nums text-destructive' : 'tabular-nums'}>
+          {`${doc?.isRefund ? '-' : ''}${formatAmount(row.original.amount, locale)}`}
+        </span>
+      ),
     },
-    { id: 'note', header: t('erp.fields.note'), cell: ({ row }) => row.original.note ?? <Dash /> },
-  ], [t, kind.id, locale]);
+    { id: 'note', header: t('erp.fields.note'), meta: { card: 'keep' as const }, cell: ({ row }) => row.original.note ?? <Dash /> },
+  ], [t, kind.id, locale, doc?.isRefund]);
 
   if (!doc)
     return (
@@ -136,20 +156,20 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
       rawValue: doc.incomeTypeCode ?? doc.invoiceTypeCode,
     },
     { label: t('reconciliation.customer'), value: doc.customer?.name },
-    {
+    ...(kind.id === 'income' ? [{
       label: t('reconciliation.payerName'),
       value: doc.payerName,
       fieldKey: 'payerName',
       fieldType: 'text' as const,
       rawValue: doc.payerName,
-    },
-    {
+    }] : []),
+    ...(kind.id === 'saleInvoice' ? [{
       label: t('reconciliation.invoiceToName'),
       value: doc.invoiceToName,
       fieldKey: 'invoiceToName',
       fieldType: 'text' as const,
       rawValue: doc.invoiceToName,
-    },
+    }] : []),
     {
       label: t('reconciliation.invoiceNo'),
       value: doc.invoiceNo,
@@ -167,11 +187,19 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
     { label: t('reconciliation.handler'), value: doc.handler?.name },
     {
       label: t('reconciliation.totalAmount'),
-      value: <span className='tabular-nums'>{formatAmount(doc.totalAmount, locale)}</span>,
+      value: <span className={doc.isRefund ? 'tabular-nums text-destructive' : 'tabular-nums'}>{`${doc.isRefund ? '-' : ''}${formatAmount(doc.totalAmount, locale)}`}</span>,
       fieldKey: 'totalAmount',
       fieldType: 'number' as const,
       rawValue: doc.totalAmount,
     },
+    ...(doc.isRefund ? [{
+      label: t('reconciliation.refund'),
+      value: <span className='font-medium text-destructive'>{t('reconciliation.refund')}</span>,
+    }] : []),
+    ...(doc.salesReturnId ? [{
+      label: t('reconciliation.salesReturn'),
+      value: firstLabel(doc.salesReturnNo),
+    }] : []),
     {
       label: t('erp.fields.note'),
       value: doc.remark,
@@ -189,6 +217,7 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
       correction={{
         docType: kind.id === 'income' ? 'incomeRecords' : 'saleInvoiceRecords',
         docId: doc.id,
+        status: doc.status,
         editable: doc.status === 'draft',
         fields,
       }}
@@ -196,7 +225,7 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
         doc.status === 'draft' ? <DocumentStatusBar>{t('reconciliation.draftStatus')}</DocumentStatusBar>
           : doc.status === 'confirmed' ? <DocumentStatusBar tone='info'>
             {t('reconciliation.confirmedStatus', {
-              time: doc.confirmedAt ? dateTimeText(doc.confirmedAt, locale) : '',
+              time: doc.updatedAt ? dateTimeText(doc.updatedAt, locale) : '',
             })}
           </DocumentStatusBar>
             : <DocumentStatusBar>{t('reconciliation.voidStatus')}</DocumentStatusBar>
@@ -213,7 +242,7 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
             <PendingButton busy={busy} action='review' onClick={() => setConfirming('confirm')}>{t('reconciliation.register')}</PendingButton>
           ) : null}
           {doc.status !== 'void' && voiding.can ? (
-            <Button variant='outline' disabled={busy} onClick={() => setConfirming('void')}><ActionGlyph action='void' />{t('reconciliation.void')}</Button>
+            <Button variant='outline' disabled={busy} onClick={openVoid}><ActionGlyph action='void' />{t('reconciliation.void')}</Button>
           ) : null}
         </>
       }
@@ -244,6 +273,7 @@ export function DocDetailPage({ kind }: { readonly kind: DocKind }): ReactElemen
       <VoidReasonDialog
         open={confirming === 'void'}
         summary={doc.docNo}
+        details={voidEffects.length > 0 ? <VoidEffectList targets={voidEffects} /> : undefined}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setConfirming(undefined)}

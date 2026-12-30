@@ -17,6 +17,7 @@ import {
 } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
+import { ConfirmDialog } from '#components/erp/confirm';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   DocumentPage,
@@ -92,6 +93,7 @@ export default function PurchaseRequestDetailPage(): ReactElement {
 
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<'void' | 'withdraw' | undefined>();
+  const [actionConfirm, setActionConfirm] = useState<'submit' | 'convert' | undefined>();
   const [actionError, setActionError] = useState<string>();
   const [filesBusy, setFilesBusy] = useState(false);
   const [fileError, setFileError] = useState<string>();
@@ -236,13 +238,13 @@ export default function PurchaseRequestDetailPage(): ReactElement {
                 <PendingButton
                   busy={busy}
                   action='submit'
-                  onClick={() => void act('submit')}
+                  onClick={() => setActionConfirm('submit')}
                 >
                   {t('purchaseRequests.actions.submit')}
                 </PendingButton>
               ) : null}
               {request.status === 'approved' && convert.can ? (
-                <Button disabled={busy} onClick={() => void act('convert')}>
+                <Button disabled={busy} onClick={() => setActionConfirm('convert')}>
                   {t('purchaseRequests.actions.convert')}
                 </Button>
               ) : null}
@@ -285,6 +287,36 @@ export default function PurchaseRequestDetailPage(): ReactElement {
           </>
         ) : null}
       </DocumentPage>
+      <ConfirmDialog
+        open={actionConfirm !== undefined}
+        title={
+          actionConfirm === undefined
+            ? ''
+            : t(
+                `purchaseRequests.${actionConfirm === 'submit' ? 'submitConfirm' : 'convertConfirm'}.title`,
+                { name: request?.docNo ?? '' },
+              )
+        }
+        description={
+          actionConfirm === undefined
+            ? ''
+            : t(
+                `purchaseRequests.${actionConfirm === 'submit' ? 'submitConfirm' : 'convertConfirm'}.description`,
+              )
+        }
+        confirmLabel={
+          actionConfirm === undefined
+            ? ''
+            : t(`purchaseRequests.actions.${actionConfirm}`)
+        }
+        busy={busy}
+        onCancel={() => setActionConfirm(undefined)}
+        onConfirm={() => {
+          const kind = actionConfirm;
+          setActionConfirm(undefined);
+          if (kind !== undefined) void act(kind);
+        }}
+      />
       <VoidReasonDialog
         open={confirming !== undefined}
         reasonKind={confirming}

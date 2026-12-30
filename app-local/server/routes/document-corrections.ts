@@ -19,6 +19,11 @@ import {
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
 import { databaseManagerToken } from '@nocobase/db';
+import {
+  getRequestLocale,
+  getRequestTranslator,
+  type Translator,
+} from '@nocobase/i18n/server';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
@@ -53,27 +58,32 @@ const RULE_STATUS: Readonly<
   'doc-type-unsupported': { status: 'INVALID_ARGUMENT', httpStatus: 422 },
   'doc-not-found': { status: 'NOT_FOUND' },
   'doc-forbidden': { status: 'PERMISSION_DENIED' },
-  'doc-editable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'status-not-allowed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'in-progress': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'no-approver': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'not-found': { status: 'NOT_FOUND' },
   'not-withdrawable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
-  'field-unsupported': { status: 'INVALID_ARGUMENT', httpStatus: 422 },
+  'field-not-correctable': { status: 'INVALID_ARGUMENT', httpStatus: 422 },
   'field-type-mismatch': { status: 'INVALID_ARGUMENT', httpStatus: 422 },
+  'source-changed': { status: 'ABORTED' },
 };
 
 const RULE_REASON: Readonly<Record<DocumentCorrectionRuleCode, string>> = {
-  'doc-type-unsupported': 'CORRECTION_DOC_TYPE_UNSUPPORTED',
+  'doc-type-unsupported': 'DOC_CORRECTION_DOC_TYPE_UNSUPPORTED',
   'doc-not-found': 'CORRECTION_DOC_NOT_FOUND',
   'doc-forbidden': 'CORRECTION_DOC_FORBIDDEN',
-  'doc-editable': 'CORRECTION_DOC_EDITABLE',
+  'status-not-allowed': 'DOC_CORRECTION_STATUS_NOT_ALLOWED',
   'in-progress': 'CORRECTION_IN_PROGRESS',
   'no-approver': 'CORRECTION_NO_APPROVER',
   'not-found': 'CORRECTION_NOT_FOUND',
   'not-withdrawable': 'CORRECTION_NOT_WITHDRAWABLE',
-  'field-unsupported': 'CORRECTION_FIELD_UNSUPPORTED',
+  'field-not-correctable': 'DOC_CORRECTION_FIELD_NOT_CORRECTABLE',
   'field-type-mismatch': 'CORRECTION_FIELD_TYPE_MISMATCH',
+  'source-changed': 'DOC_CORRECTION_SOURCE_CHANGED',
 };
+
+const camelOf = (code: string): string =>
+  code.replace(/-([a-z])/gu, (_, letter: string) => letter.toUpperCase());
 
 function apiError(
   status: ApiErrorStatus,
@@ -90,12 +100,29 @@ function apiError(
   });
 }
 
-function ruleError(error: DocumentCorrectionRuleError): ApiError {
+function ruleError(
+  error: DocumentCorrectionRuleError,
+  translate: Translator,
+  locale: string,
+): ApiError {
   const spec = RULE_STATUS[error.code];
   const reason = error.code === 'doc-not-found'
     ? (error.detail ?? RULE_REASON[error.code])
     : RULE_REASON[error.code];
-  return apiError(spec.status, reason, error.message, spec.httpStatus);
+  return new ApiError({
+    status: spec.status,
+    reason,
+    domain: 'documentCorrections',
+    message: error.message,
+    localizedMessage: {
+      locale,
+      message: translate(`documentCorrections.errors.${camelOf(error.code)}`, {
+        defaultValue: error.message,
+      }),
+    },
+    ...(spec.httpStatus === undefined ? {} : { httpStatus: spec.httpStatus }),
+    cause: error,
+  });
 }
 
 const objectResponse = (
@@ -243,11 +270,17 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
             resource: { type: 'composite', id: config.resource },
             action: config.action,
           });
-          if (decision.effect === 'deny') throw ruleError(new DocumentCorrectionRuleError('doc-forbidden'));
+          if (decision.effect === 'deny') throw new DocumentCorrectionRuleError('doc-forbidden');
         });
         return context.json({ data: created }, 201);
       } catch (error) {
-        if (error instanceof DocumentCorrectionRuleError) throw ruleError(error);
+        if (error instanceof DocumentCorrectionRuleError) {
+          throw ruleError(
+            error,
+            getRequestTranslator(context),
+            getRequestLocale(context) ?? 'zh-CN',
+          );
+        }
         throw error;
       }
     },
@@ -328,7 +361,13 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       try {
         return context.json({ data: await service.withdraw(id, reason, actorOf(context)) });
       } catch (error) {
-        if (error instanceof DocumentCorrectionRuleError) throw ruleError(error);
+        if (error instanceof DocumentCorrectionRuleError) {
+          throw ruleError(
+            error,
+            getRequestTranslator(context),
+            getRequestLocale(context) ?? 'zh-CN',
+          );
+        }
         throw error;
       }
     },

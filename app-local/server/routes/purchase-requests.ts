@@ -77,6 +77,8 @@ const RULE_STATUS: Readonly<
   'department-inactive': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'dict-code-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'person-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'sales-order-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'sales-order-line-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'approval-failed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
@@ -95,6 +97,8 @@ const RULE_REASON: Readonly<Record<PurchaseRequestRuleCode, string>> = {
   'department-inactive': 'DEPARTMENT_INACTIVE',
   'dict-code-invalid': 'PURCHASE_REQUEST_DICT_CODE_INVALID',
   'person-invalid': 'PURCHASE_REQUEST_PERSON_INVALID',
+  'sales-order-invalid': 'PURCHASE_REQUEST_SALES_ORDER_INVALID',
+  'sales-order-line-invalid': 'PURCHASE_REQUEST_SALES_ORDER_LINE_INVALID',
   'approval-failed': 'PURCHASE_REQUEST_APPROVAL_FAILED',
 };
 
@@ -215,6 +219,32 @@ const authorizeFirst = (action: RequestAction) =>
 
 function policyOf(decision: RequestDecision): RepositoryPolicy | undefined {
   return decision.conditions?.database?.['purchaseRequests'];
+}
+
+/**
+ * R-130 第一片：带来源销售订单的写请求要有销售订单的窄读（purchaseOptions）；
+ * 已有更宽的 salesOrders.view 也算满足「至少有窄读」。两个都没有就是 403。
+ */
+async function requireSalesOrderRead(context: RequestContext): Promise<void> {
+  let denied: AuthorizationDecision<CompositeResourceConditions> | undefined;
+  for (const action of ['purchaseOptions', 'view'] as const) {
+    const decision = await context.get('authz').authorize({
+      resource: { type: 'composite', id: 'salesOrders' },
+      action,
+    });
+    if (decision.effect !== 'deny') return;
+    denied = decision;
+  }
+  throw new AuthorizationDeniedError(denied!);
+}
+
+function hasSalesOrderSource(
+  body: { readonly salesOrderId?: string | null; readonly lines?: readonly { readonly salesOrderLineId?: string | null }[] },
+): boolean {
+  if (body.salesOrderId !== undefined && body.salesOrderId !== null) return true;
+  return (body.lines ?? []).some(
+    (line) => line.salesOrderLineId !== undefined && line.salesOrderLineId !== null,
+  );
 }
 
 /** R-079：操作人只从会话取，带姓名快照给服务层记操作记录。 */
@@ -343,9 +373,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         await authorizeRequest(context, 'create');
         requireOrigin(context);
+        const body = context.req.valid('json');
+        if (hasSalesOrderSource(body)) await requireSalesOrderRead(context);
         const actor = actorOf(context);
         const created = await withMappedErrors(context, () =>
-          service.create(context.req.valid('json'), actor),
+          service.create(body, actor),
         );
         return context.json(created, 201);
       },
@@ -371,10 +403,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         const decision = await authorizeRequest(context, 'update');
         requireOrigin(context);
+        const body = context.req.valid('json');
+        if (hasSalesOrderSource(body)) await requireSalesOrderRead(context);
         const actor = actorOf(context);
         const { id } = context.req.valid('param');
         const updated = await withMappedErrors(context, () =>
-          service.update(id, context.req.valid('json'), actor, policyOf(decision)),
+          service.update(id, body, actor, policyOf(decision)),
         );
         return context.json(updated);
       },
@@ -400,10 +434,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       async (context) => {
         const decision = await authorizeRequest(context, 'update');
         requireOrigin(context);
+        const body = context.req.valid('json');
+        if (hasSalesOrderSource(body)) await requireSalesOrderRead(context);
         const actor = actorOf(context);
         const { id } = context.req.valid('param');
         const updated = await withMappedErrors(context, () =>
-          service.setLines(id, context.req.valid('json'), actor, policyOf(decision)),
+          service.setLines(id, body, actor, policyOf(decision)),
         );
         return context.json(updated);
       },

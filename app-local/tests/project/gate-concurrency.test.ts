@@ -1,9 +1,16 @@
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// @vitest-environment node
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 const repoRoot = path.resolve(
   fileURLToPath(new URL('.', import.meta.url)),
@@ -26,6 +33,106 @@ function workerAlgorithm(): string {
   return gate.slice(start, end);
 }
 
+/**
+ * R-148 片 B：从 gate.sh 按标记整段抽出重锁实现（清单、持有者读写、等锁上限、
+ * 陈旧锁识别、退出清理），用真的 bash / flock 跑行为测试。
+ */
+function heavyLockBlock(): string {
+  const start = gate.indexOf('# >>> R-148 heavy-lock block');
+  expect(start, 'gate.sh 里找不到 R-148 heavy-lock block 起点。').toBeGreaterThan(-1);
+  const end = gate.indexOf('# <<< R-148 heavy-lock block <<<', start);
+  expect(end, 'gate.sh 里找不到 R-148 heavy-lock block 终点。').toBeGreaterThan(start);
+  return gate.slice(start, end);
+}
+
+const temporary: string[] = [];
+const children: ChildProcess[] = [];
+
+async function stopChild(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill('SIGKILL');
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 2000);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+afterEach(async () => {
+  await Promise.all(children.splice(0).map((child) => stopChild(child)));
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  temporary.push(dir);
+  return dir;
+}
+
+function harnessScript(body: string): string {
+  return [
+    'set -uo pipefail',
+    'fail() { printf "\\n[gate] %s\\n" "$1" >&2; exit 1; }',
+    'cleanup_test_db_run() { :; }',
+    'ROOT="${HARNESS_ROOT:-/tmp/hs-wt-harness}"',
+    'STAGE="${HARNESS_STAGE:-unit}"',
+    heavyLockBlock(),
+    body,
+  ].join('\n');
+}
+
+function lockEnv(lockFile: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GATE_HEAVY_LOCK: lockFile,
+    ...extra,
+  };
+}
+
+function runHarness(
+  lockFile: string,
+  body: string,
+  options: { extraEnv?: Record<string, string>; timeoutMs?: number } = {},
+) {
+  const result = spawnSync('bash', ['-c', harnessScript(body)], {
+    encoding: 'utf8',
+    env: lockEnv(lockFile, options.extraEnv),
+    timeout: options.timeoutMs ?? 15_000,
+  });
+  return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
+}
+
+async function startHolder(lockFile: string, body: string, extraEnv: Record<string, string> = {}) {
+  const dir = tempDir('r148-lock-holder-');
+  const script = path.join(dir, 'holder.sh');
+  writeFileSync(script, harnessScript(body), { mode: 0o755 });
+  const child = spawn('bash', [script], {
+    env: lockEnv(lockFile, extraEnv),
+    stdio: 'ignore',
+  });
+  children.push(child);
+  return child;
+}
+
+async function waitFor(check: () => boolean, timeoutMs: number, message: string): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(message);
+}
+
+function waitForHolderMetadata(lockFile: string, pid: number): Promise<void> {
+  return waitFor(
+    () => existsSync(lockFile) && readFileSync(lockFile, 'utf8').includes(`pid=${pid}`),
+    5000,
+    `锁文件在 5 秒内没写出 PID=${pid} 的持有者信息`,
+  );
+}
+
 type WorkerCase = {
   cores: number;
   ci?: boolean;
@@ -38,6 +145,8 @@ type WorkerCase = {
    * 不传这个字段时用 0（= 机器很闲，走原来的「核数减 4、至多 8」）。
    */
   load?: number;
+  /** R-148 片 B：pr 档并行度单独算。默认 fast（原算法）。 */
+  stage?: string;
 };
 
 function runWorkerAlgorithm(options: WorkerCase) {
@@ -63,6 +172,7 @@ function runWorkerAlgorithm(options: WorkerCase) {
       'set -uo pipefail',
       'GATE_VITEST_WORKERS=""',
       'GATE_RUNNER_CORES=""',
+      `STAGE=${JSON.stringify(options.stage ?? 'fast')}`,
       'fail() { printf "FAIL: %s\\n" "$1" >&2; exit 9; }',
       workerAlgorithm(),
       'printf "%s|%s\\n" "${GATE_VITEST_WORKERS:-}" "${GATE_RUNNER_CORES:-}"',
@@ -78,51 +188,76 @@ function runWorkerAlgorithm(options: WorkerCase) {
 }
 
 /**
- * R-055 闸门的并发治理：多个副本同时跑重阶段会把共享的 16 核机器压满。
+ * R-055 / R-058 / R-148 闸门的并发治理：多个副本同时跑重阶段会把共享的 16 核机器压满。
  * 这组测试守的是脚本层面的契约 —— 锁覆盖哪些档、等待怎么报、worker 上限怎么传。
- * 真实的两副本串行、kill -9 不留死锁由验收实录覆盖（见 R-055 设计文档）。
- * R-058 第一片把 worker 上限改成本机 / CI 两套算法，下面的行为测试用假核数真跑它。
+ * R-148 片 B：重锁只覆盖全量重阶段（unit / beta / all），等待有上限、打印持有者、
+ * 写持有者信息并识别陈旧锁；pr 档并行度单独定（默认 4）。
  */
-describe('gate.sh 并发治理（R-055 / R-058）', () => {
+describe('gate.sh 并发治理（R-055 / R-058 / R-148）', () => {
   it('serializes heavy stages with a shared flock lock', () => {
     expect(
       gate.includes('GATE_HEAVY_LOCK="${GATE_HEAVY_LOCK:-/tmp/hs-gate-heavy.lock}"'),
       '重阶段要用跨副本共用的固定锁文件，不能用每个副本各自的锁。',
     ).toBe(true);
     expect(
-      gate.includes('exec 9>"$GATE_HEAVY_LOCK"'),
-      '锁必须绑在文件描述符上，进程退出（含 kill -9）时由内核释放。',
+      gate.includes('exec 9>>"$GATE_HEAVY_LOCK"'),
+      '锁必须绑在文件描述符上，进程退出（含 kill -9）时由内核释放；且用 >> 打开，不能用 > 截断持有者信息。',
     ).toBe(true);
     expect(gate.includes('flock -n 9'), '必须用 flock 抢锁，不能用自建锁目录。').toBe(true);
   });
 
-  it('keeps fast and docs out of the lock and locks before the heavy stages', () => {
-    const callAnchor =
-      '# 重阶段从这里开始排队：fast / docs 在前面已经 exit\nacquire_heavy_lock';
+  it('keeps fast, docs and pr out of the lock and locks before the heavy stages', () => {
+    const lockSectionAnchor = '# 重阶段从这里开始排队';
     // 锚点找不到时 indexOf 返回 -1，直接 slice 会得到空串、让下面的 not.toContain 恒真。
-    // 先把三个锚点的位置守住，再按位置切片（R-055 的 fast / docs 早退契约）。
+    // 先把早退分支与重阶段锚点的位置守住，再按位置切片（fast / docs / pr 早退契约）。
     const fastIdx = gate.indexOf('if [ "$STAGE" = "fast" ]');
     const docsIdx = gate.indexOf('if [ "$STAGE" = "docs" ]', fastIdx + 1);
-    const callIdx = gate.indexOf(callAnchor, docsIdx + 1);
+    const prIdx = gate.indexOf('if [ "$STAGE" = "pr" ]', docsIdx + 1);
+    const lockIdx = gate.indexOf(lockSectionAnchor, prIdx + 1);
     expect(fastIdx, 'gate.sh 里找不到 fast 档早退分支。').toBeGreaterThan(-1);
     expect(docsIdx, 'gate.sh 里找不到 docs 档早退分支。').toBeGreaterThan(fastIdx);
-    expect(callIdx, '抢锁的调用点必须在 fast / docs 的早退之后。').toBeGreaterThan(docsIdx);
+    expect(prIdx, 'gate.sh 里找不到 pr 档早退分支。').toBeGreaterThan(docsIdx);
+    expect(lockIdx, '抢锁的调用点必须在 fast / docs / pr 的早退之后。').toBeGreaterThan(prIdx);
     const fastBlock = gate.slice(fastIdx, docsIdx);
     expect(
       fastBlock.includes('acquire_heavy_lock'),
       'fast 档是快速反馈，不能也去排队。',
     ).toBe(false);
-    const docsBlock = gate.slice(docsIdx, callIdx);
+    const docsBlock = gate.slice(docsIdx, prIdx);
     expect(
       docsBlock.includes('acquire_heavy_lock'),
       'docs 档只跑项目组测试与两个扫描，不入锁。',
     ).toBe(false);
+    const prBlock = gate.slice(prIdx, lockIdx);
     expect(
-      gate.includes(
-        'acquire_heavy_lock\n\nrun_stage lint pnpm lint\nrun_stage typecheck pnpm typecheck',
-      ),
-      '重阶段的 lint 与 typecheck 必须在抢到锁之后才开始。',
-    ).toBe(true);
+      prBlock.includes('acquire_heavy_lock'),
+      'pr 档是合并前档位，不占重锁。',
+    ).toBe(false);
+    const lintIdx = gate.indexOf('run_stage lint pnpm lint', lockIdx);
+    expect(lintIdx, '重阶段的 lint 找不到').toBeGreaterThan(lockIdx);
+    const lockSection = gate.slice(lockIdx, lintIdx);
+    expect(lockSection, '抢锁必须由 stage_takes_heavy_lock 这一处清单守卫。').toContain(
+      'if stage_takes_heavy_lock "$STAGE"; then',
+    );
+    expect(lockSection, '守卫里必须调用 acquire_heavy_lock。').toContain('acquire_heavy_lock');
+    expect(
+      gate.indexOf('run_stage typecheck pnpm typecheck', lintIdx),
+      '重阶段的 lint 与 typecheck 必须在抢到重锁之后才开始。',
+    ).toBeGreaterThan(lintIdx);
+  });
+
+  it('重锁只覆盖全量重阶段：stage_takes_heavy_lock 只认 unit / beta / all', () => {
+    expect(gate.includes('HEAVY_LOCK_STAGES=(unit beta all)'), '占重锁档位清单应在一处定义。').toBe(
+      true,
+    );
+    for (const stage of ['unit', 'beta', 'all']) {
+      const result = runHarness('/tmp/r148-lock-unused', `if stage_takes_heavy_lock ${stage}; then exit 0; else exit 7; fi`);
+      expect(result.status, `${stage} 应占重锁：${result.output}`).toBe(0);
+    }
+    for (const stage of ['fast', 'pr', 'docs', 'stub']) {
+      const result = runHarness('/tmp/r148-lock-unused', `if stage_takes_heavy_lock ${stage}; then exit 0; else exit 7; fi`);
+      expect(result.status, `${stage} 不应占重锁：${result.output}`).toBe(7);
+    }
   });
 
   it('reports wait progress every 30 seconds', () => {
@@ -136,13 +271,127 @@ describe('gate.sh 并发治理（R-055 / R-058）', () => {
 
   it('releases the lock on process exit by binding it to a descriptor', () => {
     expect(
-      gate.includes('exec 9>"$GATE_HEAVY_LOCK"'),
-      '只有绑在描述符上的 flock 才会被内核在进程退出时释放。',
+      gate.includes('exec 9>>"$GATE_HEAVY_LOCK"'),
+      '只有绑在描述符上的 flock 才会被内核在进程退出时释放，且不能截断持有者信息。',
     ).toBe(true);
     expect(
       gate.includes('mkdir "$GATE_HEAVY_LOCK"'),
       '不能改成自建锁目录 —— 被 kill -9 时会留下死锁。',
     ).toBe(false);
+  });
+
+  it('等锁默认上限 300 秒、可用 GATE_HEAVY_LOCK_TIMEOUT 覆盖', () => {
+    expect(
+      gate.includes('GATE_HEAVY_LOCK_TIMEOUT="${GATE_HEAVY_LOCK_TIMEOUT:-300}"'),
+      '等锁必须默认 300 秒上限，并允许环境变量覆盖。',
+    ).toBe(true);
+    const dir = tempDir('r148-lock-env-');
+    const lockFile = path.join(dir, 'heavy.lock');
+    const result = runHarness(lockFile, 'acquire_heavy_lock; cat "$GATE_HEAVY_LOCK"; printf LOCKED', {
+      extraEnv: { GATE_HEAVY_LOCK_TIMEOUT: '1' },
+    });
+    expect(result.status, `拿空闲锁应成功：${result.output}`).toBe(0);
+    expect(result.output).toContain('LOCKED');
+    expect(result.output).toContain('pid=');
+    expect(result.output).toContain('worktree=/tmp/hs-wt-harness');
+    expect(result.output).toContain('stage=unit');
+    expect(result.output).toContain('started_at=');
+    expect(result.output).toContain('started_epoch=');
+  });
+
+  it('拿到锁写持有者、释放时清掉', async () => {
+    const dir = tempDir('r148-lock-holder-global-');
+    const lockFile = path.join(dir, 'heavy.lock');
+    const holder = await startHolder(
+      lockFile,
+      'acquire_heavy_lock; printf LOCKED; sleep 0.8 9>&-',
+      { HARNESS_ROOT: '/tmp/hs-wt-holder-release', HARNESS_STAGE: 'all' },
+    );
+    await waitForHolderMetadata(lockFile, holder.pid ?? -1);
+    const held = readFileSync(lockFile, 'utf8');
+    expect(held).toContain(`pid=${holder.pid}`);
+    expect(held).toContain('worktree=/tmp/hs-wt-holder-release');
+    expect(held).toContain('stage=all');
+    expect(held).toMatch(/started_at=\d{4}-\d{2}-\d{2}T/u);
+    expect(held).toMatch(/started_epoch=\d+/u);
+    const exitCode = await new Promise<number | null>((resolve) => holder.once('exit', resolve));
+    expect(exitCode, '持有者应正常退出').toBe(0);
+    expect(readFileSync(lockFile, 'utf8'), '正常退出必须清掉锁文件里的持有者信息').toBe('');
+    const again = runHarness(lockFile, 'acquire_heavy_lock; printf AGAIN');
+    expect(again.status, `释放后应能立即再拿锁：${again.output}`).toBe(0);
+    expect(again.output).toContain('AGAIN');
+  });
+
+  it('在上限内等到释放并继续', async () => {
+    const dir = tempDir('r148-lock-wait-');
+    const lockFile = path.join(dir, 'heavy.lock');
+    const holder = await startHolder(
+      lockFile,
+      'acquire_heavy_lock; printf LOCKED; sleep 1.5 9>&-',
+      { HARNESS_ROOT: '/tmp/hs-wt-wait-holder', HARNESS_STAGE: 'unit' },
+    );
+    await waitForHolderMetadata(lockFile, holder.pid ?? -1);
+    const started = Date.now();
+    const waiter = runHarness(lockFile, 'acquire_heavy_lock; printf ACQUIRED', {
+      extraEnv: { GATE_HEAVY_LOCK_TIMEOUT: '10', HARNESS_ROOT: '/tmp/hs-wt-wait-waiter' },
+    });
+    const elapsed = Date.now() - started;
+    expect(waiter.status, `上限内应等到并继续：${waiter.output}`).toBe(0);
+    expect(waiter.output).toContain('ACQUIRED');
+    expect(elapsed, '必须真的等过持有者。').toBeGreaterThanOrEqual(1000);
+    expect(waiter.output, '等待进度要带上持有者信息。').toContain(
+      `在等另一个副本的闸门：已等 0 秒（持有者：PID=${holder.pid}`,
+    );
+    expect(waiter.output).toContain('阶段=unit');
+  });
+
+  it('超时判失败并打印持有者（PID / 副本 / 阶段 / 已持有时长）', async () => {
+    const dir = tempDir('r148-lock-timeout-');
+    const lockFile = path.join(dir, 'heavy.lock');
+    const holder = await startHolder(
+      lockFile,
+      'acquire_heavy_lock; printf LOCKED; exec sleep 30',
+      { HARNESS_ROOT: '/tmp/hs-wt-timeout-holder', HARNESS_STAGE: 'unit' },
+    );
+    await waitForHolderMetadata(lockFile, holder.pid ?? -1);
+    const started = Date.now();
+    const waiter = runHarness(lockFile, 'acquire_heavy_lock; printf SHOULD_NOT_ACQUIRE', {
+      extraEnv: { GATE_HEAVY_LOCK_TIMEOUT: '1', HARNESS_ROOT: '/tmp/hs-wt-timeout-waiter' },
+    });
+    const elapsed = Date.now() - started;
+    expect(waiter.status, `超时必须非 0 退出：${waiter.output}`).not.toBe(0);
+    expect(elapsed, '超时应在上限附近发生，不是无限等。').toBeLessThan(5000);
+    expect(waiter.output).toContain('等锁超时');
+    expect(waiter.output).toContain(`PID=${holder.pid}`);
+    expect(waiter.output).toContain('副本=/tmp/hs-wt-timeout-holder');
+    expect(waiter.output).toContain('阶段=unit');
+    expect(waiter.output).toMatch(/已持有=\d+ 秒/u);
+    expect(waiter.output).not.toContain('SHOULD_NOT_ACQUIRE');
+    expect(readFileSync(lockFile, 'utf8')).toContain(`pid=${holder.pid}`);
+  });
+
+  it('持有者进程死了（kill -9）识别为陈旧锁并清掉，不再挡住下一个', async () => {
+    const dir = tempDir('r148-lock-stale-');
+    const lockFile = path.join(dir, 'heavy.lock');
+    const holder = await startHolder(
+      lockFile,
+      'acquire_heavy_lock; printf LOCKED; exec sleep 30',
+      { HARNESS_ROOT: '/tmp/hs-wt-stale-holder', HARNESS_STAGE: 'beta' },
+    );
+    await waitForHolderMetadata(lockFile, holder.pid ?? -1);
+    const deadPid = holder.pid;
+    holder.kill('SIGKILL');
+    await new Promise<void>((resolve) => holder.once('exit', () => resolve()));
+    expect(readFileSync(lockFile, 'utf8'), 'kill -9 不会跑 trap，持有者信息会残留。').toContain(
+      `pid=${deadPid}`,
+    );
+    const next = runHarness(lockFile, 'acquire_heavy_lock; printf ACQUIRED_AFTER_STALE', {
+      extraEnv: { GATE_HEAVY_LOCK_TIMEOUT: '2', HARNESS_ROOT: '/tmp/hs-wt-stale-waiter' },
+    });
+    expect(next.status, `死进程不能一直占着锁：${next.output}`).toBe(0);
+    expect(next.output, '必须识别并报告陈旧锁。').toContain('发现陈旧锁');
+    expect(next.output).toContain(`PID=${deadPid}`);
+    expect(next.output).toContain('ACQUIRED_AFTER_STALE');
   });
 
   it('caps workers locally but not on CI, floor 2, with an override', () => {
@@ -210,6 +459,46 @@ describe('gate.sh 并发治理（R-055 / R-058）', () => {
   it('本机 16 核、负载 20 → 2：重负载压到下限', () => {
     const result = runWorkerAlgorithm({ cores: 16, load: 20 });
     expect(result.output, '负载 ≥12 收紧到 2').toBe('2|16');
+  });
+
+  it('pr 档本机 16 核、负载 0 → 4：合并前档位默认 4 并行', () => {
+    const result = runWorkerAlgorithm({ cores: 16, stage: 'pr', load: 0 });
+    expect(result.status, `脚本退出 ${result.status}；${result.output}`).toBe(0);
+    expect(result.output, 'pr 档默认 4').toBe('4|16');
+  });
+
+  it('pr 档负载不高时保持 4（负载 5 / 10 都不收紧）', () => {
+    for (const load of [5, 10]) {
+      const result = runWorkerAlgorithm({ cores: 16, stage: 'pr', load });
+      expect(result.output, `pr 档负载 ${load} 应保持 4`).toBe('4|16');
+    }
+  });
+
+  it('pr 档负载很高（≥12）才收紧到 2', () => {
+    for (const load of [12, 20]) {
+      const result = runWorkerAlgorithm({ cores: 16, stage: 'pr', load });
+      expect(result.output, `pr 档负载 ${load} 收紧到 2`).toBe('2|16');
+    }
+  });
+
+  it('pr 档本机 6 核 → 2：仍受核数减 4 与下限 2 约束', () => {
+    const result = runWorkerAlgorithm({ cores: 6, stage: 'pr', load: 0 });
+    expect(result.output, 'pr 档小机器下限 2').toBe('2|6');
+  });
+
+  it('pr 档在 CI 上不按负载收紧：4 核 → 4', () => {
+    const result = runWorkerAlgorithm({ cores: 4, stage: 'pr', ci: true, load: 30 });
+    expect(result.output, 'CI 上 pr 档默认 4 且不按负载收紧').toBe('4|4');
+  });
+
+  it('显式 VITEST_MAX_WORKERS 优先于 pr 档默认与负载收紧', () => {
+    const result = runWorkerAlgorithm({ cores: 16, stage: 'pr', load: 20, override: '6' });
+    expect(result.output, '显式覆盖不被 pr 档改写').toBe('6|16');
+  });
+
+  it('全量 unit 的本机上限仍是 8，不升到 12', () => {
+    const result = runWorkerAlgorithm({ cores: 16, stage: 'unit', load: 0 });
+    expect(result.output, 'unit 档上限留在 8').toBe('8|16');
   });
 
   it('CI 上不按负载收紧：CI 的判据要可复现', () => {
@@ -284,8 +573,8 @@ describe('gate.sh 并发治理（R-055 / R-058）', () => {
     const runs = [...gate.matchAll(/pnpm exec vitest run[^\n]*/gu)].map((m) => m[0]);
     expect(
       runs.length,
-      'fast 档两次、docs 档一次、unit/beta/all 一次，至少四处调用。',
-    ).toBeGreaterThanOrEqual(4);
+      'fast 档两次、pr 档一次、docs 档一次、unit/beta/all 一次，至少五处调用。',
+    ).toBeGreaterThanOrEqual(5);
     for (const run of runs) {
       expect(
         run.includes('--maxWorkers="$GATE_VITEST_WORKERS"'),

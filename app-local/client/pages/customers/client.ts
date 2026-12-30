@@ -109,6 +109,28 @@ export interface CustomerDetail {
   readonly legacyAccount: string | null;
 }
 
+/** R-028 售后加片：只持 customers.viewContacts 时的裁剪形状（服务端 CustomerNarrowRowSchema）。 */
+export interface CustomerNarrowContact {
+  readonly name: string;
+  readonly title: string | null;
+  readonly phone: string | null;
+  readonly email: string | null;
+}
+
+export interface CustomerNarrowAddress {
+  readonly address: string;
+}
+
+export interface CustomerNarrowRow {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly contacts: readonly CustomerNarrowContact[];
+  readonly addresses: readonly CustomerNarrowAddress[];
+}
+
+export type CustomerListItem = CustomerRow | CustomerNarrowRow;
+
 export interface CustomField {
   readonly name: string;
   readonly value: string;
@@ -188,11 +210,12 @@ export interface AddressUpdateInput {
   readonly status?: 'active' | 'inactive';
 }
 
-/** R-096 第二批：客户详情窄读的一行，与服务端 CustomerLedgerEntrySchema 一致 —— 恰好四列。 */
+/** R-096 第二批 / R-138 补记 A：客户详情窄读的一行（收款/开票五列，出库另有 warehouses）。 */
 export interface CustomerLedgerEntry {
   readonly docNo: string;
   readonly date: string;
   readonly amount: number;
+  readonly isRefund?: boolean;
   readonly remark: string;
 }
 

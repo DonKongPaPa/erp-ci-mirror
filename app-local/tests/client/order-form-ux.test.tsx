@@ -179,6 +179,22 @@ async function pickPartner(user: ReturnType<typeof userEvent.setup>): Promise<HT
   return trigger;
 }
 
+/** 在已经打开的物料选择器里点一行再选定。 */
+async function pickItemInDialog(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+): Promise<void> {
+  const dialog = await screen.findByRole('dialog', {}, WAIT);
+  await user.click(await within(dialog).findByText(name, {}, WAIT));
+  const pick = await within(dialog).findByRole(
+    'button',
+    { name: enUS.erp.partyPick.pick },
+    WAIT,
+  );
+  await waitFor(() => expect(pick).toBeEnabled(), WAIT);
+  await user.click(pick);
+}
+
 beforeEach(() => {
   api.mockClear();
   getSession.mockClear();
@@ -280,6 +296,7 @@ describe('订单表单界面反馈', () => {
     await renderForm();
     await pickPartner(user);
     await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
+    await pickItemInDialog(user, ITEM.name);
 
     const dateInput = await screen.findByRole(
       'textbox',
@@ -350,23 +367,18 @@ describe('订单表单界面反馈', () => {
     expect(project).toHaveTextContent(`${PROJECT.code} ${PROJECT.name}`);
   });
 
-  it('明细物料用可搜索选择器，选中后回填行内', async () => {
+  it('明细物料用可搜索选择器：两步录入，选中后才出现行并聚焦数量', async () => {
     const user = userEvent.setup();
     await renderForm();
     await pickPartner(user);
     await user.click(await screen.findByRole('button', { name: 'Add line' }, WAIT));
 
-    const itemButton = await screen.findByRole(
-      'button',
-      { name: 'Item, line 1' },
-      WAIT,
-    );
-    await user.click(itemButton);
     const dialog = await screen.findByRole('dialog', {}, WAIT);
-    await user.type(
-      within(dialog).getByRole('textbox', { name: enUS.erp.partyPick.search }),
-      'Steel',
-    );
+    const search = await within(dialog).findByRole('textbox', {
+      name: enUS.erp.partyPick.search,
+    }, WAIT);
+    await waitFor(() => expect(search).toHaveFocus(), WAIT);
+    await user.type(search, 'Steel');
     await waitFor(
       () =>
         expect(
@@ -375,9 +387,30 @@ describe('订单表单界面反馈', () => {
       WAIT,
     );
     await user.click(await within(dialog).findByText(ITEM.name, {}, WAIT));
-    await user.click(
-      within(dialog).getByRole('button', { name: enUS.erp.partyPick.pick }),
+    await waitFor(
+      () => expect(calls('GET', `items/${ITEM.id}`).length).toBeGreaterThan(0),
+      WAIT,
+    );
+    const pick = await within(dialog).findByRole(
+      'button',
+      { name: enUS.erp.partyPick.pick },
+      WAIT,
+    );
+    await waitFor(() => expect(pick).toBeEnabled(), WAIT);
+    await user.click(pick);
+
+    const itemButton = await screen.findByRole(
+      'button',
+      { name: 'Item, line 1' },
+      WAIT,
     );
     expect(itemButton).toHaveTextContent(`${ITEM.code} ${ITEM.name}`);
+    const qty = await screen.findByRole(
+      'textbox',
+      { name: 'Quantity, line 1' },
+      WAIT,
+    );
+    expect(qty).toHaveValue('');
+    await waitFor(() => expect(qty).toHaveFocus(), WAIT);
   });
 });

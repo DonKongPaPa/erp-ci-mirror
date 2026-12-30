@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { Application } from '@nocobase/app-server/application';
+import { ApiError } from '@nocobase/app-server/router';
 import {
   databaseManagerToken,
   type DatabaseConnection,
@@ -27,6 +28,11 @@ import {
 import { WRITE_ENDPOINT_REGISTRY } from '../operation-log-registry.js';
 import { OPERATION_LOG_DOC_TYPES } from '../operation-logs-resources.js';
 import {
+  correctionAFieldsOf,
+  correctionStatusAllowed,
+  isCorrectionDocType,
+} from '../../shared/document-corrections.js';
+import {
   approverResolutionServiceToken,
   type ApproverResolutionService,
 } from './approver-resolution.js';
@@ -39,7 +45,8 @@ import {
  * 调 `onApprovalFinal` 写回，通过时另经 recordOperation 追加一条 `correct`。
  * 撤回由本服务的端点处理：先改申请状态，再把审批单撤回，同一个事务。
  *
- * 不改原单据的任何字段：一期只留「谁、为什么、要改成什么、谁批的」与详情页的标注。
+ * R-137 第一片：批准的 A 类表头字段回写到原单（核对改前值 → 回写 → 写 appliedAt →
+ * 记 correct）；明细行、金额、日期、仓库等不在 A 类里的字段仍只走红冲预案，不在这里改。
  */
 export type CorrectionActor = { readonly id: string; readonly name?: string; readonly requestId?: string };
 
@@ -47,13 +54,14 @@ export type DocumentCorrectionRuleCode =
   | 'doc-type-unsupported'
   | 'doc-not-found'
   | 'doc-forbidden'
-  | 'doc-editable'
+  | 'status-not-allowed'
   | 'in-progress'
   | 'no-approver'
   | 'not-found'
   | 'not-withdrawable'
-  | 'field-unsupported'
-  | 'field-type-mismatch';
+  | 'field-not-correctable'
+  | 'field-type-mismatch'
+  | 'source-changed';
 
 export class DocumentCorrectionRuleError extends Error {
   public constructor(
@@ -79,11 +87,8 @@ export const FINANCE_DOC_TYPES: readonly string[] = [
   'receivableRecons', 'payableRecons',
 ];
 
-/** 主数据直接改，不进更正流程；其余在 OPERATION_LOG_DOC_TYPES 里登记读动作的类型都进。 */
+/** 主数据直接改，不进更正流程；其余在 OPERATION_LOG_DOC_TYPES 里且有 A 类字段清单的才是四类可更正单据。 */
 const MASTER_DATA_DOC_TYPES: readonly string[] = ['items'];
-
-/** 这些状态还能直接改，不用走更正（设计「一期的范围」）。 */
-const EDITABLE_STATUSES: readonly string[] = ['draft', 'returned', 'rejected'];
 
 const DOC_NO_COLUMNS: readonly string[] = [
   'doc_no', 'order_no', 'request_no', 'docnumber', 'code', 'no',
@@ -168,6 +173,7 @@ interface CorrectionRow {
   request_id: string;
   created_at: string | Date;
   decided_at: string | Date | null;
+  applied_at: string | Date | null;
 }
 
 export interface CorrectionDetailInput {
@@ -205,6 +211,7 @@ export interface CorrectionView {
   readonly requestId: string;
   readonly createdAt: string;
   readonly decidedAt: string | null;
+  readonly appliedAt: string | null;
 }
 
 export interface CorrectionPage {
@@ -270,7 +277,11 @@ export class DocumentCorrectionService {
 
   private docConfig(docType: string) {
     const config = OPERATION_LOG_DOC_TYPES[docType];
-    if (config === undefined || MASTER_DATA_DOC_TYPES.includes(docType)) {
+    if (
+      config === undefined ||
+      !isCorrectionDocType(docType) ||
+      MASTER_DATA_DOC_TYPES.includes(docType)
+    ) {
       fail('doc-type-unsupported', docType);
     }
     return config;
@@ -308,25 +319,57 @@ export class DocumentCorrectionService {
 
   /**
    * 明细的形状校验（设计「发起时的校验顺序」最后一步）：
-   * 字段键必须是该单据类型已登记的字段（写端点白名单或敏感字段，与 operation_logs
+   * 字段键必须在设计四类单据的 A 类清单里、并在该单据的写登记字段里（与 operation_logs
    * 同一套），嵌套路径拒绝；before / after 必须是标量且与物理列类型匹配。
-   * 敏感字段的值仍由 `sanitizeChangeEntries` 裁成 `{ field, changed: true }`。
    */
   private assertDetailEntry(
     entry: CorrectionDetailInput,
+    docType: string,
     allowed: readonly string[],
     types: ReadonlyMap<string, string>,
   ): void {
     const field = entry.field;
-    if (!FIELD_KEY_PATTERN.test(field) || !allowed.includes(field)) {
-      fail('field-unsupported', field);
+    const aFields = correctionAFieldsOf(docType);
+    if (
+      !FIELD_KEY_PATTERN.test(field) ||
+      !aFields.includes(field) ||
+      !allowed.includes(field)
+    ) {
+      fail('field-not-correctable', field);
     }
     // 先按原键找（少数列本来就是下划线），再按驼峰转下划线找。
     const column = types.has(field) ? field : columnNameOf(field);
+    if (!types.has(column)) fail('field-not-correctable', field);
     const kind = fieldValueKind(types.get(column));
     if (!matchesFieldKind(entry.before, kind) || !matchesFieldKind(entry.after, kind)) {
       fail('field-type-mismatch', field);
     }
+  }
+
+  /** 把库里当前值与申请时记下的改前值按文本归一比较：空值（null / undefined / ''）视为同一空值。 */
+  private sameFieldValue(current: unknown, expected: unknown): boolean {
+    const normalize = (value: unknown): string => {
+      if (value === null || value === undefined) return '';
+      if (typeof value === 'string') return value;
+      if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+      if (value instanceof Date) return value.toISOString();
+      return '';
+    };
+    return normalize(current) === normalize(expected);
+  }
+
+  private failSourceChanged(): never {
+    throw new ApiError({
+      status: 'ABORTED',
+      reason: 'DOC_CORRECTION_SOURCE_CHANGED',
+      domain: 'documentCorrections',
+      message: 'The source document changed after the correction request was submitted.',
+      localizedMessage: {
+        locale: 'zh-CN',
+        message: '原单内容已变化，请让申请人重新发起更正申请。',
+      },
+      httpStatus: 409,
+    });
   }
 
   private async userName(knex: Knex, userId: string): Promise<string> {
@@ -351,7 +394,7 @@ export class DocumentCorrectionService {
     await assertDocRead();
 
     const status = typeof doc.status === 'string' ? doc.status : '';
-    if (EDITABLE_STATUSES.includes(status)) fail('doc-editable', status);
+    if (!correctionStatusAllowed(input.docType, status)) fail('status-not-allowed', status);
 
     const active = await knex<{ id: string }>('document_corrections')
       .select('id')
@@ -368,12 +411,13 @@ export class DocumentCorrectionService {
 
     const fields = this.fieldsFor(input.docType);
     const allowedFields = [...fields.whitelist, ...fields.sensitiveFields];
+    const aFields = correctionAFieldsOf(input.docType);
     const columnTypes = await this.columnTypesOf(knex, config.table);
     for (const entry of input.details) {
       if (typeof entry.field !== 'string' || entry.field.length === 0) {
         fail('in-progress', 'invalid-shape');
       }
-      this.assertDetailEntry(entry, allowedFields, columnTypes);
+      this.assertDetailEntry(entry, input.docType, allowedFields, columnTypes);
     }
 
     const approvers = FINANCE_DOC_TYPES.includes(input.docType)
@@ -381,14 +425,17 @@ export class DocumentCorrectionService {
       : await this.approvers.resolveApplicantDepartment(connection, actor.id);
     if (approvers.length === 0) fail('no-approver');
 
+    // R-137：A 类字段批准后要按改前/改后值回写原单，明细必须保留值（含联系电话 / 地址 /
+    // 收款方这类敏感 A 类字段）；只对 A 类清单开放，其余敏感字段仍按原规则裁剪。
     const details: readonly ChangeEntry[] = sanitizeChangeEntries(
       input.details.map((entry) => ({
         field: entry.field,
         ...(entry.before === undefined ? {} : { before: entry.before }),
         ...(entry.after === undefined ? {} : { after: entry.after }),
       })),
-      fields.whitelist,
+      aFields,
       fields.sensitiveFields,
+      aFields,
     );
 
     const id = randomUUID();
@@ -408,6 +455,7 @@ export class DocumentCorrectionService {
         request_id: requestIdOf(actor),
         created_at: now,
         decided_at: null,
+        applied_at: null,
       });
       const approval = await this.approvals.create({
         collectionName: 'documentCorrections',
@@ -534,30 +582,79 @@ export class DocumentCorrectionService {
     const connection = event.transactionHandle as DatabaseConnection;
     const knex = await this.knex(connection);
     const row = await knex<CorrectionRow>('document_corrections')
-      .where('id', event.dataKey).first();
+      .where('id', event.dataKey).forUpdate().first();
     if (row === undefined || row.approval_id !== event.approvalId || row.status !== 'requested') {
       return;
     }
+    if (event.status !== 'approved') {
+      const updated = await knex('document_corrections')
+        .where('id', event.dataKey).where('approval_id', event.approvalId)
+        .where('status', 'requested')
+        .update({ status: event.status, decided_at: operationLogNow() });
+      if (updated === 0) return;
+      return;
+    }
+
+    if (row.doc_type === null || row.doc_id === null) {
+      const updated = await knex('document_corrections')
+        .where('id', event.dataKey).where('approval_id', event.approvalId)
+        .where('status', 'requested')
+        .update({ status: 'approved', decided_at: operationLogNow() });
+      if (updated === 0) return;
+      return;
+    }
+
+    const config = this.docConfig(row.doc_type);
+    const aFields = correctionAFieldsOf(row.doc_type);
+    const fields = this.fieldsFor(row.doc_type);
+    const details = parseDetails(row.details);
+    const changed: readonly ChangeEntry[] = (Array.isArray(details)
+      ? details
+      : (details as { changed?: readonly ChangeEntry[] } | null)?.changed ?? []) as readonly ChangeEntry[];
+
+    // 第一步：逐个字段核对原单当前值仍等于申请时记下的改前值。
+    const doc = await knex<Record<string, unknown>>(config.table)
+      .where('id', row.doc_id).first();
+    if (doc === undefined) this.failSourceChanged();
+    const types = await this.columnTypesOf(knex, config.table);
+    const patch: Record<string, unknown> = {};
+    for (const entry of changed) {
+      if (!aFields.includes(entry.field)) this.failSourceChanged();
+      if (!Object.hasOwn(entry, 'before') || !Object.hasOwn(entry, 'after')) {
+        this.failSourceChanged();
+      }
+      const column = types.has(entry.field) ? entry.field : columnNameOf(entry.field);
+      if (!types.has(column)) this.failSourceChanged();
+      if (!this.sameFieldValue(doc[column], entry.before)) this.failSourceChanged();
+      patch[column] = entry.after;
+    }
+
+    // 第二步：写回原单的对应列，并刷新 updated_at；明细表一概不碰。
+    const now = new Date();
+    await knex(config.table).where('id', row.doc_id).update({
+      ...patch,
+      updated_at: now,
+    });
+
+    // 第三步：把申请改成已通过并写 appliedAt；条件更新兜住并发重复终态。
+    const decidedAt = operationLogNow();
     const updated = await knex('document_corrections')
       .where('id', event.dataKey).where('approval_id', event.approvalId)
       .where('status', 'requested')
-      .update({ status: event.status, decided_at: operationLogNow() });
-    if (updated === 0) return;
+      .update({ status: 'approved', decided_at: decidedAt, applied_at: decidedAt });
+    if (updated === 0) this.failSourceChanged();
 
-    if (event.status !== 'approved' || row.doc_type === null || row.doc_id === null) return;
-    const fields = this.fieldsFor(row.doc_type);
-    const details = parseDetails(row.details);
-    const changed = Array.isArray(details)
-      ? details
-      : (details as { changed?: readonly ChangeEntry[] } | null)?.changed ?? [];
+    // 第四步：操作记录 correct 照旧给原单记一条，操作人仍是申请人；
+    // A 类字段的改前改后值按设计写明「字段：改前 → 改后」。
     await recordOperation(knex, {
       actorId: row.requested_by_user_id,
       actorName: await this.userName(knex, row.requested_by_user_id),
     }, {
       docType: row.doc_type, docId: row.doc_id, docNo: row.doc_no,
       action: 'correct', reason: row.reason, requestId: row.request_id,
-      whitelist: fields.whitelist, sensitiveFields: fields.sensitiveFields,
-      changeSummary: { changed: sanitizeChangeEntries(changed, fields.whitelist, fields.sensitiveFields) },
+      whitelist: aFields, sensitiveFields: fields.sensitiveFields,
+      revealSensitiveFields: aFields,
+      changeSummary: { changed },
     });
   }
 
@@ -584,6 +681,9 @@ export class DocumentCorrectionService {
       requestId: row.request_id,
       createdAt: new Date(row.created_at).toISOString(),
       decidedAt: row.decided_at === null ? null : new Date(row.decided_at).toISOString(),
+      appliedAt: row.applied_at === null || row.applied_at === undefined
+        ? null
+        : new Date(row.applied_at).toISOString(),
     };
   }
 }

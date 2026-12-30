@@ -12,6 +12,7 @@ import {
 import { DataTable } from '#components/data-table';
 import { DetailFields } from '#components/erp/detail';
 import { RowActions } from '#components/row-actions';
+import { dateTimeSecondsText } from '#lib/format';
 import { redactRecipientAddresses } from '#lib/redact-recipients';
 import { SettingsModulePage } from './settings-module-page.js';
 import { SettingsError } from './shared.js';
@@ -112,18 +113,8 @@ const deliveryTone: Record<string, 'neutral' | 'info' | 'warning' | 'success'> =
     unknown: 'neutral',
   };
 
-function formatTime(value: string | undefined, language: string) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(language, {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).format(date);
+function formatTime(value: string | undefined): string {
+  return value ? dateTimeSecondsText(value) : '';
 }
 
 export default function NotificationLogsPage(): ReactElement {
@@ -231,7 +222,7 @@ export default function NotificationLogsPage(): ReactElement {
         header: t('notificationLogs.sentAt'),
         enableSorting: false,
         cell: ({ row }) =>
-          formatTime(row.original.log.createdAt, i18n.language),
+          formatTime(row.original.log.createdAt),
       },
       {
         id: 'source',
@@ -384,7 +375,7 @@ function deliverySummary(
 }
 
 function LogDetail({ entry }: { readonly entry: LogEntry }): ReactElement {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   return (
     <div className='flex flex-col gap-4'>
       <DetailFields
@@ -404,7 +395,7 @@ function LogDetail({ entry }: { readonly entry: LogEntry }): ReactElement {
           },
           {
             label: t('notificationLogs.updatedAt'),
-            value: formatTime(entry.log.updatedAt, i18n.language),
+            value: formatTime(entry.log.updatedAt),
           },
         ]}
       />
@@ -436,7 +427,7 @@ function LogDetail({ entry }: { readonly entry: LogEntry }): ReactElement {
                 })}
                 {delivery.nextRunAt
                   ? ` · ${t('notificationLogs.nextRunAt', {
-                      time: formatTime(delivery.nextRunAt, i18n.language),
+                      time: formatTime(delivery.nextRunAt),
                     })}`
                   : ''}
               </p>
@@ -457,7 +448,7 @@ function LogDetail({ entry }: { readonly entry: LogEntry }): ReactElement {
                       {t('notificationLogs.attemptLine', {
                         sequence: attempt.sequence,
                         status: attempt.status,
-                        time: formatTime(attempt.startedAt, i18n.language),
+                        time: formatTime(attempt.startedAt),
                       })}
                       {attempt.error
                         ? ` · ${t('notificationLogs.attemptError', {

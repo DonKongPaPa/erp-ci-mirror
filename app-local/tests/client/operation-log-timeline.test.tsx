@@ -1,5 +1,6 @@
 import { answerApi, renderWithApp, type ApiCall } from '@nocobase/app-testing/client';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OperationLogPanel } from '../../client/components/erp/operation-log-panel.js';
@@ -41,6 +42,7 @@ const detailed: Log = {
       { field: 'status', before: 'draft', after: 'approving' },
       { field: 'totalQty', changed: true },
       { field: 'requestDate', before: undefined, after: '2026-11-30' },
+      { field: 'requiredDate', before: undefined, after: '2026-12-29' },
       { field: 'departmentId', changed: true },
       { field: 'requesterUserId', changed: true },
       {
@@ -77,6 +79,38 @@ const rawFields: Log = {
   },
 };
 
+const correctionLog: Log = {
+  ...detailed,
+  id: 'correction-log',
+  docType: 'salesOrders',
+  docId: 'so-1',
+  docNo: 'XS-20261222-0005',
+  action: 'correct',
+  changeSummary: {
+    changed: [
+      { field: 'contactPhone', before: '000-1111', after: '000-2222' },
+    ],
+  },
+  reason: '客户来电更正联系电话',
+};
+
+/** R-099：FQC 详情的创建记录，场景与检验日期要翻译成中英文名，不显示原始键。 */
+const fqcLog: Log = {
+  ...detailed,
+  id: 'fqc-log',
+  docType: 'inspectionOrders',
+  docId: 'fqc-1',
+  docNo: 'JY-20261223-0001',
+  action: 'create',
+  changeSummary: {
+    changed: [
+      { field: 'scene', before: null, after: 'fqc' },
+      { field: 'inspectionDate', before: null, after: '2026-12-23' },
+    ],
+  },
+  reason: null,
+};
+
 const namespace = '@nocobase/operation-log-timeline-test';
 const namespaces = {
   [namespace]: {
@@ -86,10 +120,25 @@ const namespaces = {
 };
 const options = { namespace, namespaces };
 
+let forcedStatus: number | undefined;
 const api = vi.fn((call: ApiCall) => {
   if (call.path.startsWith('operation-logs/')) {
-    const entry = call.path.includes('/raw') ? rawFields : detailed;
-    return { items: [entry], total: 1, page: 1, pageSize: 20 };
+    if (forcedStatus !== undefined)
+      return new Response(null, { status: forcedStatus });
+    if (call.path.includes('/raw'))
+      return { items: [rawFields], total: 1, page: 1, pageSize: 20 };
+    if (call.path.includes('/correct'))
+      return { items: [correctionLog], total: 1, page: 1, pageSize: 20 };
+    if (call.path.includes('/fqc'))
+      return { items: [fqcLog], total: 1, page: 1, pageSize: 20 };
+    if (call.query?.page === '2')
+      return {
+        items: [{ ...detailed, id: 'page-2', docNo: 'QG-PAGE-2' }],
+        total: 21,
+        page: 2,
+        pageSize: 20,
+      };
+    return { items: [detailed], total: 21, page: 1, pageSize: 20 };
   }
   return new Response(null, { status: 404 });
 });
@@ -108,9 +157,24 @@ async function renderRawPanel(locale: 'en-US' | 'zh-CN' = 'zh-CN') {
   );
 }
 
+async function renderCorrectionPanel(locale: 'en-US' | 'zh-CN' = 'zh-CN') {
+  return renderWithApp(
+    <OperationLogPanel docType='salesOrders' docId='correct' />,
+    { ...options, locale, fetch: answerApi(api) },
+  );
+}
+
+async function renderFqcPanel(locale: 'en-US' | 'zh-CN' = 'zh-CN') {
+  return renderWithApp(
+    <OperationLogPanel docType='inspectionOrders' docId='fqc' />,
+    { ...options, locale, fetch: answerApi(api) },
+  );
+}
+
 describe('operation log timeline (R-079)', () => {
   beforeEach(() => {
     api.mockClear();
+    forcedStatus = undefined;
   });
 
   it('renders a timeline with markers, never a table', async () => {
@@ -140,6 +204,7 @@ describe('operation log timeline (R-079)', () => {
     const expectedAt = new Intl.DateTimeFormat('en-US', {
       dateStyle: 'medium',
       timeStyle: 'short',
+      timeZone: 'Asia/Shanghai',
     }).format(new Date(NOW));
     expect(screen.getByText(expectedAt)).toBeVisible();
     expect(screen.getByText('Sample Operator')).toBeVisible();
@@ -160,6 +225,7 @@ describe('operation log timeline (R-079)', () => {
       '状态',
       '总数量',
       '请购日期',
+      '需求日期',
       '请购部门',
       '请购人',
       '请购说明',
@@ -170,6 +236,7 @@ describe('operation log timeline (R-079)', () => {
       'status',
       'totalQty',
       'requestDate',
+      'requiredDate',
       'departmentId',
       'requesterUserId',
       'description',
@@ -231,4 +298,86 @@ describe('operation log timeline (R-079)', () => {
       '时刻按 Asia/Shanghai 格式化',
     ).toBeVisible();
   });
+
+  it('translates correction action and fields instead of showing raw codes', async () => {
+    await renderCorrectionPanel('zh-CN');
+    expect(
+      await screen.findByText('XS-20261222-0005', {}, WAIT),
+    ).toBeVisible();
+    expect(screen.getByText(zhCN.operationLog.actions.correct)).toBeVisible();
+    expect(screen.getByText(zhCN.documentCorrections.fieldLabels.contactPhone)).toBeVisible();
+    expect(screen.getByText(/000-1111.*000-2222/u)).toBeVisible();
+    expect(screen.queryByText(/contactPhone/u)).toBeNull();
+    expect(document.body.textContent).not.toContain('correct');
+  });
+
+  it('translates FQC scene and inspection date instead of showing raw field keys and enum codes', async () => {
+    await renderFqcPanel('zh-CN');
+    expect(await screen.findByText('JY-20261223-0001', {}, WAIT)).toBeVisible();
+    expect(screen.getByText('场景')).toBeVisible();
+    expect(screen.getByText(/—\s*→\s*成品检验/u)).toBeVisible();
+    expect(screen.getByText('检验日期')).toBeVisible();
+    expect(screen.getByText(/—\s*→\s*2026-12-23/u)).toBeVisible();
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain('scene');
+    expect(text).not.toContain('inspectionDate');
+    expect(text).not.toMatch(/\bfqc\b/u);
+  });
+
+  it('translates FQC scene and inspection date in English too', async () => {
+    await renderFqcPanel('en-US');
+    expect(await screen.findByText('JY-20261223-0001', {}, WAIT)).toBeVisible();
+    expect(screen.getByText('Scene')).toBeVisible();
+    expect(screen.getByText(/—\s*→\s*FQC/u)).toBeVisible();
+    expect(screen.getByText('Inspection date')).toBeVisible();
+    expect(screen.getByText(/—\s*→\s*2026-12-23/u)).toBeVisible();
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain('scene');
+    expect(text).not.toContain('inspectionDate');
+    expect(text).not.toMatch(/\bfqc\b/u);
+  });
+
+  it('requests the next page and shows its rows', async () => {
+    const user = userEvent.setup();
+    await renderPanel();
+    expect(await screen.findByText('QG-20261130-0003', {}, WAIT)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Go to next page' }));
+    await waitFor(
+      () => expect(screen.getByText('QG-PAGE-2')).toBeVisible(),
+      WAIT,
+    );
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls
+            .map(([call]) => call)
+            .filter(
+              (call) =>
+                call.path.startsWith('operation-logs/doc/') &&
+                call.query?.page === '2',
+            ),
+        ).toHaveLength(1),
+      WAIT,
+    );
+    expect(screen.queryByText('QG-20261130-0003')).toBeNull();
+  });
+
+  it.each([403, 404])(
+    'shows only one explanation on %i and never any record content',
+    async (status) => {
+      forcedStatus = status;
+      await renderPanel();
+      const expected =
+        status === 403
+          ? enUS.operationLog.forbidden
+          : enUS.operationLog.notFound;
+      expect(await screen.findByText(expected, {}, WAIT)).toBeVisible();
+      expect(screen.queryByText('QG-20261130-0003')).toBeNull();
+      expect(screen.queryByText('Sample Operator')).toBeNull();
+      expect(screen.queryByText('BecauseText')).toBeNull();
+      expect(
+        document.querySelector('[data-slot="operation-log-item"]'),
+      ).toBeNull();
+    },
+  );
 });

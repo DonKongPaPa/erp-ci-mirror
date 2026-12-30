@@ -989,7 +989,7 @@ test('复刻补齐第 4 条：客户附件复用 docFiles，建/改整组绑定�
   });
   expect(created.files).toEqual([{
     id: fileA.id, name: '客户附件一.pdf', contentType: 'application/pdf',
-    size: Number(fileA.size),
+    size: Number(fileA.size), category: null,
   }]);
   // 内容按 customers.view 放行（管理员全通）。
   expect((await admin.fetch(`/doc-files/${String(fileA.id)}/content`, get())).status).toBe(200);

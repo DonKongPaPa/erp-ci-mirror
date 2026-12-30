@@ -118,40 +118,55 @@ export function computeLineAmounts(input: AmountLineInput): AmountLineResult {
   };
 }
 
+/** 草稿口径：优惠一律保存原值，不因超过可算合计或没有可算行被拒（提交时才拦）。 */
+export interface HeaderAmountOptions {
+  readonly allowInvalidDiscount?: boolean;
+}
+
 /** 头上合计：只累加算了金额的行；优惠 0 到含税总金额，优惠后金额 = 含税总金额 − 优惠。 */
 export function computeHeaderAmounts(
   lines: readonly AmountLineResult[],
   discount: number,
+  options: HeaderAmountOptions = {},
 ): AmountHeaderResult {
   if (!Number.isFinite(discount) || discount < 0) {
     throw new AmountRuleError('discount-invalid');
   }
+  const allowInvalidDiscount = options.allowInvalidDiscount === true;
   const totalQty = roundAmount(
     lines.reduce((sum, line) => sum + line.qty, 0),
     4,
   );
   const computed = lines.filter((line) => line.taxIncludedAmount !== null);
   if (computed.length === 0) {
-    if (discount > 0) throw new AmountRuleError('discount-invalid');
+    if (discount > 0 && !allowInvalidDiscount) {
+      throw new AmountRuleError('discount-invalid');
+    }
     return {
       totalQty,
       taxIncludedTotal: null,
       taxExcludedTotal: null,
       taxTotal: null,
-      discountAmount: 0,
+      // 没有可算行时先存原值（草稿口径也用于提交前的旧草稿读取）。
+      discountAmount: discount,
       payableTotal: null,
     };
   }
   const sum = (pick: (line: AmountLineResult) => number | null): number =>
     roundAmount(computed.reduce((acc, line) => acc + (pick(line) ?? 0), 0), 2);
   const taxIncludedTotal = sum((line) => line.taxIncludedAmount);
-  if (discount > taxIncludedTotal) throw new AmountRuleError('discount-invalid');
+  if (discount > taxIncludedTotal && !allowInvalidDiscount) {
+    throw new AmountRuleError('discount-invalid');
+  }
   return {
     totalQty,
     taxIncludedTotal,
     taxExcludedTotal: sum((line) => line.taxExcludedAmount),
     taxTotal: sum((line) => line.taxAmount),
     discountAmount: discount,
-    payableTotal: roundAmount(taxIncludedTotal - discount, 2),
+    // 草稿超优惠时应付合计存 null（不是负数、也不夹成 0），合计与汇总里 null 行不计入。
+    payableTotal: discount > taxIncludedTotal
+      ? null
+      : roundAmount(taxIncludedTotal - discount, 2),
   };
 }

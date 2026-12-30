@@ -26,15 +26,6 @@
     "reason": "存量的纵向堆叠；改成 flex-col + gap 会改变子元素布局，随页面整改过一次界面检查再改。"
   },
   {
-    "file": "client/components/data-table/filters.tsx",
-    "rule": "arbitrary-value",
-    "tokens": {
-      "max-h-[calc(100dvh-2rem)]": 1,
-      "pb-[max(1rem,env(safe-area-inset-bottom))]": 1
-    },
-    "reason": "手机筛选面板的视口上限与安全区内边距，属于 F7 的固定值。"
-  },
-  {
     "file": "client/components/data-table/pagination.tsx",
     "rule": "arbitrary-value",
     "tokens": {
@@ -247,6 +238,14 @@
     "reason": "品牌面板小标题的字距；字距没有令牌档位，属于 F7 的固定值。"
   },
   {
+    "file": "client/pages/orders/customer-confirm-dialog.tsx",
+    "rule": "arbitrary-value",
+    "tokens": {
+      "max-h-[calc(100dvh-2rem)]": 1
+    },
+    "reason": "确认订单对话框的视口上限，按 app-local/.agents/rules/frontend.md 第 26 条的固定写法保留（F7 允许的固定值）。"
+  },
+  {
     "file": "client/pages/quality/index.tsx",
     "rule": "arbitrary-value",
     "tokens": {
@@ -339,5 +338,13 @@
       "TimelineIcon from '#components/ui/timeline'": 1
     },
     "reason": "shadcn 系时间轴组件（ui/timeline）的结构零件名，渲染的是时间轴圆点，不是界面图标；页面的图标仍全部来自 lucide-react。"
+  },
+  {
+    "file": "client/components/erp/data-select-dialog.tsx",
+    "rule": "arbitrary-value",
+    "tokens": {
+      "max-h-[calc(100dvh-2rem)]": 1
+    },
+    "reason": "模态选择器对话框的视口上限，按 app-local/.agents/rules/frontend.md 第 26 条的固定写法保留（F7 允许的固定值）。"
   }
 ]

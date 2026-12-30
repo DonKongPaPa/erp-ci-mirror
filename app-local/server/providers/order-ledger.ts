@@ -34,6 +34,13 @@ export interface LedgerSegment {
   readonly total: number | null;
 }
 
+/** R-022 补记：发货段分开给已发、退货、净发；净发 = 已发 − 退货，qty 也回净发。 */
+export interface ShippingSegment extends LedgerSegment {
+  readonly shippedQty: number;
+  readonly returnedQty: number;
+  readonly netShippedQty: number;
+}
+
 export interface CustomerSummary {
   readonly id: string;
   readonly code: string;
@@ -57,7 +64,7 @@ export interface LedgerRow {
   readonly purchase: LedgerSegment;
   readonly production: LedgerSegment;
   readonly receipt: LedgerSegment;
-  readonly shipping: LedgerSegment;
+  readonly shipping: ShippingSegment;
   readonly payment: LedgerSegment;
   readonly overdue: boolean;
   readonly overdueDays: number | null;
@@ -136,6 +143,7 @@ interface LineRow {
   order_id: string;
   qty: string | number;
   shipped_qty: string | number;
+  returned_qty: string | number;
 }
 interface ReviewRow {
   id: string;
@@ -228,7 +236,7 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
 
     const [lines, reviews, partners, projectCodes] = await Promise.all([
       knex('sales_order_lines')
-        .select('order_id', 'qty', 'shipped_qty').whereIn('order_id', ids) as Promise<LineRow[]>,
+        .select('order_id', 'qty', 'shipped_qty', 'returned_qty').whereIn('order_id', ids) as Promise<LineRow[]>,
       knex('order_reviews')
         .select('id', 'sales_order_id', 'status', 'reviewer_user_id',
           'confirmed_delivery_date', 'confirmed_at', 'created_at')
@@ -268,6 +276,8 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
     const rows = orders.map((order): LedgerRow => {
       const orderLines = linesByOrder.get(order.id) ?? [];
       const shipped = orderLines.reduce((sum, line) => sum + num(line.shipped_qty), 0);
+      const returned = orderLines.reduce((sum, line) => sum + num(line.returned_qty ?? 0), 0);
+      const netShipped = shipped - returned;
       const totalQty = orderLines.reduce((sum, line) => sum + num(line.qty), 0);
       const unshipped = totalQty - shipped;
       const orderReviews = [...(reviewsByOrder.get(order.id) ?? [])].sort((left, right) => {
@@ -334,7 +344,14 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
         purchase: EMPTY_SEGMENT,
         production: EMPTY_SEGMENT,
         receipt: EMPTY_SEGMENT,
-        shipping: { status: shippingStatus, qty: shipped, total: totalQty },
+        shipping: {
+          status: shippingStatus,
+          qty: netShipped,
+          total: totalQty,
+          shippedQty: shipped,
+          returnedQty: returned,
+          netShippedQty: netShipped,
+        },
         payment: received > 0
           ? { status: null, qty: null, total: received }
           : EMPTY_SEGMENT,
@@ -365,13 +382,17 @@ export class DatabaseOrderLedger implements OrderLedgerReader {
     readonly total: number;
   }> {
     // 提醒只看有基准日的单：upcoming 用 days，overdue 只看未发齐的超期单。
+    // D-216：只算已提交且还没发完的订单 —— 草稿还没提交、已取消的订单不该再催；
+    // 是否发完仍看 shipped_qty（不是净发），退过货但已按 shipped_qty 发齐的不算没发完。
     const { rows } = await this.project({
       days: query.days, page: 1, pageSize: 1_000_000,
     }, false);
     const matching = rows
-      .filter((row) => row.baselineDate !== null && (
-        query.scope === 'overdue' ? row.overdue : row.upcoming
-      ))
+      .filter((row) =>
+        row.baselineDate !== null &&
+        row.status !== 'draft' &&
+        row.status !== 'cancelled' &&
+        (query.scope === 'overdue' ? row.overdue : row.upcoming))
       .sort((left, right) => {
         const a = left.baselineDate ?? '';
         const b = right.baselineDate ?? '';

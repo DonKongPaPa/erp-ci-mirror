@@ -6,9 +6,12 @@ import {
 } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
 import { useTranslation } from '@nocobase/i18n/client';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { CellContext, ColumnDef } from '@tanstack/react-table';
 import {
+  createContext,
   useCallback,
+  useContext,
+  useEffect,
   useId,
   useMemo,
   useState,
@@ -22,6 +25,7 @@ import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
+import { useValidationFocus } from '#components/erp/use-validation-focus';
 import { LinesTable } from '#components/erp/document';
 import { errorText } from '#components/erp/messages';
 import { PersonSelectField } from '#components/erp/page-fields';
@@ -39,11 +43,8 @@ import { Textarea } from '#components/ui/textarea';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { usePageLeave } from '../../routing/route-leave-boundary.js';
-import { useListData } from '#hooks/use-list-data';
 import { useReferencePage, type WarehouseOption } from '../orders/reference.js';
-import { toOrder, type OrderResponse } from '../orders/client.js';
-import { PURCHASE, SALES } from '../orders/kinds.js';
-import { ReturnsClient, type ReturnDoc } from './client.js';
+import { ReturnsClient, type OrderSourceOption, type ReturnDoc } from './client.js';
 import { CellField, Dash, PageField, SelectField } from './fields.js';
 import {
   createInputOf,
@@ -58,7 +59,7 @@ import {
 } from './model.js';
 import { RETURN_LIST_KEYS, returnResource, type ReturnKindDef } from './page-id.js';
 import { useReturnDoc } from './record.js';
-import { linesFromOrder } from './picked-lines.js';
+import { linesFromSourceOption } from './picked-lines.js';
 import { SourcePickerDialog, type PickedSource } from './SourcePickerDialog.js';
 
 /** 新建与编辑退货单：先选来源（出入库单或订单），带出仓库与批次，只填退货数量。 */
@@ -84,50 +85,51 @@ export default function ReturnFormPage({
   const warehouseView = useCan({ resource: { type: 'composite', id: 'inventory' }, action: 'warehouseView' });
   const allowed = editing ? update.can : create.can;
   const record = useReturnDoc(client, id, editing && (view.can || postView.can));
-  // 仓库只在选来源后填明细行时才用得到；新建时不放在首屏的关键路径上。
-  const [needWarehouses, setNeedWarehouses] = useState(false);
-  const warehouses = useReferencePage<WarehouseOption>(
-    'warehouses', warehouseView.can && (editing || needWarehouses),
-  );
-  const doc = record.data;
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const openPicker = (): void => { setNeedWarehouses(true); setPickerOpen(true); };
-
   // R-021 条目 11：详情页「退货」按钮带 `?sourceType=order&sourceId=<订单 id>` 进来。
   // 从订单发起退货是既有形状（R-020）：读原单，把已收 / 已发数量当快照带出明细行。
   // 没有参数或不是订单来源时，保持原新建页行为（从来源选择器挑）。
   const search = new URLSearchParams(location.search);
   const prefillSourceType = editing ? null : search.get('sourceType');
   const prefillSourceId = editing ? '' : (search.get('sourceId') ?? '');
-  const orderDef = def.kind === 'purchase' ? PURCHASE : SALES;
-  const orderView = useCan({ resource: orderDef.resource, action: 'view' });
-  // 端点回的是原始形状（采购 `receivedQty` / 销售 `shippedQty`），先换成页面共用的
-  // `Order`（`doneQty` / `remainingQty`）再带明细；直接拿原始行会带不出任何明细。
-  const prefillRaw = useListData<OrderResponse>(
-    prefillSourceType === 'order' && prefillSourceId !== ''
-      ? `${orderDef.api}/${encodeURIComponent(prefillSourceId)}`
-      : '',
-    {
-      active:
-        prefillSourceType === 'order' &&
-        prefillSourceId !== '' &&
-        orderView.can,
-      keepPreviousData: false,
-    },
+  const orderPrefill = prefillSourceType === 'order' && prefillSourceId !== '';
+  // 仓库只在选来源后填明细行时才用得到；新建时不放在首屏的关键路径上。
+  // 订单预填直接带出明细行、不经过来源选择器，所以也要启用取数；形状与订单、出库页一致，只取在用仓库。
+  const [needWarehouses, setNeedWarehouses] = useState(false);
+  const warehouses = useReferencePage<WarehouseOption>(
+    'warehouses?status=active',
+    warehouseView.can && (editing || needWarehouses || orderPrefill),
   );
-  const prefillOrder = useMemo(
-    () =>
-      prefillRaw.data === undefined
-        ? undefined
-        : toOrder(orderDef, prefillRaw.data),
-    [prefillRaw.data, orderDef],
-  );
+  const doc = record.data;
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const openPicker = (): void => { setNeedWarehouses(true); setPickerOpen(true); };
+
+  // 订单预填与来源弹窗共用服务端的订单来源选项：数量口径（扣草稿后的尚可退）与服务端校验一致。
+  const [prefillState, setPrefillState] = useState<{ readonly id: string; readonly option?: OrderSourceOption }>();
+  const canPrefill = orderPrefill && view.can;
+  useEffect(() => {
+    if (!canPrefill) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const page = await client.orderOptions({
+          orderId: prefillSourceId,
+          pageSize: 1,
+        });
+        if (!controller.signal.aborted) {
+          setPrefillState({ id: prefillSourceId, option: page.items[0] });
+        }
+      } catch {
+        if (!controller.signal.aborted) setPrefillState({ id: prefillSourceId });
+      }
+    })();
+    return () => controller.abort();
+  }, [canPrefill, client, prefillSourceId]);
+  const prefillDone = prefillState?.id === prefillSourceId;
+  const prefillOption = prefillDone ? prefillState?.option : undefined;
   const pending = editing
     ? update.isPending || view.isPending || postView.isPending
     : create.isPending ||
-      (prefillSourceType === 'order' &&
-        prefillSourceId !== '' &&
-        (orderView.isPending || prefillRaw.loading));
+      (orderPrefill && (view.isPending || (canPrefill && !prefillDone)));
 
   const owner = useResolvedPath(editing ? '../..' : '..').pathname;
   const listLevel = {
@@ -169,7 +171,7 @@ export default function ReturnFormPage({
 
   return (
     <ReturnForm
-      key={doc?.updatedAt ?? prefillOrder?.updatedAt}
+      key={doc?.updatedAt ?? prefillOption?.updatedAt}
       client={client}
       def={def}
       editing={editing}
@@ -178,13 +180,13 @@ export default function ReturnFormPage({
       initial={
         doc
           ? returnFormOf(doc)
-          : prefillOrder
+          : prefillOption
             ? {
                 ...emptyReturnForm(),
                 sourceType: 'order',
-                sourceId: prefillOrder.id,
-                sourceLabel: prefillOrder.orderNo,
-                lines: linesFromOrder(prefillOrder),
+                sourceId: prefillOption.id,
+                sourceLabel: prefillOption.orderNo,
+                lines: linesFromSourceOption(prefillOption),
               }
             : emptyReturnForm()
       }
@@ -214,6 +216,128 @@ function FormShell({
       </PageContainer>
     </RouteChildPage>
   );
+}
+
+/**
+ * 明细格子里的控件（选仓库、填数量、写备注）定义在模块这一层、身份不变，
+ * 最新的值与回调从上下文里取。写在渲染函数里的格子每次表单重渲染都会换一个组件，
+ * 控件被重装：输入框丢焦点，下拉第一次点击也会落空（订单预填一进来就是明细行）。
+ */
+interface ReturnLinesContextValue {
+  readonly formId: string;
+  readonly errors: FieldErrors;
+  readonly busy: boolean;
+  readonly editing: boolean;
+  readonly warehouseOpts: readonly {
+    readonly value: string;
+    readonly label: string;
+    readonly disabled?: boolean;
+  }[];
+  readonly setLine: (key: string, patch: Partial<LineDraft>) => void;
+  readonly removeLine: (key: string) => void;
+}
+
+const ReturnLinesContext = createContext<ReturnLinesContextValue | null>(null);
+
+function useReturnLines(): ReturnLinesContextValue {
+  const value = useContext(ReturnLinesContext);
+  if (value === null)
+    throw new Error('Return line cells must be rendered inside ReturnLinesContext.');
+  return value;
+}
+
+function IndexLineCell({ row }: CellContext<LineDraft, unknown>): ReactElement {
+  return <span className='text-muted-foreground tabular-nums'>{row.index + 1}</span>;
+}
+
+function ItemLineCell({ row }: CellContext<LineDraft, unknown>): ReactElement {
+  return <span className='font-medium'>{row.original.itemLabel}</span>;
+}
+
+function WarehouseLineCell({ row }: CellContext<LineDraft, unknown>): ReactElement {
+  const { t } = useTranslation();
+  const { formId, errors, busy, editing, warehouseOpts, setLine } = useReturnLines();
+  const line = row.original;
+  const error = errors[`warehouse-${line.key}`];
+  return (
+    <CellField invalid={Boolean(error)} error={error}>
+      <SelectField
+        id={`${formId}-warehouse-${line.key}`}
+        label={t('returns.fields.warehouseLine', { n: row.index + 1 })}
+        value={line.warehouseId}
+        onChange={(value) => setLine(line.key, { warehouseId: value })}
+        options={warehouseOpts}
+        placeholder={t('returns.form.choose')}
+        disabled={busy || editing}
+      />
+    </CellField>
+  );
+}
+
+function BatchNoLineCell({ row }: CellContext<LineDraft, unknown>): ReactElement {
+  return <>{row.original.batchNo || <Dash />}</>;
+}
+
+function SourceQtyLineCell({ row }: CellContext<LineDraft, unknown>): ReactElement {
+  return <span className='tabular-nums'>{row.original.qty}</span>;
+}
+
+function RemainQtyLineCell({ row }: CellContext<LineDraft, unknown>): ReactElement {
+  return <span className='tabular-nums'>{row.original.remainQty}</span>;
+}
+
+function ReturnQtyLineCell({ row }: CellContext<LineDraft, unknown>): ReactElement {
+  const { t } = useTranslation();
+  const { formId, errors, busy, setLine } = useReturnLines();
+  const line = row.original;
+  const error = errors[`return-${line.key}`];
+  return (
+    <CellField invalid={Boolean(error)} error={error}>
+      <NumberField
+        id={`${formId}-return-${line.key}`}
+        label={t('returns.fields.returnQtyLine', { n: row.index + 1 })}
+        value={line.returnQty}
+        onChange={(value) => setLine(line.key, { returnQty: value })}
+        min={0}
+        step={1}
+        unit={line.unitCode || undefined}
+        disabled={busy}
+      />
+    </CellField>
+  );
+}
+
+function NoteLineCell({ row }: CellContext<LineDraft, unknown>): ReactElement {
+  const { t } = useTranslation();
+  const { formId, errors, busy, setLine } = useReturnLines();
+  const line = row.original;
+  const error = errors[`note-${line.key}`];
+  return (
+    <CellField invalid={Boolean(error)} error={error}>
+      <Input
+        id={`${formId}-note-${line.key}`}
+        aria-label={t('returns.fields.noteLine', { n: row.index + 1 })}
+        value={line.note}
+        disabled={busy}
+        onChange={(event) => setLine(line.key, { note: event.target.value })}
+      />
+    </CellField>
+  );
+}
+
+function RemoveLineCell({ row }: CellContext<LineDraft, unknown>): ReactElement {
+  const { t } = useTranslation();
+  const { busy, editing, removeLine } = useReturnLines();
+  return (
+    <Button type='button' variant='ghost' size='sm' disabled={busy || editing} onClick={() => removeLine(row.original.key)}>
+      {t('returns.actions.removeLine')}
+    </Button>
+  );
+}
+
+function RemoveLineHeader(): ReactElement {
+  const { t } = useTranslation();
+  return <span className='sr-only'>{t('erp.fields.actions')}</span>;
 }
 
 interface ReturnFormProps {
@@ -254,13 +378,14 @@ function ReturnForm({
   const { onBlur } = useBlurValidation({
     formId,
     values,
-    validate: (current) => validateReturnForm(current, t),
+    validate: (current) => validateReturnForm(current, t, def.kind),
     setErrors,
     skipComboboxBlur: true,
   });
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const { focusErrors } = useValidationFocus(formId);
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
   const leave = usePageLeave(touched && !saved, busy);
@@ -269,6 +394,7 @@ function ReturnForm({
     setTouched(true);
     setValues((old) => ({ ...old, [key]: value }));
     setErrors((old) => (old[key] === undefined ? old : { ...old, [key]: undefined }));
+    setError(undefined);
   };
   const setLine = useCallback((key: string, patch: Partial<LineDraft>): void => {
     setTouched(true);
@@ -276,11 +402,35 @@ function ReturnForm({
       ...old,
       lines: old.lines.map((line) => (line.key === key ? { ...line, ...patch } : line)),
     }));
+    setErrors((old) => {
+      const next: Record<string, string | undefined> = { ...old };
+      let changed = false;
+      for (const field of Object.keys(patch)) {
+        const errorKey =
+          field === 'warehouseId' ? `warehouse-${key}`
+            : field === 'returnQty' ? `return-${key}`
+              : field === 'note' ? `note-${key}`
+                : field === 'sourceLineId' ? `source-${key}`
+                  : undefined;
+        if (errorKey !== undefined && next[errorKey] !== undefined) {
+          delete next[errorKey];
+          changed = true;
+        }
+      }
+      return changed ? next : old;
+    });
+    setError(undefined);
   }, []);
-  const removeLine = (key: string): void => {
+  const removeLine = useCallback((key: string): void => {
     setTouched(true);
     setValues((old) => ({ ...old, lines: old.lines.filter((line) => line.key !== key) }));
-  };
+    setErrors((old) =>
+      Object.fromEntries(
+        Object.entries(old).filter(([errorKey]) => !errorKey.endsWith(`-${key}`)),
+      ),
+    );
+    setError(undefined);
+  }, []);
 
   const onPick = (picked: PickedSource): void => {
     setTouched(true);
@@ -292,14 +442,18 @@ function ReturnForm({
       lines: [...old.lines, ...picked.lines],
     }));
     setErrors({});
+    setError(undefined);
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy) return;
-    const found = validateReturnForm(values, t);
+    const found = validateReturnForm(values, t, def.kind);
     setErrors(found);
-    if (Object.values(found).some(Boolean)) return;
+    if (Object.values(found).some(Boolean)) {
+      focusErrors(found);
+      return;
+    }
     setBusy(true);
     setError(undefined);
     try {
@@ -326,11 +480,11 @@ function ReturnForm({
       );
     } catch (cause) {
       setError(errorHint(cause, t));
-      setErrors(
-        cause instanceof ApiClientError && cause.reason === 'RETURN_NOT_DRAFT'
-          ? { lines: errorHint(cause, t) }
-          : {},
-      );
+      const fieldErrors = cause instanceof ApiClientError && cause.reason === 'RETURN_NOT_DRAFT'
+        ? { lines: errorHint(cause, t) }
+        : {};
+      setErrors(fieldErrors);
+      focusErrors(fieldErrors);
       if (isNotDraft(cause)) onNotEditable();
     } finally {
       setBusy(false);
@@ -347,98 +501,41 @@ function ReturnForm({
     );
   };
 
-  const warehouseOpts: { value: string; label: string; disabled?: boolean }[] =
-    warehouses.map((one) => ({ value: one.id, label: one.name, disabled: one.status !== 'active' }));
+  const warehouseOpts = useMemo(
+    () =>
+      warehouses.map((one) => ({
+        value: one.id,
+        label: one.name,
+        disabled: one.status !== 'active',
+      })),
+    [warehouses],
+  );
 
-  const columns: ColumnDef<LineDraft>[] = [
-    {
-      id: 'index',
-      header: '#',
-      cell: ({ row }) => <span className='text-muted-foreground tabular-nums'>{row.index + 1}</span>,
-    },
-    {
-      id: 'item',
-      header: t('returns.fields.item'),
-      cell: ({ row }) => <span className='font-medium'>{row.original.itemLabel}</span>,
-    },
-    {
-      id: 'warehouse',
-      header: t('returns.fields.warehouse'),
-      cell: ({ row }) => {
-        const line = row.original;
-        return (
-          <CellField invalid={Boolean(errors[`warehouse-${line.key}`])} error={errors[`warehouse-${line.key}`]}>
-            <SelectField
-              id={`${formId}-warehouse-${line.key}`}
-              label={t('returns.fields.warehouseLine', { n: row.index + 1 })}
-              value={line.warehouseId}
-              onChange={(value) => setLine(line.key, { warehouseId: value })}
-              options={warehouseOpts}
-              placeholder={t('returns.form.choose')}
-              disabled={busy || editing}
-            />
-          </CellField>
-        );
+  const columns = useMemo<ColumnDef<LineDraft>[]>(
+    () => [
+      { id: 'index', header: '#', cell: IndexLineCell },
+      { id: 'item', header: t('returns.fields.item'), cell: ItemLineCell },
+      { id: 'warehouse', header: t('returns.fields.warehouse'), cell: WarehouseLineCell },
+      { id: 'batchNo', header: t('returns.fields.batchNo'), cell: BatchNoLineCell, meta: { card: 'keep' as const } },
+      // 手机卡片上这两列是带列名的字段（与桌面表头一致），不要被默认卡片当成无列名的关键数。
+      {
+        id: 'qty',
+        header: t('returns.fields.qty'),
+        cell: SourceQtyLineCell,
+        meta: { card: 'keep' as const },
       },
-    },
-    {
-      id: 'batchNo',
-      header: t('returns.fields.batchNo'),
-      cell: ({ row }) => row.original.batchNo || <Dash />,
-    },
-    {
-      id: 'qty',
-      header: t('returns.fields.qty'),
-      cell: ({ row }) => <span className='tabular-nums'>{row.original.qty}</span>,
-    },
-    {
-      id: 'remainQty',
-      header: t('returns.fields.remainQty'),
-      cell: ({ row }) => <span className='tabular-nums'>{row.original.remainQty}</span>,
-    },
-    {
-      id: 'returnQty',
-      header: t('returns.fields.returnQty'),
-      cell: ({ row }) => {
-        const line = row.original;
-        return (
-          <CellField invalid={Boolean(errors[`return-${line.key}`])} error={errors[`return-${line.key}`]}>
-            <NumberField
-              id={`${formId}-return-${line.key}`}
-              label={t('returns.fields.returnQtyLine', { n: row.index + 1 })}
-              value={line.returnQty}
-              onChange={(value) => setLine(line.key, { returnQty: value })}
-              min={0}
-              step={1}
-              unit={line.unitCode || undefined}
-              disabled={busy}
-            />
-          </CellField>
-        );
+      {
+        id: 'remainQty',
+        header: t('returns.fields.remainQty'),
+        cell: RemainQtyLineCell,
+        meta: { card: 'keep' as const },
       },
-    },
-    {
-      id: 'note',
-      header: t('returns.fields.note'),
-      cell: ({ row }) => (
-        <Input
-          aria-label={t('returns.fields.noteLine', { n: row.index + 1 })}
-          value={row.original.note}
-          disabled={busy}
-          onChange={(event) => setLine(row.original.key, { note: event.target.value })}
-        />
-      ),
-    },
-    {
-      id: 'remove',
-      header: () => <span className='sr-only'>{t('erp.fields.actions')}</span>,
-      cell: ({ row }) => (
-        <Button type='button' variant='ghost' size='sm' disabled={busy || editing} onClick={() => removeLine(row.original.key)}>
-          {t('returns.actions.removeLine')}
-        </Button>
-      ),
-    },
-  ];
+      { id: 'returnQty', header: t('returns.fields.returnQty'), cell: ReturnQtyLineCell },
+      { id: 'note', header: t('returns.fields.note'), cell: NoteLineCell, meta: { card: 'keep' as const } },
+      { id: 'remove', header: RemoveLineHeader, cell: RemoveLineCell },
+    ],
+    [t],
+  );
 
   return (
     <RouteChildPage>
@@ -466,9 +563,15 @@ function ReturnForm({
           <DetailSection title={t('returns.form.header')}>
             <FieldGroup className='grid gap-4 sm:grid-cols-2'>
               <PageField id={`${formId}-sourceId`} label={t('returns.fields.source')} required error={errors.sourceId}>
-                <div className='flex items-center gap-2'>
+                <div id={`${formId}-sourceId`} tabIndex={-1} className='flex items-center gap-2'>
                   <span className='min-w-0 truncate text-sm'>{values.sourceLabel || t('returns.form.sourceEmpty')}</span>
-                  <Button type='button' variant='outline' size='sm' disabled={busy || editing} onClick={openPicker}>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={busy || editing}
+                    onClick={openPicker}
+                  >
                     {t('returns.actions.pickSource')}
                   </Button>
                 </div>
@@ -498,13 +601,17 @@ function ReturnForm({
             </FieldGroup>
           </DetailSection>
           <DetailSection title={t('returns.fields.lines')}>
-            {errors.lines ? <p role='alert' className='text-sm text-destructive'>{errors.lines}</p> : null}
-            <LinesTable
-              columns={columns}
-              rows={values.lines}
-              getRowId={(line) => line.key}
-              emptyMessage={t('returns.form.linesEmpty')}
-            />
+            {errors.lines ? <p id={`${formId}-lines-error`} tabIndex={-1} role='alert' className='text-sm text-destructive'>{errors.lines}</p> : null}
+            <ReturnLinesContext.Provider
+              value={{ formId, errors, busy, editing, warehouseOpts, setLine, removeLine }}
+            >
+              <LinesTable
+                columns={columns}
+                rows={values.lines}
+                getRowId={(line) => line.key}
+                emptyMessage={t('returns.form.linesEmpty')}
+              />
+            </ReturnLinesContext.Provider>
           </DetailSection>
           <DetailSection title={t('erp.docFiles.title')}>
             <DocFilesPanel

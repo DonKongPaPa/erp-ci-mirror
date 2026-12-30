@@ -11,6 +11,9 @@ import {
   dayEnd,
   dayStart,
   emptyOrderForm,
+  hasPriceWithoutTaxRate,
+  orderFieldErrors,
+  orderFormOf,
   orderInputOf,
   orderTotal,
   parseDate,
@@ -18,8 +21,10 @@ import {
   receiptFieldErrors,
   receiptInputOf,
   receiptFormOf,
-  validateOrderForm,
+  validateOrderDraft,
+  validateOrderForSubmit,
   validateReceipt,
+  withDefaultTaxRate,
   type LineDraft,
 } from '../../client/pages/orders/model.js';
 
@@ -95,21 +100,42 @@ describe('order pages: the model behind the forms', () => {
     expect(orderTotal([])).toBe(0);
   });
 
-  it('validates the order form only where it is wrong, in the order the cursor follows', () => {
-    // 新建时单据日期默认是今天，所以空表单只差往来单位与明细；清掉日期才报日期。
-    expect(keys(validateOrderForm(emptyOrderForm(), 'Supplier', t))).toEqual([
+  it('validates the order form in two modes: draft only blocks what cannot be stored, submit checks completeness', () => {
+    // 草稿：空表单不报往来单位、明细必填（可以存空草稿）。
+    expect(keys(validateOrderDraft(emptyOrderForm(), 'Supplier', t))).toEqual([]);
+    // 提交：空表单差往来单位与明细；清掉日期才报日期。
+    expect(keys(validateOrderForSubmit(emptyOrderForm(), 'Supplier', t))).toEqual([
       'partnerId',
       'lines',
     ]);
     expect(
       keys(
-        validateOrderForm(
+        validateOrderForSubmit(
           { ...emptyOrderForm(), orderDate: '' },
           'Supplier',
           t,
         ),
       ),
     ).toEqual(['partnerId', 'orderDate', 'lines']);
+    // 草稿仍挡存不了的：清掉日期报日期，日期格式错也报。
+    expect(
+      keys(
+        validateOrderDraft(
+          { ...emptyOrderForm(), orderDate: '' },
+          'Supplier',
+          t,
+        ),
+      ),
+    ).toEqual(['orderDate']);
+    expect(
+      keys(
+        validateOrderDraft(
+          { ...emptyOrderForm(), orderDate: '2026-02-30' },
+          'Supplier',
+          t,
+        ),
+      ),
+    ).toEqual(['orderDate']);
 
     const wrong = {
       partnerId: 'p1',
@@ -121,23 +147,32 @@ describe('order pages: the model behind the forms', () => {
         line({ key: 'c', itemId: 'i2', qty: '0', price: '-1' }),
       ],
     };
-    expect(keys(validateOrderForm(wrong, 'Supplier', t))).toEqual([
+    // 草稿：空物料不报必填、数量 0 允许；负单价仍挡。
+    expect(keys(validateOrderDraft(wrong, 'Supplier', t))).toEqual([
+      'price-c',
+    ]);
+    // 提交：全量必填照旧。
+    expect(keys(validateOrderForSubmit(wrong, 'Supplier', t))).toEqual([
       'item-b',
       'qty-c',
       'price-c',
     ]);
-    // 同一个物料出现两行：两行都标出来。
+    // 同一个物料出现两行：草稿与提交都标出来。
     const twice = {
       ...wrong,
       lines: [line({ key: 'a' }), line({ key: 'b' })],
     };
-    expect(keys(validateOrderForm(twice, 'Supplier', t))).toEqual([
+    expect(keys(validateOrderDraft(twice, 'Supplier', t))).toEqual([
+      'item-a',
+      'item-b',
+    ]);
+    expect(keys(validateOrderForSubmit(twice, 'Supplier', t))).toEqual([
       'item-a',
       'item-b',
     ]);
     expect(
       keys(
-        validateOrderForm({ ...wrong, orderDate: '2026-02-30' }, 'Supplier', t),
+        validateOrderForSubmit({ ...wrong, orderDate: '2026-02-30' }, 'Supplier', t),
       ),
     ).toContain('orderDate');
   });
@@ -145,6 +180,7 @@ describe('order pages: the model behind the forms', () => {
   it('sends the contract shape and leaves the price out when it was not filled in', () => {
     expect(
       orderInputOf({
+        ...emptyOrderForm(),
         partnerId: 'p1',
         orderDate: ' 2026-11-27 ',
         remark: ' note ',
@@ -158,6 +194,48 @@ describe('order pages: the model behind the forms', () => {
         { itemId: 'i1', qty: 10, price: 2.5 },
         { itemId: 'i1', qty: 4 },
       ],
+    });
+  });
+
+  it('draft input shaping: blank partner omitted on create and null on edit; blank lines dropped; blank qty 0; unparsable numbers omitted', () => {
+    const values = {
+      ...emptyOrderForm(),
+      partnerId: '   ',
+      orderDate: '2026-12-23',
+      remark: '',
+      lines: [
+        line({ key: 'blank', itemId: '', qty: '', price: '1' }),
+        line({ key: 'n', itemId: 'i1', qty: '', price: '', taxRate: 'x', taxExcludedPrice: 'y' }),
+        line({ key: 'bad', itemId: 'i2', qty: '3', price: 'abc' }),
+      ],
+    };
+    const created = orderInputOf(values);
+    expect(created).not.toHaveProperty('partnerId');
+    expect(created.lines).toEqual([
+      { itemId: 'i1', qty: 0 },
+      { itemId: 'i2', qty: 3 },
+    ]);
+    const edited = orderInputOf(values, true);
+    expect(edited.partnerId).toBeNull();
+    // 有值的伙伴在新建与编辑都照常送 id。
+    const named = { ...values, partnerId: ' p1 ' };
+    expect(orderInputOf(named).partnerId).toBe('p1');
+    expect(orderInputOf(named, true).partnerId).toBe('p1');
+  });
+
+  it('maps the two submit rule codes to partnerId and lines', () => {
+    const rejection = (reason: string): ApiClientError =>
+      new ApiClientError('raw', {
+        status: 422,
+        reason,
+        method: 'POST',
+        url: 'x',
+      });
+    expect(orderFieldErrors(rejection('ORDER_PARTNER_REQUIRED'), [], t)).toEqual({
+      partnerId: 'raw',
+    });
+    expect(orderFieldErrors(rejection('ORDER_LINES_REQUIRED'), [], t)).toEqual({
+      lines: 'raw',
     });
   });
 
@@ -194,7 +272,7 @@ describe('order pages: the model behind the forms', () => {
   });
 
   it('RS-SAL-005：三列的格式错误落到各自的行字段', () => {
-    const errors = validateOrderForm(
+    const errors = validateOrderForSubmit(
       {
         partnerId: 'p1',
         orderDate: '2026-12-04',
@@ -394,5 +472,69 @@ describe('order pages: the model behind the forms', () => {
     expect(unknown.status).toBe('unknown');
     expect(unknown.apiStatus).toBe('something_new');
     expect(unknown.lines).toEqual([]);
+  });
+});
+
+
+describe('小修片 A 第 1 条：税率的默认值与缺税率提示', () => {
+  it('只给请购转来的采购订单行套用字典默认税率，不改已填的税率', () => {
+    const raw: OrderResponse = {
+      id: 'o1', orderNo: 'CG-1', status: 'draft', orderDate: '2026-11-27',
+      remark: '', submittedAt: null, createdAt: '', updatedAt: '', supplierId: 'p1',
+      purchaseRequestId: 'pr-1',
+      lines: [{ id: 'l1', itemId: 'i1', qty: 10, price: 60, taxRate: null, receivedQty: 0, remainingQty: 10 }],
+    };
+    expect(orderFormOf(toOrder(PURCHASE, raw), '13').lines[0]?.taxRate).toBe('13');
+    expect(orderFormOf(toOrder(PURCHASE, { ...raw, purchaseRequestId: undefined }), '13').lines[0]?.taxRate).toBe('');
+    expect(orderFormOf(toOrder(PURCHASE, raw), '').lines[0]?.taxRate).toBe('');
+    const kept = toOrder(PURCHASE, {
+      ...raw,
+      lines: [{ id: 'l1', itemId: 'i1', qty: 10, price: 60, taxRate: 6, receivedQty: 0, remainingQty: 10 }],
+    });
+    expect(orderFormOf(kept, '13').lines[0]?.taxRate).toBe('6');
+  });
+
+  it('有行填了单价却没填税率才提示；税率 0 是已填，没单价不提示', () => {
+    expect(hasPriceWithoutTaxRate([{ price: 60, taxRate: null }])).toBe(true);
+    expect(hasPriceWithoutTaxRate([{ price: '60', taxRate: '' }])).toBe(true);
+    expect(hasPriceWithoutTaxRate([{ price: 60, taxRate: 0 }])).toBe(false);
+    expect(hasPriceWithoutTaxRate([{ price: null, taxRate: null }])).toBe(false);
+    expect(hasPriceWithoutTaxRate([{ price: '', taxRate: '' }])).toBe(false);
+  });
+
+  it('withDefaultTaxRate 只把空税率补成默认档', () => {
+    const lines = [line({ key: 'empty', taxRate: '' }), line({ key: 'kept', taxRate: '6' })];
+    const filled = withDefaultTaxRate(lines, '13');
+    expect(filled.map((row) => row.taxRate)).toEqual(['13', '6']);
+    expect(withDefaultTaxRate(lines, '')).toBe(lines);
+  });
+
+  it('清空税率时不发送未税单价，清空未税单价不动税率', () => {
+    const values = {
+      partnerId: 'p1',
+      orderDate: '2026-12-04',
+      remark: '',
+      hasAddons: true,
+      lines: [line({ taxRate: '', taxExcludedPrice: '60' })],
+    };
+    expect(orderInputOf(values).lines[0]).toMatchObject({
+      taxRate: null,
+      taxExcludedPrice: null,
+    });
+    expect(
+      orderInputOf({ ...values, hasAddons: false }).lines[0],
+    ).not.toHaveProperty('taxExcludedPrice');
+    expect(
+      orderInputOf({
+        ...values,
+        lines: [line({ taxRate: '13', taxExcludedPrice: '60' })],
+      }).lines[0],
+    ).toMatchObject({ taxRate: 13, taxExcludedPrice: 60 });
+    expect(
+      orderInputOf({
+        ...values,
+        lines: [line({ taxRate: '13', taxExcludedPrice: '' })],
+      }).lines[0],
+    ).toMatchObject({ taxRate: 13, taxExcludedPrice: null });
   });
 });

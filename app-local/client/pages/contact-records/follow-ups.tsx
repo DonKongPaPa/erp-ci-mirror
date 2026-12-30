@@ -73,6 +73,7 @@ export default function FollowUpsPage(): ReactElement {
         </TabsList>
       </Tabs>
       <DataTable<FollowUpRow>
+        rowLink={(row) => (skeleton ? undefined : `/customers/${encodeURIComponent(row.original.customer.id)}`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), false)

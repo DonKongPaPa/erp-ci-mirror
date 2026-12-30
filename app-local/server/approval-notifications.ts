@@ -142,7 +142,8 @@ async function docInfoOf(
   }
   if (
     collectionName === 'purchaseRequests' ||
-    collectionName === 'documentCorrections'
+    collectionName === 'documentCorrections' ||
+    collectionName === 'stockDocs'
   ) {
     const rows = await database
       .repository<{ id: string; docNo: string | null }>(collectionName)

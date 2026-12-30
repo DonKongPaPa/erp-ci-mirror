@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import QualityPage from '../../client/pages/quality/index.js';
 import { transitionNames } from '../../client/pages/quality/model.js';
 import enUS from '../../client/locales/en-US.js';
+import zhCN from '../../client/locales/zh-CN.js';
 
 import packageMetadata from '../../package.json' with { type: 'json' };
 
@@ -151,6 +152,7 @@ const routingRules: readonly Record<string, unknown>[] = [
 
 let ticketsData: readonly Record<string, unknown>[] = [];
 let screeningsData: readonly Record<string, unknown>[] = [];
+let messagesData: readonly Record<string, unknown>[] = [];
 
 const getSession = vi.fn(async () => ({ data: null }));
 
@@ -158,7 +160,16 @@ function LocationProbe(): ReactElement {
   return <span data-testid='location' />;
 }
 
-async function renderQuality(): Promise<ReturnType<typeof renderWithApp>> {
+function errorResponse(status: number, reason: string): Response {
+  return Response.json(
+    { error: { message: reason, reason, domain: 'quality' } },
+    { status },
+  );
+}
+
+async function renderQuality(
+  copy: typeof enUS | typeof zhCN = enUS,
+): Promise<ReturnType<typeof renderWithApp>> {
   return renderWithApp(
     <AuthenticationProvider>
       <LocationProbe />
@@ -169,7 +180,7 @@ async function renderQuality(): Promise<ReturnType<typeof renderWithApp>> {
     {
       route: '/quality',
       namespace: packageMetadata.name,
-      namespaces: { [packageMetadata.name]: enUS },
+      namespaces: { [packageMetadata.name]: copy },
       fetch: answerApi(api),
       services: (app) => {
         app.container.instance(authenticationClientToken, { getSession });
@@ -194,11 +205,13 @@ beforeEach(() => {
   permissions = fqcGrant('view');
   ticketsData = [];
   screeningsData = [];
+  messagesData = [];
   answer = (call) => {
     if (call.path === 'authorization/permissions') return { data: permissions };
     if (call.path === 'quality/tickets')
       return { data: ticketsData, meta: { total: ticketsData.length } };
-    if (call.path === 'quality/messages') return { data: [], meta: { total: 0 } };
+    if (call.path === 'quality/messages')
+      return { data: messagesData, meta: { total: messagesData.length } };
     if (call.path === 'quality/screenings')
       return { data: screeningsData, meta: { total: screeningsData.length } };
     if (call.path === 'quality/drafting/stats') return { data: stats() };
@@ -510,11 +523,23 @@ describe('R-003 工单详情', () => {
             transitions: [
               {
                 id: 'tr-1',
-                name: 'accept',
-                fromState: 'open',
-                toState: 'in_progress',
+                transition: 'accept',
+                from: 'open',
+                to: 'in_progress',
+                actorId: 'actor-uuid-0001',
                 actorName: '王质检',
-                createdAt: '2026-11-24T13:00:00.000Z',
+                at: '2026-11-24T13:00:00.000Z',
+                input: {},
+              },
+              {
+                id: 'tr-2',
+                transition: 'close',
+                from: 'resolved',
+                to: 'closed',
+                actorId: 'actor-uuid-0001',
+                actorName: '王质检',
+                at: '2026-11-24T14:00:00.000Z',
+                input: { note: '已核对退货入库，可以关闭' },
               },
             ],
           }),
@@ -535,14 +560,27 @@ describe('R-003 工单详情', () => {
     );
     expect(review).toHaveTextContent('王质检');
     expect(review, '确认行不出现账号 id').not.toHaveTextContent('actor-uuid-0001');
-    const transition = await within(dialog).findByTestId(
+    const transitions = await within(dialog).findAllByTestId(
       'ticket-transition-record',
       {},
       SLOW,
     );
-    expect(transition).toHaveTextContent(enUS.quality.tickets.actions.accept);
-    expect(transition).toHaveTextContent(enUS.quality.states.in_progress);
-    expect(transition).toHaveTextContent('王质检');
+    expect(transitions).toHaveLength(2);
+    expect(transitions[0]).toHaveTextContent(enUS.quality.tickets.actions.accept);
+    expect(transitions[0]).toHaveTextContent(enUS.quality.states.open);
+    expect(transitions[0]).toHaveTextContent(enUS.quality.states.in_progress);
+    expect(transitions[0]).toHaveTextContent('王质检');
+    expect(transitions[1]).toHaveTextContent(enUS.quality.tickets.actions.close);
+    expect(transitions[1]).toHaveTextContent('已核对退货入库，可以关闭');
+    expect(transitions[1]).toHaveTextContent(
+      enUS.quality.tickets.transitionInput.note,
+    );
+    expect(dialog.textContent ?? '', '流转历史不再出现 undefined 原始键名').not.toContain(
+      'undefined',
+    );
+    expect(dialog.textContent ?? '', '流转记录不把账号 id 显示给用户').not.toContain(
+      'actor-uuid-0001',
+    );
   });
 
   it('改判走确认端点的改判分支，把类别与严重度发给 review', async () => {
@@ -718,29 +756,13 @@ describe('R-003 工单详情', () => {
 });
 
 describe('R-003 帮手', () => {
-  it('相似工单不带描述；处理建议为空时如实显示等模型接入', async () => {
+  /** 按服务端的真实响应形状（suggestion 是 { text, source }）打开详情并返回帮手区块。 */
+  async function openAssist(assistData: Record<string, unknown>): Promise<HTMLElement> {
     permissions = fqcGrant('view', 'ticket');
     ticketsData = [ticket({ canTransition: [] })];
     answer = (call) => {
       if (call.path === `quality/tickets/${TICKET_ID}/assist`) {
-        return {
-          data: {
-            similar: [
-              {
-                code: 'FQC-00000009',
-                title: 'dimension / major',
-                category: 'dimension',
-                severity: 'major',
-                resolution: '换了模具',
-                closedAt: '2026-11-20T08:00:00.000Z',
-                // 服务端不该回；页面也不许把它显示出来。
-                description: 'SECRET-CUSTOMER-TEXT',
-              },
-            ],
-            suggestion: null,
-            engine: 'none',
-          },
-        };
+        return { data: assistData };
       }
       if (call.path === `quality/tickets/${TICKET_ID}`) {
         return { data: detailOf(call2Ticket(call.path)) };
@@ -753,7 +775,27 @@ describe('R-003 帮手', () => {
       await screen.findByRole('button', { name: enUS.quality.tickets.detail }, SLOW),
     );
     const dialog = await screen.findByRole('dialog', {}, SLOW);
-    const assist = await within(dialog).findByTestId('assist-section', {}, SLOW);
+    return within(dialog).findByTestId('assist-section', {}, SLOW);
+  }
+
+  it('相似工单不带描述；服务端空形状 suggestion 如实显示等模型接入', async () => {
+    const assist = await openAssist({
+      similar: [
+        {
+          id: 't-9',
+          code: 'FQC-00000009',
+          title: 'dimension / major',
+          category: 'dimension',
+          severity: 'major',
+          resolution: '换了模具',
+          closedAt: '2026-11-20T08:00:00.000Z',
+          // 服务端不该回；页面也不许把它显示出来。
+          description: 'SECRET-CUSTOMER-TEXT',
+        },
+      ],
+      suggestion: { text: '', source: null },
+      engine: 'none',
+    });
     expect(
       await within(assist).findByText('FQC-00000009', {}, SLOW),
     ).toBeVisible();
@@ -766,6 +808,32 @@ describe('R-003 帮手', () => {
       within(assist).getByText(enUS.quality.assist.suggestionPending),
     ).toBeVisible();
     expect(within(assist).queryByText('none')).not.toBeInTheDocument();
+  });
+
+  it('suggestion 有文字时显示 text，不显示等模型接入', async () => {
+    const assist = await openAssist({
+      similar: [],
+      suggestion: { text: '先核对尺寸再换模', source: 'model' },
+      engine: 'model',
+    });
+    expect(
+      await within(assist).findByText('先核对尺寸再换模', {}, SLOW),
+    ).toBeVisible();
+    expect(
+      within(assist).queryByText(enUS.quality.assist.suggestionPending),
+    ).not.toBeInTheDocument();
+    expect(within(assist).queryByText('model')).not.toBeInTheDocument();
+  });
+
+  it('suggestion 为 null 时也不崩，显示等模型接入', async () => {
+    const assist = await openAssist({
+      similar: [],
+      suggestion: null,
+      engine: 'none',
+    });
+    expect(
+      await within(assist).findByText(enUS.quality.assist.suggestionPending, {}, SLOW),
+    ).toBeVisible();
   });
 });
 
@@ -1026,6 +1094,94 @@ describe('R-003 工单筛选', () => {
       expect(calls.length, '搜索要带上 q 参数').toBeGreaterThan(0);
     });
   });
+
+  it('G30：责任部门筛选从窄端点列出部门，选中后把 departmentId 带给列表', async () => {
+    permissions = fqcGrant('view', 'ticket');
+    ticketsData = [];
+    answer = (call) => {
+      if (call.path === 'quality/ticket-departments') {
+        return { data: [{ id: DEPARTMENT_ID, title: 'Assembly' }] };
+      }
+      return defaultAnswer(call);
+    };
+    await renderQuality();
+    expect(await screen.findByText(enUS.quality.tickets.empty, {}, SLOW)).toBeVisible();
+
+    await userEvent.click(
+      await screen.findByRole(
+        'combobox',
+        { name: enUS.quality.tickets.filters.department },
+        SLOW,
+      ),
+    );
+    const option = await screen.findByRole(
+      'option',
+      { name: 'Assembly' },
+      SLOW,
+    );
+    expect(option).toBeVisible();
+    await userEvent.click(option);
+    await waitFor(() => {
+      const calls = callsTo('quality/tickets', 'GET').filter(
+        (call) => call.query?.departmentId === DEPARTMENT_ID,
+      );
+      expect(calls.length, '选部门后列表请求带 departmentId').toBeGreaterThan(0);
+    });
+    expect(
+      callsTo('departments/tree'),
+      '筛选不再走质量角色没有权限的部门树端点',
+    ).toHaveLength(0);
+  });
+});
+
+describe('G31 初筛明细可区分与数量', () => {
+  it('超过 10 条全部渲染，每行带业务单号、提交时间与反馈摘要', async () => {
+    permissions = fqcGrant('view');
+    screeningsData = Array.from({ length: 13 }, (_, index) =>
+      screening({
+        id: `s-many-${index + 1}`,
+        messageId: `msg-many-${index + 1}`,
+        summary: '同一句初筛摘要',
+        createdAt: `2026-11-24T11:${String(index).padStart(2, '0')}:00.000Z`,
+      }),
+    );
+    messagesData = Array.from({ length: 13 }, (_, index) => ({
+      id: `msg-many-${index + 1}`,
+      channel: 'wechat',
+      externalId: null,
+      senderName: '客户',
+      senderContact: null,
+      content: `第 ${index + 1} 条客户反馈：订单 XS-20261124-000${index + 1} 尺寸超差`,
+      rawContentType: 'text/plain',
+      receivedAt: `2026-11-24T10:${String(index).padStart(2, '0')}:00.000Z`,
+      status: 'received',
+      bizDocType: 'sales_order',
+      bizDocNo: `XS-20261124-000${index + 1}`,
+      createdAt: `2026-11-24T10:${String(index).padStart(2, '0')}:00.000Z`,
+      updatedAt: `2026-11-24T10:${String(index).padStart(2, '0')}:00.000Z`,
+    }));
+    answer = (call) => {
+      if (call.path === 'quality/messages') {
+        return { data: messagesData, meta: { total: messagesData.length } };
+      }
+      return defaultAnswer(call);
+    };
+    await renderQuality();
+
+    const rows = await screen.findAllByTestId('screening-row', {}, SLOW);
+    expect(rows, '13 条初筛全部渲染，不只前 10 条').toHaveLength(13);
+    const last = rows[12]!;
+    expect(
+      within(last).getByTestId('screening-biz-doc-no'),
+    ).toHaveTextContent('XS-20261124-00013');
+    expect(
+      within(last).getByTestId('screening-submitted-at'),
+    ).toHaveTextContent('Submitted at:');
+    expect(
+      within(last).getByTestId('screening-feedback'),
+    ).toHaveTextContent('第 13 条客户反馈');
+    expect(within(last).getByText('同一句初筛摘要')).toBeVisible();
+  });
 });
 
 /** 详情端点按路径取夹具里的那一行工单；这里只把 id 拆出来。 */
@@ -1046,3 +1202,170 @@ function defaultAnswer(call: ApiCall): Answer {
   if (call.path === 'quality/routing-rules') return { data: routingRules };
   return new Response(null, { status: 404 });
 }
+
+describe('R-146 N07：工单派单与关闭的同步锁与冲突文案', () => {
+  it('确认并派单同一任务连点两次只发一个 POST，第一击后按钮已置忙', async () => {
+    permissions = fqcGrant('view', 'handle');
+    screeningsData = [screening()];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    answer = (call) => {
+      if (
+        call.path === `quality/screenings/${SCREENING_ID}/dispatch` &&
+        call.method === 'POST'
+      ) {
+        return gate.then(() => ({
+          data: ticket({ id: 't-new', screeningId: SCREENING_ID, state: 'open' }),
+        }));
+      }
+      if (call.path === 'quality/ticket-departments') {
+        return { data: [{ id: DEPARTMENT_ID, title: 'Assembly' }] };
+      }
+      return defaultAnswer(call);
+    };
+    await renderQuality();
+    await userEvent.click(
+      await screen.findByTestId('dispatch-button', {}, SLOW),
+    );
+    const dialog = await screen.findByRole('dialog', {}, SLOW);
+    const submit = await within(dialog).findByRole(
+      'button',
+      { name: enUS.quality.dispatch.submit },
+      SLOW,
+    );
+    await waitFor(() => expect(submit).toBeEnabled(), SLOW);
+    await act(async () => {
+      submit.click();
+      expect(
+        submit.disabled || submit.getAttribute('aria-busy') === 'true',
+      ).toBe(true);
+      submit.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      callsTo(`quality/screenings/${SCREENING_ID}/dispatch`, 'POST'),
+    ).toHaveLength(1);
+    await act(async () => release());
+    await waitFor(
+      () =>
+        expect(
+          callsTo(`quality/screenings/${SCREENING_ID}/dispatch`, 'POST'),
+        ).toHaveLength(1),
+      SLOW,
+    );
+  });
+
+  it('关闭同一任务连点两次只发一个 POST，第一击后按钮已置忙', async () => {
+    permissions = fqcGrant('view', 'ticket');
+    ticketsData = [ticket({ canTransition: ['close'] })];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    answer = (call) => {
+      if (
+        call.path === `quality/tickets/${TICKET_ID}/transitions` &&
+        call.method === 'POST'
+      ) {
+        return gate.then(() => ({
+          data: { id: TICKET_ID, state: 'closed', lifecycleVersion: 1, replayed: false },
+        }));
+      }
+      return defaultAnswer(call);
+    };
+    await renderQuality();
+    await userEvent.click(
+      await screen.findByTestId('row-transition-close', {}, SLOW),
+    );
+    const dialog = await screen.findByRole('dialog', {}, SLOW);
+    const footer = dialog.querySelector(
+      '[data-slot="dialog-footer"]',
+    ) as HTMLElement;
+    const submit = within(footer).getByRole('button', {
+      name: enUS.quality.tickets.actions.close,
+    });
+    await act(async () => {
+      submit.click();
+      expect(
+        submit.disabled || submit.getAttribute('aria-busy') === 'true',
+      ).toBe(true);
+      submit.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      callsTo(`quality/tickets/${TICKET_ID}/transitions`, 'POST'),
+    ).toHaveLength(1);
+    await act(async () => release());
+    await waitFor(
+      () =>
+        expect(
+          callsTo(`quality/tickets/${TICKET_ID}/transitions`, 'POST'),
+        ).toHaveLength(1),
+      SLOW,
+    );
+  });
+
+  it('派单真回 409 时文案不含「别人」，是映射后的中文', async () => {
+    permissions = fqcGrant('view', 'handle');
+    screeningsData = [screening()];
+    answer = (call) => {
+      if (
+        call.path === `quality/screenings/${SCREENING_ID}/dispatch` &&
+        call.method === 'POST'
+      ) {
+        return errorResponse(409, 'SCREENING_REVIEW_CONFLICT');
+      }
+      if (call.path === 'quality/ticket-departments') {
+        return { data: [{ id: DEPARTMENT_ID, title: 'Assembly' }] };
+      }
+      return defaultAnswer(call);
+    };
+    await renderQuality(zhCN);
+    await userEvent.click(
+      await screen.findByTestId('dispatch-button', {}, SLOW),
+    );
+    const dialog = await screen.findByRole('dialog', {}, SLOW);
+    const submit = await within(dialog).findByRole(
+      'button',
+      { name: zhCN.quality.dispatch.submit },
+      SLOW,
+    );
+    await userEvent.click(submit);
+    const alert = await within(dialog).findByRole('alert', {}, SLOW);
+    expect(alert).toHaveTextContent(zhCN.quality.ticketErrors.SCREENING_REVIEW_CONFLICT);
+    expect(alert.textContent).not.toContain('别人');
+  });
+
+  it('关闭真回 409 CONFLICT 时走中文映射，不走通用提示', async () => {
+    permissions = fqcGrant('view', 'ticket');
+    ticketsData = [ticket({ canTransition: ['close'] })];
+    answer = (call) => {
+      if (
+        call.path === `quality/tickets/${TICKET_ID}/transitions` &&
+        call.method === 'POST'
+      ) {
+        return errorResponse(409, 'CONFLICT');
+      }
+      return defaultAnswer(call);
+    };
+    await renderQuality(zhCN);
+    await userEvent.click(
+      await screen.findByTestId('row-transition-close', {}, SLOW),
+    );
+    const dialog = await screen.findByRole('dialog', {}, SLOW);
+    const footer = dialog.querySelector(
+      '[data-slot="dialog-footer"]',
+    ) as HTMLElement;
+    await userEvent.click(
+      within(footer).getByRole('button', {
+        name: zhCN.quality.tickets.actions.close,
+      }),
+    );
+    const alert = await within(dialog).findByRole('alert', {}, SLOW);
+    expect(alert).toHaveTextContent(zhCN.quality.ticketErrors.CONFLICT);
+    expect(alert.textContent).not.toBe(zhCN.quality.ticketErrors.generic);
+  });
+});
+

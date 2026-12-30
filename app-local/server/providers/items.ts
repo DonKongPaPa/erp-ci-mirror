@@ -56,7 +56,9 @@ export type ItemRuleCode =
   | 'file-invalid'
   // RS-INV-005（扫码窄读，与 R-022 第三批共用）：按条码/编码精确查一个，查不到或多条命中。
   | 'lookup-not-found'
-  | 'lookup-ambiguous';
+  | 'lookup-ambiguous'
+  // 2026-12-22 R133-02：只有 items.create 的账号新建物料时请求体带了两个基准价。
+  | 'create-price-forbidden';
 
 export class ItemRuleError extends Error {
   public constructor(
@@ -321,7 +323,7 @@ export interface ItemRelations {
 
 export interface ItemsReader {
   list(query: ItemQuery): Promise<Page<ItemRecord>>;
-  /** 搜索下拉专用：q 只匹配编码与名称，unit 是单位名（取不到时退回编码）。 */
+  /** 搜索下拉专用：q 匹配编码、名称、规格与条码，unit 是单位名（取不到时退回编码）。 */
   options(query: ItemOptionsQuery): Promise<Page<ItemOption>>;
   /**
    * RS-INV-005 / R-022 第三批的扫码窄读：按条码或编码**精确**匹配一个物品；
@@ -687,9 +689,11 @@ export class DatabaseItemsReader implements ItemsReader {
         row.status === 'active' &&
         // R019-06：选择器不出现隐藏物料；要选它先取消隐藏。
         !row.hidden &&
+        // R-120：选择器的搜索词覆盖编码、名称、规格与条码（大小写不敏感）。
         (term === undefined ||
-          row.code.toLowerCase().includes(term) ||
-          row.name.toLowerCase().includes(term)),
+          [row.code, row.name, row.spec, row.barcode].some(
+            (value) => typeof value === 'string' && value.toLowerCase().includes(term),
+          )),
     );
     selected.sort((left, right) =>
       left.code < right.code ? -1 : left.code > right.code ? 1 : 0,

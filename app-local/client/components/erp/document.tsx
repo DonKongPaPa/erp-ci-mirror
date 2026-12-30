@@ -12,7 +12,11 @@ import {
   CorrectionBadge,
   CorrectionRecordsTab,
 } from './correction-records.js';
-import { correctionFieldsOf } from './correction-shared.js';
+import {
+  correctionStatusAllowed,
+  correctionFieldsOf,
+  correctableFieldsOf,
+} from './correction-shared.js';
 import { CorrectionRequestButton } from './correction-request-dialog.js';
 import { DetailFields, type DetailField } from './detail.js';
 import { ListTabs, type ListTab } from './list-page.js';
@@ -35,6 +39,8 @@ const TONES: Readonly<Record<StatusTone, string>> = {
 export interface DocumentCorrectionSlot {
   readonly docType: string;
   readonly docId: string;
+  /** 单据当前状态（服务端状态值）；不在白名单时不渲染「申请更正」。 */
+  readonly status?: string;
   /** 单据还能直接改时不给「申请更正」（设计：可改状态不许发起）。 */
   readonly editable?: boolean;
   /** 详情的字段清单；只有带字段键与当前值的字段才进申请更正的选择列表。 */
@@ -70,17 +76,26 @@ export function DocumentPage({
   const correctionFields = correction?.fields
     ? correctionFieldsOf(correction.fields)
     : [];
+  const requestFields = correction
+    ? correctableFieldsOf(correction.docType, correctionFields)
+    : [];
   const correctionBadge = correction ? (
     <CorrectionBadge items={approved.items} />
   ) : null;
-  const correctionAction = correction && !correction.editable ? (
+  const canRequest = correction !== undefined &&
+    !correction.editable &&
+    correctionStatusAllowed(correction.docType, correction.status) &&
+    requestFields.length > 0;
+  const correctionAction = canRequest && correction ? (
     <CorrectionRequestButton
       docType={correction.docType}
       docId={correction.docId}
-      fields={correctionFields}
-      onSubmitted={approved.list.reload}
+      fields={requestFields}
+      onSubmitted={approved.reload}
     />
   ) : null;
+  const hasCorrections = correction !== undefined &&
+    (approved.items.length > 0 || approved.inFlight.length > 0);
   return (
     <RouteChildPage>
       <PageContainer>
@@ -101,13 +116,15 @@ export function DocumentPage({
         />
         {status}
         {tabs}
-        {/* 草稿态本来就没有已通过的更正：连空表都不画，复用同一份取数不另发请求。 */}
-        {correction && approved.items.length > 0 ? (
+        {/* 没有已通过的更正也没有当前用户的在途申请时，连空表都不画。 */}
+        {correction && hasCorrections ? (
           <CorrectionRecordsTab
             list={approved.list}
             items={approved.items}
+            inFlight={approved.inFlight}
             path={approved.path}
             fields={correctionFields}
+            onReload={approved.reload}
           />
         ) : null}
         {children}

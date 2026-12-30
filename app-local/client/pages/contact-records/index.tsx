@@ -84,6 +84,7 @@ export default function ContactRecordsPage(): ReactElement {
         </TabsList>
       </Tabs>
       <DataTable<ContactRecordRow>
+        rowLink={(row) => (skeleton ? undefined : `/customers/${encodeURIComponent(row.original.customerId)}`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), false)

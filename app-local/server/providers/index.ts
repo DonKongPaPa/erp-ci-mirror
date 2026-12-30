@@ -33,10 +33,12 @@ import StockReportsProvider from './stock-reports.js';
 import ItemsProvider from './items.js';
 import BomsProvider from './boms.js';
 import BomExplodeProvider from './bom-explode.js';
+import UnitCostProvider from './unit-cost.js';
 import MaterialShortageProvider from './material-shortage.js';
 import ProcessDocumentsProvider from './process-documents.js';
 import ProcessDocumentNotificationsProvider from './process-document-notifications.js';
 import IqcProvider from './iqc.js';
+import WorkOrderFqcReceiveProvider from './fqc-receive.js';
 import HomeStatsProvider from './home-stats.js';
 import KnowledgeAccessProvider from './knowledge-access.js';
 import LabelTemplatesProvider from './label-templates.js';
@@ -62,6 +64,7 @@ import QualityDraftingProvider from './quality-drafting.js';
 import QualityAskProvider from './quality-ask.js';
 import QualityModelGatewayProvider from './quality-model-gateway.js';
 import QualityScreeningProvider from './quality-screening.js';
+import QualitySourceDocProvider from './quality-source-doc.js';
 import ShiftsProvider from './shifts.js';
 import StaffBaselineProvider from './staff-baseline.js';
 import StocktakingProvider from './stocktaking.js';
@@ -70,6 +73,7 @@ import ReturnsProvider from './returns.js';
 import OutsourcingProvider from './outsourcing.js';
 import SubmissionProvider from './submission.js';
 import TicketNotificationsProvider from './ticket-notifications.js';
+import WechatGroupsProvider from './wechat-groups.js';
 import type { ApplicationServiceProviderConstructor } from '@nocobase/app-server/application';
 
 const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
@@ -125,6 +129,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   // R-019 波 2：BOM 读写、版本选取与唯一的递归展开服务；登记顺序无关。
   BomsProvider,
   BomExplodeProvider,
+  // R-133：报价单、现查端点与 BOM 详情共用的单件估算成本服务。
+  UnitCostProvider,
   // R-019 波 3 加片二：缺料查询读写、需求计算与转请购；登记顺序无关。
   MaterialShortageProvider,
   // R-067 第一片：工艺文件的读写服务与站内通知；依赖附件层与人员查询，顺序无关。
@@ -168,6 +174,10 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   // R-023 W3-3/4：工单与报工读写服务；复用发号器、BOM 版本服务与员工服务，顺序无关。
   ProductionOrdersProvider,
   WorkReportsProvider,
+  // R-099：一步完工检验并入库；复用检验单与库存写服务，顺序无关。
+  WorkOrderFqcReceiveProvider,
+  // R-001 S1：群客户对应表与变更记录的读写服务；顺序无关。
+  WechatGroupsProvider,
   // R-092：单台码与两个扫码入口的服务；依赖发号器与员工只读服务，登记顺序无关。
   ProductUnitsProvider,
   // R-020 复刻波 3：领料、退料与完工入库复用库存过账和发号器，登记顺序无关。
@@ -182,6 +192,8 @@ const serviceProviders: readonly ApplicationServiceProviderConstructor[] = [
   // R-079：操作记录的只读服务（写由各端点在事务内调 recordOperation）；无调用方时也可解析。
   OperationLogProvider,
   QualityScreeningProvider,
+  // R-003：质量工单只读来源单据的窄查询；无状态，登记顺序无关。
+  QualitySourceDocProvider,
   // R-002：代填服务与它的模型网关。开关默认关着；关着的时候代填不碰网关。
   QualityModelGatewayProvider,
   QualityDraftingProvider,

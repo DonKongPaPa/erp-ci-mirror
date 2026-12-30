@@ -86,6 +86,7 @@ const expectedAccounts = [
   { username: 'demo.warehouse', name: '演示 · 仓管', role: 'warehouse' },
   { username: 'demo.purchase', name: '演示 · 采购', role: 'purchase' },
   { username: 'demo.sales', name: '演示 · 销售', role: 'sales' },
+  { username: 'demo.after_sales', name: '演示 · 售后', role: 'after_sales' },
   { username: 'demo.finance', name: '演示 · 财务', role: 'finance' },
   { username: 'demo.planning', name: '演示 · 计划', role: 'planning' },
   { username: 'demo.craft', name: '演示 · 工艺', role: 'craft' },

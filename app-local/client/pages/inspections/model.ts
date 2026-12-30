@@ -1,7 +1,7 @@
 import { ApiClientError } from '@nocobase/app-client';
 
 import type { FieldErrors } from '#components/erp/form-dialog';
-import { serverMessage, type Translate } from '#components/erp/messages';
+import { lineFieldErrors, serverMessage, type Translate } from '#components/erp/messages';
 
 import {
   parseDate,
@@ -102,7 +102,10 @@ export function inspectionFormFromOrder(
   };
 }
 
-/** 从选来的采购订单行建草稿：收货默认填尚可收货数量，检验与合格跟着填满。 */
+/**
+ * 从选来的采购订单行建草稿：收货与检验默认填未占用的采购数量（按实际到货改），
+ * 合格数量留空由检验员自己填。
+ */
 export function lineFromOrder(
   orderId: string,
   line: {
@@ -122,7 +125,7 @@ export function lineFromOrder(
     inspectionTypeCode: 'full',
     receivedQty: remain,
     inspectionQty: remain,
-    qualifiedQty: remain,
+    qualifiedQty: '',
     samplingQty: '0',
     samplingQualifiedQty: '0',
     lossQty: '0',
@@ -171,9 +174,43 @@ export function derivedOf(line: LineDraft): {
 } {
   const number = (value: string): number => parseDecimal(value) ?? 0;
   return {
-    unqualified: number(line.inspectionQty) - number(line.qualifiedQty),
+    // 合格数量大于检验数量时不能把不合格数量显示成负数（见 qualifiedQtyError）。
+    unqualified: Math.max(0, number(line.inspectionQty) - number(line.qualifiedQty)),
     releasable: number(line.qualifiedQty),
     return: number(line.receivedQty) - number(line.qualifiedQty),
+  };
+}
+
+/** 小修片 A 第 2 条：表单即时提示用；合格数量不得大于检验数量。 */
+export function qualifiedQtyError(line: LineDraft, t: Translate): string | undefined {
+  const inspection = parseDecimal(line.inspectionQty ?? '');
+  const qualified = parseDecimal(line.qualifiedQty ?? '');
+  if (inspection === undefined || qualified === undefined) return undefined;
+  return qualified > inspection ? t('inspections.errors.qualifiedExceed') : undefined;
+}
+
+export interface CompletionOutcome {
+  readonly status: 'passed' | 'partial' | 'failed';
+  readonly releasable: number;
+}
+
+/** 小修片 A 第 3 条：完成检验前的确认框用；判定口径与服务端 complete 一致。 */
+export function completionOutcomeOf(
+  lines: readonly {
+    readonly inspectionQty: number;
+    readonly qualifiedQty: number;
+    readonly releasableQty?: number;
+  }[],
+): CompletionOutcome {
+  const qualifiedAll = lines.length > 0 &&
+    lines.every((line) => line.qualifiedQty === line.inspectionQty);
+  const qualifiedNone = lines.every((line) => line.qualifiedQty === 0);
+  return {
+    status: qualifiedAll ? 'passed' : qualifiedNone ? 'failed' : 'partial',
+    releasable: lines.reduce(
+      (sum, line) => sum + (line.releasableQty ?? line.qualifiedQty),
+      0,
+    ),
   };
 }
 
@@ -195,7 +232,8 @@ export function validateInspectionForm(
     errors.lines = t('inspections.errors.linesRequired');
 
   const used = new Set<string>();
-  for (const line of values.lines) {
+  for (const [index, line] of values.lines.entries()) {
+    const lineNo = index + 1;
     const at = (suffix: string) => `${suffix}-${line.key}`;
     if (!line.itemId) errors[at('itemId')] = t('inspections.errors.itemRequired');
     if (used.has(line.itemId))
@@ -203,8 +241,27 @@ export function validateInspectionForm(
     used.add(line.itemId);
 
     const amounts: Record<string, number> = {};
+    // R-070：收货、检验、合格三个数量必填；提示写明第几行的哪一项。
+    for (const [key, labelKey] of [
+      ['receivedQty', 'inspections.fields.receivedQty'],
+      ['inspectionQty', 'inspections.fields.inspectionQty'],
+      ['qualifiedQty', 'inspections.fields.qualifiedQty'],
+    ] as const) {
+      const raw = (line[key] ?? '').trim();
+      if (raw === '') {
+        errors[at(key)] = t('inspections.errors.qtyRequired', {
+          line: lineNo, field: t(labelKey),
+        });
+        continue;
+      }
+      const value = parseDecimal(raw);
+      if (value === undefined || value < 0) {
+        errors[at(key)] = t('inspections.errors.qtyInvalid');
+        continue;
+      }
+      amounts[key] = value;
+    }
     for (const key of [
-      'receivedQty', 'inspectionQty', 'qualifiedQty',
       'samplingQty', 'samplingQualifiedQty', 'lossQty', 'retainedQty',
     ] as const) {
       const value = parseDecimal(line[key] ?? '');
@@ -214,17 +271,25 @@ export function validateInspectionForm(
       }
       amounts[key] = value;
     }
-    if (!(amounts.receivedQty > 0) || !(amounts.inspectionQty > 0))
+    const receivedBlank = (line.receivedQty ?? '').trim() === '';
+    const inspectionBlank = (line.inspectionQty ?? '').trim() === '';
+    if (!receivedBlank && !(amounts.receivedQty > 0))
       errors[at('receivedQty')] = t('inspections.errors.qtyPositive');
-    if (amounts.inspectionQty > amounts.receivedQty)
+    if (!inspectionBlank && !(amounts.inspectionQty > 0))
+      errors[at('inspectionQty')] = t('inspections.errors.qtyPositive');
+    if (amounts.receivedQty !== undefined && amounts.inspectionQty !== undefined &&
+        amounts.inspectionQty > amounts.receivedQty)
       errors[at('inspectionQty')] = t('inspections.errors.inspectionExceed');
-    if (amounts.qualifiedQty > amounts.inspectionQty)
+    if (amounts.inspectionQty !== undefined && amounts.qualifiedQty !== undefined &&
+        amounts.qualifiedQty > amounts.inspectionQty)
       errors[at('qualifiedQty')] = t('inspections.errors.qualifiedExceed');
-    if (amounts.samplingQty > amounts.inspectionQty)
+    if (amounts.inspectionQty !== undefined && amounts.samplingQty !== undefined &&
+        amounts.samplingQty > amounts.inspectionQty)
       errors[at('samplingQty')] = t('inspections.errors.samplingExceed');
-    if (amounts.samplingQualifiedQty > amounts.samplingQty)
+    if (amounts.samplingQty !== undefined && amounts.samplingQualifiedQty !== undefined &&
+        amounts.samplingQualifiedQty > amounts.samplingQty)
       errors[at('samplingQualifiedQty')] = t('inspections.errors.samplingQualifiedExceed');
-    if (line.inspectionTypeCode === 'sampling' && !(amounts.samplingQty > 0))
+    if (line.inspectionTypeCode === 'sampling' && !((amounts.samplingQty ?? 0) > 0))
       errors[at('samplingQty')] = t('inspections.errors.samplingRequired');
     if ([...(line.note ?? '')].length > 500)
       errors[at('note')] = t('inspections.errors.noteTooLong');
@@ -279,9 +344,23 @@ export function createInputOf(
 }
 
 /** 服务端的规则码落到哪一项下面；提示用服务端翻好的那句话。 */
-export function inspectionFieldErrors(error: unknown): FieldErrors {
+export function inspectionFieldErrors(
+  error: unknown,
+  lines?: readonly { readonly key: string }[],
+  t?: Translate,
+): FieldErrors {
   if (!(error instanceof ApiClientError)) return {};
   const message = serverMessage(error);
+  const positioned = lineFieldErrors(
+    error,
+    message,
+    ({ line, field }) => {
+      const key = lines?.[line - 1]?.key;
+      return key === undefined ? undefined : `${field}-${key}`;
+    },
+    t,
+  );
+  if (positioned !== undefined) return positioned;
   switch (error.reason) {
     case 'IQC_ORDER_INVALID':
       return { purchaseOrderId: message };

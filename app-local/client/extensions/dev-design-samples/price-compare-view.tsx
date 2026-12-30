@@ -144,12 +144,12 @@ function SupplierCard({
     >
       <div className='flex min-w-0 items-start gap-1'>
         <div className='flex min-w-0 flex-1 flex-col gap-1'>
-          <div className='flex min-h-10 min-w-0 items-center gap-2'>
+          <div className='flex min-h-[var(--card-action-target)] min-w-0 items-center gap-2'>
             <Button
               type='button'
               variant='ghost'
               size='sm'
-              className='min-h-10 min-w-0 justify-start px-0 text-left text-sm font-semibold hover:underline'
+              className='min-h-[var(--card-action-target)] min-w-0 justify-start px-0 text-left text-sm font-semibold hover:underline'
               onClick={() => onOpenBatches(row)}
             >
               <span className='truncate'>{row.name}</span>
@@ -188,7 +188,7 @@ function SupplierCard({
             />
           </dl>
         </div>
-        <div className='-mt-1 flex min-h-10 min-w-10 shrink-0 items-center justify-end [&_button]:min-h-10 [&_button]:min-w-10'>
+        <div className='-mt-1 flex min-h-[var(--card-action-target)] min-w-[var(--card-action-target)] shrink-0 items-center justify-end [&_button]:min-h-[var(--card-action-target)] [&_button]:min-w-[var(--card-action-target)]'>
           {actions}
         </div>
       </div>

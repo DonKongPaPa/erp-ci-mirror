@@ -33,12 +33,17 @@ const statusList = z
   );
 const inspectionTypeCode = z.enum(['full', 'sampling', 'exempt']);
 
+/**
+ * 收货、检验、合格三个数量必填：缺键或 null 留给服务层报 422 IQC_QTY_INVALID
+ * 并带 { line, field }（zod 先回 400 的话说不清哪一行哪一项）。
+ */
+const requiredQty = z.number().nullable().optional().transform((value) => value ?? Number.NaN);
 const lineInput = z.object({
   itemId: id,
   inspectionTypeCode,
-  receivedQty: z.number(),
-  inspectionQty: z.number(),
-  qualifiedQty: z.number(),
+  receivedQty: requiredQty,
+  inspectionQty: requiredQty,
+  qualifiedQty: requiredQty,
   samplingQty: z.number(),
   samplingQualifiedQty: z.number(),
   lossQty: z.number().optional(),

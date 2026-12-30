@@ -7,7 +7,7 @@ import { toOrder, type OrderResponse } from '../../client/pages/orders/client.js
 import { PURCHASE } from '../../client/pages/orders/kinds.js';
 import {
   emptyOrderForm,
-  validateOrderForm,
+  validateOrderDraft,
   validateReceipt,
   type LineDraft,
 } from '../../client/pages/orders/model.js';
@@ -30,6 +30,7 @@ import {
   validateDoc,
   validateRecon,
 } from '../../client/pages/reconciliation/model.js';
+import { SALE_INVOICE } from '../../client/pages/reconciliation/kinds.js';
 
 /** 只看键与键对应的词条：文案本身由下面那一条两语测试守着。 */
 const t = ((key: string) => key) as Translate;
@@ -70,7 +71,7 @@ describe('five forms agree with the server on numeric limits', () => {
       orderDate: '2026-11-27',
     };
     const check = (patch: Partial<LineDraft>) =>
-      validateOrderForm({ ...base, lines: [orderLine(patch)] }, 'Supplier', t);
+      validateOrderDraft({ ...base, lines: [orderLine(patch)] }, 'Supplier', t);
     expect(keys(check({}))).toEqual([]);
     expect(check({ price: '-1' })['price-k']).toBe('orderDocs.errors.priceInvalid');
     expect(keys(check({ price: '1.00001' }))).toEqual(['price-k']);
@@ -140,7 +141,7 @@ describe('five forms agree with the server on numeric limits', () => {
   });
 
   it('reconciliation: line amount and period amount follow the same two-decimal rule', () => {
-    const base = emptyDocForm();
+    const base = { ...emptyDocForm(), typeCode: 'IT-01' };
     const line = { ...base.lines[0], salesOrderId: 's1', amount: '100' };
     const checkLine = (amount: string) =>
       validateDoc({ ...base, date: '2026-11-27', lines: [{ ...line, amount }] }, t);
@@ -150,6 +151,18 @@ describe('five forms agree with the server on numeric limits', () => {
     );
     expect(keys(checkLine('1.234'))).toEqual(['line.0.amount']);
     expect(keys(checkLine('1.23'))).toEqual([]);
+    expect(checkLine('100').typeCode).toBeUndefined();
+    expect(
+      validateDoc({ ...base, typeCode: '', date: '2026-11-27', lines: [line] }, t).typeCode,
+    ).toBe('reconciliation.errors.incomeTypeRequired');
+    expect(
+      keys(
+        validateDoc(
+          { ...base, typeCode: '', date: '2026-11-27', lines: [line] }, t, SALE_INVOICE,
+        ),
+      ),
+      '销售开票的发票类型仍是选填，不因空值报错',
+    ).toEqual([]);
 
     const recon = emptyReconForm();
     const checkPeriod = (periodAmount: string) =>
@@ -166,6 +179,22 @@ describe('five forms agree with the server on numeric limits', () => {
     expect(keys(checkPeriod('500'))).toEqual([]);
     expect(checkPeriod('-1').periodAmount).toBe('reconciliation.errors.amountInvalid');
     expect(keys(checkPeriod('1.234'))).toEqual(['periodAmount']);
+    const checkSettled = (settledAmount: string) =>
+      validateRecon(
+        {
+          ...recon,
+          reconDate: '2026-11-27',
+          partnerId: 'p1',
+          sourceIds: ['s1'],
+          periodAmount: '500',
+          settledAmounts: { s1: settledAmount },
+        },
+        t,
+      );
+    expect(keys(checkSettled('0'))).toEqual([]);
+    expect(keys(checkSettled('1.23'))).toEqual([]);
+    expect(checkSettled('-1')['settled-s1']).toBe('reconciliation.errors.settledAmountInvalid');
+    expect(keys(checkSettled('1.234'))).toEqual(['settled-s1']);
   });
 });
 

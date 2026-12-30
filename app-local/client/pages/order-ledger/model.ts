@@ -19,6 +19,13 @@ export interface LedgerSegment {
   readonly total: number | null;
 }
 
+/** R-022 补记：发货段分开带已发、退货、净发三个数。 */
+export interface ShippingSegment extends LedgerSegment {
+  readonly shippedQty?: number;
+  readonly returnedQty?: number;
+  readonly netShippedQty?: number;
+}
+
 export interface ReviewSegment extends LedgerSegment {
   readonly confirmedDeliveryDate: string | null;
   readonly reviewer: PersonSummary | null;
@@ -38,7 +45,7 @@ export interface LedgerRow {
   readonly purchase: LedgerSegment;
   readonly production: LedgerSegment;
   readonly receipt: LedgerSegment;
-  readonly shipping: LedgerSegment;
+  readonly shipping: ShippingSegment;
   readonly payment: LedgerSegment;
   readonly overdue: boolean;
   readonly overdueDays: number | null;

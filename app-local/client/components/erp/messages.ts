@@ -18,7 +18,7 @@ function errorBody(error: ApiClientError): Record<string, unknown> | undefined {
 }
 
 /** 服务端翻好的那句话（`error.localizedMessage.message`），没有就没有。 */
-function localizedMessage(error: ApiClientError): string | undefined {
+export function localizedErrorText(error: ApiClientError): string | undefined {
   const localized = (
     errorBody(error)?.localizedMessage as { message?: unknown } | undefined
   )?.message;
@@ -31,7 +31,7 @@ function localizedMessage(error: ApiClientError): string | undefined {
  */
 export function serverMessage(error: unknown): string | undefined {
   if (!(error instanceof ApiClientError)) return undefined;
-  return localizedMessage(error) ?? (error.message.trim() || undefined);
+  return localizedErrorText(error) ?? (error.message.trim() || undefined);
 }
 
 /** 服务端在 fieldViolations 里附的明细行位置：行号从 1 数。 */
@@ -107,7 +107,7 @@ const STATUS_KEYS: Readonly<Record<number, string>> = {
  */
 export function errorText(error: unknown, t: Translate): string {
   if (error instanceof ApiClientError) {
-    const localized = localizedMessage(error);
+    const localized = localizedErrorText(error);
     if (localized) return localized;
     // 403/404 的服务端 `message` 是框架的英文授权码与 "The requested record was not found."；
     // 没有文案时不端给用户，改说用户看得懂的一句话。字段级校验仍走 serverMessage。
@@ -148,6 +148,9 @@ const RULE_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   LABEL_TEMPLATE_FONT_INVALID: 'labelTemplates.errors.fontInvalid',
   LABEL_TEMPLATE_NOT_FOUND: 'labelTemplates.errors.notFound',
   LABEL_TEMPLATE_DEFAULT_CANNOT_DELETE: 'labelTemplates.errors.defaultCannotDelete',
+  // R-001 S1：群客户对应表的重复群 id 与不存在的行。
+  WECHAT_GROUP_DUPLICATE: 'wechatSettings.errors.duplicate',
+  WECHAT_GROUP_NOT_FOUND: 'wechatSettings.errors.notFound',
 };
 
 /**

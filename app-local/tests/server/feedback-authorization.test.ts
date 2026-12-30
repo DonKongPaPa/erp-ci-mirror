@@ -34,6 +34,8 @@ const FQC = { type: 'composite', id: 'fqc' } as const;
 
 /** 迁移 `202611220001` 建的消息表十一列：「查看」只读它们。 */
 const VIEW_MESSAGE_READ_FIELDS = [
+  'bizDocNo',
+  'bizDocType',
   'channel',
   'content',
   'createdAt',
@@ -49,6 +51,8 @@ const VIEW_MESSAGE_READ_FIELDS = [
 const SUBMIT_MESSAGE_READ_FIELDS = [
   'attachmentIds',
   'batchNo',
+  'bizDocNo',
+  'bizDocType',
   'channel',
   'content',
   'createdAt',
@@ -63,15 +67,18 @@ const SUBMIT_MESSAGE_READ_FIELDS = [
   'rawContentType',
   'receivedAt',
   'senderContact',
+  'senderGroupId',
   'senderName',
   'status',
   'updatedAt',
 ].sort();
 
-/** 「提交反馈」建消息表的十七列：全部二十一列去掉 note 与丢弃的三列。 */
+/** 「提交反馈」建消息表的二十列：全部二十四列去掉 note 与丢弃的三列。 */
 const SUBMIT_MESSAGE_CREATE_FIELDS = [
   'attachmentIds',
   'batchNo',
+  'bizDocNo',
+  'bizDocType',
   'channel',
   'content',
   'createdAt',
@@ -84,12 +91,13 @@ const SUBMIT_MESSAGE_CREATE_FIELDS = [
   'rawContentType',
   'receivedAt',
   'senderContact',
+  'senderGroupId',
   'senderName',
   'status',
   'updatedAt',
 ].sort();
 
-/** 「投递」建消息表的十六列：「提交反馈」的十七列再去掉 ownerId。 */
+/** 「投递」建消息表的十九列：「提交反馈」的二十列再去掉 ownerId。 */
 const INTAKE_MESSAGE_CREATE_FIELDS = SUBMIT_MESSAGE_CREATE_FIELDS.filter(
   (field) => field !== 'ownerId',
 );
@@ -98,6 +106,8 @@ const INTAKE_MESSAGE_CREATE_FIELDS = SUBMIT_MESSAGE_CREATE_FIELDS.filter(
 const MAINTAIN_MESSAGE_UPDATE_FIELDS = [
   'attachmentIds',
   'batchNo',
+  'bizDocNo',
+  'bizDocType',
   'customerName',
   'discardReason',
   'discardedAt',
@@ -613,6 +623,15 @@ test('R-026 23: 原文七列对「维护反馈单」也写不进去（反向断�
       `维护反馈单改得动原文列 ${field}`,
     ).rejects.toMatchObject({ code: 'FIELD_WRITE_FORBIDDEN' });
   }
+
+  // R-001 S4：senderGroupId 与原文七列同样录入后不可改。
+  await expect(
+    repo.updateMany({
+      filter: { id: messageId },
+      values: { senderGroupId: '群内标识不许改' },
+    }),
+    '维护反馈单改得动 senderGroupId',
+  ).rejects.toMatchObject({ code: 'FIELD_WRITE_FORBIDDEN' });
 
   // 维护反馈单没有建：整笔写被拒（比按列更严）。丢弃的三列与 note 因此也造不出来。
   for (const field of ['note', 'discardedAt', 'discardedBy', 'discardReason']) {

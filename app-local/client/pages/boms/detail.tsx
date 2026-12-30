@@ -7,6 +7,7 @@ import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, Outlet, useNavigate, useParams } from 'react-router';
 
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
+import { PendingButton } from '#components/pending-button';
 import { downloadCsv, toCsv } from '#components/erp/list-import-export-csv';
 import {
   DocumentHeaderFields,
@@ -19,6 +20,7 @@ import { errorText } from '#components/erp/messages';
 import { useRecord } from '#components/erp/record';
 import { RecordLink } from '#components/record-link';
 import { Button } from '#components/ui/button';
+import { UNIT_COST_MESSAGE_KEYS } from '#lib/unit-cost';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import {
@@ -30,6 +32,7 @@ import {
 import { ExplodeDialog } from './explode-dialog.js';
 import { BomStatusBadge } from './fields.js';
 import { BOMS_EXPORT_FILENAME, bomExportColumns } from './export.js';
+import { formatDateTime } from '../orders/model.js';
 import { moneyText, qtyText } from './format.js';
 import { BOMS_LIST_KEYS, BOMS_RESOURCE } from './page-id.js';
 
@@ -246,6 +249,45 @@ export default function BomDetailPage(): ReactElement {
     [t, locale],
   );
 
+  const costFields = useMemo(() => {
+    const cost = bom?.unitCost;
+    if (cost === undefined) return [];
+    const money = (value: number | null | undefined): string =>
+      value === null || value === undefined ? t('boms.fields.none') : moneyText(value, locale);
+    const messages = cost.messages.map((message) =>
+      t(`boms.unitCost.messages.${UNIT_COST_MESSAGE_KEYS[message]}`));
+    return [
+      {
+        label: t('boms.unitCost.material'),
+        value: 'materialCost' in cost
+          ? money(cost.materialCost)
+          : t('boms.unitCost.hidden'),
+      },
+      { label: t('boms.unitCost.operation'), value: money(cost.operationCost) },
+      {
+        label: t('boms.unitCost.total'),
+        value: 'totalCost' in cost ? money(cost.totalCost) : t('boms.unitCost.hidden'),
+      },
+      ...(cost.complete
+        ? []
+        : [
+            { label: t('boms.unitCost.completeness'), value: t('boms.unitCost.incomplete') },
+            {
+              label: t('boms.unitCost.reasons'),
+              value: (
+                <span className='flex min-w-0 flex-col'>
+                  {messages.length === 0
+                    ? t('boms.fields.none')
+                    : messages.map((message) => (
+                        <span key={message} className='text-destructive'>{message}</span>
+                      ))}
+                </span>
+              ),
+            },
+          ]),
+    ];
+  }, [bom, t, locale]);
+
   const headerFields = useMemo(
     () =>
       bom
@@ -271,7 +313,7 @@ export default function BomDetailPage(): ReactElement {
                 : qtyText(bom.dailyOutput, locale),
             },
             { label: t('boms.fields.remark'), value: bom.remark },
-            { label: t('boms.fields.createdAt'), value: bom.createdAt },
+            { label: t('boms.fields.createdAt'), value: formatDateTime(bom.createdAt, locale) },
           ]
         : [],
     [bom, t, locale],
@@ -301,6 +343,11 @@ export default function BomDetailPage(): ReactElement {
         <DocumentSection title={t('boms.sections.header')}>
           <DocumentHeaderFields fields={headerFields} />
         </DocumentSection>
+        {bom.unitCost ? (
+          <DocumentSection title={t('boms.unitCost.title')}>
+            <DocumentHeaderFields fields={costFields} />
+          </DocumentSection>
+        ) : null}
         <DocumentSection title={t('boms.sections.lines')}>
           <LinesTable
             columns={columns}
@@ -345,14 +392,14 @@ export default function BomDetailPage(): ReactElement {
             </Button>
           ) : null}
           {create.can && bom ? (
-            <Button
+            <PendingButton
               type='button'
               variant='outline'
-              disabled={copying}
+              busy={copying}
               onClick={() => void runCopy()}
             >
               {t('boms.actions.copy')}
-            </Button>
+            </PendingButton>
           ) : null}
           {/* RS-ITM-023：与列表同一个导出动作（纯前端 CSV）与同一份列、同一个文件名，只导当前这一张。 */}
           {view.can ? (

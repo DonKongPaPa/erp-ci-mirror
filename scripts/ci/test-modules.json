@@ -28,6 +28,26 @@
     "tests/project"
   ],
   "testFilePattern": "app-local/tests/**/*.test.{ts,tsx}",
+  "sharedComponentPatterns": [
+    "app-local/client/components/**",
+    "app-local/client/lib/**",
+    "app-local/client/hooks/**",
+    "app-local/tests/helpers/**"
+  ],
+  "sharedRiskGroupRules": [
+    {
+      "paths": ["app-local/tests/helpers/**"],
+      "group": "test-helpers"
+    },
+    {
+      "paths": [
+        "app-local/client/components/**",
+        "app-local/client/lib/**",
+        "app-local/client/hooks/**"
+      ],
+      "group": "client-shared"
+    }
+  ],
   "stopwords": [
     "index",
     "server",

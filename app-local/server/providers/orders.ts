@@ -25,11 +25,13 @@ import {
   computeLineAmounts,
   type AmountLineResult,
 } from './doc-amounts.js';
-import { assertActiveCodes, BizDictRuleError } from './biz-dict.js';
+import { assertActiveCodes, assertKnownCodes, BizDictRuleError } from './biz-dict.js';
+import { activeSalesOrderReviewBlocks } from './order-reviews.js';
 import { partnerNameSubquery, partnerRef } from './partner-refs.js';
 import type { LineViolation } from './line-violations.js';
 import { legacyLinksOf, type LegacyDocLinkView } from '../legacy-doc-links.js';
 import { docFilesToken, type DocFiles, type DocFileView } from './doc-files.js';
+import { refundedAmountsOfSalesOrders } from './finance-writeback.js';
 import {
   stockMutationsToken,
   type DocReason,
@@ -73,6 +75,9 @@ export type OrderRuleCode =
   | 'lines-issued'
   | 'qty-exceeds'
   | 'empty-update'
+  /** R-120 第一片：提交时往来单位为空 / 0 行明细（草稿允许）。 */
+  | 'partner-required'
+  | 'lines-required'
   | 'partner-not-found'
   | 'partner-not-supplier'
   | 'partner-not-customer'
@@ -88,21 +93,57 @@ export type OrderRuleCode =
   /** 2026-12-04 A 方案：建单只能把经办人写成当前登录人，指定别人一律拒绝。 */
   | 'handler-not-self'
   /** RS-PUR-023：绑定的上游销售订单不存在或不是有效单据。 */
-  | 'upstream-order-invalid';
+  | 'upstream-order-invalid'
+  /** R-134：客户确认的登记内容不合法（固定方式码之外、时间无法解析或说明过长）。 */
+  | 'customer-confirm-invalid'
+  /** R-134：只有已提交（ordered）的订单才能撤回提交。 */
+  | 'not-submitted'
+  /** R-134：有未作废的评审或下游单据挡着，不能撤回提交。 */
+  | 'withdraw-blocked';
+
+export type WithdrawalBlockerKind =
+  | 'order_review'
+  | 'stock_doc'
+  | 'income_record'
+  | 'sale_invoice_record'
+  | 'expense_record'
+  | 'sales_return'
+  | 'purchase_request'
+  | 'work_order'
+  | 'internal_production_order'
+  | 'purchase_order';
+
+/** R-134：撤回提交被挡的结构化原因；界面文案由路由层按词条翻译，服务层不拼中文。 */
+export type WithdrawalBlocker =
+  | {
+      readonly kind: 'order_review';
+      readonly reviewer: string | null;
+      readonly at: string | null;
+    }
+  | {
+      readonly kind: Exclude<WithdrawalBlockerKind, 'order_review'>;
+      readonly docNo: string;
+    };
 
 export class OrderRuleError extends Error {
   public constructor(
     readonly code: OrderRuleCode,
     readonly detail?: string,
     readonly violations?: readonly LineViolation[],
+    readonly blockers?: readonly WithdrawalBlocker[],
   ) {
     super(detail === undefined ? `Order rule violated: ${code}` : `Order rule violated: ${code} (${detail})`);
     this.name = 'OrderRuleError';
   }
 }
 
-function fail(code: OrderRuleCode, detail?: string, violations?: readonly LineViolation[]): never {
-  throw new OrderRuleError(code, detail, violations);
+function fail(
+  code: OrderRuleCode,
+  detail?: string,
+  violations?: readonly LineViolation[],
+  blockers?: readonly WithdrawalBlocker[],
+): never {
+  throw new OrderRuleError(code, detail, violations, blockers);
 }
 
 export interface PartnerSummary {
@@ -112,11 +153,23 @@ export interface PartnerSummary {
   readonly status: 'active' | 'inactive';
 }
 
+export interface StockSatisfaction {
+  readonly status: 'sufficient' | 'shortage' | 'untracked';
+  readonly shortageQty: number | null;
+  readonly scope: 'warehouse' | 'all';
+}
+
 export interface OrderLineView {
   readonly id: string;
   readonly orderId: string;
   readonly itemId: string;
   readonly qty: number;
+  /** A2-F01：只在销售订单详情的读响应里回；不出现绝对库存、价格与成本。 */
+  readonly stockSatisfaction?: StockSatisfaction;
+  /** R-022 R022-02：按行物料的现存量；只给持 inventory.balanceView 的销售订单详情，服务类无此键。 */
+  readonly onHandQty?: number;
+  /** R-130 第一片：关联到这一行的在途请购数量（非作废请购明细之和）；同一个开关。 */
+  readonly purchaseRequestedQty?: number;
   /** 价格与金额只在持有 viewPrice 时出现在响应里；键不出现而不是 null。 */
   readonly price?: number | null;
   readonly taxExcludedPrice?: number | null;
@@ -133,11 +186,28 @@ export interface OrderLineView {
   readonly remainingQty: number;
   readonly receivedQty?: number;
   readonly shippedQty?: number;
+  /** R-022 补记：销售订单行的退货数量；采购侧没有这个键。 */
+  readonly returnedQty?: number;
 }
 
 export interface PersonRef {
   readonly userId: string;
   readonly name: string;
+}
+
+/** R-134：客户确认的固定方式码（不建字典）；界面上按码取词条，不显示码。 */
+export const CUSTOMER_CONFIRM_METHODS = [
+  'wechat', 'phone', 'email', 'written', 'in_person', 'other',
+] as const;
+export type CustomerConfirmMethod = (typeof CUSTOMER_CONFIRM_METHODS)[number];
+
+/** R-134：登记 / 修改客户确认的入参；提交时也可带同一形状。 */
+export interface CustomerConfirmationInput {
+  readonly method: string;
+  /** ISO 时间串；省略取当前时刻。 */
+  readonly confirmedAt?: string;
+  readonly note?: string | null;
+  readonly fileIds?: readonly string[];
 }
 
 export interface OrderHeaderView {
@@ -192,6 +262,19 @@ export interface OrderHeaderView {
   readonly invoicedAmount: number;
   /** R-065 复刻波 2：销售订单详情多一个已收金额；采购订单响应不变。 */
   readonly receivedAmount?: number;
+  /** R-022 补记：销售订单头上各行已发 / 退货数量之和；采购侧没有这两个键。 */
+  readonly shippedQty?: number;
+  readonly returnedQty?: number;
+  /** R-134：客户确认的登记；只有销售订单有这些键。 */
+  readonly customerConfirmedAt?: string | null;
+  readonly customerConfirmMethod?: string | null;
+  readonly customerConfirmNote?: string | null;
+  readonly customerConfirmedById?: string | null;
+  readonly customerConfirmedBy?: PersonRef | null;
+  /** R-134：详情里的撤回提交当前是否可用（只对销售订单）。 */
+  readonly withdrawable?: boolean;
+  /** R-138：销售订单的退款合计（正数）；只有销售且有 viewPrice 时出现。 */
+  readonly refundedAmount?: number;
 }
 
 export interface PurchaseOrderRecord extends OrderHeaderView {
@@ -262,6 +345,8 @@ export interface OrderListQuery extends PageQuery {
   readonly currencyCode?: string;
   /** R-022 复刻补齐（第三批）RS-SAL-004：按销售方字典码筛选，只在销售订单上生效。 */
   readonly salesPartyCode?: string;
+  /** R-134：按客户确认是否已登记筛选（yes=已确认，no=未登记），只在销售订单上生效。 */
+  readonly customerConfirmed?: 'yes' | 'no';
   /** RS-SAL-019②：列名与前端 DataTable 列 id 同名，只有销售列表传它。 */
   readonly sort?: 'orderNo' | 'orderDate' | 'payableTotal';
   readonly order?: 'asc' | 'desc';
@@ -357,7 +442,7 @@ interface HeaderExtraInput {
   readonly quotationId?: string | null;
 }
 export interface CreateOrderInput extends HeaderExtraInput {
-  readonly partnerId: string;
+  readonly partnerId: string | null | undefined;
   readonly orderDate: string;
   readonly remark?: string;
   readonly lines: readonly LineInput[];
@@ -369,7 +454,7 @@ export interface CopyOrderInput {
   readonly orderDate?: string;
 }
 export interface UpdateOrderInput extends HeaderExtraInput {
-  readonly partnerId?: string;
+  readonly partnerId?: string | null;
   readonly orderDate?: string;
   readonly remark?: string;
   readonly lines?: readonly LineInput[];
@@ -453,6 +538,8 @@ const iso = (value: string | Date | null | undefined): string | null =>
       ? value.toISOString()
       : String(value);
 const num = (value: unknown): number => Number(value);
+const round4 = (value: number): number =>
+  Math.round((value + Number.EPSILON) * 10_000) / 10_000;
 
 const nullIfDay = (value: string | Date | null): string | null =>
   value === null ? null : dayString(value);
@@ -482,6 +569,10 @@ interface HeaderRow {
   remark: string;
   created_by_id: string;
   submitted_at: string | Date | null;
+  customer_confirmed_at?: string | Date | null;
+  customer_confirm_method?: string | null;
+  customer_confirm_note?: string | null;
+  customer_confirmed_by_id?: string | null;
   created_at: string | Date;
   updated_at: string | Date;
   source_system: string | null;
@@ -519,6 +610,7 @@ interface LineRow {
   price: string | number | null;
   received_qty: string | number;
   shipped_qty: string | number;
+  returned_qty?: string | number | null;
   legacy_received_qty?: string | number | null;
   legacy_shipped_qty?: string | number | null;
   delivery_date: string | Date | null;
@@ -584,21 +676,30 @@ async function itemSummariesOf(
 /**
  * R-022 复刻补齐第 4 条：每单的已出库状态，按明细的 shipped_qty 与 qty 汇总。
  * 全部行都发完是 done，任何一行发过是 partial，其余是 none。
+ * R-022 补记：列表头一并取各行已发 / 退货之和（已发不因退货冲减）。
  */
+interface SalesProgress {
+  readonly status: ReceiptStatus;
+  readonly shipped: number;
+  readonly returned: number;
+}
+
 async function receiptStatusesOf(
   knex: Knex,
   lineTable: string,
   orderIds: readonly string[],
-): Promise<Map<string, ReceiptStatus>> {
+): Promise<Map<string, SalesProgress>> {
   if (orderIds.length === 0) return new Map();
   const rows = await knex<{
     readonly order_id: string;
     readonly qty: string | number | null;
     readonly shipped: string | number | null;
+    readonly returned: string | number | null;
   }>(lineTable)
     .select('order_id')
     .sum({ qty: 'qty' })
     .sum({ shipped: 'shipped_qty' })
+    .sum({ returned: 'returned_qty' })
     .whereIn('order_id', [...orderIds])
     .groupBy('order_id');
   return new Map(rows.map((row) => {
@@ -609,7 +710,11 @@ async function receiptStatusesOf(
       : shipped >= qty
         ? 'done'
         : 'partial';
-    return [row.order_id, status] as const;
+    return [row.order_id, {
+      status,
+      shipped: round4(shipped),
+      returned: round4(Number(row.returned ?? 0)),
+    }] as const;
   }));
 }
 
@@ -715,6 +820,7 @@ function headerView(
       ...common,
       customerId: row.customer_id ?? '',
       customerOrderNo: row.customer_order_no ?? null,
+      customerConfirmedAt: iso(row.customer_confirmed_at),
       // R-022 复刻补齐第 4 条：币种只留一枚列，老单据没有值就是 null。
       currencyCode: row.currency_code ?? null,
       // R-022 复刻补齐（第三批）RS-SAL-004：销售方只存字典码；名称由调用方联字典补。
@@ -791,11 +897,48 @@ function lineView(
   if (kind === 'purchase') {
     return { ...common, receivedQty: num(row.received_qty) };
   }
-  return { ...common, shippedQty: num(row.shipped_qty) };
+  return {
+    ...common,
+    shippedQty: num(row.shipped_qty),
+    returnedQty: num(row.returned_qty ?? 0),
+  };
 }
 
-function validateLines(lines: readonly LineInput[]): void {
-  if (lines.length === 0) return fail('line-invalid', 'empty');
+/** 草稿语义：空明细允许、数量 0 允许；负数量 / 负单价 / 重复物料仍挡。 */
+function validateDraftLines(lines: readonly LineInput[]): void {
+  const seen = new Set<string>();
+  const invalid: LineViolation[] = [];
+  const duplicated: LineViolation[] = [];
+  let duplicateDetail: string | undefined;
+  for (const [index, line] of lines.entries()) {
+    const row = index + 1;
+    const badItem = typeof line.itemId !== 'string' || line.itemId.trim() === '';
+    const badQty = typeof line.qty !== 'number' || !Number.isFinite(line.qty) || line.qty < 0;
+    const badPrice = line.price !== undefined && line.price !== null &&
+      (!Number.isFinite(line.price) || line.price < 0);
+    const badBaseQty = line.baseQty !== undefined && line.baseQty !== null &&
+      !Number.isFinite(line.baseQty);
+    if (badItem) invalid.push({ line: row, field: 'item' });
+    if (badQty) invalid.push({ line: row, field: 'qty' });
+    if (badPrice) invalid.push({ line: row, field: 'price' });
+    if (badBaseQty) invalid.push({ line: row, field: 'baseQty' });
+    if (!badItem && seen.has(line.itemId)) {
+      duplicated.push({ line: row, field: 'item' });
+      duplicateDetail ??= line.itemId;
+    }
+    if (!badItem) seen.add(line.itemId);
+  }
+  if (invalid.length > 0 || duplicated.length > 0) {
+    const violations = [...invalid, ...duplicated];
+    return invalid.length > 0
+      ? fail('line-invalid', undefined, violations)
+      : fail('line-duplicated', duplicateDetail, violations);
+  }
+}
+
+/** 提交语义：至少一行，且每行数量必须大于 0（其余技术规则与草稿一致）。 */
+function validateSubmitLines(lines: readonly LineInput[]): void {
+  if (lines.length === 0) return fail('lines-required');
   const seen = new Set<string>();
   const invalid: LineViolation[] = [];
   const duplicated: LineViolation[] = [];
@@ -823,6 +966,19 @@ function validateLines(lines: readonly LineInput[]): void {
     return invalid.length > 0
       ? fail('line-invalid', undefined, violations)
       : fail('line-duplicated', duplicateDetail, violations);
+  }
+}
+
+/** 草稿语义：给了 id 的物料必须存在；停用的允许仍持有。 */
+async function assertItemsExist(knex: Knex, itemIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(itemIds)];
+  if (ids.length === 0) return;
+  const rows = await knex<{ id: string }>('items')
+    .select('id')
+    .whereIn('id', ids);
+  const found = new Set(rows.map((row) => row.id));
+  for (const id of ids) {
+    if (!found.has(id)) return fail('item-not-found', id);
   }
 }
 
@@ -863,9 +1019,10 @@ function computedAmounts(
 function headerTotals(
   lines: readonly AmountLineResult[],
   discount: number,
+  allowInvalidDiscount = false,
 ) {
   try {
-    return computeHeaderAmounts(lines, discount);
+    return computeHeaderAmounts(lines, discount, { allowInvalidDiscount });
   } catch (error) {
     return amountError(error);
   }
@@ -878,14 +1035,22 @@ function latestOf(lines: readonly LineInput[]): string | null {
   return days.length === 0 ? null : days.reduce((a, b) => (a > b ? a : b));
 }
 
+/** 空往来单位（省略 / null / 空串）统一存 NULL；空串也算空（存量与请购转单口径）。 */
+function normalizePartnerId(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) return null;
+  return value.trim() === '' ? null : value;
+}
+
 async function assertOrderDicts(
   tx: DatabaseConnection,
-  settlementCode?: string | null,
-  projectCode?: string | null,
+  settlementCode: string | null | undefined,
+  projectCode: string | null | undefined,
+  requireActive: boolean,
 ): Promise<void> {
+  const check = requireActive ? assertActiveCodes : assertKnownCodes;
   try {
-    if (settlementCode) await assertActiveCodes(tx, 'settlement', [settlementCode]);
-    if (projectCode) await assertActiveCodes(tx, 'project', [projectCode]);
+    if (settlementCode) await check(tx, 'settlement', [settlementCode]);
+    if (projectCode) await check(tx, 'project', [projectCode]);
   } catch (error) {
     if (error instanceof BizDictRuleError) fail('dict-code-invalid', error.code);
     throw error;
@@ -895,21 +1060,33 @@ async function assertOrderDicts(
 /**
  * RS-SAL-004：销售方存 `sales_party` 字典码；给了值就必须是字典里在用的项。
  * 空值表示未填，直接放行（字典本身可以为空）。
+ * R-120 第一片：草稿要求存在（停用放行），提交要求在用。
  */
 async function assertSalesPartyCode(
   tx: DatabaseConnection,
-  code?: string | null,
+  code: string | null | undefined,
+  requireActive: boolean,
 ): Promise<void> {
   if (code === undefined || code === null || code === '') return;
+  const check = requireActive ? assertActiveCodes : assertKnownCodes;
   try {
-    await assertActiveCodes(tx, 'sales_party', [code]);
+    await check(tx, 'sales_party', [code]);
   } catch (error) {
     if (error instanceof BizDictRuleError) fail('dict-code-invalid', error.code);
     throw error;
   }
 }
 
-/** 经办人显式给出时必须是 R-011 的在职员工。 */
+/** 草稿语义：给了经办人就必须是员工档案里的人；离职的允许仍持有。 */
+async function requireEmployee(knex: Knex, userId: string): Promise<void> {
+  const row = await knex<{ user_id: string; status: string }>('employees')
+    .select('status')
+    .where({ user_id: userId })
+    .first();
+  if (row === undefined) fail('person-invalid', userId);
+}
+
+/** 经办人显式给出时必须是 R-011 的在职员工（提交语义）。 */
 async function requireActivePerson(knex: Knex, userId: string): Promise<void> {
   const row = await knex<{ user_id: string; status: string }>('employees')
     .select('status')
@@ -931,11 +1108,13 @@ async function issuedByItem(
   kind: OrderKind,
   orderId: string,
 ): Promise<Map<string, number>> {
+  // R-022 补记：销售退货入库单不是「已生成出库单」，未发数量不看退货。
+  const returnFilter = kind === 'sales' ? " and d.reason <> 'sales_return'" : '';
   const result = await knex.raw<{ rows?: readonly TotalRow[] }>(
     `select l.item_id, sum(l.qty) as qty
        from stock_doc_lines l
        join stock_docs d on d.id = l.doc_id
-      where d.source_type = ? and d.source_id = ? and d.status <> 'void'
+      where d.source_type = ? and d.source_id = ? and d.status <> 'void'${returnFilter}
       group by l.item_id`,
     [CONFIG[kind].sourceType, orderId],
   );
@@ -945,7 +1124,13 @@ async function issuedByItem(
 export interface OrderReader {
   list(kind: OrderKind, query: OrderListQuery, withPrice?: boolean): Promise<Page<OrderSummary>>;
   summary(kind: OrderKind, query: OrderListQuery, withPrice?: boolean): Promise<OrderListSummary>;
-  detail(kind: OrderKind, id: string, withPrice?: boolean): Promise<OrderRecord | undefined>;
+  detail(
+    kind: OrderKind,
+    id: string,
+    withPrice?: boolean,
+    withStockSatisfaction?: boolean,
+    withOnHandQty?: boolean,
+  ): Promise<OrderRecord | undefined>;
   receivable(kind: OrderKind, query: OrderListQuery): Promise<Page<NarrowOrder>>;
   purchaseOptions(query: PurchaseOptionsQuery): Promise<Page<PurchaseOption>>;
 }
@@ -988,6 +1173,74 @@ const SENSITIVE_FIELDS = ['contactPhone', 'deliveryAddress', 'contactName', 'han
  * 不记电话、邮箱这类人员详细。改人时新经办人可以为空（清空），此时 handler 为 null。
  */
 const HANDLER_PROXY_FIELD = 'handlerProxy';
+
+/** G21：一行的变更快照；不带价格/税列，避免经 `lines` 字段绕过读取时的价格裁剪。 */
+interface OrderLineChangeSnapshot {
+  readonly line: number;
+  readonly itemId: string;
+  readonly qty: number;
+  readonly deliveryDate: string | null;
+  readonly note: string | null;
+  readonly unitRelation: string | null;
+  readonly baseQty: number | null;
+  readonly auxUnit: string | null;
+}
+
+function orderLineSnapshot(line: LineInput, index: number): OrderLineChangeSnapshot {
+  return {
+    line: index + 1,
+    itemId: line.itemId.trim(),
+    qty: num(line.qty),
+    deliveryDate: line.deliveryDate ?? null,
+    note: line.note ?? null,
+    unitRelation: line.unitRelation ?? null,
+    baseQty: line.baseQty === null || line.baseQty === undefined ? null : num(line.baseQty),
+    auxUnit: line.auxUnit ?? null,
+  };
+}
+
+/** 只列出实际变了的明细行；新增行只有 after，删掉的行只有 before。 */
+function orderLineChanges(
+  before: readonly LineInput[],
+  after: readonly LineInput[],
+): { readonly before: OrderLineChangeSnapshot[]; readonly after: OrderLineChangeSnapshot[] } | undefined {
+  const changedBefore: OrderLineChangeSnapshot[] = [];
+  const changedAfter: OrderLineChangeSnapshot[] = [];
+  const count = Math.max(before.length, after.length);
+  for (let index = 0; index < count; index += 1) {
+    const beforeLine = before[index];
+    const afterLine = after[index];
+    const oldLine = beforeLine === undefined ? undefined : orderLineSnapshot(beforeLine, index);
+    const newLine = afterLine === undefined ? undefined : orderLineSnapshot(afterLine, index);
+    if (
+      oldLine !== undefined &&
+      newLine !== undefined &&
+      JSON.stringify(oldLine) === JSON.stringify(newLine)
+    ) {
+      continue;
+    }
+    if (oldLine !== undefined) changedBefore.push(oldLine);
+    if (newLine !== undefined) changedAfter.push(newLine);
+  }
+  if (changedBefore.length === 0 && changedAfter.length === 0) return undefined;
+  return { before: changedBefore, after: changedAfter };
+}
+
+const numberOrNull = (value: string | number | null | undefined): number | null =>
+  value === null || value === undefined ? null : num(value);
+
+/** 只有真的变了才写进变更摘要，避免把未变字段混进 changed。 */
+function changedEntry(
+  field: string,
+  before: unknown,
+  after: unknown,
+): ChangeEntry | undefined {
+  const left = before === undefined ? null : before;
+  const right = after === undefined ? null : after;
+  if (JSON.stringify(left) === JSON.stringify(right)) return undefined;
+  return { field, before: left, after: right };
+}
+
 function proxyEntry(
   actor: OperationActor,
   handler: PersonRef | null,
@@ -1001,6 +1254,10 @@ function proxyEntry(
   };
 }
 const STATUS_WHITELIST = ['status', 'submittedAt'] as const;
+/** R-134：客户确认的四个登记项与凭据文件名；凭据文件名不算敏感。 */
+const CUSTOMER_CONFIRM_WHITELIST = [
+  'customerConfirmedAt', 'customerConfirmMethod', 'customerConfirmNote', 'customerConfirmFiles',
+] as const;
 /** RS-PUR-023：打印状态是记录状态，操作记录里只记这一项。 */
 const PRINT_WHITELIST = ['printStatus'] as const;
 
@@ -1020,7 +1277,24 @@ export interface OrderMutations {
   update(kind: OrderKind, id: string, input: UpdateOrderInput, byUserId?: string, requestId?: string): Promise<OrderRecord>;
   /** RS-SAL-016：只复制本单的表头与明细到一张新草稿；下游、金额、附件、来源键与操作记录都不带。 */
   copy(kind: OrderKind, id: string, input: CopyOrderInput, byUserId: string, requestId: string): Promise<OrderRecord>;
-  submit(kind: OrderKind, id: string, byUserId: string, requestId: string): Promise<OrderRecord>;
+  submit(
+    kind: OrderKind, id: string, byUserId: string, requestId: string,
+    customerConfirmation?: CustomerConfirmationInput,
+  ): Promise<OrderRecord>;
+  /** R-134：登记或修改客户确认；凭据只动 customer_confirmation 类别的附件。 */
+  recordCustomerConfirmation(
+    kind: OrderKind, id: string, input: CustomerConfirmationInput,
+    byUserId: string, requestId: string,
+  ): Promise<OrderRecord>;
+  /** R-134：清除客户确认，必须带原因；四个字段与凭据类别一起清空。 */
+  clearCustomerConfirmation(
+    kind: OrderKind, id: string, reason: string,
+    byUserId: string, requestId: string,
+  ): Promise<OrderRecord>;
+  /** R-134：撤回提交；有评审或下游单据时拒绝并写明挡着的类别与单号。 */
+  withdrawSubmit(
+    kind: OrderKind, id: string, byUserId: string, requestId: string, reason: string,
+  ): Promise<OrderRecord>;
   cancel(kind: OrderKind, id: string, byUserId: string, requestId: string, reason?: string): Promise<OrderRecord>;
   /** RS-PUR-023：只把采购订单的打印记录状态置为 printed，不触发任何打印。 */
   markPrinted(kind: OrderKind, id: string, byUserId: string, requestId: string): Promise<OrderRecord>;
@@ -1127,6 +1401,11 @@ export class DatabaseOrderReader implements OrderReader {
         if (query.salesPartyCode !== undefined) {
           void builder.where('sales_party_code', query.salesPartyCode);
         }
+        if (query.customerConfirmed === 'yes') {
+          void builder.whereNotNull('customer_confirmed_at');
+        } else if (query.customerConfirmed === 'no') {
+          void builder.whereNull('customer_confirmed_at');
+        }
       }
     });
   }
@@ -1147,30 +1426,58 @@ export class DatabaseOrderReader implements OrderReader {
     const summaries = await itemSummariesOf(knex, config.lineTable, rows.map((row) => row.id));
     const receipt = kind === 'sales'
       ? await receiptStatusesOf(knex, config.lineTable, rows.map((row) => row.id))
-      : new Map<string, ReceiptStatus>();
+      : new Map<string, SalesProgress>();
     const customers = kind === 'sales'
       ? await customerSummariesOf(knex, rows.map((row) => row.customer_id))
       : new Map<string, { id: string; code: string; name: string }>();
+    const refunded = kind === 'sales' && withPrice
+      ? await refundedAmountsOfSalesOrders(knex, rows.map((row) => row.id))
+      : new Map<string, number>();
     // RS-SAL-004：列表行也回销售方名称；码缺失时回码本身。
     const salesParties = kind === 'sales'
       ? await salesPartiesOf(knex, rows.map((row) => row.sales_party_code))
       : new Map<string, { code: string; name: string }>();
+    // R-021 补记：取消确认框要写明来源请购单的单号，列表行补上这一个窄字段（没有来源时不带键）。
+    const purchaseRequestDocNos = new Map<string, string>();
+    if (kind === 'purchase') {
+      const requestIds = [...new Set(rows
+        .map((row) => row.purchase_request_id)
+        .filter((requestId): requestId is string => typeof requestId === 'string' && requestId !== ''))];
+      if (requestIds.length > 0) {
+        const requests = await knex<{ id: string; doc_no: string }>('purchase_requests')
+          .select('id', 'doc_no').whereIn('id', requestIds);
+        for (const request of requests) purchaseRequestDocNos.set(request.id, request.doc_no);
+      }
+    }
     return {
       items: rows.map((row) => {
         const view = headerView(kind, row, withPrice);
         const itemSummary = summaries.get(row.id) ?? [];
-        if (kind === 'purchase') return { ...view, itemSummary };
+        if (kind === 'purchase') {
+          const docNo = row.purchase_request_id === null
+            ? undefined
+            : purchaseRequestDocNos.get(row.purchase_request_id);
+          return {
+            ...view,
+            ...(docNo === undefined ? {} : { purchaseRequestDocNo: docNo }),
+            itemSummary,
+          };
+        }
         const invoiced = num(row.invoiced_amount ?? 0);
         const payable = row.payable_total === null || row.payable_total === undefined
           ? null
           : num(row.payable_total);
+        const progress = receipt.get(row.id) ?? { status: 'none', shipped: 0, returned: 0 };
         return {
           ...view,
+          ...(withPrice ? { refundedAmount: refunded.get(row.id) ?? 0 } : {}),
           customer: row.customer_id === null
             ? null
             : customers.get(row.customer_id) ?? null,
           salesParty: salesPartyView(row.sales_party_code, salesParties),
-          receiptStatus: receipt.get(row.id) ?? 'none',
+          shippedQty: progress.shipped,
+          returnedQty: progress.returned,
+          receiptStatus: progress.status,
           invoiceStatus: invoiceStatusOf(invoiced, payable),
           itemSummary,
         };
@@ -1186,15 +1493,20 @@ export class DatabaseOrderReader implements OrderReader {
   ): Promise<OrderListSummary> {
     const knex = await this.knex();
     const base = this.listBase(knex, kind, query);
-    const count = await countOf(base);
+    // D-215 / R022-03 裁决：销售订单列表页脚合计只算当前筛选中未取消的订单，
+    // 草稿照常计入（列表里看得到它也是一单）；列表本身仍列出已取消的行。
+    const counted = kind === 'sales'
+      ? base.clone().whereNot('status', 'cancelled')
+      : base.clone();
+    const count = await countOf(counted);
     // 没有 viewPrice 时不回任何金额，只回条数；合计行也据此不画。
     if (!withPrice) return { count };
-    const rows = (await base.clone().select('payable_total')) as unknown as {
+    const rows = (await counted.clone().select('payable_total')) as unknown as {
       payable_total: string | number | null;
     }[];
     // 与列表同一顺序取页：排序后「本页合计」算的必须是屏幕上这一页。
     const pageRows = (await this.applyListOrder(
-      base.clone().select('payable_total'), kind, query,
+      counted.clone().select('payable_total'), kind, query,
     )
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize)) as unknown as {
@@ -1209,9 +1521,15 @@ export class DatabaseOrderReader implements OrderReader {
     kind: OrderKind,
     id: string,
     withPrice = false,
+    withStockSatisfaction = false,
+    withOnHandQty = false,
   ): Promise<OrderRecord | undefined> {
     const knex = await this.knex();
-    return await readDetail(knex, kind, id, withPrice, this.docFiles);
+    return await readDetail(
+      knex, kind, id, withPrice, this.docFiles,
+      withStockSatisfaction && kind === 'sales',
+      withOnHandQty && kind === 'sales',
+    );
   }
 
   /** 待收货/待发货清单：只选窄形状需要的列，不碰价格与备注。 */
@@ -1408,6 +1726,282 @@ export class DatabaseOrderReader implements OrderReader {
   }
 }
 
+/**
+ * A2-F01：按销售订单行的物料汇总 stock_balances.qty。口径同出库单过账的现存量校验，
+ * 不扣占用、不算在途、不计成本；服务类物品（itemType=service，不能进出库单）回 untracked。
+ * 需求数按未发货数量算（与详情「未发货」列同一个数），同一物料在本单出现多行时先合并
+ * 未发货数量再算缺口，多行回同一个物料级结果。
+ * 订单表头指定仓库时只算该仓，没指定时汇总全部仓库；够不够与缺口照旧回，
+ * R-022 R022-02 的现存量（onHandQty）也由同一个汇总结果给出（服务类为 null，不输出）。
+ */
+/**
+ * R-130 第一片：每个销售订单行关联的在途请购数量 —— purchase_request_lines.sales_order_line_id
+ * 指向这一行、所属请购单状态不是「作废」的明细数量之和。按行分组返回；没有关联即为 0。
+ */
+/** R-134：客户确认入参的统一校验；不合法回 customer-confirm-invalid。 */
+function parseCustomerConfirmation(input: CustomerConfirmationInput): {
+  readonly method: CustomerConfirmMethod;
+  readonly confirmedAt: Date;
+  readonly note: string | null;
+  readonly fileIds: readonly string[] | undefined;
+} {
+  const method = String(input.method ?? '').trim();
+  if (!(CUSTOMER_CONFIRM_METHODS as readonly string[]).includes(method)) {
+    return fail('customer-confirm-invalid', 'method');
+  }
+  const confirmedAt = input.confirmedAt === undefined
+    ? new Date()
+    : new Date(input.confirmedAt);
+  if (Number.isNaN(confirmedAt.getTime())) {
+    return fail('customer-confirm-invalid', 'confirmedAt');
+  }
+  const rawNote = input.note ?? '';
+  const note = rawNote.trim() === '' ? null : rawNote.trim();
+  if (note !== null && note.length > 1000) {
+    return fail('customer-confirm-invalid', 'note');
+  }
+  return {
+    method: method as CustomerConfirmMethod,
+    confirmedAt,
+    note,
+    fileIds: input.fileIds,
+  };
+}
+
+/** R-134：本单客户确认凭据的文件名（按上传先后），用于操作记录。 */
+async function confirmationFileNames(knex: Knex, orderId: string): Promise<string[]> {
+  const rows = await knex<{ name: string }>('doc_files')
+    .select('name')
+    .where('owner_type', 'sales_order')
+    .where('owner_id', orderId)
+    .where('category', 'customer_confirmation')
+    .orderBy('created_at', 'asc')
+    .orderBy('id', 'asc');
+  return rows.map((row) => row.name);
+}
+
+function confirmationChanges(
+  before: { header: HeaderRow; files: readonly string[] },
+  after: {
+    method: string | null;
+    confirmedAt: string | null;
+    note: string | null;
+    files: readonly string[];
+  },
+): ChangeEntry[] {
+  return [
+    {
+      field: 'customerConfirmMethod',
+      before: before.header.customer_confirm_method ?? null,
+      after: after.method,
+    },
+    {
+      field: 'customerConfirmedAt',
+      before: iso(before.header.customer_confirmed_at),
+      after: after.confirmedAt,
+    },
+    {
+      field: 'customerConfirmNote',
+      before: before.header.customer_confirm_note ?? null,
+      after: after.note,
+    },
+    {
+      field: 'customerConfirmFiles',
+      before: [...before.files],
+      after: [...after.files],
+    },
+  ];
+}
+
+/**
+ * R-134：撤回提交前查下游，返回结构化原因（kind + docNo，或评审的 kind + reviewer + at）。
+ * 服务层不拼中文：路由层按请求语言把结构翻成界面文字。
+ * 作废的不算：订单评审 / 出库单 / 收款 / 开票 / 支出 / 退货 / 请购单状态不是 void，
+ * 采购订单不是 cancelled；工单与内部生产单只要引用就挡。
+ * 委外订单表没有销售订单引用列，不在此列。
+ */
+export async function withdrawalBlockers(
+  knex: Knex,
+  orderId: string,
+): Promise<readonly WithdrawalBlocker[]> {
+  const blockers: WithdrawalBlocker[] = [];
+  const reviews = await activeSalesOrderReviewBlocks(knex, orderId);
+  const reviewerIds = [...new Set(reviews
+    .map((row) => row.reviewerUserId)
+    .filter((id): id is string => typeof id === 'string' && id !== ''))];
+  const reviewerNames = new Map<string, string>();
+  if (reviewerIds.length > 0) {
+    const users = await knex<{ id: string; name: string | null }>('user')
+      .select('id', 'name')
+      .whereIn('id', reviewerIds);
+    for (const user of users) {
+      const name = (user.name ?? '').trim();
+      if (name !== '') reviewerNames.set(user.id, name);
+    }
+  }
+  for (const row of reviews) {
+    const reviewer = row.reviewerUserId === null || row.reviewerUserId === undefined
+      ? null
+      : reviewerNames.get(row.reviewerUserId) ?? null;
+    blockers.push({
+      kind: 'order_review',
+      reviewer,
+      at: row.reviewedAt === null || row.reviewedAt === undefined
+        ? null
+        : iso(row.reviewedAt),
+    });
+  }
+
+  const stockDocs = await knex<{ doc_no: string }>('stock_docs')
+    .select('doc_no')
+    .where('source_type', 'sales_order')
+    .where('source_id', orderId)
+    .whereNot('status', 'void');
+  for (const row of stockDocs) blockers.push({ kind: 'stock_doc', docNo: row.doc_no });
+
+  const incomes = (await knex('income_record_lines as l')
+    .join('income_records as r', 'r.id', 'l.record_id')
+    .distinct('r.doc_no')
+    .where('l.sales_order_id', orderId)
+    .whereNot('r.status', 'void')) as readonly { readonly doc_no: string }[];
+  for (const row of incomes) blockers.push({ kind: 'income_record', docNo: row.doc_no });
+
+  const invoices = (await knex('sale_invoice_record_lines as l')
+    .join('sale_invoice_records as r', 'r.id', 'l.record_id')
+    .distinct('r.doc_no')
+    .where('l.sales_order_id', orderId)
+    .whereNot('r.status', 'void')) as readonly { readonly doc_no: string }[];
+  for (const row of invoices) blockers.push({ kind: 'sale_invoice_record', docNo: row.doc_no });
+
+  const expenses = (await knex('expense_record_lines as l')
+    .join('expense_records as r', 'r.id', 'l.record_id')
+    .distinct('r.doc_no')
+    .where('l.sales_order_id', orderId)
+    .whereNot('r.status', 'void')) as readonly { readonly doc_no: string }[];
+  for (const row of expenses) blockers.push({ kind: 'expense_record', docNo: row.doc_no });
+
+  const returns = await knex<{ doc_no: string }>('return_docs')
+    .select('doc_no')
+    .where('source_type', 'order')
+    .where('source_id', orderId)
+    .where('doc_type', 'sales')
+    .whereNot('status', 'void');
+  for (const row of returns) blockers.push({ kind: 'sales_return', docNo: row.doc_no });
+
+  const requestHeaders = (await knex('purchase_requests')
+    .select('doc_no')
+    .where('status', '<>', 'void')
+    .where('sales_order_id', orderId)) as readonly { readonly doc_no: string }[];
+  const requestLines = (await knex('purchase_request_lines as l')
+    .join('purchase_requests as pr', 'pr.id', 'l.request_id')
+    .join('sales_order_lines as sl', 'sl.id', 'l.sales_order_line_id')
+    .distinct('pr.doc_no')
+    .where('pr.status', '<>', 'void')
+    .where('sl.order_id', orderId)) as readonly { readonly doc_no: string }[];
+  const requestNos = new Set([
+    ...requestHeaders.map((row) => row.doc_no),
+    ...requestLines.map((row) => row.doc_no),
+  ]);
+  for (const docNo of requestNos) blockers.push({ kind: 'purchase_request', docNo });
+
+  const workOrders = await knex<{ doc_no: string }>('work_orders')
+    .select('doc_no')
+    .where('sales_order_id', orderId);
+  for (const row of workOrders) blockers.push({ kind: 'work_order', docNo: row.doc_no });
+
+  const internalOrders = await knex<{ doc_no: string }>('internal_production_orders')
+    .select('doc_no')
+    .where('sales_order_id', orderId)
+    .whereNot('status', 'void');
+  for (const row of internalOrders) {
+    blockers.push({ kind: 'internal_production_order', docNo: row.doc_no });
+  }
+
+  const purchases = await knex<{ order_no: string }>('purchase_orders')
+    .select('order_no')
+    .where('upstream_sales_order_id', orderId)
+    .whereNot('status', 'cancelled');
+  for (const row of purchases) blockers.push({ kind: 'purchase_order', docNo: row.order_no });
+
+  return blockers;
+}
+
+async function purchaseRequestedQtysOf(
+  knex: Knex,
+  lineIds: readonly string[],
+): Promise<Map<string, number>> {
+  if (lineIds.length === 0) return new Map();
+  const rows = await knex('purchase_request_lines')
+    .select('purchase_request_lines.sales_order_line_id')
+    .sum('purchase_request_lines.qty as qty')
+    .join('purchase_requests', 'purchase_requests.id', 'purchase_request_lines.request_id')
+    .whereIn('purchase_request_lines.sales_order_line_id', lineIds)
+    .whereNot('purchase_requests.status', 'void')
+    .groupBy('purchase_request_lines.sales_order_line_id') as unknown as readonly {
+      readonly sales_order_line_id: string;
+      readonly qty: string | number;
+    }[];
+  return new Map(rows.map((row) => [row.sales_order_line_id, round4(num(row.qty))]));
+}
+
+interface StockLineFigures {
+  readonly satisfaction: StockSatisfaction;
+  readonly onHandQty: number | null;
+}
+
+async function stockSatisfactionsOf(
+  knex: Knex,
+  warehouseId: string | null,
+  lines: readonly LineRow[],
+  remainingByLine: ReadonlyMap<string, number>,
+): Promise<Map<string, StockLineFigures>> {
+  const result = new Map<string, StockLineFigures>();
+  if (lines.length === 0) return result;
+  const needs = new Map<string, number>();
+  for (const line of lines) {
+    needs.set(
+      line.item_id,
+      round4((needs.get(line.item_id) ?? 0) + (remainingByLine.get(line.id) ?? 0)),
+    );
+  }
+  const itemIds = [...needs.keys()];
+  const scope: StockSatisfaction['scope'] = warehouseId === null ? 'all' : 'warehouse';
+  const itemRows = await knex<{ id: string; item_type: string }>('items')
+    .select('id', 'item_type')
+    .whereIn('id', itemIds);
+  const tracked = new Map(itemRows.map((item) => [item.id, item.item_type !== 'service']));
+  const balanceRows = await knex('stock_balances')
+    .select('stock_balances.item_id')
+    .sum('stock_balances.qty as qty')
+    .whereIn('stock_balances.item_id', itemIds)
+    .modify((builder) => {
+      if (warehouseId !== null) void builder.where('stock_balances.warehouse_id', warehouseId);
+    })
+    .groupBy('stock_balances.item_id') as unknown as readonly {
+      readonly item_id: string;
+      readonly qty: string | number;
+    }[];
+  const balances = new Map(balanceRows.map((row) => [row.item_id, num(row.qty)]));
+  for (const [itemId, need] of needs) {
+    if (tracked.get(itemId) !== true) {
+      result.set(itemId, {
+        satisfaction: { status: 'untracked', shortageQty: null, scope },
+        onHandQty: null,
+      });
+      continue;
+    }
+    const onHand = round4(balances.get(itemId) ?? 0);
+    const shortage = round4(Math.max(0, need - onHand));
+    result.set(itemId, {
+      satisfaction: shortage > 0
+        ? { status: 'shortage', shortageQty: shortage, scope }
+        : { status: 'sufficient', shortageQty: 0, scope },
+      onHandQty: onHand,
+    });
+  }
+  return result;
+}
+
 /** 读写两侧共用：读详情（含明细、往来单位摘要与剩余数量），可用事务连接。 */
 async function readDetail(
   knex: Knex,
@@ -1415,6 +2009,8 @@ async function readDetail(
   id: string,
   withPrice: boolean,
   docFiles: DocFiles,
+  withStockSatisfaction = false,
+  withOnHandQty = false,
 ): Promise<OrderRecord | undefined> {
   const config = CONFIG[kind];
   const row = await knex<HeaderRow>(config.headerTable).where({ id }).first();
@@ -1441,15 +2037,54 @@ async function readDetail(
     .where({ order_id: id })
     .orderBy('id', 'asc');
   const issued = await issuedByItem(knex, kind, id);
-  const handlers = await handlersOf(knex, [row.handler_user_id, row.created_by_id]);
-  const views = lines.map((line) => lineView(
-    kind,
-    line,
-    remainingOfLine(kind, line, issued),
-    withPrice,
-  ));
+  const remainingByLine = new Map(
+    lines.map((line) => [line.id, remainingOfLine(kind, line, issued)]),
+  );
+  const handlers = await handlersOf(knex, [
+    row.handler_user_id, row.created_by_id, row.customer_confirmed_by_id ?? null,
+  ]);
+  const stockFigures = kind === 'sales' && (withStockSatisfaction || withOnHandQty)
+    ? await stockSatisfactionsOf(knex, row.warehouse_id ?? null, lines, remainingByLine)
+    : undefined;
+  const requestedByLine = stockFigures === undefined || !withStockSatisfaction
+    ? undefined
+    : await purchaseRequestedQtysOf(knex, lines.map((line) => line.id));
+  const views = lines.map((line) => {
+    const view = lineView(
+      kind,
+      line,
+      remainingByLine.get(line.id) ?? 0,
+      withPrice,
+    );
+    if (stockFigures === undefined) return view;
+    const figures = stockFigures.get(line.item_id);
+    const extra: { -readonly [K in keyof OrderLineView]?: OrderLineView[K] } = {};
+    if (withStockSatisfaction) {
+      extra.stockSatisfaction = figures?.satisfaction ?? {
+        status: 'untracked',
+        shortageQty: null,
+        scope: row.warehouse_id === null ? 'all' : 'warehouse',
+      };
+      extra.purchaseRequestedQty = requestedByLine?.get(line.id) ?? 0;
+    }
+    if (withOnHandQty && figures !== undefined && figures.onHandQty !== null) {
+      extra.onHandQty = figures.onHandQty;
+    }
+    return Object.keys(extra).length === 0 ? view : { ...view, ...extra };
+  });
+  const salesTotals = kind === 'sales'
+    ? {
+        shippedQty: round4(lines.reduce((sum, line) => sum + num(line.shipped_qty), 0)),
+        returnedQty: round4(lines.reduce((sum, line) => sum + num(line.returned_qty ?? 0), 0)),
+      }
+    : {};
+  const refundedAmount = kind === 'sales' && withPrice
+    ? (await refundedAmountsOfSalesOrders(knex, [id])).get(id) ?? 0
+    : undefined;
   const summary = {
     ...headerView(kind, row, withPrice),
+    ...salesTotals,
+    ...(refundedAmount === undefined ? {} : { refundedAmount }),
     // handler 只在详情回（R-022 复刻补齐第 4 条的契约）；列表投影不带这个键。
     handler: handlers.get(row.handler_user_id ?? '') ?? null,
     // 实际录入人也只在详情回：跟业务经办人分开，代录才查得出来是谁录的。
@@ -1458,6 +2093,12 @@ async function readDetail(
   const salesParties = kind === 'sales'
     ? await salesPartiesOf(knex, [row.sales_party_code])
     : new Map<string, { code: string; name: string }>();
+  // R-134：详情顺带算出撤回提交当前能不能用（只看销售订单；其他状态不用查）。
+  const withdrawable = kind === 'sales'
+    ? row.status === 'ordered'
+      ? (await withdrawalBlockers(knex, id)).length === 0
+      : false
+    : undefined;
   const fileViews = await docFiles.filesOf(knex, kind === 'purchase' ? 'purchase_order' : 'sales_order', id);
   const legacyLinks = await legacyLinksOf(
     knex,
@@ -1480,6 +2121,14 @@ async function readDetail(
       customerId: row.customer_id ?? '',
       customer: partnerView(partner),
       salesParty: salesPartyView(row.sales_party_code, salesParties),
+      customerConfirmMethod: row.customer_confirm_method ?? null,
+      customerConfirmNote: row.customer_confirm_note ?? null,
+      customerConfirmedById: row.customer_confirmed_by_id ?? null,
+      customerConfirmedBy: row.customer_confirmed_by_id === null ||
+        row.customer_confirmed_by_id === undefined
+        ? null
+        : handlers.get(row.customer_confirmed_by_id) ?? null,
+      ...(withdrawable === undefined ? {} : { withdrawable }),
       lines: views,
       files: fileViews,
       legacyLinks,
@@ -1506,6 +2155,7 @@ export class DatabaseOrderMutations implements OrderMutations {
     return await this.database.transaction(work);
   }
 
+  /** 草稿语义：往来单位存在且是正确一侧即可（停用的供应商允许仍持有）。 */
   private async requirePartner(
     knex: Knex,
     kind: OrderKind,
@@ -1513,11 +2163,10 @@ export class DatabaseOrderMutations implements OrderMutations {
   ): Promise<void> {
     const config = CONFIG[kind];
     const side = kind === 'purchase' ? 'suppliers' : 'customers';
-    // 客户没有状态列；只有供应商的准入状态会挡单。
     const row = await knex(side)
-      .select(side === 'suppliers' ? ['id', 'status'] : ['id'])
+      .select('id')
       .where({ id: partnerId })
-      .first<{ id: string; status?: string } | undefined>();
+      .first<{ id: string } | undefined>();
     if (row === undefined) {
       // 拆表后「存在但不是这一侧」要照旧报 partner-not-supplier / partner-not-customer。
       const other = kind === 'purchase' ? 'customers' : 'suppliers';
@@ -1525,7 +2174,36 @@ export class DatabaseOrderMutations implements OrderMutations {
       if (exists !== undefined) return fail(config.wrongPartner, partnerId);
       return fail('partner-not-found', partnerId);
     }
-    if (row.status !== undefined && row.status !== 'active') return fail('partner-inactive', partnerId);
+  }
+
+  /** 提交语义：往来单位存在、正确一侧且在用（客户没有状态列）。 */
+  private async requirePartnerActive(
+    knex: Knex,
+    kind: OrderKind,
+    partnerId: string,
+  ): Promise<void> {
+    await this.requirePartner(knex, kind, partnerId);
+    if (kind !== 'purchase') return;
+    const row = await knex<{ id: string; status: string }>('suppliers')
+      .select('status')
+      .where({ id: partnerId })
+      .first();
+    if (row !== undefined && row.status !== 'active') fail('partner-inactive', partnerId);
+  }
+
+  /** 草稿语义：仓库给了 id 就必须存在（停用的允许仍持有）。 */
+  private async requireWarehouse(knex: Knex, warehouseId: string): Promise<void> {
+    const warehouse = await knex<{ id: string }>('warehouses')
+      .select('id').where({ id: warehouseId }).first();
+    if (warehouse === undefined) fail('warehouse-not-found', warehouseId);
+  }
+
+  /** 提交语义：仓库存在且在用。 */
+  private async requireWarehouseActive(knex: Knex, warehouseId: string): Promise<void> {
+    const warehouse = await knex<{ id: string; status: string }>('warehouses')
+      .select('status').where({ id: warehouseId }).first();
+    if (warehouse === undefined) fail('warehouse-not-found', warehouseId);
+    if (warehouse.status !== 'active') fail('warehouse-inactive', warehouseId);
   }
 
   /** RS-PUR-023：上游只能是销售订单；空值表示不绑定，给值时必须存在且未取消。 */
@@ -1602,23 +2280,21 @@ export class DatabaseOrderMutations implements OrderMutations {
     requestId?: string,
     reason?: string,
   ): Promise<OrderRecord> {
-    validateLines(input.lines);
+    validateDraftLines(input.lines);
+    const partnerId = normalizePartnerId(input.partnerId);
     return await this.inTransaction(transaction, async (tx) => {
       const knex = await this.knex(tx);
-      await this.requirePartner(knex, kind, input.partnerId);
+      if (partnerId !== null) await this.requirePartner(knex, kind, partnerId);
       if (kind === 'purchase') await this.requireUpstreamSalesOrder(knex, input.upstreamSalesOrderId);
-      await assertItemsActive(knex, input.lines.map((line) => line.itemId));
+      await assertItemsExist(knex, input.lines.map((line) => line.itemId));
       if (input.warehouseId !== undefined && input.warehouseId !== null) {
-        const warehouse = await knex<{ id: string; status: string }>('warehouses')
-          .select('status').where({ id: input.warehouseId }).first();
-        if (warehouse === undefined) fail('warehouse-not-found', input.warehouseId);
-        if (warehouse.status !== 'active') fail('warehouse-inactive', input.warehouseId);
+        await this.requireWarehouse(knex, input.warehouseId);
       }
-      await assertOrderDicts(tx, input.settlementCode, input.projectCode);
-      if (kind === 'sales') await assertSalesPartyCode(tx, input.salesPartyCode);
+      await assertOrderDicts(tx, input.settlementCode, input.projectCode, false);
+      if (kind === 'sales') await assertSalesPartyCode(tx, input.salesPartyCode, false);
       let handlerUserId: string | null = null;
       if (input.handlerUserId !== undefined && input.handlerUserId !== null) {
-        await requireActivePerson(knex, input.handlerUserId);
+        await requireEmployee(knex, input.handlerUserId);
         handlerUserId = input.handlerUserId;
       } else if (input.handlerUserId === undefined && await isActivePerson(knex, byUserId)) {
         handlerUserId = byUserId;
@@ -1632,7 +2308,7 @@ export class DatabaseOrderMutations implements OrderMutations {
         ? [proxyEntry(actor, handler, 'proxy-entry')]
         : [];
       const amounts = computedAmounts(input.lines);
-      const totals = headerTotals(amounts, input.discountAmount ?? 0);
+      const totals = headerTotals(amounts, input.discountAmount ?? 0, true);
       const config = CONFIG[kind];
       const orderNo = await this.codes.nextCode(tx, config.prefix);
       const id = randomUUID();
@@ -1641,7 +2317,7 @@ export class DatabaseOrderMutations implements OrderMutations {
         await knex(config.headerTable).insert({
           id,
           order_no: orderNo,
-          [config.headerPartner]: input.partnerId,
+          [config.headerPartner]: partnerId,
           order_date: input.orderDate,
           status: 'draft',
           remark: input.remark ?? '',
@@ -1692,7 +2368,7 @@ export class DatabaseOrderMutations implements OrderMutations {
       const changed: ChangeEntry[] = [
         { field: 'orderDate', after: input.orderDate },
         ...(input.remark === undefined ? [] : [{ field: 'remark', after: input.remark }]),
-        { field: kind === 'purchase' ? 'supplierId' : 'customerId', after: input.partnerId },
+        { field: kind === 'purchase' ? 'supplierId' : 'customerId', after: partnerId },
         ...(input.warehouseId === undefined ? [] : [{ field: 'warehouseId', after: input.warehouseId }]),
         ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', after: input.projectCode }]),
         ...(input.settlementCode === undefined ? [] : [{ field: 'settlementCode', after: input.settlementCode }]),
@@ -1762,21 +2438,19 @@ export class DatabaseOrderMutations implements OrderMutations {
         return fail('empty-update');
       }
       if (input.partnerId !== undefined) {
-        await this.requirePartner(knex, kind, input.partnerId);
+        const nextPartnerId = normalizePartnerId(input.partnerId);
+        if (nextPartnerId !== null) await this.requirePartner(knex, kind, nextPartnerId);
       }
       if (kind === 'purchase' && input.upstreamSalesOrderId !== undefined) {
         await this.requireUpstreamSalesOrder(knex, input.upstreamSalesOrderId);
       }
       if (input.warehouseId !== undefined && input.warehouseId !== null) {
-        const warehouse = await knex<{ id: string; status: string }>('warehouses')
-          .select('status').where({ id: input.warehouseId }).first();
-        if (warehouse === undefined) fail('warehouse-not-found', input.warehouseId);
-        if (warehouse.status !== 'active') fail('warehouse-inactive', input.warehouseId);
+        await this.requireWarehouse(knex, input.warehouseId);
       }
-      await assertOrderDicts(tx, input.settlementCode, input.projectCode);
-      if (kind === 'sales') await assertSalesPartyCode(tx, input.salesPartyCode);
+      await assertOrderDicts(tx, input.settlementCode, input.projectCode, false);
+      if (kind === 'sales') await assertSalesPartyCode(tx, input.salesPartyCode, false);
       if (input.handlerUserId !== undefined && input.handlerUserId !== null) {
-        await requireActivePerson(knex, input.handlerUserId);
+        await requireEmployee(knex, input.handlerUserId);
       }
       const actor = await operationActor(knex, byUserId);
       const proxyChanges: ChangeEntry[] = [];
@@ -1794,13 +2468,16 @@ export class DatabaseOrderMutations implements OrderMutations {
       }
       let amounts: readonly AmountLineResult[] | undefined;
       if (input.lines !== undefined) {
-        validateLines(input.lines);
-        await assertItemsActive(knex, input.lines.map((line) => line.itemId));
+        validateDraftLines(input.lines);
+        await assertItemsExist(knex, input.lines.map((line) => line.itemId));
         amounts = computedAmounts(input.lines);
       }
       const config = CONFIG[kind];
+      const nextPartnerId = input.partnerId === undefined
+        ? undefined
+        : normalizePartnerId(input.partnerId);
       const patch: Record<string, unknown> = {
-        ...(input.partnerId === undefined ? {} : { [config.headerPartner]: input.partnerId }),
+        ...(nextPartnerId === undefined ? {} : { [config.headerPartner]: nextPartnerId }),
         ...(input.orderDate === undefined ? {} : { order_date: input.orderDate }),
         ...(input.remark === undefined ? {} : { remark: input.remark }),
         ...(input.warehouseId === undefined ? {} : { warehouse_id: input.warehouseId }),
@@ -1819,6 +2496,9 @@ export class DatabaseOrderMutations implements OrderMutations {
         ...(input.handlerUserId === undefined ? {} : { handler_user_id: input.handlerUserId }),
         updated_at: new Date(),
       };
+      const linesBefore = input.lines === undefined
+        ? undefined
+        : await this.linesAsInputs(knex, kind, id);
       if (input.lines !== undefined) {
         await knex(config.lineTable).where({ order_id: id }).delete();
         await this.insertLines(knex, kind, id, input.lines, amounts ?? []);
@@ -1828,6 +2508,7 @@ export class DatabaseOrderMutations implements OrderMutations {
       const totals = headerTotals(
         computedAmounts(finalLines),
         input.discountAmount ?? num(header.discount_amount ?? 0),
+        true,
       );
       await knex(config.headerTable).where({ id }).update({
         ...patch,
@@ -1840,21 +2521,98 @@ export class DatabaseOrderMutations implements OrderMutations {
         latest_delivery_date: latestOf(finalLines),
       });
       const beforePartner = kind === 'purchase' ? header.supplier_id : header.customer_id;
-      const changed: ChangeEntry[] = [
-        ...(input.orderDate === undefined ? [] : [{ field: 'orderDate', before: dayString(header.order_date), after: input.orderDate }]),
-        ...(input.remark === undefined ? [] : [{ field: 'remark', before: header.remark, after: input.remark }]),
-        ...(input.partnerId === undefined ? [] : [{ field: kind === 'purchase' ? 'supplierId' : 'customerId', before: beforePartner, after: input.partnerId }]),
-        ...(input.warehouseId === undefined ? [] : [{ field: 'warehouseId', before: header.warehouse_id, after: input.warehouseId }]),
-        ...(input.projectCode === undefined ? [] : [{ field: 'projectCode', before: header.project_code, after: input.projectCode }]),
-        ...(input.settlementCode === undefined ? [] : [{ field: 'settlementCode', before: header.settlement_code, after: input.settlementCode }]),
-        ...(input.customerOrderNo === undefined ? [] : [{ field: 'customerOrderNo', before: header.customer_order_no ?? null, after: input.customerOrderNo }]),
+      const headerChanges: (ChangeEntry | undefined)[] = [
+        ...(input.orderDate === undefined
+          ? []
+          : [changedEntry('orderDate', dayString(header.order_date), input.orderDate)]),
+        ...(input.remark === undefined
+          ? []
+          : [changedEntry('remark', header.remark, input.remark)]),
+        ...(input.partnerId === undefined
+          ? []
+          : [changedEntry(
+              kind === 'purchase' ? 'supplierId' : 'customerId',
+              beforePartner,
+              nextPartnerId ?? null,
+            )]),
+        ...(input.warehouseId === undefined
+          ? []
+          : [changedEntry('warehouseId', header.warehouse_id, input.warehouseId)]),
+        ...(input.projectCode === undefined
+          ? []
+          : [changedEntry('projectCode', header.project_code, input.projectCode)]),
+        ...(input.settlementCode === undefined
+          ? []
+          : [changedEntry('settlementCode', header.settlement_code, input.settlementCode)]),
+        ...(input.customerOrderNo === undefined
+          ? []
+          : [changedEntry('customerOrderNo', header.customer_order_no ?? null, input.customerOrderNo)]),
         ...(kind === 'sales' && input.salesPartyCode !== undefined
-          ? [{ field: 'salesPartyCode', before: header.sales_party_code ?? null, after: input.salesPartyCode }]
+          ? [changedEntry('salesPartyCode', header.sales_party_code ?? null, input.salesPartyCode)]
           : []),
         ...(kind === 'purchase' && input.upstreamSalesOrderId !== undefined
-          ? [{ field: 'upstreamSalesOrderId', before: header.upstream_sales_order_id ?? null, after: input.upstreamSalesOrderId }]
+          ? [changedEntry(
+              'upstreamSalesOrderId',
+              header.upstream_sales_order_id ?? null,
+              input.upstreamSalesOrderId,
+            )]
           : []),
-        ...(input.contactPhone === undefined ? [] : [{ field: 'contactPhone', before: header.contact_phone, after: input.contactPhone }]),
+        ...(input.contactPhone === undefined
+          ? []
+          : [changedEntry('contactPhone', header.contact_phone, input.contactPhone)]),
+      ];
+      const lineDiff = input.lines === undefined || linesBefore === undefined
+        ? undefined
+        : orderLineChanges(linesBefore, input.lines);
+      const totalsBefore = {
+        discountAmount: num(header.discount_amount ?? 0),
+        totalQty: numberOrNull(header.total_qty),
+        taxIncludedTotal: numberOrNull(header.tax_included_total),
+        taxExcludedTotal: numberOrNull(header.tax_excluded_total),
+        taxTotal: numberOrNull(header.tax_total),
+        payableTotal: numberOrNull(header.payable_total),
+      };
+      const lineEntries: (ChangeEntry | undefined)[] = [
+        ...(lineDiff === undefined
+          ? []
+          : [{ field: 'lines', before: lineDiff.before, after: lineDiff.after }]),
+        ...(linesBefore === undefined || input.lines === undefined
+          ? []
+          : [changedEntry('lineCount', linesBefore.length, input.lines.length)]),
+        ...(changedEntry('totalQty', totalsBefore.totalQty, totals.totalQty) === undefined
+          ? []
+          : [changedEntry('totalQty', totalsBefore.totalQty, totals.totalQty)]),
+        ...(changedEntry(
+          'taxIncludedTotal',
+          totalsBefore.taxIncludedTotal,
+          totals.taxIncludedTotal,
+        ) === undefined
+          ? []
+          : [changedEntry('taxIncludedTotal', totalsBefore.taxIncludedTotal, totals.taxIncludedTotal)]),
+        ...(changedEntry(
+          'taxExcludedTotal',
+          totalsBefore.taxExcludedTotal,
+          totals.taxExcludedTotal,
+        ) === undefined
+          ? []
+          : [changedEntry('taxExcludedTotal', totalsBefore.taxExcludedTotal, totals.taxExcludedTotal)]),
+        ...(changedEntry('taxTotal', totalsBefore.taxTotal, totals.taxTotal) === undefined
+          ? []
+          : [changedEntry('taxTotal', totalsBefore.taxTotal, totals.taxTotal)]),
+        ...(changedEntry('payableTotal', totalsBefore.payableTotal, totals.payableTotal) === undefined
+          ? []
+          : [changedEntry('payableTotal', totalsBefore.payableTotal, totals.payableTotal)]),
+        ...(changedEntry(
+          'discountAmount',
+          totalsBefore.discountAmount,
+          totals.discountAmount,
+        ) === undefined
+          ? []
+          : [changedEntry('discountAmount', totalsBefore.discountAmount, totals.discountAmount)]),
+      ];
+      const changed: ChangeEntry[] = [
+        ...headerChanges.filter((entry): entry is ChangeEntry => entry !== undefined),
+        ...lineEntries.filter((entry): entry is ChangeEntry => entry !== undefined),
         ...proxyChanges,
       ];
       await recordOperation(knex, actor, {
@@ -1867,6 +2625,13 @@ export class DatabaseOrderMutations implements OrderMutations {
         whitelist: [
           ...HEAD_WHITELIST,
           ...(kind === 'purchase' ? ['supplierId', 'upstreamSalesOrderId'] : ['customerId']),
+          'lineCount',
+          'lines',
+          'totalQty',
+          'taxIncludedTotal',
+          'taxExcludedTotal',
+          'taxTotal',
+          'payableTotal',
           HANDLER_PROXY_FIELD,
         ],
         sensitiveFields: SENSITIVE_FIELDS,
@@ -1932,7 +2697,7 @@ export class DatabaseOrderMutations implements OrderMutations {
       if (header.status === 'cancelled') fail('not-copyable', id);
       const lines = await this.linesAsInputs(knex, kind, id);
       return await this.create(kind, {
-        partnerId: header.customer_id ?? '',
+        partnerId: header.customer_id ?? null,
         orderDate: input.orderDate ?? dayString(header.order_date),
         remark: '',
         warehouseId: header.warehouse_id,
@@ -1972,18 +2737,67 @@ export class DatabaseOrderMutations implements OrderMutations {
     }));
   }
 
-  public async submit(kind: OrderKind, id: string, byUserId: string, requestId: string): Promise<OrderRecord> {
+  public async submit(
+    kind: OrderKind,
+    id: string,
+    byUserId: string,
+    requestId: string,
+    customerConfirmation?: CustomerConfirmationInput,
+  ): Promise<OrderRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, kind, id);
       if (header.status !== 'draft') return fail('not-draft');
+      const confirmation = kind === 'sales' && customerConfirmation !== undefined
+        ? parseCustomerConfirmation(customerConfirmation)
+        : undefined;
+
+      // 提交全量校验：往来单位、明细、金额、仓库、字典、经办人、上游销售订单。
+      const partnerId = normalizePartnerId(
+        kind === 'purchase' ? header.supplier_id : header.customer_id,
+      );
+      if (partnerId === null) return fail('partner-required');
+      await this.requirePartnerActive(knex, kind, partnerId);
+      if (kind === 'purchase') {
+        await this.requireUpstreamSalesOrder(knex, header.upstream_sales_order_id);
+      }
+      const lines = await this.linesAsInputs(knex, kind, id);
+      validateSubmitLines(lines);
+      await assertItemsActive(knex, lines.map((line) => line.itemId));
+      const amounts = computedAmounts(lines);
+      const totals = headerTotals(amounts, num(header.discount_amount ?? 0));
+      if (header.warehouse_id !== null && header.warehouse_id !== undefined) {
+        await this.requireWarehouseActive(knex, header.warehouse_id);
+      }
+      await assertOrderDicts(tx, header.settlement_code, header.project_code, true);
+      if (kind === 'sales') await assertSalesPartyCode(tx, header.sales_party_code, true);
+      if (header.handler_user_id !== null && header.handler_user_id !== undefined) {
+        await requireActivePerson(knex, header.handler_user_id);
+      }
+
       const at = new Date();
       await knex(CONFIG[kind].headerTable).where({ id }).update({
         status: 'ordered',
         submitted_at: at,
         updated_at: at,
+        discount_amount: totals.discountAmount,
+        total_qty: totals.totalQty,
+        tax_included_total: totals.taxIncludedTotal,
+        tax_excluded_total: totals.taxExcludedTotal,
+        tax_total: totals.taxTotal,
+        payable_total: totals.payableTotal,
+        latest_delivery_date: latestOf(lines),
+        ...(confirmation === undefined
+          ? {}
+          : {
+              customer_confirmed_at: confirmation.confirmedAt,
+              customer_confirm_method: confirmation.method,
+              customer_confirm_note: confirmation.note,
+              customer_confirmed_by_id: byUserId,
+            }),
       });
-      await recordOperation(knex, await operationActor(knex, byUserId), {
+      const actor = await operationActor(knex, byUserId);
+      await recordOperation(knex, actor, {
         docType: kind === 'purchase' ? 'purchaseOrders' : 'salesOrders',
         docId: id,
         docNo: header.order_no,
@@ -1998,7 +2812,166 @@ export class DatabaseOrderMutations implements OrderMutations {
         whitelist: STATUS_WHITELIST,
         sensitiveFields: [],
       });
+      if (confirmation !== undefined) {
+        const beforeFiles = await confirmationFileNames(knex, id);
+        await this.docFiles.syncCategory(
+          knex, 'sales_order', id, 'customer_confirmation', confirmation.fileIds, byUserId,
+        );
+        const afterFiles = await confirmationFileNames(knex, id);
+        await recordOperation(knex, actor, {
+          docType: 'salesOrders',
+          docId: id,
+          docNo: header.order_no,
+          action: 'registerCustomerConfirm',
+          changeSummary: {
+            changed: confirmationChanges(
+              { header, files: beforeFiles },
+              {
+                method: confirmation.method,
+                confirmedAt: confirmation.confirmedAt.toISOString(),
+                note: confirmation.note,
+                files: afterFiles,
+              },
+            ),
+          },
+          requestId,
+          whitelist: CUSTOMER_CONFIRM_WHITELIST,
+          sensitiveFields: [],
+        });
+      }
       return await this.detailIn(knex, kind, id);
+    });
+  }
+
+  /** R-134：登记或修改客户确认；凭据只动 customer_confirmation 类别的附件。 */
+  public async recordCustomerConfirmation(
+    kind: OrderKind,
+    id: string,
+    input: CustomerConfirmationInput,
+    byUserId: string,
+    requestId: string,
+  ): Promise<OrderRecord> {
+    if (kind !== 'sales') return fail('customer-confirm-invalid', 'kind');
+    return await this.inTransaction(undefined, async (tx) => {
+      const knex = await this.knex(tx);
+      const header = await this.requireHeader(knex, 'sales', id);
+      const parsed = parseCustomerConfirmation(input);
+      const beforeFiles = await confirmationFileNames(knex, id);
+      await knex('sales_orders').where({ id }).update({
+        customer_confirmed_at: parsed.confirmedAt,
+        customer_confirm_method: parsed.method,
+        customer_confirm_note: parsed.note,
+        customer_confirmed_by_id: byUserId,
+        updated_at: new Date(),
+      });
+      await this.docFiles.syncCategory(
+        knex, 'sales_order', id, 'customer_confirmation', parsed.fileIds, byUserId,
+      );
+      const afterFiles = await confirmationFileNames(knex, id);
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: 'salesOrders',
+        docId: id,
+        docNo: header.order_no,
+        action: 'registerCustomerConfirm',
+        changeSummary: {
+          changed: confirmationChanges(
+            { header, files: beforeFiles },
+            {
+              method: parsed.method,
+              confirmedAt: parsed.confirmedAt.toISOString(),
+              note: parsed.note,
+              files: afterFiles,
+            },
+          ),
+        },
+        requestId,
+        whitelist: CUSTOMER_CONFIRM_WHITELIST,
+        sensitiveFields: [],
+      });
+      return await this.detailIn(knex, 'sales', id);
+    });
+  }
+
+  /** R-134：清除客户确认，必须带原因；四个字段与凭据类别一起清空。 */
+  public async clearCustomerConfirmation(
+    kind: OrderKind,
+    id: string,
+    reason: string,
+    byUserId: string,
+    requestId: string,
+  ): Promise<OrderRecord> {
+    if (kind !== 'sales') return fail('customer-confirm-invalid', 'kind');
+    return await this.inTransaction(undefined, async (tx) => {
+      const knex = await this.knex(tx);
+      const header = await this.requireHeader(knex, 'sales', id);
+      const trimmed = (reason ?? '').trim();
+      const beforeFiles = await confirmationFileNames(knex, id);
+      await knex('sales_orders').where({ id }).update({
+        customer_confirmed_at: null,
+        customer_confirm_method: null,
+        customer_confirm_note: null,
+        customer_confirmed_by_id: null,
+        updated_at: new Date(),
+      });
+      await this.docFiles.releaseCategory(knex, 'sales_order', id, 'customer_confirmation');
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: 'salesOrders',
+        docId: id,
+        docNo: header.order_no,
+        action: 'clearCustomerConfirm',
+        ...(trimmed === '' ? {} : { reason: trimmed }),
+        changeSummary: {
+          changed: confirmationChanges(
+            { header, files: beforeFiles },
+            { method: null, confirmedAt: null, note: null, files: [] },
+          ),
+        },
+        requestId,
+        whitelist: CUSTOMER_CONFIRM_WHITELIST,
+        sensitiveFields: [],
+      });
+      return await this.detailIn(knex, 'sales', id);
+    });
+  }
+
+  /** R-134：撤回提交；有评审或下游单据时拒绝并写明挡着的类别与单号。 */
+  public async withdrawSubmit(
+    kind: OrderKind,
+    id: string,
+    byUserId: string,
+    requestId: string,
+    reason: string,
+  ): Promise<OrderRecord> {
+    if (kind !== 'sales') return fail('customer-confirm-invalid', 'kind');
+    return await this.inTransaction(undefined, async (tx) => {
+      const knex = await this.knex(tx);
+      const header = await this.requireHeader(knex, 'sales', id);
+      if (header.status !== 'ordered') return fail('not-submitted', header.status);
+      const blockers = await withdrawalBlockers(knex, id);
+      if (blockers.length > 0) return fail('withdraw-blocked', undefined, undefined, blockers);
+      const trimmed = (reason ?? '').trim();
+      await knex('sales_orders').where({ id }).update({
+        status: 'draft',
+        submitted_at: null,
+        updated_at: new Date(),
+      });
+      await recordOperation(knex, await operationActor(knex, byUserId), {
+        docType: 'salesOrders',
+        docId: id,
+        docNo: header.order_no,
+        action: 'withdrawSubmit',
+        ...(trimmed === '' ? {} : { reason: trimmed }),
+        changeSummary: {
+          changed: [
+            { field: 'status', before: 'ordered', after: 'draft' },
+            { field: 'submittedAt', before: iso(header.submitted_at), after: null },
+          ],
+        },
+        requestId,
+        whitelist: STATUS_WHITELIST,
+        sensitiveFields: [],
+      });
+      return await this.detailIn(knex, 'sales', id);
     });
   }
 
@@ -2039,6 +3012,40 @@ export class DatabaseOrderMutations implements OrderMutations {
         whitelist: ['status'],
         sensitiveFields: [],
       });
+      // R-021 补记：由请购单转出的采购订单取消后，同一事务里把请购单退回可再转。
+      if (kind === 'purchase' && header.purchase_request_id !== null) {
+        const request = await knex<{
+          id: string; doc_no: string; status: string; converted_order_id: string | null;
+        }>('purchase_requests')
+          .select('id', 'doc_no', 'status', 'converted_order_id')
+          .where({ id: header.purchase_request_id })
+          .forUpdate()
+          .first();
+        if (request !== undefined && request.converted_order_id === id) {
+          await knex('purchase_requests').where({ id: request.id }).update({
+            status: 'approved',
+            converted_order_id: null,
+            updated_at: new Date(),
+          });
+          const note = `采购订单 ${header.order_no} 已取消，退回可再转`;
+          await recordOperation(knex, await operationActor(knex, byUserId), {
+            docType: 'purchaseRequests',
+            docId: request.id,
+            docNo: request.doc_no,
+            action: 'cancelConvert',
+            reason: reason === undefined || reason.trim() === '' ? note : `${note}（${reason}）`,
+            changeSummary: {
+              changed: [
+                { field: 'status', before: request.status, after: 'approved' },
+                { field: 'convertedOrderId', before: id, after: null },
+              ],
+            },
+            requestId,
+            whitelist: ['status', 'convertedOrderId'],
+            sensitiveFields: [],
+          });
+        }
+      }
       return await this.detailIn(knex, kind, id);
     });
   }

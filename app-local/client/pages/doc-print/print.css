@@ -54,6 +54,39 @@
 }
 
 @media print {
+  /* G25：只在打印单据时收起应用外壳，并解除外壳的固定高度与滚动裁剪，
+     否则 Chromium 会把整页内容压进一页、外壳（顶栏 / 侧栏 / 水印）也跟着印出来。 */
+  html:has(.doc-print-page),
+  body:has(.doc-print-page) {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  body:has(.doc-print-page) [data-slot='sidebar-wrapper'] {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  body:has(.doc-print-page) [data-slot='sidebar'],
+  body:has(.doc-print-page) header:not(.customer-print-header),
+  body:has(.doc-print-page) [data-slot='toast-portal'],
+  body:has(.doc-print-page) main > svg {
+    display: none !important;
+  }
+
+  body:has(.doc-print-page) main {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body:has(.doc-print-page) [data-testid='app-main-scroll'] {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
   [data-print-hide] {
     display: none !important;
   }

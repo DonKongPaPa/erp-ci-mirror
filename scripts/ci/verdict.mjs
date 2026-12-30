@@ -33,6 +33,7 @@ const REPO_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..
 // 否则 unit 档会因为「没跑 build」而被判失败。
 const STAGE_PLANS = {
   fast: ['lint', 'component-check', 'test'],
+  pr: ['lint', 'component-check', 'test'],
   docs: ['test', 'evidence', 'compliance'],
   unit: ['lint', 'typecheck', 'component-check', 'test'],
   beta: ['lint', 'typecheck', 'component-check', 'test', 'build', 'e2e'],
@@ -46,6 +47,8 @@ function parseArgs(argv) {
     // R-058 第二片：beta 继承上游单测线判据所需的输入。
     upstreamUnit: null, upstreamArtifact: null, expectCommit: null,
     checkUpstream: false, summaryOut: null,
+    // R-148：档位与选测/风险组只读字段（旧字段含义不变）。
+    profile: null, selection: null, riskGroups: null, testReport: null,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
@@ -61,6 +64,13 @@ function parseArgs(argv) {
     else if (flag === '--check-upstream') options.checkUpstream = true;
     // 单测线上传的「必要摘要」：verdict.json 的紧凑子集，beta 不必拖整份报告。
     else if (flag === '--summary-out') options.summaryOut = argv[++index];
+    else if (flag === '--profile') options.profile = argv[++index];
+    else if (flag === '--selection') options.selection = argv[++index];
+    else if (flag === '--test-report') options.testReport = argv[++index];
+    else if (flag === '--risk-groups') {
+      const raw = argv[++index] ?? '';
+      options.riskGroups = raw.split(',').map((item) => item.trim()).filter(Boolean);
+    }
     else if (flag === '--result') {
       // --result lint=passed:1200  或  --result test=failed:8400
       const [name, encoded] = argv[++index].split('=');
@@ -157,6 +167,48 @@ function readUpstreamUnit(file, expectedCommit) {
   };
 }
 
+/** R-148：把选测器写出的 selected-tests.json 收成判据里的只读字段。 */
+function readSelection(file) {
+  if (!file) return null;
+  try {
+    const data = JSON.parse(readFileSync(resolveEvidencePath(file), 'utf8'));
+    const changedFiles = Array.isArray(data.changed) ? data.changed : [];
+    const selectedFiles = Array.isArray(data.tests) ? data.tests : [];
+    return { changedFiles, selectedFiles };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * R-148：selectedTests 是 selectedFiles 里的用例数。跑完后从测试报告（默认 .ci/vitest.json）
+ * 按选中文件路径筛出对应条目、累加 assertionResults；报告读不到或一个选中文件都对不上记 -1，
+ * 没有选中文件记 0。
+ */
+function countSelectedTests(selectedFiles, reportFile) {
+  if (!Array.isArray(selectedFiles) || selectedFiles.length === 0) return 0;
+  let report;
+  try {
+    report = JSON.parse(readFileSync(reportFile, 'utf8'));
+  } catch {
+    return -1;
+  }
+  const entries = Array.isArray(report.testResults) ? report.testResults : [];
+  const normalize = (value) => String(value ?? '').split(path.sep).join('/');
+  let matched = 0;
+  let total = 0;
+  for (const entry of entries) {
+    const name = normalize(entry.name);
+    const hit = selectedFiles.some(
+      (file) => name === file || name.endsWith(`/${file}`),
+    );
+    if (!hit) continue;
+    matched += 1;
+    total += Array.isArray(entry.assertionResults) ? entry.assertionResults.length : 0;
+  }
+  return matched === 0 ? -1 : total;
+}
+
 const options = parseArgs(process.argv.slice(2));
 
 // 核对模式：只判证据，不写判据。gate.sh 在决定是否跳过单测阶段前调用它。
@@ -175,6 +227,8 @@ const inherited = Boolean(upstream?.acceptable);
 // 传了证据却核不过：宁可整份判据变红，也不许「证据不可用却被记成通过」。
 const upstreamRejected = Boolean(options.upstreamUnit && !inherited);
 const skipped = new Set(options.skip);
+const selection = readSelection(options.selection);
+const testReportFile = options.testReport ?? path.join(REPO_ROOT, '.ci/vitest.json');
 
 const stages = (STAGE_PLANS[options.stage] ?? STAGE_PLANS.unit)
   .filter((name) => !skipped.has(name))
@@ -228,6 +282,7 @@ const verdict = {
   // 工作区不干净时明确标出来：这份 verdict 对应的不是提交本身。
   dirty: git('status', '--porcelain').length > 0,
   stage: options.stage,
+  profile: options.profile ?? options.stage,
   generatedAt: new Date().toISOString(),
   // CI 环境信息尽量带上，便于判断是本机还是 Actions 跑出来的。
   runner: {
@@ -241,6 +296,16 @@ const verdict = {
   },
   stages,
   tests,
+  // R-148：只读字段；旧字段含义不变。selectedFiles 是选中测试文件的相对路径清单；
+  // selectedTests 是这些文件里的用例数（从测试报告汇总；取不到记 -1；没有选中文件记 0）。
+  ...(selection
+    ? {
+        changedFiles: selection.changedFiles,
+        selectedFiles: selection.selectedFiles,
+        selectedTests: countSelectedTests(selection.selectedFiles, testReportFile),
+      }
+    : {}),
+  riskGroups: options.riskGroups ?? [],
   // R-058 第二片：单测证据来自上游产物时，如实写明哪个产物、哪个提交、哪个档位。
   // 没有继承时这个字段完全不出现，本地行为与旧版逐字节一致。
   ...(inherited

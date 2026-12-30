@@ -4,6 +4,8 @@
  * 页签显隐由 order-detail 按会话已有的读动作决定，这里不判权限。
  */
 
+import { useListData } from '#hooks/use-list-data';
+
 export type SalesLedgerTab =
   | 'outbound'
   | 'invoice'
@@ -58,6 +60,7 @@ export interface SalesFinanceRow {
   readonly status: string;
   readonly customer?: { readonly id: string; readonly name: string } | null;
   readonly totalAmount?: number;
+  readonly isRefund?: boolean;
 }
 
 export interface SalesReturnRow {
@@ -69,3 +72,29 @@ export interface SalesReturnRow {
 }
 
 export type SalesLedgerRow = SalesOutboundRow | SalesFinanceRow | SalesReturnRow;
+
+
+export interface SalesIssueDocResponse {
+  readonly docNo: string | null;
+}
+
+/**
+ * 小修片 A 第 5 条：销售订单详情「打印出库单」入口的出库单号。
+ * 销售没有 inventory.stockView，读取走只回 docNo 的窄读端点（认既有的 docPrintSalesIssue.print）；
+ * 没有已过账销售出库单时端点回 null，入口不画。
+ */
+export function useSalesIssueDoc(
+  orderId: string,
+  enabled: boolean,
+): string | undefined {
+  const path = orderId === ''
+    ? ''
+    : `doc-print/sales-issue-doc/${encodeURIComponent(orderId)}`;
+  const lookup = useListData<SalesIssueDocResponse>(path, {
+    active: enabled && path !== '',
+    keepPreviousData: false,
+    retry: 1,
+  });
+  const docNo = lookup.data?.docNo;
+  return typeof docNo === 'string' && docNo !== '' ? docNo : undefined;
+}

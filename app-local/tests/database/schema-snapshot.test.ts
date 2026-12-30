@@ -37,6 +37,8 @@ const BUSINESS_TABLES = [
   'employeeChanges', 'employees', 'expenseRecordLines', 'expenseRecords',
   'financeRequestDocs', 'financeRequestLines', 'fqcFeedbackFiles', 'fqcFeedbackReminders',
   'fqcMessages', 'fqcRoutingRules', 'fqcScreeningReviews', 'fqcScreenings',
+  // R-001 S1：迁移 202612230005_wechat_groups 新建的两张表。
+  'fqcWechatGroupChanges', 'fqcWechatGroups',
   'fqcTickets', 'incomeRecordLines', 'incomeRecords', 'inspectionLines',
   'inspectionOrders', 'invoiceReceiptRecordLines', 'invoiceReceiptRecords',
   'itemCategories', 'items', 'jobGrades',

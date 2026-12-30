@@ -18,6 +18,11 @@ import { Button } from '#components/ui/button';
 import { Card, CardContent } from '#components/ui/card';
 
 import { DEFAULT_REMINDER_DAYS, REMINDER_TABS, type ReminderTab } from './dashboard-config.js';
+import {
+  reminderRowLinkable,
+  reminderTabListHref,
+  useHomeReminderAccess,
+} from './reminder-links.js';
 import type { WidgetProps } from './widgets.js';
 
 interface ReminderRow {
@@ -40,9 +45,10 @@ const SETTING_KEY: Partial<Record<ReminderTab, string>> = {
 
 /** 每个页签的空态给一个带图标的入口（R-093 第 1 节第 6 条），不用一句灰字打发。 */
 const TAB_META: Readonly<
-  Record<ReminderTab, { readonly icon: LucideIcon; readonly href: string }>
+  Record<ReminderTab, { readonly icon: LucideIcon; readonly href?: string }>
 > = {
-  delivery: { icon: Truck, href: '/sales-orders' },
+  // D-217：订单交付 / 退还提醒的入口按权限算，不写死在这里。
+  delivery: { icon: Truck },
   tasks: { icon: ListTodo, href: '/approvals/tasks' },
   production: { icon: PackageCheck, href: '/work-orders' },
   workOrders: { icon: ClipboardList, href: '/work-orders' },
@@ -51,7 +57,7 @@ const TAB_META: Readonly<
   // 列里也没有剩余天数，暂不拼筛选参数（另开一片扩它的契约）。
   expiring: { icon: CalendarClock, href: '/batch-query' },
   expired: { icon: CalendarClock, href: '/batch-query' },
-  returns: { icon: RotateCcw, href: '/purchase-orders' },
+  returns: { icon: RotateCcw },
 };
 
 /**
@@ -64,6 +70,7 @@ export function ReminderTabsWidget({
 }: WidgetProps): ReactElement {
   const { t } = useTranslation();
   const api = useApiClient();
+  const linkAccess = useHomeReminderAccess();
   const [tab, setTab] = useState<ReminderTab>('delivery');
   // 用户在本块里选的天数是覆盖；三组设置天数按页签分开记（照 delivery-reminders 的模式），
   // 都没读到才跟随账户偏好，再退回默认（不用 effect 同步状态）。
@@ -135,6 +142,9 @@ export function ReminderTabsWidget({
   const error = current ? result.error : undefined;
   const loading = !current;
   const Icon = TAB_META[tab].icon;
+  const listHref = tab === 'delivery' || tab === 'returns'
+    ? reminderTabListHref(tab, linkAccess)
+    : TAB_META[tab].href;
   const dayOptions = [...new Set([...DAYS, days])].sort((a, b) => a - b);
 
   return (
@@ -197,27 +207,23 @@ export function ReminderTabsWidget({
                   ? t('dashboard.reminderTabs.noDataSourceHint')
                   : t('dashboard.reminderTabs.emptyNext')}
               </p>
-              <Button
-                variant='outline'
-                nativeButton={false}
-                render={<Link to={TAB_META[tab].href} />}
-              >
-                <Icon data-icon='inline-start' />
-                {t('dashboard.reminderTabs.open')}
-              </Button>
+              {listHref === undefined ? null : (
+                <Button
+                  variant='outline'
+                  nativeButton={false}
+                  render={<Link to={listHref} />}
+                >
+                  <Icon data-icon='inline-start' />
+                  {t('dashboard.reminderTabs.open')}
+                </Button>
+              )}
             </li>
           ) : null}
           {!loading && items.length > 0
-            ? items.map((row) => (
-                <li
-                  key={`${tab}-${row.id}`}
-                  className='flex flex-wrap items-center justify-between gap-2 py-2'
-                >
-                  <Link
-                    to={row.href}
-                    aria-label={`${t('homeDelivery.open')} ${row.label}`}
-                    className='flex flex-wrap items-center gap-2 text-sm hover:underline'
-                  >
+            ? items.map((row) => {
+                const linkable = reminderRowLinkable(row.href, linkAccess);
+                const body = (
+                  <>
                     <span className='font-medium'>{row.label}</span>
                     {row.party ? (
                       <span className='text-muted-foreground'>{row.party}</span>
@@ -230,9 +236,29 @@ export function ReminderTabsWidget({
                           ? t('homeDelivery.dueToday')
                           : t('homeDelivery.overdueDays', { days: row.overdueDays })}
                     </span>
-                  </Link>
-                </li>
-              ))
+                  </>
+                );
+                return (
+                  <li
+                    key={`${tab}-${row.id}`}
+                    className='flex flex-wrap items-center justify-between gap-2 py-2'
+                  >
+                    {linkable ? (
+                      <Link
+                        to={row.href}
+                        aria-label={`${t('homeDelivery.open')} ${row.label}`}
+                        className='flex flex-wrap items-center gap-2 text-sm hover:underline'
+                      >
+                        {body}
+                      </Link>
+                    ) : (
+                      <span className='flex flex-wrap items-center gap-2 text-sm'>
+                        {body}
+                      </span>
+                    )}
+                  </li>
+                );
+              })
             : null}
         </ul>
       </CardContent>

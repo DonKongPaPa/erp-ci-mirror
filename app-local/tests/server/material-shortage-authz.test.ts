@@ -326,7 +326,9 @@ test('R-019 加片二 资源声明: 三张表无删除动作，动作清单与�
     JSON.parse(JSON.stringify((await authz.permissionSets.get(key))?.grants ?? [])) as Row[];
   const actionsFor = async (key: string): Promise<readonly string[]> => {
     const grants = (await grantsOf(key)).filter(
-      (entry) => (entry.resource as Row).id === 'materialShortages',
+      (entry) =>
+        (entry.resource as Row).type === 'composite' &&
+        (entry.resource as Row).id === 'materialShortages',
     );
     expect(grants.length, `${key} 缺缺料授权`).toBeGreaterThan(0);
     return grants.flatMap((grant) => (grant.actions as Row[]).map((action) => String(action.action)))

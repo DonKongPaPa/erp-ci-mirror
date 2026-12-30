@@ -7,6 +7,7 @@ import {
 import { expect } from 'vitest';
 
 import { createAppTest } from '../helpers/test-app.js';
+import type { Knex } from 'knex';
 import { createItem } from '../helpers/inventory.js';
 import {
   createDictEntry,
@@ -79,10 +80,25 @@ const upload = (session: TestSession): Promise<Response> => {
   });
 };
 
+/** 与报价单服务 today() 同口径的 Asia/Shanghai 自然日，偏移若干天；夹具不随真实日期过期。 */
+function shanghaiDay(offsetDays: number): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const part = (type: string): number =>
+    Number(parts.find((item) => item.type === type)?.value);
+  const day = new Date(Date.UTC(
+    part('year'), part('month') - 1, part('day') + offsetDays,
+  ));
+  const month = String(day.getUTCMonth() + 1).padStart(2, '0');
+  const date = String(day.getUTCDate()).padStart(2, '0');
+  return `${day.getUTCFullYear()}-${month}-${date}`;
+}
+
 function twoLines(items: readonly string[]): Row[] {
   return [
-    { itemId: items[0], qty: 5, price: 226, taxRate: 13, deliveryDate: '2026-12-02' },
-    { itemId: items[1], qty: 5, price: 226, taxRate: 13, deliveryDate: '2026-12-06' },
+    { itemId: items[0], qty: 5, price: 226, taxRate: 13, deliveryDate: shanghaiDay(5) },
+    { itemId: items[1], qty: 5, price: 226, taxRate: 13, deliveryDate: shanghaiDay(9) },
   ];
 }
 
@@ -94,11 +110,13 @@ test('正向：建草稿 → 确定 → 转一张草稿销售订单，行、合�
   const uploaded = await upload(seller);
   expect(uploaded.status, `上传附件失败：${await uploaded.clone().text()}`).toBe(201);
   const file = await jsonOf(uploaded);
+  const quoteDate = shanghaiDay(0);
+  const validUntil = shanghaiDay(30);
   const created = await seller.fetch(PATH, write({
     fileIds: [String(file.id)],
     customerId: customer.id,
-    quoteDate: '2026-11-27',
-    validUntil: '2026-12-27',
+    quoteDate,
+    validUntil,
     warehouseId: warehouse.id,
     contactName: '报价联系人',
     contactPhone: '000-0000',
@@ -112,7 +130,7 @@ test('正向：建草稿 → 确定 → 转一张草稿销售订单，行、合�
   const quote = await jsonOf(created);
   expect(String(quote.docNo), '单号走发号器 QT 前缀').toMatch(/^QT-\d{8}-\d{4,}$/u);
   expect(quote).toMatchObject({
-    quoteDate: '2026-11-27', validUntil: '2026-12-27', status: 'draft', expired: false,
+    quoteDate, validUntil, status: 'draft', expired: false,
     customerOrderNo: 'Q-CUST-1',
     totalQty: 10, taxIncludedTotal: 2260, taxExcludedTotal: 2000, taxTotal: 260,
     discountAmount: 0, payableTotal: 2260,
@@ -139,9 +157,10 @@ test('正向：建草稿 → 确定 → 转一张草稿销售订单，行、合�
   expect(quote.files, '前置：详情必须真的带回刚绑定的附件').toHaveLength(1);
   expect(quote.files![0]).toEqual({
     id: file.id, name: 'quote.pdf', contentType: 'application/pdf', size: 27,
+    category: null,
   });
   for (const attached of quote.files as Row[]) {
-    expect(Object.keys(attached).sort()).toEqual(['contentType', 'id', 'name', 'size']);
+    expect(Object.keys(attached).sort()).toEqual(['category', 'contentType', 'id', 'name', 'size']);
     expect(Object.keys(attached)).not.toContain('storageKey');
     expect(Object.keys(attached)).not.toContain('createdById');
   }
@@ -188,7 +207,7 @@ test('反向断言：未确定/已转都转不了；一张报价恰好一张订�
 }) => {
   const { seller, customer, warehouse, items } = await fixtures(testApp, connection);
   const base = {
-    customerId: customer.id, quoteDate: '2026-11-27', validUntil: '2026-12-27',
+    customerId: customer.id, quoteDate: shanghaiDay(0), validUntil: shanghaiDay(30),
     warehouseId: warehouse.id,
     // 六个合计的伪造值：服务端必须忽略并自己算。
     totalQty: 999, taxIncludedTotal: 1, taxExcludedTotal: 2, taxTotal: 3,
@@ -239,7 +258,7 @@ test('反向断言：未确定/已转都转不了；一张报价恰好一张订�
 test('并发转单：同时两次只有一次成功，库里仍只有一张销售订单', async ({ testApp, connection }) => {
   const { seller, customer, warehouse, items } = await fixtures(testApp, connection);
   const created = await seller.fetch(PATH, write({
-    customerId: customer.id, quoteDate: '2026-11-27',
+    customerId: customer.id, quoteDate: shanghaiDay(0),
     warehouseId: warehouse.id, lines: twoLines(items),
   }));
   expect(created.status).toBe(201);
@@ -257,13 +276,13 @@ test('拒绝路径：有效期、优惠、只给未税单价、空明细确定�
   testApp, connection,
 }) => {
   const { seller, customer, warehouse, items } = await fixtures(testApp, connection);
-  const base = { customerId: customer.id, quoteDate: '2026-11-27', warehouseId: warehouse.id };
+  const base = { customerId: customer.id, quoteDate: shanghaiDay(0), warehouseId: warehouse.id };
   const reject = async (body: Row, reason: string, status = 422): Promise<void> => {
     const response = await seller.fetch(PATH, write({ ...base, lines: twoLines(items), ...body }));
     expect(response.status, `${reason}: ${await response.clone().text()}`).toBe(status);
     expect((await jsonOf(response)).error?.reason).toBe(reason);
   };
-  await reject({ validUntil: '2026-11-26' }, 'QUOTATION_VALIDITY_INVALID');
+  await reject({ validUntil: shanghaiDay(-1) }, 'QUOTATION_VALIDITY_INVALID');
   await reject({ lines: twoLines(items), discountAmount: 3000 }, 'QUOTATION_DISCOUNT_INVALID');
   await reject({ lines: [{ itemId: items[0], qty: 5, taxExcludedPrice: 100 }] }, 'QUOTATION_LINE_INVALID');
 
@@ -303,8 +322,10 @@ test('有效期已过不拦，只回 expired；列表按状态/客户/项目/有
   const { seller, sellerId, customer, warehouse, items, settlementCode } =
     await fixtures(testApp, connection);
   await createDictEntry(connection, 'project', 'Q-FILTER');
+  const quoteDate = shanghaiDay(-2);
+  const validUntil = shanghaiDay(-1);
   const expired = await seller.fetch(PATH, write({
-    customerId: customer.id, quoteDate: '2026-01-01', validUntil: '2026-01-02',
+    customerId: customer.id, quoteDate, validUntil,
     warehouseId: warehouse.id, projectCode: 'Q-FILTER', settlementCode,
     handlerUserId: sellerId, remark: '列表备注',
     customerOrderNo: 'Q-UNIQUE-42', lines: twoLines(items),
@@ -327,7 +348,7 @@ test('有效期已过不拦，只回 expired；列表按状态/客户/项目/有
   expect(quote.remark).toBe('列表备注');
   const list = await jsonOf(await seller.fetch(
     `${PATH}?status=draft&customerId=${String(customer.id)}&projectCode=Q-FILTER`
-    + '&validFrom=2026-01-01&validTo=2026-01-02&q=Q-UNIQUE-42'
+    + `&validFrom=${quoteDate}&validTo=${validUntil}&q=Q-UNIQUE-42`
     + `&handlerUserId=${sellerId}&itemId=${items[0]}&settlementCode=${settlementCode}`
     + '&page=1&pageSize=5', get(),
   ));
@@ -363,4 +384,312 @@ test('有效期已过不拦，只回 expired；列表按状态/客户/项目/有
   expect(cleared.remark).toBeNull();
   const none = await jsonOf(await seller.fetch(`${PATH}?status=converted`, get()));
   expect(none.items?.some((row) => String(row.id) === String(quote.id))).toBe(false);
+}, TIMEOUT);
+
+async function errorOf(response: Response): Promise<Row> {
+  return (await jsonOf(response)).error as unknown as Row;
+}
+
+test('R-135 待定行：建草稿与改单都落库；详情与 itemSummary 显示品名说明；按物料筛选不命中', async ({
+  testApp, connection,
+}) => {
+  const { seller, customer, items } = await fixtures(testApp, connection);
+  const pendingName = '按图定制法兰';
+  const created = await seller.fetch(PATH, write({
+    customerId: customer.id,
+    quoteDate: '2026-12-21',
+    lines: [
+      { pendingItemName: `  ${pendingName}  `, qty: 20, deliveryDate: '2026-12-30' },
+      { pendingItemName: pendingName, qty: 1, deliveryDate: '2026-12-31' },
+    ],
+  }));
+  expect(created.status, `建待定报价单失败：${await created.clone().text()}`).toBe(201);
+  const quote = await jsonOf(created);
+  const id = String(quote.id);
+  const storedLines = await connection.repository<Row>('quotationLines')
+    .findMany({ filter: { quotationId: id } });
+  expect(storedLines).toHaveLength(2);
+  for (const line of storedLines) {
+    expect(line.itemId ?? null, '待定行的 item_id 落库为空').toBeNull();
+    expect(line.pendingItemName, '品名说明去首尾空白后落库').toBe(pendingName);
+  }
+
+  const detail = await jsonOf(await seller.fetch(`${PATH}/${id}`, get()));
+  expect(detail.lines).toHaveLength(2);
+  for (const line of detail.lines as Row[]) {
+    expect(line).toMatchObject({
+      itemId: null,
+      pendingItemName: pendingName,
+      item: null,
+      qty: expect.any(Number),
+    });
+    expect(line.deliveryDate).toEqual(expect.any(String));
+  }
+
+  const draft = await jsonOf(await seller.fetch(PATH, write({
+    customerId: customer.id,
+    quoteDate: '2026-12-21',
+    lines: [{ itemId: items[0], qty: 2, price: 10, taxRate: 13 }],
+  })));
+  const draftId = String(draft.id);
+  const patched = await seller.fetch(`${PATH}/${draftId}`, write({
+    lines: [
+      { itemId: items[0], qty: 2, price: 10, taxRate: 13 },
+      { pendingItemName: '按图定制的轴', qty: 5, deliveryDate: '2027-01-05' },
+    ],
+  }, 'PATCH'));
+  expect(patched.status, `改单成待定行失败：${await patched.clone().text()}`).toBe(200);
+  const patchedBody = await jsonOf(patched);
+  expect(patchedBody.lines).toHaveLength(2);
+  const storedPatched = await connection.repository<Row>('quotationLines')
+    .findMany({ filter: { quotationId: draftId } });
+  expect(storedPatched
+    .filter((line) => line.itemId === null || line.itemId === undefined)
+    .map((line) => line.pendingItemName)).toEqual(['按图定制的轴']);
+
+  const list = await jsonOf(await seller.fetch(
+    `${PATH}?q=${encodeURIComponent(String(quote.docNo))}&page=1&pageSize=20`, get(),
+  ));
+  const listed = (list.items as Row[]).find((row) => String(row.id) === id)!;
+  expect(listed.itemSummary).toEqual([
+    { code: '', name: pendingName, spec: null, unitCode: '' },
+  ]);
+  expect((detail.lines as Row[]).every((line) => line.item === null)).toBe(true);
+
+  const byItem = await jsonOf(await seller.fetch(
+    `${PATH}?itemId=${items[0]}&page=1&pageSize=50`, get(),
+  ));
+  const filteredIds = (byItem.items as Row[]).map((row) => String(row.id));
+  expect(filteredIds, '带该物料的报价单命中').toContain(draftId);
+  expect(filteredIds, '只有待定行的报价单不被物料筛选命中').not.toContain(id);
+}, TIMEOUT);
+
+test('R-135 明细二选一：建单与改单两条路径都拒非法行，错误码与提示一致', async ({
+  testApp, connection,
+}) => {
+  const { seller, customer, items } = await fixtures(testApp, connection);
+  const base = { customerId: customer.id, quoteDate: '2026-12-21' };
+  const created = await seller.fetch(PATH, write({
+    ...base,
+    lines: [{ itemId: items[0], qty: 1, price: 10, taxRate: 13 }],
+  }));
+  expect(created.status).toBe(201);
+  const draftId = String((await jsonOf(created)).id);
+  const send = async (
+    method: 'POST' | 'PATCH',
+    lines: Row[],
+  ): Promise<Response> => method === 'POST'
+    ? await seller.fetch(PATH, write({ ...base, lines }))
+    : await seller.fetch(`${PATH}/${draftId}`, write({ lines }, 'PATCH'));
+
+  for (const method of ['POST', 'PATCH'] as const) {
+    const label = method === 'POST' ? '建单' : '改单';
+    const both = await send(method, [
+      { itemId: items[0], pendingItemName: '同时给了', qty: 1 },
+    ]);
+    expect(both.status, `${label} 两者都有：${await both.clone().text()}`).toBe(422);
+    const bothError = await errorOf(both);
+    expect(bothError.reason).toBe('QUOTATION_LINE_ITEM_CONFLICT');
+    expect(String((bothError.localizedMessage as Row | undefined)?.message ?? ''))
+      .toBe('第 1 行：物料和品名说明只能填一个。');
+
+    const neither = await send(method, [
+      { itemId: items[0], qty: 1 },
+      { qty: 2 },
+    ]);
+    expect(neither.status, `${label} 两者都没有：${await neither.clone().text()}`).toBe(422);
+    const neitherError = await errorOf(neither);
+    expect(neitherError.reason).toBe('QUOTATION_LINE_INVALID');
+    expect(String((neitherError.localizedMessage as Row | undefined)?.message ?? ''))
+      .toBe('第 2 行：请选物料，或填品名说明。');
+
+    for (const pendingItemName of ['   ', 'x'.repeat(101)]) {
+      const bad = await send(method, [{ pendingItemName, qty: 1 }]);
+      expect(bad.status, `${label} 品名说明不合法：${await bad.clone().text()}`).toBe(400);
+      expect((await errorOf(bad)).reason).toBe('INVALID_INPUT');
+    }
+
+    const duplicate = await send(method, [
+      { itemId: items[0], qty: 1 },
+      { itemId: items[0], qty: 2 },
+    ]);
+    expect(duplicate.status, `${label} 同物料重复：${await duplicate.clone().text()}`).toBe(422);
+    expect((await errorOf(duplicate)).reason).toBe('QUOTATION_LINE_INVALID');
+  }
+
+  const detail = await jsonOf(await seller.fetch(`${PATH}/${draftId}`, get()));
+  expect(detail.lines).toHaveLength(1);
+  expect((detail.lines as Row[])[0]!.itemId).toBe(items[0]);
+}, TIMEOUT);
+
+test('R-135 确认拦截：待定行被拒并说清第几行；换成物料后确认成功', async ({
+  testApp, connection,
+}) => {
+  const { seller, customer, items } = await fixtures(testApp, connection);
+  const created = await seller.fetch(PATH, write({
+    customerId: customer.id,
+    quoteDate: '2026-12-21',
+    lines: [
+      { itemId: items[0], qty: 5, price: 10, taxRate: 13 },
+      { pendingItemName: '待定成品', qty: 20, deliveryDate: '2027-01-10' },
+    ],
+  }));
+  expect(created.status).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  const detail = await jsonOf(await seller.fetch(`${PATH}/${id}`, get()));
+  const pendingRow = (detail.lines as Row[]).findIndex((line) => line.itemId === null) + 1;
+  expect(pendingRow, '前置：详情里有一条待定行').toBeGreaterThan(0);
+
+  const blocked = await seller.fetch(`${PATH}/${id}/confirm`, write());
+  expect(blocked.status, `确认应被拦：${await blocked.clone().text()}`).toBe(422);
+  const error = await errorOf(blocked);
+  expect(error.reason).toBe('QUOTATION_LINE_ITEM_PENDING');
+  expect(String((error.localizedMessage as Row | undefined)?.message ?? ''))
+    .toBe(`第 ${pendingRow} 行还没选物料，确认报价前要先选。`);
+  expect((await jsonOf(await seller.fetch(`${PATH}/${id}`, get()))).status).toBe('draft');
+
+  const replaced = await seller.fetch(`${PATH}/${id}`, write({
+    lines: [
+      { itemId: items[0], qty: 5, price: 10, taxRate: 13 },
+      { itemId: items[1], qty: 20, price: 20, taxRate: 13, deliveryDate: '2027-01-10' },
+    ],
+  }, 'PATCH'));
+  expect(replaced.status, `把待定行换成物料失败：${await replaced.clone().text()}`).toBe(200);
+  const confirmed = await seller.fetch(`${PATH}/${id}/confirm`, write());
+  expect(confirmed.status, `换成物料后确认失败：${await confirmed.clone().text()}`).toBe(200);
+  expect((await jsonOf(confirmed)).status).toBe('confirmed');
+}, TIMEOUT);
+
+test('R-135 转单保险：库内有待定行的已确认报价单被拒，且不生成销售订单', async ({
+  testApp, connection,
+}) => {
+  const { seller, customer } = await fixtures(testApp, connection);
+  const created = await seller.fetch(PATH, write({
+    customerId: customer.id,
+    quoteDate: '2026-12-21',
+    lines: [{ pendingItemName: '遗留待定行', qty: 1 }],
+  }));
+  expect(created.status).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  const knex = await connection.client<Knex>();
+  await knex('quotations').where({ id }).update({ status: 'confirmed' });
+
+  const refused = await seller.fetch(`${PATH}/${id}/create-sales-order`, write());
+  expect(refused.status, `带待定行的转单应被拒：${await refused.clone().text()}`).toBe(422);
+  expect((await errorOf(refused)).reason).toBe('QUOTATION_LINE_ITEM_PENDING');
+  expect(await connection.repository<Row>('salesOrders').count({ filter: { quotationId: id } })).toBe(0);
+}, TIMEOUT);
+
+test('R-135 报表：待定行的报价明细不报错，item 维度显示「—」', async ({
+  testApp, connection,
+}) => {
+  const { seller, customer } = await fixtures(testApp, connection);
+  const created = await seller.fetch(PATH, write({
+    customerId: customer.id,
+    quoteDate: '2026-12-21',
+    lines: [{ pendingItemName: '待定成品', qty: 3, price: 10 }],
+  }));
+  expect(created.status).toBe(201);
+  const response = await seller.fetch('/reports/quotation_detail/run', write({
+    filters: { customer: String(customer.id) }, dimensions: ['item'], measures: ['qty'],
+  }));
+  expect(response.status, `报表取数失败：${await response.clone().text()}`).toBe(200);
+  const body = await jsonOf(response);
+  const row = (body.items as Row[]).find((item) => Number(item.qty) === 3);
+  expect(row, '待定行的数量应出现在报价明细表里').toBeTruthy();
+  expect(row?.item, '待定行没有物料，item 维度显示「—」').toBe('—');
+}, TIMEOUT);
+
+test('小修片 A 4：转销售订单带报价单备注原文；备注为空就不带，附件不带', async ({
+  testApp, connection,
+}) => {
+  const { seller, customer, warehouse, items } = await fixtures(testApp, connection);
+  const uploaded = await upload(seller);
+  expect(uploaded.status, `上传附件失败：${await uploaded.clone().text()}`).toBe(201);
+  const file = await jsonOf(uploaded);
+
+  const convert = async (body: Row): Promise<Row> => {
+    const created = await seller.fetch(PATH, write({
+      customerId: customer.id, quoteDate: '2026-11-27', warehouseId: warehouse.id,
+      lines: twoLines(items), ...body,
+    }));
+    expect(created.status, `建报价单失败：${await created.clone().text()}`).toBe(201);
+    const id = String((await jsonOf(created)).id);
+    expect((await seller.fetch(`${PATH}/${id}/confirm`, write())).status).toBe(200);
+    const converted = await seller.fetch(`${PATH}/${id}/create-sales-order`, write());
+    expect(converted.status, `转单失败：${await converted.clone().text()}`).toBe(200);
+    const result = await jsonOf(converted);
+    return await jsonOf(await seller.fetch(`/sales-orders/${String(result.salesOrderId)}`, get()));
+  };
+
+  const original = '  图纸号 DEMO-DRAWING-001  \n第二行原文  ';
+  const withRemark = await convert({ remark: original, fileIds: [String(file.id)] });
+  expect(withRemark.remark).toBe(original);
+  expect((withRemark.files ?? [])).toEqual([]);
+
+  const empty = await convert({});
+  expect(empty.remark).toBe('');
+}, TIMEOUT);
+
+test('G16：转销售订单去掉备注里指向附件的话，附件仍不带，其余备注原样保留', async ({
+  testApp, connection,
+}) => {
+  const { seller, customer, warehouse, items } = await fixtures(testApp, connection);
+  const uploaded = await upload(seller);
+  expect(uploaded.status, `上传附件失败：${await uploaded.clone().text()}`).toBe(201);
+  const file = await jsonOf(uploaded);
+  const created = await seller.fetch(PATH, write({
+    customerId: customer.id, quoteDate: '2026-11-27', warehouseId: warehouse.id,
+    remark: '按图制作（见附件 demo-drawing.png），图纸号 DEMO-001',
+    fileIds: [String(file.id)],
+    lines: twoLines(items),
+  }));
+  expect(created.status, `建报价单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  expect((await seller.fetch(`${PATH}/${id}/confirm`, write())).status).toBe(200);
+  const converted = await seller.fetch(`${PATH}/${id}/create-sales-order`, write());
+  expect(converted.status, `转单失败：${await converted.clone().text()}`).toBe(200);
+  const result = await jsonOf(converted);
+  const order = await jsonOf(await seller.fetch(`/sales-orders/${String(result.salesOrderId)}`, get()));
+  expect(order.remark).toBe('按图制作，图纸号 DEMO-001');
+  expect(String(order.remark)).not.toContain('见附件');
+  expect(order.files ?? []).toEqual([]);
+}, TIMEOUT);
+
+test('G16：中文附件名转单后详情与客户打印数据都不再指向附件', async ({
+  testApp, connection,
+}) => {
+  const { seller, customer, warehouse, items } = await fixtures(testApp, connection);
+  const uploaded = await upload(seller);
+  expect(uploaded.status, `上传附件失败：${await uploaded.clone().text()}`).toBe(201);
+  const file = await jsonOf(uploaded);
+  const created = await seller.fetch(PATH, write({
+    customerId: customer.id, quoteDate: '2026-11-27', warehouseId: warehouse.id,
+    remark: '请按合同交付。见附件 报价明细.pdf（合成）',
+    fileIds: [String(file.id)],
+    lines: twoLines(items),
+  }));
+  expect(created.status, `建报价单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  expect((await seller.fetch(`${PATH}/${id}/confirm`, write())).status).toBe(200);
+  const converted = await seller.fetch(`${PATH}/${id}/create-sales-order`, write());
+  expect(converted.status, `转单失败：${await converted.clone().text()}`).toBe(200);
+  const result = await jsonOf(converted);
+  const salesOrderId = String(result.salesOrderId);
+  const order = await jsonOf(await seller.fetch(`/sales-orders/${salesOrderId}`, get()));
+  expect(order.remark).toBe('请按合同交付。');
+  expect(order.files ?? []).toEqual([]);
+
+  const printedRes = await seller.fetch(
+    `/doc-print/sales-order/${encodeURIComponent(salesOrderId)}`,
+    get(),
+  );
+  expect(printedRes.status, `客户打印取数失败：${await printedRes.clone().text()}`).toBe(200);
+  const printed = await jsonOf(printedRes);
+  expect(printed.remark).toBe('请按合同交付。');
+  for (const text of [String(order.remark), String(printed.remark)]) {
+    expect(text).not.toContain('见附件');
+    expect(text).not.toContain('报价明细.pdf');
+    expect(text).not.toContain('合成');
+  }
 }, TIMEOUT);

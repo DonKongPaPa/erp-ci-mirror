@@ -2,6 +2,9 @@ import { useTranslation } from '@nocobase/i18n/client';
 import { type ReactElement } from 'react';
 
 import { DetailFields } from '#components/erp/detail';
+import { CorrectionDetailList } from '#components/erp/correction-records';
+import type { CorrectionDetailResponse } from '#components/erp/correction-shared';
+import { useListData } from '#hooks/use-list-data';
 
 import type { ApprovalDetail } from './client.js';
 import { snapshotLabel } from './model.js';
@@ -19,13 +22,64 @@ export function SnapshotContent({
   const snapshot = round?.snapshot ?? {};
   return (
     <div data-testid='approval-snapshot'>
-      <DetailFields
-        layout='stack'
-        fields={Object.entries(snapshot).map(([key, value]) => ({
-          label: snapshotLabel(t, key),
-          value: textOf(value),
-        }))}
-      />
+      {detail.collectionName === 'documentCorrections' ? (
+        <CorrectionSnapshotDetails
+          detail={detail}
+          fallbackReason={textOf(snapshot.reason)}
+        />
+      ) : (
+        <DetailFields
+          layout='stack'
+          fields={Object.entries(snapshot).map(([key, value]) => ({
+            label: snapshotLabel(t, key),
+            value: textOf(value),
+          }))}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 更正审批：审批人看得到原因与每一行改前改后（取自更正申请，复用更正模块的字段标签表）。 */
+function CorrectionSnapshotDetails({
+  detail,
+  fallbackReason,
+}: {
+  readonly detail: ApprovalDetail;
+  readonly fallbackReason: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  const request = useListData<{ data: CorrectionDetailResponse }>(
+    `document-corrections/${encodeURIComponent(detail.dataKey)}`,
+    { active: detail.dataKey !== '' },
+  );
+  const item = request.data?.data;
+  const reason = item?.reason ?? fallbackReason;
+  return (
+    <div
+      data-testid='approval-correction-details'
+      className='flex min-w-0 flex-col gap-3 text-sm'
+    >
+      <div className='flex min-w-0 flex-col gap-1'>
+        <span className='font-medium'>
+          {t('documentCorrections.fields.reason')}
+        </span>
+        <span className='wrap-anywhere'>
+          {reason === '' ? (
+            <span className='text-muted-foreground'>—</span>
+          ) : (
+            reason
+          )}
+        </span>
+      </div>
+      {item !== undefined ? (
+        <div className='flex min-w-0 flex-col gap-1'>
+          <span className='font-medium'>
+            {t('documentCorrections.fields.details')}
+          </span>
+          <CorrectionDetailList details={item.details} />
+        </div>
+      ) : null}
     </div>
   );
 }

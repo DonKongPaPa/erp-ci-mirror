@@ -408,6 +408,7 @@ export default function StocktakingDetailPage(): ReactElement {
       </DocumentPage>
       <VoidReasonDialog
         open={voidingOpen}
+        reasonKind='stocktaking-cancel'
         summary={stock?.docNo ?? ''}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}

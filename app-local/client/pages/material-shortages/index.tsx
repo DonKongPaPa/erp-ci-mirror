@@ -21,6 +21,7 @@ import {
   skeletonRows,
 } from '#components/erp/list-skeleton';
 import { useEntityList } from '#components/erp/list-state';
+import { RecordCardShell } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { Button } from '#components/ui/button';
@@ -183,6 +184,7 @@ export default function ShortagesPage(): ReactElement {
       }
     >
       <DataTable<ShortageSummary>
+        rowLink={(row) => (skeleton ? undefined : `/material-shortages/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), voiding.can)
@@ -225,7 +227,13 @@ export default function ShortagesPage(): ReactElement {
                 </div>
               )
             : (row, card) => (
-                <article className='flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-sm'>
+                <RecordCardShell
+                  to={{
+                    pathname: `/material-shortages/${encodeURIComponent(row.original.id)}`,
+                    search: location.search,
+                  }}
+                  className='flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-sm'
+                >
                   <div className='flex items-start justify-between gap-2'>
                     <RecordLink
                       to={{
@@ -247,7 +255,7 @@ export default function ShortagesPage(): ReactElement {
                       {t('materialShortages.notProvided')}
                     </span>
                   </div>
-                </article>
+                </RecordCardShell>
               )
         }
         toolbar={() => (

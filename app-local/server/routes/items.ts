@@ -62,7 +62,7 @@ function csvCell(value: string): string {
   return /[",\r\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
-export type ItemsAction = 'view' | 'manage';
+export type ItemsAction = 'view' | 'create' | 'manage';
 export type ItemsContext = Context<AuthEnv & AuthorizationEnv>;
 export type ItemsDecision = AuthorizationDecision<CompositeResourceConditions>;
 
@@ -92,6 +92,7 @@ const RULE_STATUS: Readonly<
   'file-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'lookup-not-found': { status: 'NOT_FOUND' },
   'lookup-ambiguous': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'create-price-forbidden': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 
 /** 稳定的规则码；前端按 reason 分支，文案在 server/locales。 */
@@ -118,6 +119,7 @@ const REASON: Readonly<Record<ItemRuleCode, string>> = {
   'file-invalid': 'ITEM_FILE_INVALID',
   'lookup-not-found': 'ITEM_LOOKUP_NOT_FOUND',
   'lookup-ambiguous': 'ITEM_LOOKUP_AMBIGUOUS',
+  'create-price-forbidden': 'ITEM_CREATE_PRICE_FORBIDDEN',
 };
 
 const camelOf = (code: ItemRuleCode): string =>
@@ -179,6 +181,26 @@ export async function authorizeItems(
     throw new AuthorizationDeniedError(decision);
   }
   return decision;
+}
+
+/**
+ * POST /items 认 items.create 或 items.manage；返回调用方是否持有 manage（有 manage 才允许
+ * 请求体带两个基准价，只有 create 的账号带价格会被 handler 拒绝）。两者都没有时 403。
+ */
+export async function authorizeItemsCreate(
+  context: ItemsContext,
+): Promise<{ readonly canManage: boolean }> {
+  const manage = await context.get('authz').authorize({
+    resource: { type: 'composite', id: 'items' },
+    action: 'manage',
+  });
+  if (manage.effect !== 'deny') return { canManage: true };
+  const create = await context.get('authz').authorize({
+    resource: { type: 'composite', id: 'items' },
+    action: 'create',
+  });
+  if (create.effect !== 'deny') return { canManage: false };
+  throw new AuthorizationDeniedError(manage);
 }
 
 export type PriceAction = 'viewPurchasePrice' | 'viewSalesPrice';
@@ -294,7 +316,8 @@ export function missingItem(
 }
 
 /**
- * R-019 的四个物料端点：读给 `items.view`，写给 `items.manage`，没有删除。
+ * R-019 的四个物料端点：读给 `items.view`，新建给 `items.create` 或 `items.manage`，
+ * 其它写给 `items.manage`，没有删除。
  * 授权在 handler 第一行、进服务之前；非 root 撞码也先得 403。
  */
 
@@ -373,7 +396,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Items'],
         summary: 'Narrow item picker for searchable selects',
         description:
-          'Requires items.view. Returns only active, not hidden items as id, code, name, spec, unit and the five order-line attributes (brand, manufacturer model, English name, barcode, category code). q matches code and name; prices and other columns never enter the response.',
+          'Requires items.view. Returns only active, not hidden items as id, code, name, spec, unit and the five order-line attributes (brand, manufacturer model, English name, barcode, category code). q matches code, name, spec and barcode (case-insensitive); prices and other columns never enter the response.',
         operationId: 'listItemOptions',
         responses: {
           '200': objectResponse(ItemOptionsSchema, 'One page of narrow items'),
@@ -539,6 +562,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           if (file !== undefined) {
             images.push({
               id: file.id, name: file.name, contentType: file.contentType, size: file.size,
+              category: file.category,
             });
           }
         }
@@ -590,7 +614,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         tags: ['Items'],
         summary: 'Create a material or product',
         description:
-          'Requires items.manage. The code is issued by the R-016 code service inside the business transaction (M for material, P for product); a code in the request body is ignored. No delete route exists.',
+          'Requires items.create or items.manage. A caller holding only items.create (without items.manage) must not send basePurchasePrice or baseSalesPrice; doing so is rejected with 422 ITEM_CREATE_PRICE_FORBIDDEN because prices are filled by purchasing or planning. The code is issued by the R-016 code service inside the business transaction (M for material, P for product); a code in the request body is ignored. No delete route exists.',
         operationId: 'createItem',
         responses: {
           '201': objectResponse(ItemSchema, 'The created item'),
@@ -603,18 +627,26 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         },
       }),
       async (context, next) => {
-        await authorizeItems(context, 'manage');
+        await authorizeItemsCreate(context);
         await next();
       },
       apiValidator('json', CreateItemBody),
       async (context) => {
-        await authorizeItems(context, 'manage');
+        const { canManage } = await authorizeItemsCreate(context);
+        const body = context.req.valid('json');
+        if (
+          !canManage &&
+          (Object.prototype.hasOwnProperty.call(body, 'basePurchasePrice') ||
+            Object.prototype.hasOwnProperty.call(body, 'baseSalesPrice'))
+        ) {
+          throw itemRuleError(context, 'create-price-forbidden');
+        }
         const session = context.get('auth');
         if (session?.user?.id === undefined || session.user.id === null) {
           throw itemRuleError(context, 'invalid-input', 'auth');
         }
         const row = await withItemErrors(context, async () =>
-          mutations.create(context.req.valid('json'), String(session.user.id), undefined, operationOf(context)),
+          mutations.create(body, String(session.user.id), undefined, operationOf(context)),
         );
         const visible = await priceVisibility(context);
         return context.json(visibleItem(row, visible.canPurchase, visible.canSales), 201);

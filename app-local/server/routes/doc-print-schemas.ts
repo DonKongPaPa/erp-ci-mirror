@@ -40,6 +40,14 @@ export const PrintLineSchema = z.object({
   amount: price,
 });
 
+const CompanyInfoSchema = z.object({
+  name: z.string(),
+  address: z.string(),
+  phone: z.string(),
+  bankName: z.string(),
+  accountNo: z.string(),
+});
+
 export const PrintDataSchema = z.object({
   docType: z.string(),
   docNo: z.string(),
@@ -72,6 +80,8 @@ export const PrintDataSchema = z.object({
   printedAt: z.string(),
   approval,
   printCount: z.number(),
+  /** R-132：销售出库单落款用；内部领用与采购入库不带这个键。 */
+  company: CompanyInfoSchema.optional(),
 });
 
 /** RS-MFG-012：工单打印版式；只有单头、成品摘要、锁定 BOM 与工序累计。 */
@@ -131,4 +141,71 @@ export const PrintMarkSchema = z.object({
   printCount: z.number(),
   lastPrintedAt: z.string(),
   lastPrintedBy: z.string(),
+});
+
+
+/** 小修片 A 第 5 条：销售订单详情按订单查已过账出库单号。 */
+export const SalesIssueDocLookupParam = z.object({
+  orderId: z.string().min(1).max(64),
+});
+export const SalesIssueDocLookupSchema = z.object({
+  docNo: z.string().nullable(),
+});
+
+/** R-132：客户单据打印数据（报价单 / 销售订单）。 */
+export const CustomerDocParam = z.object({
+  id: z.string().min(1).max(64),
+});
+
+export const CustomerPrintLineSchema = z.object({
+  seq: z.number(),
+  itemName: z.string(),
+  spec: z.string().nullable(),
+  unit: z.string(),
+  qty: z.number(),
+  price: price,
+  deliveryDate: z.string().nullable(),
+});
+
+export const QuotationPrintDataSchema = z.object({
+  docType: z.literal('quotation'),
+  company: CompanyInfoSchema,
+  docNo: z.string(),
+  docDate: z.string(),
+  validUntil: z.string().nullable(),
+  customerName: z.string(),
+  contactName: z.string().optional(),
+  contactPhone: z.string().optional(),
+  deliveryAddress: z.string().optional(),
+  lines: z.array(CustomerPrintLineSchema),
+  totals: z.object({
+    taxIncludedTotal: price,
+    taxExcludedTotal: price,
+    taxTotal: price,
+    discountAmount: price,
+    payableTotal: price,
+  }),
+  remark: z.string(),
+  handlerName: z.string(),
+  voided: z.boolean(),
+});
+
+export const SalesOrderPrintDataSchema = z.object({
+  docType: z.literal('sales_order'),
+  company: CompanyInfoSchema,
+  docNo: z.string(),
+  docDate: z.string(),
+  customerName: z.string(),
+  contactName: z.string().optional(),
+  contactPhone: z.string().optional(),
+  deliveryAddress: z.string().optional(),
+  lines: z.array(CustomerPrintLineSchema),
+  totals: z.object({
+    taxIncludedTotal: price,
+    taxExcludedTotal: price,
+    taxTotal: price,
+  }),
+  remark: z.string(),
+  handlerName: z.string(),
+  voided: z.boolean(),
 });

@@ -1,8 +1,9 @@
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { CellContext, ColumnDef } from '@tanstack/react-table';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -13,6 +14,7 @@ import { PlusIcon, Search } from 'lucide-react';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { DataTable } from '#components/data-table';
+import { ConfirmDialog } from '#components/erp/confirm';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   FilterRow,
@@ -31,12 +33,13 @@ import { useEntityList } from '#components/erp/list-state';
 import { errorText } from '#components/erp/messages';
 import { PartnerFilter } from '#components/erp/partner-filter';
 import { LongTextPreview } from '#components/long-text';
+import { RecordCard, RecordCardSkeleton } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { RowActions } from '#components/row-actions';
 import { Button } from '#components/ui/button';
-import { Skeleton } from '#components/ui/skeleton';
 
 import { DateFilter } from '../orders/fields.js';
+import { formatNumber } from '../orders/model.js';
 import type { Choice } from '../orders/reference.js';
 import { InspectionsClient, type InspectionSummary } from './client.js';
 import {
@@ -44,6 +47,7 @@ import {
   InspectionSceneBadge,
   InspectionStatusBadge,
 } from './fields.js';
+import { completionOutcomeOf } from './model.js';
 import {
   INSPECTIONS_LIST_KEYS,
   INSPECTIONS_RESOURCE,
@@ -79,6 +83,7 @@ function NewInspectionLink({
  */
 export default function InspectionsPage(): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
   const location = useLocation();
@@ -123,6 +128,10 @@ export default function InspectionsPage(): ReactElement {
   const filtersOpen = expanded || applied > 0;
   const [busyId, setBusyId] = useState<string>();
   const [voidRow, setVoidRow] = useState<InspectionSummary>();
+  const [completeTarget, setCompleteTarget] = useState<{
+    readonly row: InspectionSummary;
+    readonly outcome: ReturnType<typeof completionOutcomeOf>;
+  }>();
   const [actionError, setActionError] = useState<string>();
 
   const act = async (kind: 'complete' | 'void', row: InspectionSummary, reason?: string): Promise<void> => {
@@ -150,6 +159,19 @@ export default function InspectionsPage(): ReactElement {
   useEffect(() => {
     actRef.current = act;
   });
+  // 小修片 A 第 3 条：列表行「完成检验」也先弹确认框；列表行不带明细，先读一次详情算判定与可入库数。
+  const beginComplete = useCallback(async (row: InspectionSummary): Promise<void> => {
+    setBusyId(row.id);
+    setActionError(undefined);
+    try {
+      const detail = await client.detail(row.id);
+      setCompleteTarget({ row, outcome: completionOutcomeOf(detail.lines) });
+    } catch (next) {
+      setActionError(errorText(next, t));
+    } finally {
+      setBusyId(undefined);
+    }
+  }, [client, t]);
 
   const columns = useMemo<ColumnDef<InspectionSummary>[]>(() => {
     const search = location.search;
@@ -180,7 +202,7 @@ export default function InspectionsPage(): ReactElement {
                     key: 'complete',
                     label: t('inspections.actions.complete'),
                     disabled: busyId === one.id,
-                    onClick: () => void actRef.current('complete', one),
+                    onClick: () => void beginComplete(one),
                   }
                 : null,
               one.status === 'pending' && voiding.can
@@ -286,6 +308,7 @@ export default function InspectionsPage(): ReactElement {
     complete.can,
     voiding.can,
     busyId,
+    beginComplete,
   ]);
 
   const orderChoices: Choice[] = orders.map((order) => ({
@@ -328,6 +351,7 @@ export default function InspectionsPage(): ReactElement {
       }
     >
       <DataTable<InspectionSummary>
+        rowLink={(row) => (skeleton ? undefined : `/inspections/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), true)
@@ -365,40 +389,40 @@ export default function InspectionsPage(): ReactElement {
         }}
         renderCard={
           skeleton
-            ? () => (
-                <div className='flex flex-col gap-3 rounded-lg border border-border bg-card p-4'>
-                  <Skeleton className='h-5 w-2/5' />
-                  <Skeleton className='h-4 w-3/5' />
-                  <Skeleton className='h-4 w-1/3' />
-                </div>
-              )
+            ? () => <RecordCardSkeleton />
             : (row, card) => (
-                <article className='flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-sm'>
-                  <div className='flex items-start justify-between gap-2'>
-                    <RecordLink
-                      to={{
-                        pathname: `/inspections/${encodeURIComponent(row.original.id)}`,
-                        search: location.search,
-                      }}
-                    >
-                      {row.original.docNo}
-                    </RecordLink>
-                    {card.actions}
-                  </div>
-                  <p className='text-muted-foreground'>
-                    {row.original.purchaseOrder?.orderNo || <Dash />}
-                    {row.original.supplier
-                      ? ` · ${row.original.supplier.name}`
-                      : ''}
-                  </p>
-                  <div className='flex flex-wrap items-center gap-2'>
-                    <InspectionSceneBadge scene={row.original.scene ?? 'iqc'} />
-                    <InspectionStatusBadge status={row.original.status} />
-                    <span className='text-muted-foreground tabular-nums'>
-                      {row.original.inspectionDate}
+                <RecordCard
+                  to={{
+                    pathname: `/inspections/${encodeURIComponent(row.original.id)}`,
+                    search: location.search,
+                  }}
+                  title={row.original.docNo}
+                  status={
+                    <span className='flex flex-wrap items-center justify-end gap-1'>
+                      <InspectionSceneBadge scene={row.original.scene ?? 'iqc'} />
+                      <InspectionStatusBadge status={row.original.status} />
                     </span>
-                  </div>
-                </article>
+                  }
+                  fields={[
+                    {
+                      label: t('inspections.fields.supplier'),
+                      value: row.original.supplier?.name ?? <Dash />,
+                    },
+                    {
+                      label: t('inspections.fields.purchaseOrder'),
+                      value: row.original.purchaseOrder?.orderNo || <Dash />,
+                    },
+                    {
+                      label: t('inspections.fields.inspectionDate'),
+                      value: (
+                        <span className='tabular-nums'>
+                          {row.original.inspectionDate}
+                        </span>
+                      ),
+                    },
+                  ]}
+                  actions={card.actions}
+                />
               )
         }
         search={
@@ -480,6 +504,25 @@ export default function InspectionsPage(): ReactElement {
         onCancel={() => setVoidRow(undefined)}
         onConfirm={(reason) => {
           if (voidRow) void act('void', voidRow, reason);
+        }}
+      />
+      <ConfirmDialog
+        open={completeTarget !== undefined}
+        title={t('inspections.completeConfirm.title', {
+          name: completeTarget?.row.docNo ?? '',
+        })}
+        description={completeTarget ? t('inspections.completeConfirm.description', {
+          verdict: t(`inspections.status.${completeTarget.outcome.status}`),
+          qty: formatNumber(completeTarget.outcome.releasable, locale),
+        }) : ''}
+        confirmLabel={t('inspections.actions.complete')}
+        busy={busyId !== undefined}
+        onCancel={() => setCompleteTarget(undefined)}
+        onConfirm={() => {
+          if (!completeTarget) return;
+          const target = completeTarget;
+          setCompleteTarget(undefined);
+          void act('complete', target.row);
         }}
       />
       <Outlet />

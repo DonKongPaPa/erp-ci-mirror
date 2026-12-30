@@ -492,6 +492,10 @@ describe('R-020 盘点单页面', () => {
     await user.click(screen.getByRole('button', { name: L.actions.cancel }));
 
     const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(dialog).toHaveTextContent(
+      L.cancelConfirm.title.replace('{{summary}}', 'PD-20261127-0001'),
+    );
+    expect(dialog).toHaveTextContent(L.cancelConfirm.description);
     await user.click(within(dialog).getByTestId('void-reason-quick-typo'));
     await user.click(within(dialog).getByTestId('void-reason-confirm'));
 

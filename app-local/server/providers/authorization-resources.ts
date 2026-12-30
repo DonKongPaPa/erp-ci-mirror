@@ -54,6 +54,11 @@ import {
 } from '../employees-resources.js';
 import { FQC_COLLECTIONS, fqc } from '../fqc-resources.js';
 import {
+  WECHAT_GROUP_COLLECTIONS,
+  fqcWechatGroupChanges as fqcWechatGroupChangesResource,
+  fqcWechatGroups as fqcWechatGroupsResource,
+} from '../wechat-groups-resources.js';
+import {
   INVENTORY_COLLECTIONS,
   inventory as inventoryResource,
 } from '../inventory-resources.js';
@@ -174,6 +179,8 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
     const authz = this.app.container.resolve(authorizationToken);
     for (const collection of [
       ...FQC_COLLECTIONS,
+      // R-001 S1：群客户对应表与只追加的变更记录表。
+      ...WECHAT_GROUP_COLLECTIONS,
       ...DEPARTMENT_COLLECTIONS,
       ...EMPLOYEE_COLLECTIONS,
       ...APPROVAL_COLLECTIONS,
@@ -231,6 +238,9 @@ export default class AuthorizationResourcesProvider extends ServiceProvider<AppP
       authz.database.collections.add(collection);
     }
     const reference = authz.compositeResources.define(fqc);
+    // R-001 S1：群客户对应表与变更记录两个资源；不 ui.place（页面走页面授权）。
+    authz.compositeResources.define(fqcWechatGroupsResource);
+    authz.compositeResources.define(fqcWechatGroupChangesResource);
     const departmentsReference = authz.compositeResources.define(
       departmentsResource,
     );

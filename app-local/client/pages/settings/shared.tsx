@@ -3,6 +3,7 @@ import { ApiClientError } from '@nocobase/app-client';
 import { Link } from 'react-router';
 import { useTranslation } from '@nocobase/i18n/client';
 import type { ReactElement, ReactNode } from 'react';
+import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import { Alert, AlertDescription } from '#components/ui/alert';
 import { Skeleton } from '#components/ui/skeleton';
@@ -122,11 +123,17 @@ export function ConfirmAction({
           <AlertDialogCancel disabled={busy}>
             {t('settings.cancel')}
           </AlertDialogCancel>
-          <Button variant='destructive' disabled={busy} onClick={onConfirm}>
+          <PendingButton
+            variant='destructive'
+            busy={busy}
+            pendingLabel={t('settings.saving')}
+            disabled={busy}
+            onClick={onConfirm}
+          >
             {busy
               ? t('settings.saving')
               : (confirmLabel ?? t('settings.confirm'))}
-          </Button>
+          </PendingButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

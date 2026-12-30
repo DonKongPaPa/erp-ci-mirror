@@ -35,6 +35,8 @@ import {
   CreateReturnBody,
   FinanceOptionListSchema,
   FinanceOptionQuery,
+  OrderOptionListSchema,
+  OrderOptionQuery,
   ReturnListQuery,
   ReturnListSchema,
   ReturnSchema,
@@ -131,6 +133,10 @@ function returnsApiError(
   }
   if (!(error instanceof ReturnRuleError)) throw error;
   const rule = RULE_STATUS[error.code];
+  const limit = error.limit;
+  const messageKey = limit === undefined
+    ? camelOf(error.code)
+    : limit.sourceKind === 'received' ? 'qtyExceedReceived' : 'qtyExceedShipped';
   return new ApiError({
     status: rule.status,
     reason: RULE_REASON[error.code],
@@ -138,11 +144,22 @@ function returnsApiError(
     message: error.message,
     localizedMessage: {
       locale,
-      message: translate(`returns.errors.${camelOf(error.code)}`, {
-        reason: error.detail ?? '', defaultValue: error.message,
+      message: translate(`returns.errors.${messageKey}`, {
+        reason: error.detail ?? '',
+        ...(limit === undefined ? {} : {
+          max: limit.max, sourceQty: limit.sourceQty, returnedQty: limit.returnedQty,
+        }),
+        defaultValue: error.message,
       }),
     },
-    metadata: error.detail === undefined ? undefined : { reason: error.detail },
+    metadata: limit !== undefined
+      ? {
+          ...(error.detail === undefined ? {} : { reason: error.detail }),
+          maxReturnQty: limit.max,
+          sourceQty: limit.sourceQty,
+          returnedQty: limit.returnedQty,
+        }
+      : error.detail === undefined ? undefined : { reason: error.detail },
     ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
     cause: error,
   });
@@ -254,6 +271,29 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
         await authorizeReturns(context, kind, 'view');
         const query = context.req.valid('query');
         const result = await reader.sourceOptions(kind, query);
+        return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+      },
+    );
+
+    router.get(
+      `${base}/order-options`,
+      describeRoute({
+        tags: [tag], summary: `List returnable orders with computed lines (${kind})`,
+        operationId: `list${tag}OrderOptions`,
+        responses: {
+          '200': objectResponse(OrderOptionListSchema, 'One page of orders to return from'),
+          '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeReturns(context, kind, 'view');
+        await next();
+      },
+      apiValidator('query', OrderOptionQuery),
+      async (context) => {
+        await authorizeReturns(context, kind, 'view');
+        const query = context.req.valid('query');
+        const result = await reader.orderOptions(kind, query);
         return context.json({ ...result, page: query.page, pageSize: query.pageSize });
       },
     );

@@ -73,6 +73,7 @@ const listOrder = {
   taxIncludedTotal: 22.6,
   payableTotal: 22.6,
   paidAmount: 0,
+  receivedAmount: 12.34,
   invoicedAmount: 0,
   itemSummary: [],
 };
@@ -208,7 +209,7 @@ describe('全站金额货币符号', () => {
     for (const header of [
       enUS.salesOrders.fields.taxIncludedTotal,
       enUS.salesOrders.fields.payableTotal,
-      enUS.salesOrders.fields.paidAmount,
+      enUS.salesOrders.paidLabel,
       enUS.salesOrders.fields.invoicedAmount,
     ]) {
       expect(cellByHeader(row, header)).toHaveTextContent(/¥/u);

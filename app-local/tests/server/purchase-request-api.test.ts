@@ -13,6 +13,9 @@ import { createItem } from '../helpers/inventory.js';
 import {
   createDictEntry,
   createEmployee,
+  createOrder,
+  createPartner,
+  createWarehouse,
   get,
   unique,
   write,
@@ -132,6 +135,69 @@ async function pendingTask(session: TestSession): Promise<Row> {
   const rows = (body.data ?? []) as Row[];
   expect(rows).toHaveLength(1);
   return rows[0]!;
+}
+
+/** R-021 补记：建一张已批准的请购单并转成采购订单草稿。 */
+async function convertedFromRequest(
+  admin: TestSession,
+  testApp: Parameters<typeof signIn>[0],
+  connection: Parameters<typeof createItem>[0],
+  item: string,
+): Promise<{
+  buyer: TestSession;
+  requestId: string;
+  requestDocNo: string;
+  orderId: string;
+}> {
+  const planner = await makeUser(admin, testApp, 'r021pr-cxl-planner', ['planning']);
+  const approver = await makeUser(admin, testApp, 'r021pr-cxl-approver', ['staff']);
+  const buyer = await makeUser(admin, testApp, 'r021pr-cxl-buyer', ['purchase']);
+  await createEmployee(connection, planner.id);
+  // R-120：提交订单时校验经办人是在职员工；转出的订单经办人是 buyer。
+  await createEmployee(connection, buyer.id);
+  const department = await makeDepartment(admin, connection, approver.id);
+  const draft = await createDraft(planner.session, department.id, { description: '取消退回测试' });
+  await expectStatus(
+    await planner.session.fetch(`${PATH}/${String(draft.id)}/lines`, write({
+      lines: [{ itemId: item, qty: 4 }],
+    })),
+    200,
+  );
+  await expectStatus(
+    await planner.session.fetch(`${PATH}/${String(draft.id)}/submit`, write()),
+    200,
+  );
+  const task = await pendingTask(approver.session);
+  await expectStatus(
+    await approver.session.fetch(
+      `/approvals/tasks/${String(task.id)}/approve`,
+      write({ comment: '同意' }),
+    ),
+    200,
+  );
+  const converted = await expectStatus(
+    await buyer.session.fetch(`${PATH}/${String(draft.id)}/create-order`, write()),
+    200,
+  );
+  return {
+    buyer,
+    requestId: String(draft.id),
+    requestDocNo: String(draft.docNo),
+    orderId: String(converted.purchaseOrderId),
+  };
+}
+
+async function logsOfRequest(
+  connection: Parameters<typeof createItem>[0],
+  requestId: string,
+): Promise<Row[]> {
+  const rows = (await connection.query
+    .selectFrom('operationLogs')
+    .selectAll()
+    .execute()) as unknown as Row[];
+  return rows.filter(
+    (row) => row.docType === 'purchaseRequests' && row.docId === requestId,
+  );
 }
 
 test('正向：建草稿、提两行、提交、审批通过、转采购订单；预计价不写进订单', async ({
@@ -425,4 +491,175 @@ test('我的审批任务回包带单号窄字段：按请购单解析，不带�
   ]);
   // 金额按快照的 `amount` 键取；请购工作流的快照只有 `estimatedTotal`，这里钉死为 null，不编 0。
   expect(rows[0]!.amount).toBeNull();
+}, TIMEOUT);
+
+// R-021 补记：取消由请购单转出的采购订单后，请购单退回可再转。
+test('转出草稿取消：请购单退回已批准、清空转出订单、写操作记录，并可再转一次', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const { buyer, requestId, requestDocNo, orderId } = await convertedFromRequest(
+    admin, testApp, connection, item,
+  );
+  const order = await expectStatus(
+    await admin.fetch(`/purchase-orders/${orderId}`, get()),
+    200,
+  );
+  const orderNo = String(order.orderNo);
+
+  const cancelled = await expectStatus(
+    await buyer.session.fetch(`/purchase-orders/${orderId}/cancel`, write()),
+    200,
+  );
+  expect(cancelled.status).toBe('cancelled');
+
+  const request = await expectStatus(
+    await admin.fetch(`${PATH}/${requestId}`, get()),
+    200,
+  );
+  expect(request.status, '请购单退回已批准').toBe('approved');
+  expect(request.convertedOrderId, '清空转出订单').toBeNull();
+
+  const rows = await logsOfRequest(connection, requestId);
+  const rollback = rows.find((row) => row.action === 'cancelConvert');
+  expect(rollback, '请购单操作记录应有取消转单一行').toBeDefined();
+  expect(rollback?.docNo).toBe(requestDocNo);
+  expect(String(rollback?.reason ?? '')).toContain(`采购订单 ${orderNo} 已取消，退回可再转`);
+  const summary = JSON.parse(String(rollback?.changeSummary)) as {
+    changed: { field: string; before?: unknown; after?: unknown }[];
+  };
+  expect(summary.changed).toEqual(expect.arrayContaining([
+    { field: 'status', before: 'converted', after: 'approved' },
+    { field: 'convertedOrderId', before: orderId, after: null },
+  ]));
+
+  const again = await expectStatus(
+    await buyer.session.fetch(`${PATH}/${requestId}/create-order`, write()),
+    200,
+  );
+  const nextOrderId = String(again.purchaseOrderId ?? '');
+  expect(nextOrderId).not.toBe('');
+  expect(nextOrderId).not.toBe(orderId);
+  expect(again.request?.status).toBe('converted');
+  expect(again.request?.convertedOrderId).toBe(nextOrderId);
+  const nextOrder = await expectStatus(
+    await admin.fetch(`/purchase-orders/${nextOrderId}`, get()),
+    200,
+  );
+  expect(nextOrder.status).toBe('draft');
+  expect(nextOrder.purchaseRequestId).toBe(requestId);
+  expect(nextOrder.purchaseRequestDocNo).toBe(requestDocNo);
+}, TIMEOUT);
+
+test('已下单的转出订单取消：请购单同样退回、原因照抄；非转出订单取消不影响请购单', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const { buyer, requestId, orderId } = await convertedFromRequest(
+    admin, testApp, connection, item,
+  );
+  const order = await expectStatus(
+    await admin.fetch(`/purchase-orders/${orderId}`, get()),
+    200,
+  );
+  const orderNo = String(order.orderNo);
+  // R-120：请购单转出的订单还没有供应商；补上供应商才能提交下单（草稿仍可空）。
+  const partner = await createPartner(admin, { isSupplier: true });
+  await connection.query.updateTable('purchaseOrders')
+    .set({ supplierId: String(partner.id) }).where('id', '=', orderId).execute();
+  await expectStatus(
+    await buyer.session.fetch(`/purchase-orders/${orderId}/submit`, write()),
+    200,
+  );
+
+  const cancelReason = '录入错误，取消重转';
+  const cancelled = await expectStatus(
+    await buyer.session.fetch(
+      `/purchase-orders/${orderId}/cancel`,
+      write({ reason: cancelReason }),
+    ),
+    200,
+  );
+  expect(cancelled.status).toBe('cancelled');
+  const request = await expectStatus(
+    await admin.fetch(`${PATH}/${requestId}`, get()),
+    200,
+  );
+  expect(request.status).toBe('approved');
+  expect(request.convertedOrderId).toBeNull();
+  const rows = await logsOfRequest(connection, requestId);
+  const rollback = rows.find((row) => row.action === 'cancelConvert');
+  expect(rollback).toBeDefined();
+  expect(String(rollback?.reason ?? '')).toContain(`采购订单 ${orderNo} 已取消，退回可再转`);
+  expect(String(rollback?.reason ?? ''), '取消原因照抄').toContain(cancelReason);
+
+  // 已下单的转出订单退回后同样可以再转一次。
+  const again = await expectStatus(
+    await buyer.session.fetch(`${PATH}/${requestId}/create-order`, write()),
+    200,
+  );
+  const nextOrderId = String(again.purchaseOrderId ?? '');
+  expect(nextOrderId).not.toBe('');
+  expect(nextOrderId).not.toBe(orderId);
+  expect(again.request).toMatchObject({ status: 'converted', convertedOrderId: nextOrderId });
+
+  // 不是从请购单转出的订单被取消时，请购单与它的操作记录都不变（含已转出的那张不变）。
+  const ordinary = await createOrder(admin, 'purchase', {
+    lines: [{ itemId: item, qty: 1 }],
+  });
+  const before = (await logsOfRequest(connection, requestId)).length;
+  const ordinaryCancelled = await expectStatus(
+    await admin.fetch(`/purchase-orders/${String(ordinary.id)}/cancel`, write()),
+    200,
+  );
+  expect(ordinaryCancelled.status).toBe('cancelled');
+  expect((await logsOfRequest(connection, requestId)).length).toBe(before);
+  const afterOrdinary = await expectStatus(
+    await admin.fetch(`${PATH}/${requestId}`, get()),
+    200,
+  );
+  expect(afterOrdinary).toMatchObject({ status: 'converted', convertedOrderId: nextOrderId });
+}, TIMEOUT);
+
+test('有关联库存单据的转出订单取消仍被拒，请购单不变', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const item = await createItem(connection);
+  const warehouse = await createWarehouse(admin);
+  const { buyer, requestId, orderId } = await convertedFromRequest(
+    admin, testApp, connection, item,
+  );
+  // R-120：请购单转出的订单没有供应商；先补一个供应商，才能提交下单、生成入库单。
+  const partner = await createPartner(admin, { isSupplier: true });
+  await connection.query.updateTable('purchaseOrders')
+    .set({ supplierId: String(partner.id) }).where('id', '=', orderId).execute();
+  await expectStatus(
+    await buyer.session.fetch(`/purchase-orders/${orderId}/submit`, write()),
+    200,
+  );
+  const receipt = await admin.fetch(
+    `/purchase-orders/${orderId}/create-receipt`,
+    write({ warehouseId: warehouse.id }),
+  );
+  expect(receipt.status, `生成入库单失败：${await receipt.clone().text()}`).toBe(201);
+
+  const refused = await expectStatus(
+    await buyer.session.fetch(
+      `/purchase-orders/${orderId}/cancel`,
+      write({ reason: '取消测试' }),
+    ),
+    422,
+  );
+  expect(refused.error?.reason).toBe('ORDER_NOT_CANCELLABLE');
+  const request = await expectStatus(
+    await admin.fetch(`${PATH}/${requestId}`, get()),
+    200,
+  );
+  expect(request.status).toBe('converted');
+  expect(request.convertedOrderId).toBe(orderId);
+  const rows = await logsOfRequest(connection, requestId);
+  expect(rows.some((row) => row.action === 'cancelConvert')).toBe(false);
 }, TIMEOUT);

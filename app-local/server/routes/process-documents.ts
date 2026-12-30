@@ -301,6 +301,7 @@ type BoundFileRow = {
   size: number | string;
   storage_key: string;
   disk: string;
+  category: string | null;
   created_by_id: string;
   created_at: string | Date;
 };
@@ -314,6 +315,7 @@ const asRecord = (row: BoundFileRow): DocFileRecord => ({
   size: Number(row.size),
   storageKey: row.storage_key,
   disk: row.disk,
+  category: row.category ?? null,
   createdById: row.created_by_id,
   createdAt: row.created_at,
 });

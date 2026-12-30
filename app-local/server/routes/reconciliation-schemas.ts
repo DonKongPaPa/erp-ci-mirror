@@ -23,6 +23,9 @@ const docBody = {
   remark: z.string().max(1000).optional(),
   fileIds, amount: money.optional(), lines: z.array(docLine).optional(),
   confirm: z.boolean().optional(),
+  // R-138：只有收入记录有退款；开票记录传了由服务层拒。
+  isRefund: z.boolean().optional(),
+  salesReturnId: id.nullable().optional(),
 };
 
 export const CreateIncomeBody = z.object({
@@ -32,7 +35,7 @@ export const CreateIncomeBody = z.object({
   ...docBody,
 });
 export const UpdateIncomeBody = z.object({
-  incomeDate: day.optional(),
+  incomeDate: day.optional(), bindMode: bindMode.optional(),
   incomeTypeCode: code.nullable().optional(), fundAccountCode: code.nullable().optional(),
   payerName: z.string().max(128).nullable().optional(),
   ...docBody,
@@ -45,7 +48,7 @@ export const CreateSaleInvoiceBody = z.object({
   ...docBody,
 });
 export const UpdateSaleInvoiceBody = z.object({
-  invoiceDate: day.optional(),
+  invoiceDate: day.optional(), bindMode: bindMode.optional(),
   invoiceTypeCode: code.nullable().optional(),
   invoiceToName: z.string().max(128).nullable().optional(),
   invoiceNo: z.string().max(64).nullable().optional(),
@@ -126,8 +129,10 @@ const partner = z.object({ id: z.string(), code: z.string(), name: z.string() })
 const person = z.object({ userId: z.string(), name: z.string() });
 const file = z.object({ id: z.string(), name: z.string(), contentType: z.string(), size: z.number() });
 const docLineView = z.object({
-  id: z.string(), recordId: z.string(), salesOrderId: z.string().nullable(),
-  receivableReconId: z.string().nullable(), orderPayableAmount: z.number(),
+  id: z.string(), recordId: z.string(),
+  salesOrderId: z.string().nullable(), salesOrderNo: z.string().nullable(),
+  receivableReconId: z.string().nullable(), receivableReconNo: z.string().nullable(),
+  orderPayableAmount: z.number(),
   receivedBefore: z.number().optional(), invoicedBefore: z.number().optional(),
   amount: z.number(), note: z.string().nullable(),
 });
@@ -141,6 +146,7 @@ const commonDoc = {
   fundAccountCode: z.string().nullable(), fundAccountLabel: z.string().nullable(),
   handler: person.nullable(), projectCode: z.string().nullable(),
   projectLabel: z.string().nullable(), remark: z.string(), totalAmount: z.number(),
+  isRefund: z.boolean(), salesReturnId: z.string().nullable(), salesReturnNo: z.string().nullable(),
   confirmedAt: z.string().nullable(), voidedAt: z.string().nullable(),
   createdAt: z.string(), updatedAt: z.string(),
   lines: z.array(docLineView), files: z.array(file).optional(),
@@ -166,15 +172,22 @@ export const SnapshotLineSchema = z.object({
   brand: z.string().nullable(), manufacturerModel: z.string().nullable(),
   serialNo: z.null(),
 });
+const SettlementSourceSchema = z.object({
+  id: z.string(), docNo: z.string(),
+  kind: z.enum(['income', 'saleInvoice', 'expense', 'invoiceReceipt']),
+  date: z.string(), amount: z.number(),
+});
 export const ReconSchema = z.object({
   id: z.string(), docNo: z.string(), reconDate: z.string(), expectedPayDate: z.string().nullable(),
   periodAmount: z.number(), status, reconStatus: z.enum(['unsettled', 'partial', 'settled']),
   sourceDocNos: z.array(z.string()).optional(),
+  settlementSources: z.array(SettlementSourceSchema).optional(),
   incomeStatus: z.enum(['unsettled', 'partial', 'settled']).optional(),
   paidStatus: z.enum(['unsettled', 'partial', 'settled']).optional(),
   invoiceStatus: z.enum(['unsettled', 'partial', 'settled']).optional(),
   reconciledIncomeAmount: z.number().optional(), reconciledInvoiceAmount: z.number().optional(),
   reconciledPaidAmount: z.number().optional(),
+  refundedAmount: z.number().optional(),
   customer: partner.nullable(), supplier: partner.nullable(),
   contactName: z.string().nullable(), phone: z.string().nullable(),
   invoiceTypeCode: z.string().nullable(), handler: person.nullable(),
@@ -186,7 +199,8 @@ export const ReconSchema = z.object({
 export const ReceivableOrderSchema = z.object({
   id: z.string(), orderNo: z.string(), orderDate: z.string(), status: z.string(),
   customerId: z.string().nullable(), payableTotal: z.number().nullable(),
-  receivedAmount: z.number(), invoicedAmount: z.number(), customer: partner.nullable(),
+  receivedAmount: z.number(), invoicedAmount: z.number(),
+  refundedAmount: z.number(), customer: partner.nullable(),
 });
 export const ReconOptionSchema = z.object({
   id: z.string(), docNo: z.string(), reconDate: z.string(), periodAmount: z.number(),
@@ -202,14 +216,18 @@ export const ReceivableListSchema = paged(ReceivableOrderSchema);
 export const ReconOptionsSchema = paged(ReconOptionSchema);
 
 /** 页面必需的窄读：财务勾选已过账出入库单与对账单客户/供应商下拉。 */
-const sourceKind = z.enum(['out', 'in']);
+const sourceKind = z.enum(['out', 'in', 'return']);
 const partnerKind = z.enum(['customer', 'supplier']);
-export const SourceDocsQuery = z.object({ kind: sourceKind, q: optionQuery, page, pageSize });
+export const SourceDocsQuery = z.object({ kind: sourceKind, q: optionQuery, partnerId: id.optional(), page, pageSize });
 export const PartnerOptionsQuery = z.object({ kind: partnerKind, q: optionQuery, page, pageSize });
 export const SourceDocSchema = z.object({
   id: z.string(), docNo: z.string(), docDate: z.string().nullable(),
   partnerId: z.string().nullable(), partnerName: z.string().nullable(),
   reason: z.string(), status: z.string(), totalQty: z.number().nullable(),
+  amount: z.number(),
+});
+export const AppendReceivableReconReturnsBody = z.object({
+  returnDocIds: z.array(id).min(1),
 });
 export const SourceDocsSchema = paged(SourceDocSchema);
 export const PartnerOptionsSchema = paged(partner);

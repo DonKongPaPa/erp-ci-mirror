@@ -506,25 +506,33 @@ export class ApprovalsService {
     }
   }
 
-  async abort(approval: ApprovalRow, actor: ApprovalActor, reason?: string): Promise<ApprovalRow> {
-    try {
-      return await this.connection().transaction(async (tx) => {
-        const round = await this.currentRoundOf(approval.id, approval.currentRound);
-        await this.closeRound(tx, round, 'withdrawn');
-        const records = round === undefined ? [] : await this.recordsOfRound(tx, round.id);
-        await this.markRecords(tx, records, 'withdrawn');
-        await this.fire(tx, approval.id, 'abort', actor, {});
-        const result = await this.readApproval(tx, approval.id);
-        await recordOperation(await this.knex(tx), opActor(actor), {
-          docType: 'approval', docId: approval.id, docNo: null,
-          action: 'abort', reason, requestId: requestIdOf(actor),
-          whitelist: STATUS_FIELDS, sensitiveFields: [],
-          changeSummary: { changed: [
-            { field: 'status', before: approval.status, after: result.status },
-          ] },
-        });
-        return result;
+  async abort(
+    approval: ApprovalRow,
+    actor: ApprovalActor,
+    reason?: string,
+    connection?: DatabaseConnection,
+  ): Promise<ApprovalRow> {
+    const work = async (tx: DatabaseConnection): Promise<ApprovalRow> => {
+      const round = await this.currentRoundOf(approval.id, approval.currentRound);
+      await this.closeRound(tx, round, 'withdrawn');
+      const records = round === undefined ? [] : await this.recordsOfRound(tx, round.id);
+      await this.markRecords(tx, records, 'withdrawn');
+      await this.fire(tx, approval.id, 'abort', actor, {});
+      const result = await this.readApproval(tx, approval.id);
+      await recordOperation(await this.knex(tx), opActor(actor), {
+        docType: 'approval', docId: approval.id, docNo: null,
+        action: 'abort', reason, requestId: requestIdOf(actor),
+        whitelist: STATUS_FIELDS, sensitiveFields: [],
+        changeSummary: { changed: [
+          { field: 'status', before: approval.status, after: result.status },
+        ] },
       });
+      return result;
+    };
+    try {
+      return connection === undefined
+        ? await this.connection().transaction(work)
+        : await work(connection);
     } catch (error) {
       throw approvalLifecycleError(error);
     }

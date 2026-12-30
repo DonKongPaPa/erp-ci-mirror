@@ -44,6 +44,7 @@ import {
 } from './iqc-schemas.js';
 import { VoidReasonBody } from './schemas.js';
 import { DocFileRuleError } from '../providers/doc-files.js';
+import { toLineFieldViolations } from '../providers/line-violations.js';
 import {
   IqcRuleError,
   inspectionMutationsToken,
@@ -77,11 +78,14 @@ const RULE_STATUS: Readonly<
   'document-not-found': { status: 'NOT_FOUND' },
   'inspection-not-found': { status: 'NOT_FOUND' },
   'inspection-not-pending': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'inspection-not-completed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'inspection-referenced': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'inspection-source-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'inspection-verdict-invalid': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'inspection-releasable-exceed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'fqc-not-releasable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'fqc-releasable-exceed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'fqc-received-exceed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'oqc-not-releasable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'oqc-releasable-exceed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
@@ -101,11 +105,14 @@ const RULE_REASON: Readonly<Record<IqcRuleCode, string>> = {
   'document-not-found': 'FILE_NOT_FOUND',
   'inspection-not-found': 'INSPECTION_NOT_FOUND',
   'inspection-not-pending': 'INSPECTION_NOT_PENDING',
+  'inspection-not-completed': 'INSPECTION_NOT_COMPLETED',
+  'inspection-referenced': 'INSPECTION_REFERENCED',
   'inspection-source-invalid': 'INSPECTION_SOURCE_INVALID',
   'inspection-verdict-invalid': 'INSPECTION_VERDICT_INVALID',
   'inspection-releasable-exceed': 'INSPECTION_RELEASABLE_EXCEED',
   'fqc-not-releasable': 'FQC_NOT_RELEASABLE',
   'fqc-releasable-exceed': 'FQC_RELEASABLE_EXCEED',
+  'fqc-received-exceed': 'FQC_RECEIVED_EXCEED',
   'oqc-not-releasable': 'OQC_NOT_RELEASABLE',
   'oqc-releasable-exceed': 'OQC_RELEASABLE_EXCEED',
 };
@@ -222,7 +229,7 @@ const objectResponse = (schema: Parameters<typeof resolver>[0], description: str
 });
 const unprocessable = objectResponse(InspectionSchema, 'The request violates an IQC rule (422).');
 
-function iqcApiError(
+export function iqcApiError(
   error: unknown,
   translate: Translator,
   locale: string,
@@ -254,6 +261,11 @@ function iqcApiError(
         defaultValue: error.message,
       }),
     },
+    fieldViolations: toLineFieldViolations(
+      error.violations,
+      error.message,
+      RULE_REASON[error.code],
+    ),
     metadata: error.detail === undefined ? undefined : { reason: error.detail },
     ...(rule.httpStatus === undefined ? {} : { httpStatus: rule.httpStatus }),
     cause: error,
@@ -349,14 +361,15 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
           : pathname.endsWith('/receivable-for-production') ? 'fqcReceiveView'
             // 选来源单据 = 建检验单的能力；不能用别的岗位的读动作。
             // 路由挂在 /api 下，因此按后缀精确匹配，不依赖挂载前缀。
-            : /\/inspections\/source-(?:work-orders|production-receipts|sales-issues)$/u.test(pathname)
+            : /\/inspections\/source-(?:work-orders|fqc-work-orders|production-receipts|sales-issues)$/u.test(pathname)
               ? 'create'
               : method === 'GET' ? 'view'
             : method === 'PATCH' ? 'update'
               : pathname.endsWith('/complete') ? 'complete'
                 : pathname.endsWith('/void') ? 'void'
-                  : method === 'POST' ? 'create'
-                    : undefined;
+                  : pathname.endsWith('/revoke-complete') ? 'void'
+                    : method === 'POST' ? 'create'
+                      : undefined;
       if (action !== undefined) {
         const decision = await context.get('authz').authorize({
           resource: { type: 'composite', id: 'inspectionOrders' },
@@ -464,6 +477,31 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       await authorizeIqc(context, 'create');
       const query = context.req.valid('query');
       const result = await reader.sourceWorkOrders(query);
+      return context.json({ ...result, page: query.page, pageSize: query.pageSize });
+    },
+  );
+
+  // R-099：FQC 新来源——末道工序已有过账报工的工单。静态段先于 /inspections/:id。
+  router.get(
+    '/inspections/source-fqc-work-orders',
+    describeRoute({
+      tags: ['Inspections'],
+      summary: 'List work orders with a posted last-operation report as FQC sources',
+      operationId: 'listFqcSourceWorkOrders',
+      responses: {
+        '200': objectResponse(sourceOptionList(WorkOrderSourceSchema), 'One page of work order options'),
+        '401': apiErrorResponse(401), '403': apiErrorResponse(403), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      await authorizeIqc(context, 'create');
+      await next();
+    },
+    apiValidator('query', SourceOptionsQuery),
+    async (context) => {
+      await authorizeIqc(context, 'create');
+      const query = context.req.valid('query');
+      const result = await reader.sourceFqcWorkOrders(query);
       return context.json({ ...result, page: query.page, pageSize: query.pageSize });
     },
   );
@@ -637,6 +675,35 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
       await authorizeIqc(context, 'complete');
       const row = await withMappedErrors(context, async () =>
         mutations.complete(context.req.param('id'), actorOf(context)),
+      );
+      return context.json(row);
+    },
+  );
+
+  router.post(
+    '/inspections/:id/revoke-complete',
+    describeRoute({
+      tags: ['Inspections'],
+      summary: 'Revoke completion of a completed inspection and return it to pending',
+      operationId: 'revokeCompleteInspection',
+      responses: {
+        '200': objectResponse(InspectionSchema, 'The inspection returned to pending'),
+        '400': apiErrorResponse(400), '401': apiErrorResponse(401),
+        '403': apiErrorResponse(403), '404': apiErrorResponse(404),
+        '422': unprocessable, '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      await authorizeIqc(context, 'void');
+      await next();
+    },
+    apiValidator('json', VoidReasonBody),
+    async (context) => {
+      await authorizeIqc(context, 'void');
+      const row = await withMappedErrors(context, async () =>
+        mutations.revokeComplete(
+          context.req.param('id'), actorOf(context), context.req.valid('json').reason,
+        ),
       );
       return context.json(row);
     },

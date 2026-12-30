@@ -39,6 +39,9 @@ let settings: Record<string, number> = {};
 
 const api = vi.fn((call: ApiCall) => {
   calls.push(call);
+  if (call.path === 'authorization/permissions') {
+    return { data: { unrestricted: true, permissions: [] } };
+  }
   if (call.path === 'settings/reminder-days') return settings;
   if (call.path === 'home/reminders') {
     const tab = String(call.query?.tab ?? '');
@@ -151,19 +154,37 @@ describe('home eight reminder tabs (RS-HOM-007)', () => {
   });
 
   it('shows the no-data-source explanation for a marked tab, not the empty-list text', async () => {
-    noDataSourceTab = 'operations';
+    noDataSourceTab = 'expiring';
     await renderTabs();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('tab', { name: enUS.dashboard.reminderTabs.tab.operations }));
-    await waitFor(() => expect(reminders().at(-1)?.query?.tab).toBe('operations'), WAIT);
+    await user.click(screen.getByRole('tab', { name: enUS.dashboard.reminderTabs.tab.expiring }));
+    await waitFor(() => expect(reminders().at(-1)?.query?.tab).toBe('expiring'), WAIT);
     const panel = await screen.findByRole('tabpanel', {}, WAIT);
     expect(
       await within(panel).findByText(enUS.dashboard.reminderTabs.noDataSource, {}, WAIT),
     ).toBeVisible();
-    expect(within(panel).queryByText(enUS.dashboard.reminderTabs.empty.operations)).toBeNull();
+    expect(within(panel).queryByText(enUS.dashboard.reminderTabs.empty.expiring)).toBeNull();
     expect(
       within(panel).getByText(enUS.dashboard.reminderTabs.noDataSourceHint),
     ).toBeVisible();
+  });
+
+  it('shows operation reminder rows linking to the parent work order', async () => {
+    rows = [{
+      id: 'op-1', label: 'WO-1 · 车削', party: null, date: '2026-12-01',
+      overdueDays: 2, href: '/work-orders/wo-1',
+    }];
+    await renderTabs();
+    await screen.findByRole('tablist', {}, WAIT);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: enUS.dashboard.reminderTabs.tab.operations }));
+    await waitFor(() => expect(reminders().at(-1)?.query?.tab).toBe('operations'), WAIT);
+    const panel = await screen.findByRole('tabpanel', {}, WAIT);
+    const link = await within(panel).findByRole(
+      'link', { name: 'Open order WO-1 · 车削' }, WAIT,
+    );
+    expect(link).toHaveAttribute('href', '/work-orders/wo-1');
+    expect(within(panel).getByText(enUS.homeDelivery.overdueDays.replace('{{days}}', '2'))).toBeVisible();
   });
 
   it('reads the three reminder-day groups from settings, not a hardcoded default', async () => {

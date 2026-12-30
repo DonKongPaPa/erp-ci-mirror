@@ -318,3 +318,69 @@ test('业务写入在提交前失败时，操作记录跟着回滚', async ({ te
   expect(failed.status, `不存在的附件应让建单失败：${await failed.clone().text()}`).toBe(404);
   expect((await allLogs(connection)).length, '业务失败一行都不留').toBe(before);
 }, TIMEOUT);
+
+test('一步登记（confirm:true）写新建与登记两条记录，登记行与分步登记同形', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const cases = [
+    {
+      base: '/expenses', docType: 'expenses', dateField: 'expenseDate',
+      typeField: 'expenseTypeCode', dicts: ['expense_type', 'fund_account'] as const,
+      extra: { fundAccountCode: unique('FUND') },
+    },
+    {
+      base: '/invoice-receipts', docType: 'invoiceReceipts', dateField: 'invoiceDate',
+      typeField: 'invoiceTypeCode', dicts: ['invoice_type'] as const, extra: {},
+    },
+    {
+      base: '/income-records', docType: 'incomeRecords', dateField: 'incomeDate',
+      typeField: 'incomeTypeCode', dicts: ['income_type', 'fund_account'] as const,
+      extra: { fundAccountCode: unique('FUND') },
+    },
+    {
+      base: '/sale-invoice-records', docType: 'saleInvoiceRecords', dateField: 'invoiceDate',
+      typeField: 'invoiceTypeCode', dicts: ['invoice_type'] as const, extra: {},
+    },
+  ];
+  const shape = (row: LogRow): Record<string, unknown> => ({
+    docType: row.docType, action: row.action, docNo: row.docNo,
+    changeSummary: row.changeSummary, reason: row.reason,
+  });
+  for (const config of cases) {
+    const typeCode = unique('TYPE');
+    for (const dict of config.dicts) {
+      await createDictEntry(
+        connection, dict,
+        dict === 'fund_account' ? String(config.extra.fundAccountCode) : typeCode,
+      );
+    }
+    const createBody = {
+      [config.dateField]: '2026-11-28', bindMode: 'none',
+      [config.typeField]: typeCode, amount: 123.45, remark: '一步登记',
+      ...config.extra,
+    };
+    const oneStep = await expectStatus(await admin.fetch(config.base, write({
+      ...createBody, confirm: true,
+    })), 201);
+    expect(oneStep.status, `${config.base} 一步登记后应为已登记`).toBe('confirmed');
+    const oneRows = (await allLogs(connection)).filter((row) => row.docId === oneStep.id);
+    expect(
+      oneRows.map((row) => String(row.action)).sort(),
+      `${config.base} 一步登记应有新建与登记两条记录`,
+    ).toEqual(['confirm', 'create']);
+    const oneConfirm = oneRows.find((row) => row.action === 'confirm')!;
+    expect(oneConfirm.docType).toBe(config.docType);
+    expect(summaryOf(oneConfirm)).toEqual({
+      changed: [{ field: 'status', before: 'draft', after: 'confirmed' }],
+    });
+
+    const twoStep = await expectStatus(await admin.fetch(config.base, write(createBody)), 201);
+    await expectStatus(
+      await admin.fetch(`${config.base}/${String(twoStep.id)}/confirm`, write()), 200,
+    );
+    const twoRows = (await allLogs(connection)).filter((row) => row.docId === twoStep.id);
+    const twoConfirm = twoRows.find((row) => row.action === 'confirm')!;
+    expect(shape(oneConfirm), `${config.base} 一步与分步的登记行同形`).toEqual(shape(twoConfirm));
+  }
+}, TIMEOUT);

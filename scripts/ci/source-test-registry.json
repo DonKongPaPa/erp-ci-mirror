@@ -65,6 +65,24 @@
       ]
     },
     {
+      "id": "dataTable",
+      "sources": [
+        "app-local/client/components/data-table/**"
+      ],
+      "tests": [
+        "tests/client/data-table-card-inputs.test.tsx",
+        "tests/client/data-table-cards.test.tsx",
+        "tests/client/data-table-cell-focus.test.tsx",
+        "tests/client/data-table-responsive-cards.test.tsx",
+        "tests/client/data-table-row-link.test.tsx",
+        "tests/client/data-table-sticky.test.tsx",
+        "tests/client/data-table.test.tsx",
+        "tests/client/list-feedback.test.tsx",
+        "tests/client/list-loading.test.tsx",
+        "tests/client/list-shared-controls.test.tsx"
+      ]
+    },
+    {
       "id": "sharedRegistry",
       "sources": [
         "app-local/server/providers/index.ts",
@@ -265,6 +283,16 @@
       ]
     },
     {
+      "id": "demoCoverageApprovals",
+      "sources": [
+        "app-local/server/routes/approvals.ts",
+        "app-local/server/routes/approval-schemas.ts"
+      ],
+      "tests": [
+        "tests/project/demo-coverage.test.ts"
+      ]
+    },
+    {
       "id": "routeOutlets",
       "sources": [
         "app-local/client/routes.ts",
@@ -273,6 +301,176 @@
       "tests": [
         "tests/client/route-outlet-guard.test.ts"
       ]
+    },
+    {
+      "id": "dataTableCardInputs",
+      "sources": [
+        "app-local/client/components/data-table/index.ts",
+        "app-local/client/pages/orders/lines-editor.tsx",
+        "app-local/client/pages/orders/model.ts"
+      ],
+      "tests": [
+        "tests/client/data-table-card-inputs.test.tsx"
+      ]
+    },
+    {
+      "id": "stockDocsPages",
+      "sources": [
+        "app-local/client/pages/stock-docs/model.ts"
+      ],
+      "tests": [
+        "tests/client/stock-docs-pages.test.tsx"
+      ]
+    },
+    {
+      "id": "customerDocPrintClient",
+      "sources": [
+        "app-local/client/pages/doc-print/customer-model.ts",
+        "app-local/client/pages/doc-print/customer-view.tsx",
+        "app-local/client/pages/doc-print/customer-actions.tsx",
+        "app-local/client/pages/doc-print/quotation-print.tsx",
+        "app-local/client/pages/doc-print/sales-order-print.tsx",
+        "app-local/client/pages/doc-print/index.tsx"
+      ],
+      "tests": [
+        "tests/client/doc-print-customer-view.test.tsx",
+        "tests/client/customer-doc-actions.test.tsx",
+        "tests/client/doc-print-view.test.tsx"
+      ]
+    },
+    {
+      "id": "companyInfoSettingsPage",
+      "sources": [
+        "app-local/client/pages/settings/company-info/index.tsx"
+      ],
+      "tests": [
+        "tests/client/company-info-settings.test.tsx"
+      ]
+    },
+    {
+      "id": "docPrintCustomerServer",
+      "sources": [
+        "app-local/server/providers/doc-print.ts",
+        "app-local/server/routes/doc-print.ts",
+        "app-local/server/routes/doc-print-schemas.ts",
+        "app-local/server/doc-print-resources.ts"
+      ],
+      "tests": [
+        "tests/server/doc-print-customer-api.test.ts",
+        "tests/server/doc-print-api.test.ts",
+        "tests/server/doc-print-authz.test.ts",
+        "tests/server/doc-print-customer-grants.test.ts",
+        "tests/server/doc-print-upgrade.test.ts",
+        "tests/server/work-order-print.test.ts",
+        "tests/server/doc-print-templates.test.ts"
+      ]
+    },
+    {
+      "id": "companyInfoSettingsApi",
+      "sources": [
+        "app-local/server/providers/app-settings.ts",
+        "app-local/server/routes/settings.ts"
+      ],
+      "tests": [
+        "tests/server/company-info-api.test.ts",
+        "tests/server/app-settings.test.ts",
+        "tests/server/settings-api.test.ts"
+      ]
+    },
+    {
+      "id": "r132Upgrade",
+      "sources": [
+        "app-local/cli/authz/upgrade-r132.ts"
+      ],
+      "tests": [
+        "tests/server/doc-print-customer-grants.test.ts",
+        "tests/cli/authz-export-import.test.ts"
+      ]
+    },
+    {
+      "id": "r022bStockBalanceView",
+      "sources": [
+        "app-local/cli/authz/upgrade-r134-stock-balance-view.ts",
+        "app-local/database/main/seeds/202612230001_seed_planning_stock_balance_view_grants.ts"
+      ],
+      "tests": [
+        "tests/server/planning-stock-balance-view-authz.test.ts",
+        "tests/server/sales-orders-line-stock.test.ts",
+        "tests/cli/authz-export-import.test.ts"
+      ]
+    },
+    {
+      "id": "r001WxAdapter",
+      "sources": [
+        "scripts/wx-adapter/adapter/*.mjs"
+      ],
+      "tests": [
+        "tests/project/r001-wx-adapter.test.ts"
+      ]
+    },
+    {
+      "id": "pendingButton",
+      "sources": [
+        "app-local/client/components/pending-button.tsx"
+      ],
+      "tests": [
+        "tests/client/pending-button.test.tsx"
+      ]
+    },
+    {
+      "id": "r9MobileDocShared",
+      "sources": [
+        "app-local/client/components/erp/use-validation-focus.ts",
+        "app-local/client/components/erp/page-fields.tsx",
+        "app-local/client/components/erp/record-card.tsx"
+      ],
+      "tests": [
+        "tests/client/page-fields-shared.test.tsx",
+        "tests/client/a11y-field-error.test.tsx",
+        "tests/client/record-card.test.tsx",
+        "tests/client/detail-cards.test.tsx",
+        "tests/client/order-form-blur.test.tsx",
+        "tests/client/purchase-request-pages.test.tsx",
+        "tests/client/inspection-scene-form.test.tsx",
+        "tests/client/inspection-pages-adaptive.test.tsx",
+        "tests/client/stock-docs-pages.test.tsx",
+        "tests/client/stock-page.test.tsx",
+        "tests/client/returns-pages.test.tsx",
+        "tests/client/feedback-pages.test.tsx",
+        "tests/client/reconciliation-pages.test.tsx",
+        "tests/client/orders-pages.test.tsx",
+        "tests/client/approval-pages.test.tsx"
+      ]
+    },
+    {
+      "id": "feedbackForm",
+      "sources": [
+        "app-local/client/components/feedback-form.tsx"
+      ],
+      "tests": [
+        "tests/client/form-feedback.test.tsx",
+        "tests/client/route-overlay.test.tsx"
+      ]
+    },
+    {
+      "id": "dataSelectDialog",
+      "sources": [
+        "app-local/client/components/erp/data-select-dialog.tsx"
+      ],
+      "tests": [
+        "tests/client/data-table-row-link.test.tsx"
+      ]
+    },
+    {
+      "id": "dialogPrimitive",
+      "sources": [
+        "app-local/client/components/ui/dialog.tsx"
+      ],
+      "tests": [
+        "tests/client/primitive-labels.test.tsx",
+        "tests/client/session-preparation.test.tsx"
+      ]
     }
-  ]
+  ],
+  "allowZeroTests": []
 }

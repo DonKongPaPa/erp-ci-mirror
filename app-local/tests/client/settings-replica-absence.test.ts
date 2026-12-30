@@ -71,12 +71,14 @@ describe('复刻裁决不做的设置功能不在路由里', () => {
   it('RS-SET-024：审批仍是写死在代码里的固定工作流，没有设计器可增的工作流键', () => {
     // 模块头注释「流程定义（写代码，不做设计器）」的落地：键集合是常量，
     // 设计器要做的「用户自建流程」必须先动这张表，动了我先红。
+    // stock_doc_other_out 来自 #1094（手工新建的其他出库先审批后过账）。
     expect(Object.keys(APPROVAL_WORKFLOWS).sort()).toEqual([
       'document_correction',
       'finance_request',
       'leave',
       'purchase_request',
       'simple',
+      'stock_doc_other_out',
     ]);
   });
 

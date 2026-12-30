@@ -79,7 +79,7 @@ export interface InspectionOrder {
   readonly docNo: string;
   readonly inspectionDate: string;
   readonly scene: InspectionScene;
-  /** IPQC = 工单 id；FQC = 完工入库单 id；IQC 为空。 */
+  /** IPQC / FQC = 工单 id（FQC 历史兼容完工入库单 id）；IQC 为空。 */
   readonly sourceId: string | null;
   readonly verdict: InspectionVerdict | null;
   readonly workOrder: SourceRef | null;
@@ -308,6 +308,14 @@ export class InspectionsClient {
     });
   }
 
+  revokeComplete(id: string, reason: string): Promise<InspectionOrder> {
+    return this.api.request<InspectionOrder>({
+      path: `inspections/${encodeURIComponent(id)}/revoke-complete`,
+      method: 'POST',
+      json: { reason },
+    });
+  }
+
   void(id: string, reason: string): Promise<InspectionOrder> {
     return this.api.request<InspectionOrder>({
       path: `inspections/${encodeURIComponent(id)}/void`,
@@ -340,6 +348,13 @@ export class InspectionsClient {
   sourceWorkOrders(query: SourceOptionsQuery): Promise<EntityPage<WorkOrderSourceOption>> {
     return this.api.request<EntityPage<WorkOrderSourceOption>>({
       path: `inspections/source-work-orders?${searchOf(query)}`,
+    });
+  }
+
+  /** R-099：FQC 来源选工单——只列末道工序已有过账报工的工单。 */
+  sourceFqcWorkOrders(query: SourceOptionsQuery): Promise<EntityPage<WorkOrderSourceOption>> {
+    return this.api.request<EntityPage<WorkOrderSourceOption>>({
+      path: `inspections/source-fqc-work-orders?${searchOf(query)}`,
     });
   }
 

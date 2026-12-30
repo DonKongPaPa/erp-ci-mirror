@@ -17,6 +17,10 @@ export const pagePermissionTitles: PagePermissionTitles = {
   // R-026：两个覆盖在反馈单列表上的子路由继承父页授权，权限清单里要有可读的名字。
   feedbackNew: 'feedbacks.form.titleNew',
   feedbackDetail: 'feedbacks.form.titleEdit',
+  // R-001 S1：微信接入设置的新建、修改对话框与变更记录抽屉继承列表页的页面授权。
+  wechatSettingsNew: 'wechatSettings.form.newTitle',
+  wechatSettingsEdit: 'wechatSettings.form.editTitle',
+  wechatSettingsChanges: 'wechatSettings.changes.title',
   // R-014 / R-025：路由上的对话框与抽屉继承列表页的页面授权，权限清单里要有可读的名字。
   shiftNew: 'shifts.form.newTitle',
   shiftEdit: 'shifts.form.editTitle',
@@ -71,4 +75,6 @@ export const pagePermissionTitles: PagePermissionTitles = {
   slowMoving: 'slowMoving.title',
   // 岗位与职级字典独立子页：权限清单沿用它的导航标题。
   settingsEmployeeDictionaries: 'settings.employeeDictionaries',
+  // R-132 公司信息设置页：权限清单沿用导航标题。
+  companyInfo: 'companyInfo.title',
 };

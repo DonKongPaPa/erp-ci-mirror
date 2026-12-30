@@ -123,6 +123,7 @@ export function PayablePicker({
           className='flex gap-2'
           onSubmit={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             setQuery(q.trim());
           }}
         >

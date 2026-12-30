@@ -2,17 +2,53 @@ import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import { Fragment } from 'react';
 
 import { RecordLink } from '#components/record-link';
+import { useRowClickTarget } from '#components/row-link';
 import { Skeleton } from '#components/ui/skeleton';
+import { cn } from 'cn';
 
 /**
  * 手机列表卡（规则 43）：首行记录链接 + 状态徽标，随后最多三项关键字段，末尾行操作。
  * 关键字段只放扫视要用的那几项；其余列留在桌面表格与详情，不在卡上重复。
+ * R-101：整张卡可点进详情；标题仍是链接，行内控件与行操作不触发整卡跳转。
  */
 export const RECORD_CARD_FIELD_LIMIT = 3;
 
 export interface RecordCardField {
   readonly label: string;
   readonly value: ReactNode;
+}
+
+/**
+ * 卡片上的「标签 — 值」清单：所有手机卡片共用同一套标签样式，
+ * 不让页面直接渲染无列名的裸值（D-249）。`limit` 不传时画全部字段。
+ */
+export function RecordCardDetails({
+  fields,
+  limit,
+  className,
+}: {
+  readonly fields: readonly RecordCardField[];
+  readonly limit?: number;
+  readonly className?: string;
+}): ReactElement | null {
+  const shown = limit === undefined ? fields : fields.slice(0, limit);
+  if (shown.length === 0) return null;
+  return (
+    <dl
+      data-slot='record-card-details'
+      className={cn(
+        'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1',
+        className,
+      )}
+    >
+      {shown.map((field) => (
+        <Fragment key={field.label}>
+          <dt className='text-muted-foreground'>{field.label}</dt>
+          <dd className='min-w-0 break-words'>{field.value}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
 }
 
 export interface RecordCardProps {
@@ -26,6 +62,39 @@ export interface RecordCardProps {
   readonly fields: readonly RecordCardField[];
   /** 行的「⋮」菜单（`card.actions`），放在卡片末尾。 */
   readonly actions?: ReactNode;
+  /** 需要时给整张卡一个可访问名称（例如单号）。 */
+  readonly 'aria-label'?: string;
+}
+
+export interface RecordCardShellProps
+  extends Omit<ComponentProps<'article'>, 'onClick' | 'onAuxClick' | 'className'> {
+  /** 详情地址；不传时只是一张不可点的卡片外壳。 */
+  readonly to?: ComponentProps<typeof RecordLink>['to'];
+  readonly className?: string;
+  readonly children: ReactNode;
+  readonly 'data-slot'?: string;
+  readonly 'data-testid'?: string;
+}
+
+/** 卡片外壳：整卡可点（R-101），标题与行内控件仍各自响应。 */
+export function RecordCardShell({
+  to,
+  className,
+  children,
+  ...rest
+}: RecordCardShellProps): ReactElement {
+  const target = useRowClickTarget(to);
+  return (
+    <article
+      {...rest}
+      {...(target.onClick
+        ? { onClick: target.onClick, onAuxClick: target.onAuxClick }
+        : {})}
+      className={cn(className, target.clickable && 'cursor-pointer')}
+    >
+      {children}
+    </article>
+  );
 }
 
 export function RecordCard({
@@ -34,9 +103,12 @@ export function RecordCard({
   status,
   fields,
   actions,
+  'aria-label': ariaLabel,
 }: RecordCardProps): ReactElement {
   return (
-    <article
+    <RecordCardShell
+      to={to}
+      aria-label={ariaLabel}
       data-slot='record-card'
       className='flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-4 text-sm'
     >
@@ -49,19 +121,14 @@ export function RecordCard({
         )}
       </div>
       {fields.length === 0 ? null : (
-        <dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1'>
-          {fields.slice(0, RECORD_CARD_FIELD_LIMIT).map((field) => (
-            <Fragment key={field.label}>
-              <dt className='text-muted-foreground'>{field.label}</dt>
-              <dd className='break-words'>{field.value}</dd>
-            </Fragment>
-          ))}
-        </dl>
+        <RecordCardDetails fields={fields} limit={RECORD_CARD_FIELD_LIMIT} />
       )}
       {actions === undefined || actions === null ? null : (
-        <div className='flex justify-end'>{actions}</div>
+        <div className='flex justify-end' data-row-link-ignore=''>
+          {actions}
+        </div>
       )}
-    </article>
+    </RecordCardShell>
   );
 }
 

@@ -32,7 +32,9 @@ import {
 } from '../providers/operation-logs.js';
 import {
   DocLogParam,
+  LogQuery,
   OperationLogListSchema,
+  OperationLogOptionsSchema,
 } from './operation-logs-schemas.js';
 
 type LogContext = Context<AuthEnv & AuthorizationEnv>;
@@ -93,14 +95,18 @@ function pageOf(context: LogContext): { page: number; pageSize: number } {
   return { page, pageSize };
 }
 
-function filtersOf(context: LogContext): OperationLogQuery {
-  const raw = context.req.query();
-  return {
-    ...(raw.actorId === undefined ? {} : { actorId: raw.actorId }),
-    ...(raw.docType === undefined ? {} : { docType: raw.docType }),
-    ...(raw.action === undefined ? {} : { action: raw.action }),
-    ...(raw.from === undefined ? {} : { from: raw.from }),
-    ...(raw.to === undefined ? {} : { to: raw.to }),
+/** 先授权后校验与读内容：没有 operationLogs.query 的请求一律先 403。 */
+function requireQuery(): (
+  context: LogContext,
+  next: () => Promise<void>,
+) => Promise<void> {
+  return async (context, next) => {
+    const decision = await context.get('authz').authorize({
+      resource: { type: 'composite', id: 'operationLogs' },
+      action: 'query',
+    });
+    if (decision.effect === 'deny') throw forbidden('OPLOG_QUERY_FORBIDDEN');
+    await next();
   };
 }
 
@@ -170,25 +176,48 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     );
 
     router.get(
+      '/operation-logs/options',
+      describeRoute({
+        tags: ['Operation logs'],
+        summary: 'List the filter options for operation logs',
+        description: 'Requires operationLogs.query. Returns the registered document types and action codes, deduplicated and sorted.',
+        operationId: 'getOperationLogOptions',
+        responses: {
+          '200': objectResponse(OperationLogOptionsSchema, 'Registered document types and action codes'),
+          ...errors,
+        },
+      }),
+      requireQuery(),
+      async (context) => context.json(service.options()),
+    );
+
+    router.get(
       '/operation-logs/query',
       describeRoute({
         tags: ['Operation logs'],
         summary: 'Query operation logs across documents',
-        description: 'Requires operationLogs.query (admin by default). Returns only the OperationLog keys; never email, phone, department or IP.',
+        description: 'Requires operationLogs.query (admin by default). from / to take YYYY-MM-DD (Asia/Shanghai whole day) or an ISO instant with a time zone offset precise to the second; to includes the whole second. q matches doc no., reason and actor name case-insensitively; order asc/desc sorts by time then id. Returns only the OperationLog keys; never email, phone, department or IP.',
         operationId: 'queryOperationLogs',
         responses: {
           '200': objectResponse(OperationLogListSchema, 'One page of operation logs'),
           ...errors,
         },
       }),
+      requireQuery(),
+      apiValidator('query', LogQuery),
       async (context) => {
-        const decision = await context.get('authz').authorize({
-          resource: { type: 'composite', id: 'operationLogs' },
-          action: 'query',
-        });
-        if (decision.effect === 'deny') throw forbidden('OPLOG_QUERY_FORBIDDEN');
+        const valid = context.req.valid('query');
+        const filters: OperationLogQuery = {
+          ...(valid.actorId === undefined ? {} : { actorId: valid.actorId }),
+          ...(valid.docType === undefined ? {} : { docType: valid.docType }),
+          ...(valid.action === undefined ? {} : { action: valid.action }),
+          ...(valid.from === undefined ? {} : { from: valid.from }),
+          ...(valid.to === undefined ? {} : { to: valid.to }),
+          ...(valid.q === undefined ? {} : { q: valid.q }),
+          ...(valid.order === undefined ? {} : { order: valid.order }),
+        };
         const { page, pageSize } = pageOf(context);
-        const result = await service.query(filtersOf(context), page, pageSize);
+        const result = await service.query(filters, page, pageSize);
         // 每条按自己的 docType 判价格动作：管理员（unrestricted）天然全通过，不裁；
         // 只拿 operationLogs.query 的角色没有价格动作，一律裁。
         const prices = new Map<string, boolean>();

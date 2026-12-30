@@ -143,6 +143,13 @@ export const workOrders = defineCompositeResource('workOrders', (resource) =>
         .grant('workOrderOperations', read('workOrderOperations', [
           'id', 'workOrderId', 'stepNo', 'goodQty',
         ])),
+    )
+    // R-099：一步完工检验并入库的窄动作，只管 POST /api/work-orders/:id/fqc-and-receive。
+    // 框架要求 composite action 至少挂一条数据库权限；这里只给工单 id 一列的最小读。
+    .action('fqcAndReceive', (action) =>
+      action
+        .title(title('authorization.production.actions.fqcAndReceive'))
+        .grant('workOrders', read('workOrders', ['id'])),
     ),
 );
 

@@ -23,11 +23,13 @@ import { dictChoices, useDictEntries } from '#components/erp/options';
 import { RecordLink } from '#components/record-link';
 
 import { Dash } from '../orders/fields.js';
-import { formatAmount } from '../orders/model.js';
+import { SALES } from '../orders/kinds.js';
+import { formatAmount, formatNumber } from '../orders/model.js';
 import {
   isEmptySegment,
   type LedgerRow,
   type LedgerSegment,
+  type ShippingSegment,
 } from './model.js';
 
 /**
@@ -70,6 +72,32 @@ export default function OrderLedgerPage(): ReactElement {
             <span>{t(`orderLedger.segmentStatus.${value.status}`)}</span>
           )}
           {qty}
+        </span>
+      );
+    };
+    const shipping = (value: ShippingSegment): ReactNode => {
+      if (isEmptySegment(value)) return <Dash />;
+      const breakdown = value.shippedQty === undefined ||
+        value.returnedQty === undefined ||
+        value.netShippedQty === undefined
+        ? null
+        : (
+          <span className='flex flex-wrap gap-x-2 gap-y-0.5 text-xs tabular-nums'>
+            <span>{`${t('orderLedger.shippedQty')} ${formatNumber(value.shippedQty, locale)}`}</span>
+            <span>{`${t('orderLedger.returnedQty')} ${formatNumber(value.returnedQty, locale)}`}</span>
+            <span>{`${t('orderLedger.netShippedQty')} ${formatNumber(value.netShippedQty, locale)}`}</span>
+          </span>
+        );
+      return (
+        <span className='flex flex-col'>
+          {value.status === null ? null : (
+            <span>{t(`orderLedger.segmentStatus.${value.status}`)}</span>
+          )}
+          {breakdown ?? (
+            value.qty === null || value.total === null ? null : (
+              <span className='tabular-nums'>{value.qty} / {value.total}</span>
+            )
+          )}
         </span>
       );
     };
@@ -129,7 +157,11 @@ export default function OrderLedgerPage(): ReactElement {
           id: key,
           header: t(`orderLedger.${key}`),
           cell: ({ row }: { row: { original: LedgerRow } }) =>
-            key === 'payment' ? payment(row.original.payment) : segment(row.original[key]),
+            key === 'payment'
+              ? payment(row.original.payment)
+              : key === 'shipping'
+                ? shipping(row.original.shipping)
+                : segment(row.original[key]),
         }),
       ),
       {
@@ -156,7 +188,13 @@ export default function OrderLedgerPage(): ReactElement {
       {
         id: 'status',
         header: t('orderLedger.status'),
-        cell: ({ row }) => row.original.status,
+        // 订单详情与列表用 salesOrders.status 的词条；总台账的状态同样是订单状态，过同一套词条。
+        cell: ({ row }) => {
+          const entry = SALES.statuses.find((item) => item.api === row.original.status);
+          return entry === undefined
+            ? row.original.status
+            : t(`${SALES.l}.status.${entry.value}`);
+        },
       },
     ];
   }, [t, locale, location.search]);
@@ -175,6 +213,7 @@ export default function OrderLedgerPage(): ReactElement {
       description={t('orderLedger.description')}
     >
       <DataTable<LedgerRow>
+        rowLink={(row) => (list.skeleton ? undefined : `/sales-orders/${encodeURIComponent(row.original.salesOrderId)}${location.search}`)}
         columns={
           list.skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), false)

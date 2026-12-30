@@ -2,21 +2,41 @@ import { z } from 'zod';
 
 import { DEFECT_CATEGORIES } from '../providers/quality-screening.js';
 
+/** R-026 第二片：反馈单的业务单据类型固定枚举（只存码，展示走词条）。 */
+export const FEEDBACK_BIZ_DOC_TYPES = [
+  'sales_order',
+  'purchase_order',
+  'receivable_recon',
+  'sales_return',
+  'other',
+] as const;
+
+const feedbackBizDocType = z.enum(FEEDBACK_BIZ_DOC_TYPES);
+/** 单号去首尾空格、长度不超过 64；选填。 */
+const feedbackBizDocNo = z.string().trim().min(1).max(64);
+
 export const IngestMessageBody = z.object({
-  channel: z.string().min(1).max(32),
+  channel: z.enum(['web', 'proxy', 'wechat']),
   // 空串在 schema 层就拒；设计里「空的两条可并存」指归一后的 NULL。
   externalId: z.string().min(1).max(128).optional(),
   senderName: z.string().max(128).optional(),
   senderContact: z.string().max(128).optional(),
+  // R-001 S4：群内标识。群 id 供查 fqcWechatGroups；缺省时从 externalId 的
+  // `wt:<读群号>:<群id>:<serverId>` 里取，不改投递契约的既有字段。
+  senderGroupId: z.string().max(128).optional(),
+  groupExternalId: z.string().min(1).max(128).optional(),
   content: z.string().min(1).max(8000),
   contentType: z.enum(['text', 'image', 'file', 'mixed']).default('text'),
   // 带 `Z` 或带偏移的时间都接受；写入列前统一换算成服务器本地墙钟（见 routes/quality.ts）。
   receivedAt: z.string().datetime({ offset: true }).optional(),
-  // R-026：投递契约多出的五个可选字段，上报与人工入口同形。
+  // R-026：投递契约多出的可选字段，上报与人工入口同形。
   customerName: z.string().min(1).max(128).optional(),
   productName: z.string().min(1).max(128).optional(),
   model: z.string().min(1).max(128).optional(),
   batchNo: z.string().min(1).max(64).optional(),
+  // R-026 第二片：业务单据类型与业务单号，都选填。
+  bizDocType: feedbackBizDocType.optional(),
+  bizDocNo: feedbackBizDocNo.optional(),
   // 与网页入口同一个上限；端点在校验器之前把它映射成 TOO_MANY_ATTACHMENTS。
   attachmentIds: z.array(z.string().min(1)).max(10).optional(),
 });
@@ -35,13 +55,15 @@ const nullableText = (max: number) =>
  * `TOO_MANY_ATTACHMENTS` 这个原因码。
  */
 export const CreateFeedbackBody = z.object({
-  channel: z.enum(['web', 'proxy']).default('web'),
+  channel: z.enum(['web', 'proxy', 'wechat']).default('web'),
   customerName: nullableText(128),
   senderName: nullableText(128),
   senderContact: nullableText(128),
   productName: nullableText(128),
   model: nullableText(128),
   batchNo: nullableText(64),
+  bizDocType: z.union([feedbackBizDocType, z.null()]).optional(),
+  bizDocNo: z.union([feedbackBizDocNo, z.null()]).optional(),
   content: z.string().min(1).max(8000),
   attachmentIds: z.array(z.string().min(1)).optional(),
 });
@@ -54,6 +76,8 @@ export const UpdateFeedbackBody = z.object({
   productName: nullableText(128),
   model: nullableText(128),
   batchNo: nullableText(64),
+  bizDocType: z.union([feedbackBizDocType, z.null()]).optional(),
+  bizDocNo: z.union([feedbackBizDocNo, z.null()]).optional(),
   note: nullableText(2000),
   attachmentIds: z.array(z.string().min(1)).max(10).optional(),
   /**
@@ -95,9 +119,17 @@ export const ListFeedbackQuery = z.object({
 
 export type ListFeedbackQueryInput = z.infer<typeof ListFeedbackQuery>;
 
-/** 「我的反馈」只按状态与分页筛。 */
+/** 「我的反馈」的进度筛选：待复核 / 处理中 / 已关闭；不带是全部。 */
+const FeedbackProgressFilterSchema = z.enum([
+  'pending-review',
+  'in-progress',
+  'closed',
+]);
+
+/** 「我的反馈」按状态、进度与分页筛。 */
 export const MineFeedbackQuery = z.object({
   status: z.enum(['open', 'discarded']).optional(),
+  progress: FeedbackProgressFilterSchema.optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -119,13 +151,39 @@ const ScreenShotSchema = z.object({
   outcome: ScreeningOutcomeSchema,
 });
 
-/** 一行反馈。`note` 与 `discardedBy` 只在「维护反馈单」的返回里有。 */
+/**
+ * 提交人看到的进度：初筛只回结论、一句话说明与时间（没有 evidence 等完整推理），
+ * 工单只回单号、状态、经办人姓名与处理结论、关闭时间；没有初筛或工单时为空。
+ */
+const FeedbackProgressScreeningSchema = z.object({
+  outcome: ScreeningOutcomeSchema,
+  summary: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+const FeedbackProgressTicketSchema = z.object({
+  code: z.string(),
+  state: z.string(),
+  assigneeName: z.string().nullable(),
+  resolution: z.string().nullable(),
+  closedAt: z.string().nullable(),
+});
+
+export const FeedbackProgressSchema = z.object({
+  status: z.enum(['open', 'discarded']),
+  stage: z.enum(['needs-review', 'dispatched', 'discarded']).nullable(),
+  screening: FeedbackProgressScreeningSchema.nullable(),
+  ticket: FeedbackProgressTicketSchema.nullable(),
+});
+
+/** 一行反馈。`note` 与 `discardedBy` 只在「维护反馈单」的返回里有；`progress` 只在「我的反馈」里有。 */
 export const FeedbackSchema = z.object({
   id: z.string(),
   channel: z.string(),
   externalId: z.string().nullable(),
   senderName: z.string().nullable(),
   senderContact: z.string().nullable(),
+  senderGroupId: z.string().nullable(),
   content: z.string(),
   rawContentType: z.string(),
   receivedAt: z.string(),
@@ -134,6 +192,8 @@ export const FeedbackSchema = z.object({
   productName: z.string().nullable(),
   model: z.string().nullable(),
   batchNo: z.string().nullable(),
+  bizDocType: z.string().nullable(),
+  bizDocNo: z.string().nullable(),
   attachmentIds: z.array(z.string()).nullable(),
   ownerId: z.string().nullable(),
   discardedAt: z.string().nullable(),
@@ -159,11 +219,14 @@ export const FeedbackSchema = z.object({
     .object({ id: z.string(), code: z.string(), state: z.string() })
     .nullable()
     .optional(),
+  progress: FeedbackProgressSchema.optional(),
 });
 
 /** R-026 S4：上传附件成功只回标识与服务端探测出的元数据，不回任何地址。 */
 export const FeedbackFileSchema = z.object({
   id: z.string(),
+  // R-001 S3：机器上传契约用 attachmentId 引用同一个标识；保留 id 供既有页面与 R-026 用例。
+  attachmentId: z.string(),
   filename: z.string(),
   mimeType: z.string(),
   size: z.number(),
@@ -175,10 +238,13 @@ export const MessageSchema = z.object({
   externalId: z.string().nullable(),
   senderName: z.string().nullable(),
   senderContact: z.string().nullable(),
+  senderGroupId: z.string().nullable(),
   content: z.string(),
   rawContentType: z.string(),
   receivedAt: z.string(),
   status: z.string(),
+  bizDocType: z.string().nullable(),
+  bizDocNo: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -281,6 +347,55 @@ export const ListTicketsQuery = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+/**
+ * R-003：质量工单来源单据查询。类型只认设计列出的三种；单号精确匹配、去首尾空格、
+ * 长度不超过 64。采购订单本片不做查询。
+ */
+export const TicketSourceDocQuery = z.object({
+  type: z.enum(['sales_order', 'receivable_recon', 'sales_return']),
+  no: z.string().trim().min(1).max(64),
+});
+
+export const TicketSourceDocOrderLineSchema = z.object({
+  itemCode: z.string(),
+  itemName: z.string(),
+  qty: z.number(),
+  shippedQty: z.number(),
+  returnedQty: z.number(),
+});
+export const TicketSourceDocReturnLineSchema = z.object({
+  itemCode: z.string(),
+  itemName: z.string(),
+  returnQty: z.number(),
+});
+export const TicketSourceDocSchema = z.union([
+  z.object({
+    type: z.literal('sales_order'),
+    docNo: z.string(),
+    orderDate: z.string(),
+    status: z.string(),
+    customerName: z.string().nullable(),
+    lines: z.array(TicketSourceDocOrderLineSchema),
+  }),
+  z.object({
+    type: z.literal('receivable_recon'),
+    docNo: z.string(),
+    reconDate: z.string(),
+    status: z.string(),
+    customerName: z.string().nullable(),
+    outDocNos: z.array(z.string()),
+    returnDocNos: z.array(z.string()),
+  }),
+  z.object({
+    type: z.literal('sales_return'),
+    docNo: z.string(),
+    returnDate: z.string(),
+    status: z.string(),
+    customerName: z.string().nullable(),
+    lines: z.array(TicketSourceDocReturnLineSchema),
+  }),
+]);
+
 /** 详情：工单一行 + 确认记录 + 流转历史 + 算好的按钮。 */
 export const TicketDetailSchema = z.object({
   ticket: TicketSchema,
@@ -361,7 +476,8 @@ export const TicketCandidateSchema = z.object({
 });
 
 /**
- * 投递 201 的一行消息：验收 9 起比 `/quality/messages` 的十一列多出五个表单列。
+ * 投递 201 的一行消息：验收 9 起比 `/quality/messages` 的十一列多出五个表单列；
+ * R-026 第二片再加业务单据类型与业务单号（`MessageSchema` 也带这两列）。
  * `MessageSchema` 仍给按「查看」取行的列表端点用，两者不要混。
  * `ownerId` 机器入口不带，给了也不回；schema 允许它缺席。
  */
@@ -1000,7 +1116,7 @@ export const ItemListQuery = z.object({
 });
 export type ItemListQueryInput = z.infer<typeof ItemListQuery>;
 
-/** 选项端点：q 匹配编码与名称；unit 是单位名，取不到时退回编码。 */
+/** 选项端点：q 匹配编码、名称、规格与条码；unit 是单位名，取不到时退回编码。 */
 export const ItemOptionsQuery = z.object({
   q: z.string().min(1).max(64).optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -1426,6 +1542,32 @@ export const BomBriefSchema = z.object({
   effectiveTo: z.string().nullable(),
 });
 
+export const UnitCostMessageSchema = z.enum([
+  'no-effective-bom',
+  'missing-purchase-price',
+  'missing-operation-price',
+  'bom-unavailable',
+]);
+
+export const UnitCostSchema = z.object({
+  materialCost: z.number().nullable(),
+  operationCost: z.number().nullable(),
+  totalCost: z.number().nullable(),
+  complete: z.boolean(),
+  bomDocNo: z.string().nullable(),
+  messages: z.array(UnitCostMessageSchema),
+});
+
+/** BOM 详情的成本块：没有 items.viewPurchasePrice 时材料合计与合计两个键不出现。 */
+export const BomUnitCostSchema = z.object({
+  materialCost: z.number().nullable().optional(),
+  operationCost: z.number().nullable().optional(),
+  totalCost: z.number().nullable().optional(),
+  complete: z.boolean(),
+  bomDocNo: z.string().nullable().optional(),
+  messages: z.array(UnitCostMessageSchema),
+});
+
 export const BomSchema = z.object({
   id: z.string(),
   docNo: z.string(),
@@ -1447,6 +1589,7 @@ export const BomSchema = z.object({
   lines: z.array(BomLineSchema),
   operations: z.array(BomOperationSchema),
   files: z.array(BomFileSchema),
+  unitCost: BomUnitCostSchema.optional(),
 });
 export const BomListSchema = z.object({
   items: z.array(BomSchema),

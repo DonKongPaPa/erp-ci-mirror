@@ -52,6 +52,17 @@ export interface DocFile {
   readonly name: string;
   readonly contentType: string;
   readonly size: number;
+  /** R-134：附件类别；客户确认凭据是 customer_confirmation，通用附件为 null。 */
+  readonly category?: string | null;
+}
+
+/** R-134：附件类别的界面叫法；未知类别不把码露给用户。 */
+export function docFileCategoryLabel(t: Translate, category: string | null | undefined): string | undefined {
+  if (category === null || category === undefined || category === '') return undefined;
+  if (category === 'customer_confirmation') {
+    return t('erp.docFiles.categories.customerConfirmation');
+  }
+  return t('erp.docFiles.categories.other');
 }
 
 /** 客户端先筛一遍：不合规的文件不发请求，免得留下没人引用的孤儿文件。 */
@@ -78,9 +89,10 @@ export function docFileImage(file: DocFile): boolean {
 export class DocFilesClient {
   constructor(private readonly api: ApiClient) {}
 
-  async upload(file: File): Promise<DocFile> {
+  async upload(file: File, category?: string): Promise<DocFile> {
     const body = new FormData();
     body.append('file', file);
+    if (category !== undefined && category !== '') body.append('category', category);
     return this.api.request<DocFile>({
       path: 'doc-files',
       method: 'POST',

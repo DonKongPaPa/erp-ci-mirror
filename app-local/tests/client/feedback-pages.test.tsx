@@ -9,7 +9,7 @@ import {
 } from '@nocobase/app-plugin-authorization/client';
 import { apiClientToken, ApiClientError } from '@nocobase/app-client';
 import { answerApi, renderWithApp, type ApiCall } from '@nocobase/app-testing/client';
-import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
@@ -27,6 +27,7 @@ import {
 } from '../../client/pages/feedbacks/columns.js';
 import enUS from '../../client/locales/en-US.js';
 import zhCN from '../../client/locales/zh-CN.js';
+import { CHANGE_FIELD_KEYS } from '../../client/components/erp/operation-log-shared.js';
 
 import { feedbackErrorText } from '../../client/pages/feedbacks/reasons.js';
 
@@ -69,6 +70,8 @@ function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     productName: 'Bracket',
     model: 'M1',
     batchNo: 'B-7',
+    bizDocType: null,
+    bizDocNo: null,
     attachmentIds: [],
     ownerId: 'u-1',
     discardedAt: null,
@@ -200,7 +203,56 @@ describe('R-026 三个身份看到的页面不同', () => {
     expect(api.mock.calls.map(([call]) => call.path)).not.toContain('quality/feedbacks/mine');
   });
 
-  it('只持提交反馈的人打开详情是一句说明，没有会落库的按钮', async () => {
+  it('只持提交反馈的人打开自己的详情是只读，没有会落库的按钮', async () => {
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/mine/f-1')
+        return {
+          data: row({
+            content: '提交人原话',
+            progress: {
+              status: 'open',
+              stage: 'dispatched',
+              screening: {
+                outcome: 'reviewed',
+                summary: '初筛一句话',
+                createdAt: '2026-11-20T08:00:00.000Z',
+              },
+              ticket: {
+                code: 'T-1',
+                state: 'in_progress',
+                assigneeName: '李工',
+                resolution: null,
+                closedAt: null,
+              },
+            },
+          }),
+        };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks/f-1');
+
+    expect(await screen.findByRole('dialog', {
+      name: enUS.feedbacks.form.titleEdit,
+    })).toBeVisible();
+    expect(await screen.findByText('提交人原话')).toBeVisible();
+    expect(await screen.findByText(enUS.feedbacks.progress.stage.dispatched)).toBeVisible();
+    expect(screen.getByText('初筛一句话')).toBeVisible();
+    expect(screen.getByText((text) => text.includes('T-1'))).toBeVisible();
+    expect(screen.getByText((text) => text.includes('李工'))).toBeVisible();
+    await waitForPermissions();
+    expect(api.mock.calls.map(([call]) => call.path)).toContain(
+      'quality/feedbacks/mine/f-1',
+    );
+    expect(api.mock.calls.map(([call]) => call.path)).not.toContain(
+      'quality/feedbacks/f-1',
+    );
+    expect(screen.queryByRole('button', { name: enUS.feedbacks.form.save })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: enUS.feedbacks.form.discard })).not.toBeInTheDocument();
+  });
+
+  it('两个动作都没有时打开详情是一句说明，不发业务请求', async () => {
+    permissions = fqcGrant();
     answer = (call) => {
       if (call.path === 'authorization/permissions') return { data: permissions };
       return new Response(null, { status: 404 });
@@ -210,8 +262,258 @@ describe('R-026 三个身份看到的页面不同', () => {
     expect(await screen.findByText(enUS.feedbacks.detailNoAccess)).toBeVisible();
     await waitForPermissions();
     expect(api.mock.calls.map(([call]) => call.path)).not.toContain('quality/feedbacks/f-1');
-    expect(screen.queryByRole('button', { name: enUS.feedbacks.form.save })).not.toBeInTheDocument();
+    expect(api.mock.calls.map(([call]) => call.path)).not.toContain(
+      'quality/feedbacks/mine/f-1',
+    );
+  });
+});
+
+describe('R-026 我的反馈进度', () => {
+  it('列表显示进度列：待复核、已派单、已丢弃与工单经办人', async () => {
+    permissions = fqcGrant('submit');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/mine')
+        return {
+          data: [
+            row({
+              id: 'f-pending',
+              customerName: 'Pending Co',
+              progress: {
+                status: 'open',
+                stage: 'needs-review',
+                screening: {
+                  outcome: 'needs-review',
+                  summary: '待复核摘要',
+                  createdAt: '2026-11-20T08:00:00.000Z',
+                },
+                ticket: null,
+              },
+            }),
+            row({
+              id: 'f-active',
+              customerName: 'Active Co',
+              progress: {
+                status: 'open',
+                stage: 'dispatched',
+                screening: {
+                  outcome: 'reviewed',
+                  summary: '已派单摘要',
+                  createdAt: '2026-11-20T08:00:00.000Z',
+                },
+                ticket: {
+                  code: 'T-100',
+                  state: 'in_progress',
+                  assigneeName: '王工',
+                  resolution: null,
+                  closedAt: null,
+                },
+              },
+            }),
+            row({
+              id: 'f-discarded',
+              customerName: 'Discarded Co',
+              status: 'discarded',
+              canEdit: false,
+              canDiscard: false,
+              progress: {
+                status: 'discarded',
+                stage: 'discarded',
+                screening: {
+                  outcome: 'needs-review',
+                  summary: '丢弃前的摘要',
+                  createdAt: '2026-11-20T08:00:00.000Z',
+                },
+                ticket: null,
+              },
+            }),
+          ],
+          meta: { total: 3, page: 1, pageSize: 20 },
+        };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks');
+
+    expect(await screen.findByText('Pending Co')).toBeInTheDocument();
+    expect(
+      screen.getByRole('columnheader', { name: enUS.feedbacks.list.progress }),
+    ).toBeInTheDocument();
+    const progressCells = screen.getAllByTestId('feedback-progress-cell');
+    expect(progressCells).toHaveLength(3);
+    expect(
+      within(progressCells[0]!).getByText(enUS.feedbacks.progress.stage['needs-review']),
+    ).toBeVisible();
+    expect(
+      within(progressCells[1]!).getByText(enUS.feedbacks.progress.stage.dispatched),
+    ).toBeVisible();
+    expect(
+      within(progressCells[2]!).getByText(enUS.feedbacks.progress.stage.discarded),
+    ).toBeVisible();
+    expect(screen.getByText('待复核摘要')).toBeVisible();
+    const ticketLine = within(progressCells[1]!).getByText((text) =>
+      text.includes('T-100'),
+    );
+    expect(ticketLine).toHaveTextContent(enUS.quality.states.in_progress);
+    expect(ticketLine).toHaveTextContent('王工');
+    // 提交人的行上有打开只读详情的入口，没有编辑与丢弃。
+    const detailLinks = screen.getAllByRole('button', {
+      name: enUS.feedbacks.list.detail,
+    });
+    expect(detailLinks.length).toBe(3);
     expect(screen.queryByRole('button', { name: enUS.feedbacks.form.discard })).not.toBeInTheDocument();
+  });
+
+  it('进度筛选默认全部，切换后按进度查询', async () => {
+    permissions = fqcGrant('submit');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/mine')
+        return { data: [], meta: { total: 0, page: 1, pageSize: 20 } };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks');
+    await waitForPermissions();
+
+    const queries = () =>
+      api.mock.calls
+        .filter(([call]) => call.path === 'quality/feedbacks/mine')
+        .map(([call]) => (call.query ?? {}) as Record<string, unknown>);
+    await waitFor(() => expect(queries().length).toBeGreaterThan(0));
+    expect(queries()[0]).not.toHaveProperty('progress');
+
+    const select = screen.getByRole('combobox', {
+      name: enUS.feedbacks.filters.progress,
+    });
+    await userEvent.click(select);
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: enUS.feedbacks.filters.progressPendingReview,
+      }),
+    );
+    await waitFor(() =>
+      expect(queries().some((query) => query.progress === 'pending-review')).toBe(true),
+    );
+
+    await userEvent.click(select);
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: enUS.feedbacks.filters.progressInProgress,
+      }),
+    );
+    await waitFor(() =>
+      expect(queries().some((query) => query.progress === 'in-progress')).toBe(true),
+    );
+
+    await userEvent.click(select);
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: enUS.feedbacks.filters.progressClosed,
+      }),
+    );
+    await waitFor(() =>
+      expect(queries().some((query) => query.progress === 'closed')).toBe(true),
+    );
+
+    await userEvent.click(select);
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: enUS.feedbacks.filters.progressAll,
+      }),
+    );
+    await waitFor(() => expect(queries().length).toBeGreaterThan(0));
+    expect(queries()[queries().length - 1]).not.toHaveProperty('progress');
+  });
+
+  it('手机卡片上进度字段带列名', async () => {
+    permissions = fqcGrant('submit');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/mine')
+        return {
+          data: [
+            row({
+              id: 'f-card',
+              customerName: 'Card Co',
+              progress: {
+                status: 'open',
+                stage: 'dispatched',
+                screening: {
+                  outcome: 'reviewed',
+                  summary: '卡片摘要',
+                  createdAt: '2026-11-20T08:00:00.000Z',
+                },
+                ticket: {
+                  code: 'T-CARD',
+                  state: 'open',
+                  assigneeName: '赵工',
+                  resolution: null,
+                  closedAt: null,
+                },
+              },
+            }),
+          ],
+          meta: { total: 1, page: 1, pageSize: 20 },
+        };
+      return new Response(null, { status: 404 });
+    };
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      await renderAt('/feedbacks');
+      const title = await screen.findByText('Card Co');
+      const card = title.closest('[data-slot="record-card"]');
+      expect(card, '手机视口要渲染卡片').not.toBeNull();
+      const scope = within(card as HTMLElement);
+      expect(scope.getByText(enUS.feedbacks.list.progress)).toBeVisible();
+      expect(scope.getByText(enUS.feedbacks.progress.stage.dispatched)).toBeVisible();
+      expect(scope.getByText('T-CARD', { exact: false })).toBeVisible();
+      expect(scope.getByText((text) => text.includes('赵工'))).toBeVisible();
+      expect(screen.queryByTestId('feedback-row-cells')).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('手机卡片显示产品与批次的列名和值', async () => {
+    permissions = fqcGrant('submit');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/mine')
+        return { data: [row({ id: 'f-card-product', customerName: 'Product Card Co', productName: 'Bracket', batchNo: 'B-7' })], meta: { total: 1, page: 1, pageSize: 20 } };
+      return new Response(null, { status: 404 });
+    };
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      await renderAt('/feedbacks');
+      const title = await screen.findByText('Product Card Co');
+      const card = title.closest('[data-slot="record-card"]');
+      expect(card).not.toBeNull();
+      const scope = within(card as HTMLElement);
+      expect(scope.getByText(enUS.feedbacks.list.product)).toBeVisible();
+      expect(scope.getByText('Bracket')).toBeVisible();
+      expect(scope.getByText(enUS.feedbacks.list.batch)).toBeVisible();
+      expect(scope.getByText('B-7')).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('客户端按 mine 详情路径读取自己的反馈单', async () => {
+    const request = vi.fn(async () => ({ data: row() }));
+    const client = new FeedbackClient({ request } as never);
+    await client.mineDetail('f-1');
+    expect(request.mock.calls[0]![0]).toMatchObject({
+      path: 'quality/feedbacks/mine/f-1',
+    });
   });
 });
 
@@ -441,6 +743,122 @@ describe('R-026 提交', () => {
       { timeout: 15_000 },
     );
     expect(await screen.findByText('New Co')).toBeInTheDocument();
+  });
+
+  it('本地校验被拦：滚到出错字段并聚焦、标 aria-invalid；改值后旧错清除', async () => {
+    const scroll = vi.fn();
+    const proto = HTMLElement.prototype as { scrollIntoView?: unknown };
+    const previous = proto.scrollIntoView;
+    proto.scrollIntoView = scroll;
+    try {
+      let created = false;
+      answer = (call) => {
+        if (call.path === 'authorization/permissions') return { data: permissions };
+        if (call.path === 'quality/feedbacks' && call.method === 'POST') {
+          created = true;
+          return { data: row({ id: 'f-new' }) };
+        }
+        return new Response(null, { status: 404 });
+      };
+      await renderAt('/feedbacks/new');
+      const dialog = await screen.findByRole('dialog', {
+        name: enUS.feedbacks.form.titleNew,
+      });
+      await userEvent.click(
+        within(dialog).getByRole('button', { name: enUS.feedbacks.form.submit }),
+      );
+      const content = await within(dialog).findByRole('textbox', {
+        name: enUS.feedbacks.form.content,
+      });
+      const message = enUS.feedbacks.form.contentRequired;
+      await within(dialog).findByText(message);
+      await waitFor(() => {
+        expect(content).toHaveFocus();
+        expect(content).toHaveAttribute('aria-invalid', 'true');
+        expect(content).toHaveAttribute('aria-describedby', 'feedback-content-error');
+        expect(document.getElementById('feedback-content-error')).toHaveTextContent(message);
+        expect(scroll).toHaveBeenCalledWith(
+          expect.objectContaining({ block: 'center' }),
+        );
+        const errorScroll = scroll.mock.contexts.findIndex(
+          (context) =>
+            context instanceof HTMLElement &&
+            context.id === 'feedback-content-error',
+        );
+        expect(errorScroll).toBeGreaterThanOrEqual(0);
+        expect(scroll.mock.calls[errorScroll]?.[0]).toEqual(
+          expect.objectContaining({ block: 'nearest' }),
+        );
+      }, { timeout: 15_000 });
+      expect(created).toBe(false);
+
+      await userEvent.type(content, '尺寸超差');
+      await waitFor(() => {
+        expect(within(dialog).queryByText(message)).not.toBeInTheDocument();
+        expect(content).not.toHaveAttribute('aria-invalid');
+      }, { timeout: 15_000 });
+    } finally {
+      if (previous === undefined) delete proto.scrollIntoView;
+      else proto.scrollIntoView = previous;
+    }
+  });
+
+  it('G36：提交反馈同步连点两次只发一次 POST，成功后不弹放弃修改确认框', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let created = false;
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks' && call.method === 'POST') {
+        return gate.then(() => {
+          created = true;
+          return { data: row({ id: 'f-new' }) };
+        });
+      }
+      if (call.path === 'quality/feedbacks/mine')
+        return { data: created ? [row({ id: 'f-new' })] : [], meta: { total: created ? 1 : 0 } };
+      if (call.path === 'quality/feedbacks') return { data: [], meta: { total: 0 } };
+      return new Response(null, { status: 404 });
+    };
+    const view = await renderAt('/feedbacks/new');
+    const dialog = await screen.findByRole('dialog', { name: enUS.feedbacks.form.titleNew });
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: enUS.feedbacks.form.content }),
+      '尺寸超差',
+    );
+    const submitButton = await within(dialog).findByRole('button', {
+      name: enUS.feedbacks.form.submit,
+    });
+    // 同一批事件里连点两次：第二次点击不应该吞掉保存标记、触发「放弃修改」。
+    await act(async () => {
+      submitButton.click();
+      expect(
+        submitButton.disabled ||
+          submitButton.getAttribute('aria-busy') === 'true',
+      ).toBe(true);
+      submitButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const postCalls = () =>
+      api.mock.calls
+        .map(([call]) => call as ApiCall)
+        .filter(
+          (call) => call.method === 'POST' && call.path === 'quality/feedbacks',
+        );
+    expect(postCalls()).toHaveLength(1);
+    await act(async () => {
+      release();
+    });
+    await waitFor(
+      () => expect(screen.getByTestId('location')).toHaveTextContent(/^\/feedbacks$/),
+      { timeout: 15_000 },
+    );
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(view.toasts()).toEqual([
+      expect.objectContaining({ type: 'success', title: enUS.feedbacks.form.created }),
+    ]);
   });
 
   it('本人提交时客户、联系人、联系方式不出现', async () => {
@@ -1198,5 +1616,276 @@ describe('R-008 S4：内容已清除的附件显示说明与日期', () => {
       within(list).getAllByText((text) => text.includes('Content cleared under retention policy'))
         .length,
     ).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('R-026 第二片：业务单据类型与业务单号', () => {
+  it('新建表单有类型下拉与单号输入，选了「销售订单」填单号能提交', async () => {
+    permissions = fqcGrant('submit');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks' && call.method === 'POST')
+        return { data: row({ id: 'f-biz', bizDocType: 'sales_order', bizDocNo: 'SO-FORM-1' }) };
+      if (call.path === 'quality/feedbacks/mine')
+        return { data: [], meta: { total: 0, page: 1, pageSize: 20 } };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks/new');
+    const dialog = await screen.findByRole('dialog', { name: enUS.feedbacks.form.titleNew });
+    const fields = within(dialog).getByTestId('feedback-form-fields');
+    const typeSelect = within(fields).getByRole('combobox', {
+      name: enUS.feedbacks.form.bizDocType,
+    });
+    const docNoInput = within(fields).getByRole('textbox', {
+      name: enUS.feedbacks.form.bizDocNo,
+    });
+    expect(typeSelect).toBeVisible();
+    expect(docNoInput).toBeVisible();
+
+    await userEvent.click(typeSelect);
+    await userEvent.click(
+      await screen.findByRole('option', { name: enUS.feedbacks.bizDocTypes.sales_order }),
+    );
+    await userEvent.type(docNoInput, '  SO-FORM-1  ');
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: enUS.feedbacks.form.content }),
+      '带业务单号的反馈',
+    );
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: enUS.feedbacks.form.submit }),
+    );
+
+    await waitFor(() =>
+      expect(
+        api.mock.calls.some(
+          ([call]) => call.method === 'POST' && call.path === 'quality/feedbacks',
+        ),
+      ).toBe(true),
+    );
+    const posted = api.mock.calls.find(
+      ([call]) => call.method === 'POST' && call.path === 'quality/feedbacks',
+    )![0].json as Record<string, unknown>;
+    expect(posted).toMatchObject({
+      bizDocType: 'sales_order',
+      bizDocNo: 'SO-FORM-1',
+    });
+  });
+
+  it('业务单号超过 64 个字符时在页面上拦下：不发请求并显示中文提示', async () => {
+    permissions = fqcGrant('submit');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/mine')
+        return { data: [], meta: { total: 0, page: 1, pageSize: 20 } };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks/new');
+    const dialog = await screen.findByRole('dialog', { name: enUS.feedbacks.form.titleNew });
+    const fields = within(dialog).getByTestId('feedback-form-fields');
+    const docNoInput = within(fields).getByRole('textbox', {
+      name: enUS.feedbacks.form.bizDocNo,
+    });
+    expect(docNoInput).toHaveAttribute('maxLength', '64');
+    // maxLength 拦住输入框里敲入的超长值；这里绕过属性直接灌入 65 字符，验表单校验也守住。
+    fireEvent.change(docNoInput, { target: { value: 'A'.repeat(65) } });
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: enUS.feedbacks.form.content }),
+      '超长单号不应发出请求',
+    );
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: enUS.feedbacks.form.submit }),
+    );
+    expect(
+      await within(dialog).findByText(enUS.feedbacks.form.bizDocNoTooLong),
+    ).toBeVisible();
+    expect(zhCN.feedbacks.form.bizDocNoTooLong).toBe('业务单号最多 64 个字符');
+    expect(
+      api.mock.calls.some(
+        ([call]) => call.method === 'POST' && call.path === 'quality/feedbacks',
+      ),
+    ).toBe(false);
+  });
+
+  it('类型留空时单号照常可填并提交；两个都空时请求体不带值', async () => {
+    permissions = fqcGrant('submit');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks' && call.method === 'POST')
+        return { data: row({ id: 'f-biz-none' }) };
+      if (call.path === 'quality/feedbacks/mine')
+        return { data: [], meta: { total: 0, page: 1, pageSize: 20 } };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks/new');
+    const dialog = await screen.findByRole('dialog', { name: enUS.feedbacks.form.titleNew });
+    const fields = within(dialog).getByTestId('feedback-form-fields');
+    await userEvent.type(
+      within(fields).getByRole('textbox', { name: enUS.feedbacks.form.bizDocNo }),
+      'NO-TYPE-9',
+    );
+    await userEvent.type(
+      within(dialog).getByRole('textbox', { name: enUS.feedbacks.form.content }),
+      '只有单号',
+    );
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: enUS.feedbacks.form.submit }),
+    );
+    await waitFor(() =>
+      expect(
+        api.mock.calls.some(
+          ([call]) => call.method === 'POST' && call.path === 'quality/feedbacks',
+        ),
+      ).toBe(true),
+    );
+    const posted = api.mock.calls.find(
+      ([call]) => call.method === 'POST' && call.path === 'quality/feedbacks',
+    )![0].json as Record<string, unknown>;
+    expect(posted.bizDocNo).toBe('NO-TYPE-9');
+    expect(posted.bizDocType).toBeUndefined();
+  });
+
+  it('编辑态把清空的类型与单号显式发 null', async () => {
+    permissions = fqcGrant('maintain');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/f-1' && call.method === 'PATCH')
+        return { data: row() };
+      if (call.path === 'quality/feedbacks/f-1')
+        return {
+          data: row({ bizDocType: 'sales_order', bizDocNo: 'SO-EDIT-1' }),
+        };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks/f-1');
+    const dialog = await screen.findByRole('dialog', {
+      name: enUS.feedbacks.form.titleEdit,
+    });
+    const fields = await within(dialog).findByTestId('feedback-form-fields');
+    const docNoInput = within(fields).getByRole('textbox', {
+      name: enUS.feedbacks.form.bizDocNo,
+    });
+    expect(docNoInput).toHaveValue('SO-EDIT-1');
+    await userEvent.clear(docNoInput);
+    await userEvent.click(
+      within(fields).getByRole('combobox', { name: enUS.feedbacks.form.bizDocType }),
+    );
+    await userEvent.click(
+      await screen.findByRole('option', { name: enUS.feedbacks.form.bizDocTypeNone }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: enUS.feedbacks.form.save }),
+    );
+    await waitFor(() =>
+      expect(
+        api.mock.calls.some(
+          ([call]) =>
+            call.method === 'PATCH' && call.path === 'quality/feedbacks/f-1',
+        ),
+      ).toBe(true),
+    );
+    const patched = api.mock.calls.find(
+      ([call]) => call.method === 'PATCH' && call.path === 'quality/feedbacks/f-1',
+    )![0].json as Record<string, unknown>;
+    expect(patched).toMatchObject({ bizDocType: null, bizDocNo: null });
+  });
+
+  it('列表有「业务单号」列并显示类型与单号', async () => {
+    permissions = fqcGrant('maintain');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks')
+        return {
+          data: [
+            row({ id: 'f-list-biz', bizDocType: 'sales_order', bizDocNo: 'SO-LIST-9' }),
+          ],
+          meta: { total: 1, page: 1, pageSize: 20 },
+        };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks');
+    expect(
+      await screen.findByRole('columnheader', { name: enUS.feedbacks.list.bizDocNo }),
+    ).toBeVisible();
+    expect(
+      await screen.findByText(
+        `${enUS.feedbacks.bizDocTypes.sales_order} · SO-LIST-9`,
+      ),
+    ).toBeVisible();
+  });
+
+  it('手机卡片带「业务单号」列名与值', async () => {
+    permissions = fqcGrant('submit');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/mine')
+        return {
+          data: [
+            row({
+              id: 'f-card-biz',
+              customerName: 'Card Biz Co',
+              bizDocType: 'purchase_order',
+              bizDocNo: 'PO-CARD-1',
+            }),
+          ],
+          meta: { total: 1, page: 1, pageSize: 20 },
+        };
+      return new Response(null, { status: 404 });
+    };
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      await renderAt('/feedbacks');
+      const title = await screen.findByText('Card Biz Co');
+      const card = title.closest('[data-slot="record-card"]');
+      expect(card, '手机视口要渲染卡片').not.toBeNull();
+      const scope = within(card as HTMLElement);
+      expect(scope.getByText(enUS.feedbacks.list.bizDocNo)).toBeVisible();
+      expect(
+        scope.getByText(
+          `${enUS.feedbacks.bizDocTypes.purchase_order} · PO-CARD-1`,
+        ),
+      ).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('只读详情显示业务单据类型与业务单号', async () => {
+    permissions = fqcGrant('submit');
+    answer = (call) => {
+      if (call.path === 'authorization/permissions') return { data: permissions };
+      if (call.path === 'quality/feedbacks/mine/f-1')
+        return {
+          data: row({ bizDocType: 'sales_return', bizDocNo: 'SR-DETAIL-1' }),
+        };
+      return new Response(null, { status: 404 });
+    };
+    await renderAt('/feedbacks/f-1');
+    const dialog = await screen.findByRole('dialog', {
+      name: enUS.feedbacks.form.titleEdit,
+    });
+    expect(await within(dialog).findByText(enUS.feedbacks.form.bizDocType)).toBeVisible();
+    expect(
+      within(dialog).getByText(enUS.feedbacks.bizDocTypes.sales_return),
+    ).toBeVisible();
+    expect(within(dialog).getByText(enUS.feedbacks.form.bizDocNo)).toBeVisible();
+    expect(within(dialog).getByText('SR-DETAIL-1')).toBeVisible();
+  });
+
+  it('操作记录的两个字段名有中文词条与映射', () => {
+    expect(CHANGE_FIELD_KEYS.bizDocType).toBe('operationLog.changeFields.bizDocType');
+    expect(CHANGE_FIELD_KEYS.bizDocNo).toBe('operationLog.changeFields.bizDocNo');
+    expect(zhCN.operationLog.changeFields.bizDocType).toBe('业务单据类型');
+    expect(zhCN.operationLog.changeFields.bizDocNo).toBe('业务单号');
+    expect(zhCN.operationLog.changeValues.salesOrder).toBe('销售订单');
+    expect(zhCN.operationLog.changeValues.purchaseOrder).toBe('采购订单');
+    expect(zhCN.operationLog.changeValues.receivableRecon).toBe('应收对账单');
+    expect(zhCN.operationLog.changeValues.salesReturn).toBe('销售退货单');
+    expect(enUS.operationLog.changeFields.bizDocType).toBe('Business document type');
+    expect(enUS.operationLog.changeFields.bizDocNo).toBe('Business document no.');
   });
 });

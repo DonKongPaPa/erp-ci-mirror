@@ -37,7 +37,6 @@ const WAIT = { timeout: T };
 const FIELDS: readonly CorrectionFieldSpec[] = [
   { fieldKey: 'orderDate', label: '订单日期', fieldType: 'date', rawValue: '2026-11-20' },
   { fieldKey: 'discountAmount', label: '折扣金额', fieldType: 'number', rawValue: 120.5 },
-  { fieldKey: 'remark', label: '备注', fieldType: 'text', rawValue: '旧文本' },
   {
     fieldKey: 'warehouseId', label: '仓库', fieldType: 'select', rawValue: 'w1',
     options: [
@@ -45,7 +44,15 @@ const FIELDS: readonly CorrectionFieldSpec[] = [
       { value: 'w2', label: '备用仓库' },
     ],
   },
+  { fieldKey: 'contactName', label: '联系人', fieldType: 'text', rawValue: '旧联系人' },
+  { fieldKey: 'contactPhone', label: '联系电话', fieldType: 'text', rawValue: '000-1111' },
+  { fieldKey: 'deliveryAddress', label: '交货地址', fieldType: 'text', rawValue: '旧地址' },
+  { fieldKey: 'projectCode', label: '项目', fieldType: 'text', rawValue: 'OLD-PRJ' },
+  { fieldKey: 'remark', label: '备注', fieldType: 'text', rawValue: '旧文本' },
 ];
+
+const A_LABELS = ['联系人', '联系电话', '交货地址', '项目', '备注'];
+const B_LABELS = ['订单日期', '折扣金额', '仓库'];
 
 const grants: AuthorizationSnapshot = {
   unrestricted: false,
@@ -114,7 +121,7 @@ beforeEach(() => {
 });
 
 describe('申请更正表单：选字段（R-080 后续）', () => {
-  it('字段名是下拉选中文标签，不是手打的内部键文本框', async () => {
+  it('字段下拉只列该单据的 A 类字段：B 类日期 / 折扣 / 仓库不出现', async () => {
     const { user, dialog } = await openDialog();
     const combo = await within(dialog).findByRole('combobox', {
       name: zhCN.documentCorrections.request.field,
@@ -127,10 +134,12 @@ describe('申请更正表单：选字段（R-080 后续）', () => {
     ).toBeNull();
 
     await user.click(combo);
-    for (const label of ['订单日期', '折扣金额', '备注', '仓库'])
+    for (const label of A_LABELS)
       expect(
         await screen.findByRole('option', { name: label }, WAIT),
       ).toBeVisible();
+    for (const label of B_LABELS)
+      expect(screen.queryByRole('option', { name: label })).toBeNull();
     expect(
       screen.queryByRole('option', { name: 'orderDate' }),
     ).toBeNull();
@@ -154,34 +163,29 @@ describe('申请更正表单：选字段（R-080 后续）', () => {
     expect(before).toHaveAttribute('readonly');
   });
 
-  it('「改后」控件跟字段类型走：日期是日期选择器，金额是数字框', async () => {
+  it('A 类字段的「改后」是可输入的文本框', async () => {
     const { user, dialog } = await openDialog();
-
-    await chooseField(user, dialog, '订单日期');
-    const dateAfter = await within(dialog).findByLabelText(
+    await chooseField(user, dialog, '备注');
+    const after = await within(dialog).findByLabelText(
       zhCN.documentCorrections.request.after,
     );
-    expect(dateAfter).toHaveAttribute('type', 'text');
-    expect(
-      await within(dialog).findByRole('button', { name: /日历|calendar/iu }),
-    ).toBeVisible();
-
-    await chooseField(user, dialog, '折扣金额');
-    await waitFor(() =>
-      expect(
-        within(dialog).getByLabelText(zhCN.documentCorrections.request.after),
-      ).toHaveAttribute('inputmode', 'decimal'),
-    WAIT);
-    expect(
-      within(dialog).queryByRole('button', { name: /日历|calendar/iu }),
-    ).toBeNull();
+    expect(after.tagName).toBe('INPUT');
+    expect(after).not.toHaveAttribute('readonly');
+    expect(after).not.toBeDisabled();
   });
 
-  it('明确注明明细行更正暂不支持', async () => {
+  it('底部两句说明：只改描述性表头、其他字段的替代路径', async () => {
     const { dialog } = await openDialog();
     expect(
       await within(dialog).findByText(
         zhCN.documentCorrections.request.detailNotSupported,
+        {},
+        WAIT,
+      ),
+    ).toBeVisible();
+    expect(
+      await within(dialog).findByText(
+        zhCN.documentCorrections.request.fieldLimits,
         {},
         WAIT,
       ),
@@ -230,5 +234,25 @@ describe('更正记录里的字段标签', () => {
     const list = screen.getByTestId('correction-details');
     expect(list).toHaveTextContent('订单日期');
     expect(list).not.toHaveTextContent('orderDate');
+  });
+
+  it('服务端返回 { changed: [...] } 包装时也能显示改前改后', async () => {
+    await renderWithApp(
+      <CorrectionDetailList
+        details={{
+          changed: [{ field: 'remark', before: '旧文本', after: '新文本' }],
+        }}
+        fields={FIELDS}
+      />,
+      {
+        namespace: packageMetadata.name,
+        namespaces: { [packageMetadata.name]: zhCN },
+        fetch: answerApi(api),
+      },
+    );
+    const list = screen.getByTestId('correction-details');
+    expect(list).toHaveTextContent('备注');
+    expect(list).toHaveTextContent('旧文本');
+    expect(list).toHaveTextContent('新文本');
   });
 });

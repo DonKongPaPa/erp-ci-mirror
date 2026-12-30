@@ -34,6 +34,9 @@ import { z } from 'zod';
 import { DocFileRuleError } from '../providers/doc-files.js';
 import { toLineFieldViolations } from '../providers/line-violations.js';
 import {
+  reasonOf, ReconciliationRuleError, reconciliationMutationsToken, type VoidPreviewDocType,
+} from '../providers/reconciliation.js';
+import {
   FinanceRuleError,
   financeMutationsToken,
   financeReaderToken,
@@ -48,7 +51,7 @@ import {
   ExpenseListQuery, ExpenseListSchema,
   ExpenseSchema, InvoiceReceiptListQuery, InvoiceReceiptListSchema, InvoiceReceiptSchema,
   PayableListQuery, PayableListSchema, SupplierOptionsQuery, SupplierOptionsSchema,
-  UpdateExpenseBody, UpdateInvoiceReceiptBody,
+  UpdateExpenseBody, UpdateInvoiceReceiptBody, VoidPreviewQuery, VoidPreviewSchema,
 } from './finance-schemas.js';
 import { VoidReasonBody } from './schemas.js';
 
@@ -101,6 +104,17 @@ function apiError(error: unknown, translate: Translator, locale: string): never 
           : 'FILE_TOO_MANY',
       domain: 'finance', message: error.message,
       ...(status === 'FAILED_PRECONDITION' ? { httpStatus: 422 as const } : {}),
+      cause: error,
+    });
+  }
+  if (error instanceof ReconciliationRuleError) {
+    const notFound = error.code === 'finance-not-found' || error.code === 'recon-not-found';
+    throw new ApiError({
+      status: notFound ? 'NOT_FOUND' : 'FAILED_PRECONDITION',
+      reason: reasonOf(error.code),
+      domain: 'reconciliation',
+      message: error.message,
+      ...(notFound ? {} : { httpStatus: 422 as const }),
       cause: error,
     });
   }
@@ -269,11 +283,13 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
   const authz = app.container.resolve(authorizationToken);
   const reader = app.container.resolve(financeReaderToken);
   const mutations = app.container.resolve(financeMutationsToken);
+  const reconMutations = app.container.resolve(reconciliationMutationsToken);
 
   for (const base of [
     '/expenses', '/expenses/*', '/invoice-receipts', '/invoice-receipts/*',
     '/purchase-orders/payable',
     '/finance/delivery-tracking',
+    '/finance/void-preview',
   ]) {
     router.use(base, auth.required(), authz.middleware());
   }
@@ -535,6 +551,57 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     async (context) => {
       await authorize(context, 'purchaseOrders', 'financeView');
       return context.json(await reader.deliveryTracking());
+    },
+  );
+
+  const voidPreviewResource: Readonly<Record<string, string>> = {
+    incomeRecords: 'incomeRecords',
+    saleInvoiceRecords: 'saleInvoiceRecords',
+    receivableRecons: 'receivableRecons',
+    payableRecons: 'payableRecons',
+  };
+
+  /**
+   * R-138 第 4 节：作废前说清金额后果。认该单据自己的作废动作；只读干算，不写库。
+   */
+  router.get(
+    '/finance/void-preview',
+    describeRoute({
+      tags: ['Finance'], summary: 'Preview the money effect of voiding a confirmed document',
+      operationId: 'getFinanceVoidPreview',
+      responses: {
+        '200': objectResponse(VoidPreviewSchema, 'Dry-run amount changes before and after voiding'),
+        '400': apiErrorResponse(400), '401': apiErrorResponse(401), '403': apiErrorResponse(403),
+        '404': apiErrorResponse(404), '500': apiErrorResponse(500),
+      },
+    }),
+    async (context, next) => {
+      const docType = context.req.query('docType') ?? '';
+      const resource = voidPreviewResource[docType];
+      if (resource === undefined) {
+        throw new ApiError({
+          status: 'INVALID_ARGUMENT', reason: 'INVALID_INPUT', domain: 'finance',
+          message: 'Unknown docType for void preview.',
+        });
+      }
+      await authorize(context, resource, 'void');
+      await next();
+    },
+    apiValidator('query', VoidPreviewQuery),
+    async (context) => {
+      const query: { docType: VoidPreviewDocType; docId: string } = context.req.valid('query');
+      const resource = voidPreviewResource[query.docType];
+      if (resource !== undefined) await authorize(context, resource, 'void');
+      const result = await withErrors(context, () => reconMutations.voidPreview(query.docType, query.docId));
+      const translate = getRequestTranslator(context);
+      return context.json({
+        targets: result.targets.map((target) => ({
+          ...target,
+          label: translate(`finance.voidPreview.labels.${target.field}`, {
+            defaultValue: target.field,
+          }),
+        })),
+      });
     },
   );
 

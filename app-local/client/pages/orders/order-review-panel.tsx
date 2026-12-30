@@ -1,14 +1,22 @@
 import { useApiClient, useToaster } from '@nocobase/app-client';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
+import type { ColumnDef } from '@tanstack/react-table';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { Link } from 'react-router';
 
 import { ActionGlyph } from '#components/action-glyph';
+import { LinesTable } from '#components/erp/document';
 import { FeedbackForm } from '#components/feedback-form';
 import { errorText } from '#components/erp/messages';
 import { useListData } from '#hooks/use-list-data';
+import { useCanAll } from '#hooks/use-can-all';
 import { PersonSelect } from '#components/erp/person-select';
 import { personSelectLabels } from '#components/erp/select-labels';
-import { formatDateTime } from './model.js';
+import { countItemLines, formatDateTime, formatNumber, isAllWarehouses } from './model.js';
+import { ItemCell } from './fields.js';
+import { OnHandQtyCell, StockSatisfactionCell } from './stock-satisfaction.js';
+import { type OrderLine } from './client.js';
+import { type Item } from './reference.js';
 import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '#components/ui/dialog';
@@ -42,15 +50,30 @@ const emptyFactors = (): Record<ReviewFactor, FactorDraft> => ({
 export function OrderReviewPanel({
   salesOrderId,
   access,
+  lines,
+  itemsById,
+  canRequestPurchase = false,
 }: {
   readonly salesOrderId: string;
   readonly access: ReviewAccess;
+  /** A2-F01：详情已读到的订单明细；评审面板复用同一份读响应显示每行物料。 */
+  readonly lines?: readonly OrderLine[];
+  readonly itemsById?: ReadonlyMap<string, Item>;
+  /** R-130 第一片：有请购单建单动作且订单未取消、未全部发货时显示「提请购」。 */
+  readonly canRequestPurchase?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
   const client = useMemo(() => new OrderReviewsClient(api), [api]);
+  const { stockBalanceView } = useCanAll([
+    {
+      key: 'stockBalanceView',
+      resource: { type: 'composite', id: 'inventory' },
+      action: 'balanceView',
+    },
+  ]);
 
   const listPath = useMemo(() => {
     const query = new URLSearchParams({ salesOrderId, pageSize: '100' });
@@ -69,6 +92,61 @@ export function OrderReviewPanel({
   const [deliveryDate, setDeliveryDate] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
+
+  const materialLines = lines ?? [];
+  const materialAllWarehouses = isAllWarehouses(materialLines);
+  const materialItemCounts = useMemo(() => countItemLines(lines ?? []), [lines]);
+  const materialColumns = useMemo<ColumnDef<OrderLine>[]>(() => [
+    {
+      id: 'item',
+      header: t('orderDocs.fields.item'),
+      cell: ({ row }) => <ItemCell item={itemsById?.get(row.original.itemId)} />,
+    },
+    {
+      id: 'qty',
+      header: t('orderDocs.fields.qty'),
+      // G02：手机卡片上数量要有列名，不能当无标签的摘要数字。
+      meta: { card: 'keep' as const },
+      cell: ({ row }) => (
+        <span className='tabular-nums'>{formatNumber(row.original.qty, locale)}</span>
+      ),
+    },
+    {
+      id: 'stockSatisfaction',
+      header: materialAllWarehouses
+        ? t('orderDocs.fields.stockSatisfactionAllWarehouses')
+        : t('orderDocs.fields.stockSatisfaction'),
+      meta: {
+        card: 'keep' as const,
+        // G02：完整列头在 375 宽的两列卡格里会把值挤出去，手机卡用短标签。
+        cardLabel: t(
+          materialAllWarehouses
+            ? 'orderDocs.fields.stockSatisfactionAllWarehousesCard'
+            : 'orderDocs.fields.stockSatisfactionCard',
+        ),
+      },
+      cell: ({ row }) => (
+        <StockSatisfactionCell
+          value={row.original.stockSatisfaction}
+          sameItemLines={materialItemCounts.get(row.original.itemId) ?? 1}
+          purchaseRequestedQty={row.original.purchaseRequestedQty}
+        />
+      ),
+    },
+    ...(stockBalanceView.can
+      ? [{
+          id: 'onHandQty',
+          header: t('orderDocs.fields.onHandQty'),
+          meta: { card: 'keep' as const },
+          cell: ({ row }: { readonly row: { readonly original: OrderLine } }) => (
+            <OnHandQtyCell value={row.original.onHandQty} />
+          ),
+        } as ColumnDef<OrderLine>]
+      : []),
+  ], [
+    t, locale, itemsById, materialAllWarehouses, materialItemCounts,
+    stockBalanceView.can,
+  ]);
 
   const reviews = list.data?.items ?? [];
   const selectedId =
@@ -177,15 +255,32 @@ export function OrderReviewPanel({
           {errorText(error, t)}
         </p>
       ) : null}
-      {access.create ? (
+      {access.create || canRequestPurchase ? (
         <div className='flex flex-wrap items-center gap-2'>
-          <Button onClick={openCreate}>
-            <ActionGlyph action='create' />
-            {t('orderReviews.new')}
-          </Button>
-          {confirmed !== undefined ? (
-            <Button variant='outline' onClick={openCreate}>
-              {t('orderReviews.reReview')}
+          {access.create ? (
+            <>
+              <Button onClick={openCreate}>
+                <ActionGlyph action='create' />
+                {t('orderReviews.new')}
+              </Button>
+              {confirmed !== undefined ? (
+                <Button variant='outline' onClick={openCreate}>
+                  {t('orderReviews.reReview')}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+          {canRequestPurchase ? (
+            <Button
+              variant='outline'
+              nativeButton={false}
+              render={
+                <Link
+                  to={`/purchase-requests/new?sourceType=order&sourceId=${encodeURIComponent(salesOrderId)}`}
+                />
+              }
+            >
+              {t('salesOrders.actions.requestPurchase')}
             </Button>
           ) : null}
         </div>
@@ -194,6 +289,17 @@ export function OrderReviewPanel({
         <p role='alert' className='text-sm text-destructive'>
           {actionError}
         </p>
+      ) : null}
+
+      {materialLines.length > 0 ? (
+        <div data-testid='order-review-material-lines' className='flex min-w-0 flex-col gap-2'>
+          <h3 className='text-sm font-semibold'>{t('orderReviews.materialStock')}</h3>
+          <LinesTable<OrderLine>
+            columns={materialColumns}
+            rows={materialLines}
+            getRowId={(line) => line.id}
+          />
+        </div>
       ) : null}
 
       <div className='grid gap-4 md:grid-cols-2'>

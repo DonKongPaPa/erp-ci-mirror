@@ -27,6 +27,7 @@ import { archiveSelectLabels } from '#components/erp/select-labels';
 import { WorkOrderSelect } from '#components/erp/work-order-select';
 import { RowActions } from '#components/row-actions';
 import { ActionGlyph } from '#components/action-glyph';
+import { dayText } from '#lib/format';
 import { StatusBadge } from '#components/status-badge';
 import { Button } from '#components/ui/button';
 
@@ -228,7 +229,7 @@ export default function ProductUnitsPage(): ReactElement {
         header: t('productUnits.columns.reportedAt'),
         cell: ({ row }) => (
           <span className='tabular-nums'>
-            {row.original.reportedAt?.slice(0, 10) ?? '—'}
+            {dayText(row.original.reportedAt) || '—'}
           </span>
         ),
       },
@@ -237,7 +238,7 @@ export default function ProductUnitsPage(): ReactElement {
         header: t('productUnits.columns.createdAt'),
         cell: ({ row }) => (
           <span className='tabular-nums'>
-            {row.original.createdAt.slice(0, 10)}
+            {dayText(row.original.createdAt) || '—'}
           </span>
         ),
       },
@@ -310,7 +311,7 @@ export default function ProductUnitsPage(): ReactElement {
               trace.reports === undefined
                 ? denied
                 : trace.reports
-                    .map((report) => report.reportedAt?.slice(0, 10) ?? '')
+                    .map((report) => dayText(report.reportedAt))
                     .filter(Boolean)
                     .join('、') || '—',
               'reports',

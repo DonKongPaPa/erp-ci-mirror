@@ -1,5 +1,5 @@
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useMemo, useState, type ReactElement } from 'react';
 import { Outlet, useLocation } from 'react-router';
@@ -21,6 +21,7 @@ import { useEntityList } from '#components/erp/list-state';
 import { RecordLink } from '#components/record-link';
 import { StatusBadge } from '#components/status-badge';
 
+import { formatDateTime } from '../orders/model.js';
 import type { InternalOrderRow, InternalOrderStatus } from './client.js';
 import {
   INTERNAL_PRODUCTION_ENDPOINT,
@@ -52,6 +53,7 @@ export function InternalOrderStatusBadge({
  */
 export default function InternalProductionPage(): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const location = useLocation();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const view = useCan({
@@ -105,10 +107,10 @@ export default function InternalProductionPage(): ReactElement {
       {
         id: 'createdAt',
         header: t('internalProduction.fields.createdAt'),
-        cell: ({ row }) => row.original.createdAt,
+        cell: ({ row }) => formatDateTime(row.original.createdAt, locale),
       },
     ],
-    [t, location.search],
+    [t, locale, location.search],
   );
 
   const skeleton = list.skeleton;
@@ -118,6 +120,7 @@ export default function InternalProductionPage(): ReactElement {
       description={t('internalProduction.description')}
     >
       <DataTable<InternalOrderRow>
+        rowLink={(row) => (skeleton ? undefined : `${INTERNAL_PRODUCTION_PATH}/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), false)

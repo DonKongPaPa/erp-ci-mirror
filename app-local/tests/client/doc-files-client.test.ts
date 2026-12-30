@@ -37,6 +37,12 @@ describe('document attachment client', () => {
     expect(call.path).toBe('doc-files');
     expect(call.method).toBe('POST');
     expect(call.body.get('file')).toBeInstanceOf(File);
+    expect(call.body.get('category')).toBeNull();
     expect(client.contentUrl('f1')).toContain('/doc-files/f1/content');
+
+    // R-134：带类别上传把 category 一起送进 multipart。
+    await client.upload(file('b.png', 'image/png', 4), 'customer_confirmation');
+    const withCategory = request.mock.calls[1]![0] as { body: FormData };
+    expect(withCategory.body.get('category')).toBe('customer_confirmation');
   });
 });

@@ -102,6 +102,7 @@ export default function WorkTimesPage(): ReactElement {
     >
       {error ? <p role='alert' className='text-sm text-destructive'>{error}</p> : null}
       <DataTable<WorkTimeRow>
+        rowLink={(row) => (list.skeleton ? undefined : `${row.original.id}/edit`)}
         columns={list.skeleton ? [] : columns}
         data={list.skeleton ? [] : list.rows}
         getRowId={(row) => row.id}

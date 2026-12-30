@@ -463,10 +463,24 @@ function FinanceForm({
     setBusy(true);
     setError(undefined);
     try {
-      const input = inputOf(values, kind, register);
-      const result = record
+      // R-152：编辑已有草稿时「保存并登记」先 PATCH 存草稿、再 POST confirm；
+      // 服务端 update 不处理 confirm，只有新建才一次 POST 带 confirm: true。
+      const input = inputOf(values, kind, !record && register);
+      let result: FinanceRecord = record
         ? await client.update(kind.api, record.id, input)
         : await client.create(kind.api, input);
+      if (record && register) {
+        try {
+          result = await client.confirm(kind.api, result.id);
+        } catch (cause) {
+          setError(
+            t('finance.saveDraftRegisterFailed', {
+              reason: errorText(cause, t),
+            }),
+          );
+          return;
+        }
+      }
       toaster.show({
         type: 'success',
         title: register
@@ -547,7 +561,7 @@ function FinanceForm({
   // customerId 只作为「确实来自客户订单」的标记：表单没有客户字段，
   // 客户名一律由取回的订单摘要提供，不落一个不存在的客户列。
   const saleOrderFallback = prefillSaleOrderId && prefillCustomerId
-    ? { value: prefillSaleOrderId, label: prefillSaleOrderId }
+    ? { value: prefillSaleOrderId, label: t('status.loading') }
     : null;
   const saleOrderChoices = withKnownChoices(
     saleOrders.map((one) => ({
@@ -587,11 +601,11 @@ function FinanceForm({
                 {t('actions.cancel')}
               </Button>
               {canConfirm ? (
-                <PendingButton type='button' busy={busy} action='post' onClick={() => void doSubmit(true)}>
+                <PendingButton type='button' lockGroup={formId} busy={busy} action='post' onClick={() => void doSubmit(true)}>
                   {t('finance.saveAndRegister')}
                 </PendingButton>
               ) : null}
-              <PendingButton type='submit' form={formId} busy={busy} action='save'>
+              <PendingButton type='submit' form={formId} lockGroup={formId} busy={busy} action='save'>
                 {t('finance.saveDraft')}
               </PendingButton>
             </>
@@ -731,7 +745,7 @@ function FinanceForm({
                 ? <Button type='button' size='sm' variant='outline' onClick={() => setPicking(true)}>{t('finance.pickOrderTitle')}</Button>
                 : undefined}
             >
-              <p className='text-sm text-muted-foreground'>{t('finance.linesHint')}</p>
+              <p className='text-sm text-muted-foreground'>{t(kind.id === 'expense' ? 'finance.linesHintExpense' : 'finance.linesHintInvoiceReceipt')}</p>
               {errors.lines ? <p role='alert' className='text-sm text-destructive'>{errors.lines}</p> : null}
               {values.lines.map((line, index) => (
                 <FieldGroup key={line.key} className='grid gap-3 border-t pt-3 sm:grid-cols-3'>

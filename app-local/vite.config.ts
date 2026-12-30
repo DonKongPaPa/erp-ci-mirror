@@ -162,7 +162,9 @@ export default createAppViteConfig(async (environment) => {
             const relativePath = path.relative(__dirname, filePath);
             return (
               relativePath === 'dist' ||
-              relativePath.startsWith(`dist${path.sep}`)
+              relativePath.startsWith(`dist${path.sep}`) ||
+              relativePath === '.agents' ||
+              relativePath.startsWith(`.agents${path.sep}`)
             );
           },
         ],

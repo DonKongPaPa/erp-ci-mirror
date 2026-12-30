@@ -65,6 +65,24 @@ export interface WorkOrder {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly operations?: readonly WorkOrderOperation[];
+  /** R-099：详情回报的完工检验与入库摘要；列表不带。 */
+  readonly fqcReceipt?: WorkOrderFqcReceipt;
+}
+
+export interface WorkOrderFqcReceipt {
+  readonly ready: boolean;
+  readonly lastGoodQty: number;
+  readonly inspections: readonly {
+    readonly id: string;
+    readonly docNo: string;
+    readonly status: string;
+    readonly verdict: string | null;
+  }[];
+  readonly receipts: readonly {
+    readonly id: string;
+    readonly docNo: string;
+    readonly status: string;
+  }[];
 }
 
 export interface WorkOrderListQuery {

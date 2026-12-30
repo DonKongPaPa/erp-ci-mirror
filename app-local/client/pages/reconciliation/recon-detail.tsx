@@ -12,6 +12,8 @@ import { Link, Outlet, useLocation, useParams, useResolvedPath } from 'react-rou
 import { ActionGlyph } from '#components/action-glyph';
 import { ConfirmDialog } from '#components/erp/confirm';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
+import { VoidEffectList } from '#components/erp/void-effect-list';
+import { Alert, AlertDescription } from '#components/ui/alert';
 import {
   DocumentHeaderFields, DocumentPage, DocumentSection, DocumentStatusBar, LinesTable,
 } from '#components/erp/document';
@@ -19,22 +21,39 @@ import type { DetailField } from '#components/erp/detail';
 import { DocFilesPanel } from '#components/erp/doc-files-panel';
 import { useRecord } from '#components/erp/record';
 import { PendingButton } from '#components/pending-button';
+import { RecordLink } from '#components/record-link';
 import { Button } from '#components/ui/button';
 
 import { dateTimeText } from '#lib/format';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
 import { formatAmount } from '../orders/model.js';
-import { ReconciliationClient, type ReconRecord, type SnapshotLine } from './client.js';
+import { ReconciliationClient, type ReconRecord, type SettlementSource, type SettlementSourceKind, type SnapshotLine, type VoidPreviewTarget } from './client.js';
 import { Dash, DocStatusBadge, ReconStatusBadge } from './fields.js';
 import type { ReconKind } from './kinds.js';
 import { financeErrorText } from './model.js';
-import { RECON_LIST_KEYS } from './page-id.js';
+import { ITEMS_RESOURCE } from '../items/page-id.js';
+import { EXPENSES_RESOURCE, INVOICE_RECEIPTS_RESOURCE } from '../finance/page-id.js';
+import {
+  INCOME_RECORDS_RESOURCE, RECON_LIST_KEYS, SALE_INVOICE_RECORDS_RESOURCE,
+} from './page-id.js';
+import { SourceDocPicker } from './pickers.js';
+
+const SETTLEMENT_SOURCE: Readonly<Record<SettlementSourceKind, {
+  readonly base: string;
+  readonly labelKey: string;
+}>> = {
+  income: { base: '/income-records', labelKey: 'navigation.incomeRecords' },
+  saleInvoice: { base: '/sale-invoice-records', labelKey: 'saleInvoiceRecords.detailTitle' },
+  expense: { base: '/expenses', labelKey: 'navigation.expenses' },
+  invoiceReceipt: { base: '/invoice-receipts', labelKey: 'navigation.invoiceReceipts' },
+};
 
 /** 一张对账单：表头、只读快照、两列核销金额与核销状态、确认与作废。 */
 export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactElement {
   const { t } = useTranslation();
-  const dictionaries = useItemDictionaries(true);
+  const itemsView = useCan({ resource: ITEMS_RESOURCE, action: 'view' });
+  const dictionaries = useItemDictionaries(itemsView.can, itemsView.isPending);
   const { locale } = useLocale();
   const api = useApiClient();
   const toaster = useToaster();
@@ -45,6 +64,19 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
   const update = useCan({ resource: kind.resource, action: 'update' });
   const confirm = useCan({ resource: kind.resource, action: 'confirm' });
   const voiding = useCan({ resource: kind.resource, action: 'void' });
+  const incomeView = useCan({ resource: INCOME_RECORDS_RESOURCE, action: 'view' });
+  const saleInvoiceView = useCan({ resource: SALE_INVOICE_RECORDS_RESOURCE, action: 'view' });
+  const expenseView = useCan({ resource: EXPENSES_RESOURCE, action: 'view' });
+  const invoiceReceiptView = useCan({ resource: INVOICE_RECEIPTS_RESOURCE, action: 'view' });
+  const canViewSource = useMemo<Readonly<Record<SettlementSourceKind, boolean>>>(
+    () => ({
+      income: incomeView.can,
+      saleInvoice: saleInvoiceView.can,
+      expense: expenseView.can,
+      invoiceReceipt: invoiceReceiptView.can,
+    }),
+    [incomeView.can, saleInvoiceView.can, expenseView.can, invoiceReceiptView.can],
+  );
   const record = useRecord<ReconRecord>(
     `${kind.api}/${encodeURIComponent(params[kind.param] ?? '')}`, view.can,
   );
@@ -60,6 +92,40 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
   const [confirming, setConfirming] = useState<'confirm' | 'void'>();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const [voidEffects, setVoidEffects] = useState<readonly VoidPreviewTarget[]>([]);
+  const [appending, setAppending] = useState(false);
+  const [appendBusy, setAppendBusy] = useState(false);
+  const [appendError, setAppendError] = useState<string>();
+
+  const openVoid = (): void => {
+    setConfirming('void');
+    setVoidEffects([]);
+    if (!doc || doc.status !== 'confirmed') return;
+    const docType = kind.id === 'receivable' ? 'receivableRecons' : 'payableRecons';
+    void client.voidPreview(docType, doc.id)
+      .then((result) => setVoidEffects(result.targets))
+      // 预览拿不到时退回通用文案，不拦作废。
+      .catch(() => undefined);
+  };
+
+  const appendReturns = async (ids: readonly string[]): Promise<void> => {
+    if (!doc || ids.length === 0) return;
+    setAppendBusy(true);
+    setAppendError(undefined);
+    try {
+      const saved = await client.appendReturns(doc.id, ids);
+      record.replaceData(saved);
+      toaster.show({
+        type: 'success',
+        title: t('reconciliation.appendReturnSuccess', { amount: formatAmount(saved.periodAmount, locale) }),
+      });
+      setAppending(false);
+    } catch (next) {
+      setAppendError(financeErrorText(next, t));
+    } finally {
+      setAppendBusy(false);
+    }
+  };
 
   const act = async (action: 'confirm' | 'void', reason?: string): Promise<void> => {
     if (!doc) return;
@@ -87,17 +153,44 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
 
   // 逐列只读明细：只展示快照里已有的键，不为凑旧系统的 14/18/26 列改快照结构。
   const columns = useMemo<ColumnDef<SnapshotLine>[]>(() => [
-    { id: 'source', header: t('reconciliation.sourceDoc'), cell: ({ row }) => firstLabel(row.original.sourceDocNo, row.original.sourceDocId) },
+    { id: 'source', header: t('reconciliation.sourceDoc'), cell: ({ row }) => firstLabel(row.original.sourceDocNo) },
     { id: 'itemCode', header: t('reconciliation.itemCode'), cell: ({ row }) => row.original.item.code },
     { id: 'itemName', header: t('reconciliation.itemName'), cell: ({ row }) => row.original.item.name },
     { id: 'spec', header: t('reconciliation.spec'), cell: ({ row }) => row.original.item.spec ?? <Dash /> },
     { id: 'unit', header: t('reconciliation.unit'), cell: ({ row }) => unitName(dictionaries.data, row.original.item.unitCode) || <Dash /> },
-    { id: 'qty', header: t('reconciliation.qty'), cell: ({ row }) => <span className='tabular-nums'>{row.original.qty}</span> },
+    { id: 'qty', header: t('reconciliation.qty'), meta: { card: 'keep' as const }, cell: ({ row }) => <span className='tabular-nums'>{row.original.qty}</span> },
     { id: 'taxRate', header: t('reconciliation.taxRate'), cell: ({ row }) => <span className='tabular-nums'>{row.original.taxRate ?? <Dash />}</span> },
-    { id: 'price', header: t('reconciliation.taxIncludedPrice'), cell: ({ row }) => row.original.taxIncludedPrice === null || row.original.taxIncludedPrice === undefined ? <Dash /> : <span className='tabular-nums'>{formatAmount(row.original.taxIncludedPrice, locale)}</span> },
-    { id: 'amount', header: t('reconciliation.taxIncludedAmount'), cell: ({ row }) => row.original.taxIncludedAmount === null || row.original.taxIncludedAmount === undefined ? <Dash /> : <span className='tabular-nums'>{formatAmount(row.original.taxIncludedAmount, locale)}</span> },
-    { id: 'note', header: t('reconciliation.remark'), cell: ({ row }) => row.original.note || <Dash /> },
+    { id: 'price', header: t('reconciliation.taxIncludedPrice'), meta: { card: 'keep' as const }, cell: ({ row }) => row.original.taxIncludedPrice === null || row.original.taxIncludedPrice === undefined ? <Dash /> : <span className='tabular-nums'>{formatAmount(row.original.taxIncludedPrice, locale)}</span> },
+    { id: 'amount', header: t('reconciliation.taxIncludedAmount'), meta: { card: 'keep' as const }, cell: ({ row }) => row.original.taxIncludedAmount === null || row.original.taxIncludedAmount === undefined ? <Dash /> : <span className='tabular-nums'>{formatAmount(row.original.taxIncludedAmount, locale)}</span> },
+    { id: 'note', header: t('reconciliation.remark'), meta: { card: 'keep' as const }, cell: ({ row }) => row.original.note || <Dash /> },
   ], [ t, locale, dictionaries.data ]);
+
+  const sourceColumns = useMemo<ColumnDef<SettlementSource>[]>(() => [
+    {
+      id: 'docNo', header: t('reconciliation.docNo'),
+      cell: ({ row }) => {
+        const source = row.original;
+        if (!canViewSource[source.kind]) return source.docNo;
+        return (
+          <RecordLink to={`${SETTLEMENT_SOURCE[source.kind].base}/${encodeURIComponent(source.id)}`}>
+            {source.docNo}
+          </RecordLink>
+        );
+      },
+    },
+    {
+      id: 'kind', header: t('reconciliation.settlementSourceKind'),
+      cell: ({ row }) => t(SETTLEMENT_SOURCE[row.original.kind].labelKey),
+    },
+    { id: 'date', header: t('reconciliation.date'), cell: ({ row }) => row.original.date },
+    {
+      id: 'amount', header: t('reconciliation.settlementSourceAmount'),
+      meta: { card: 'keep' as const },
+      cell: ({ row }) => (
+        <span className='tabular-nums'>{formatAmount(row.original.amount, locale)}</span>
+      ),
+    },
+  ], [t, locale, canViewSource]);
 
   if (!doc)
     return (
@@ -170,6 +263,12 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
     { label: t(kind.amountOneLabel), value: <span className='tabular-nums'>{formatAmount(doc[kind.amountOneKey] ?? 0, locale)}</span> },
     { label: t(kind.amountTwoLabel), value: <span className='tabular-nums'>{formatAmount(doc[kind.amountTwoKey] ?? 0, locale)}</span> },
     { label: t('reconciliation.reconStatus'), value: <ReconStatusBadge status={doc.reconStatus} /> },
+    ...(kind.id === 'receivable'
+      ? [{
+          label: t('reconciliation.refundedAmount'),
+          value: <span className='tabular-nums'>{formatAmount(doc.refundedAmount ?? 0, locale)}</span>,
+        }]
+      : []),
   ];
 
   return (
@@ -179,6 +278,7 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
       correction={{
         docType: kind.id === 'receivable' ? 'receivableRecons' : 'payableRecons',
         docId: doc.id,
+        status: doc.status,
         editable: doc.status === 'draft',
         fields,
       }}
@@ -186,7 +286,7 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
         doc.status === 'draft' ? <DocumentStatusBar>{t('reconciliation.draftStatus')}</DocumentStatusBar>
           : doc.status === 'confirmed' ? <DocumentStatusBar tone='info'>
             {t('reconciliation.confirmedStatus', {
-              time: doc.confirmedAt ? dateTimeText(doc.confirmedAt, locale) : '',
+              time: doc.updatedAt ? dateTimeText(doc.updatedAt, locale) : '',
             })}
           </DocumentStatusBar>
             : <DocumentStatusBar>{t('reconciliation.voidStatus')}</DocumentStatusBar>
@@ -202,8 +302,13 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
           {doc.status === 'draft' && confirm.can ? (
             <PendingButton busy={busy} action='review' onClick={() => setConfirming('confirm')}>{t('reconciliation.confirmRecon')}</PendingButton>
           ) : null}
+          {kind.id === 'receivable' && doc.status === 'confirmed' && voiding.can ? (
+            <Button variant='outline' disabled={appendBusy} onClick={() => setAppending(true)}>
+              {t('reconciliation.appendReturn')}
+            </Button>
+          ) : null}
           {doc.status !== 'void' && voiding.can ? (
-            <Button variant='outline' disabled={busy} onClick={() => setConfirming('void')}><ActionGlyph action='void' />{t('reconciliation.void')}</Button>
+            <Button variant='outline' disabled={busy} onClick={openVoid}><ActionGlyph action='void' />{t('reconciliation.void')}</Button>
           ) : null}
         </>
       }
@@ -214,12 +319,37 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
           <DocumentHeaderFields fields={reconFields} />
         </section>
       </DocumentSection>
-      <DocumentSection title={t('reconciliation.snapshotLines')}>
-        <LinesTable<SnapshotLine>
-          columns={columns} rows={doc.snapshotLines}
-          getRowId={(line) => line.id} emptyMessage={t('reconciliation.noSnapshotLines')}
+      <DocumentSection title={t('reconciliation.settlementSources')}>
+        <LinesTable<SettlementSource>
+          columns={sourceColumns} rows={doc.settlementSources ?? []}
+          getRowId={(source) => `${source.kind}:${source.id}`}
+          emptyMessage={t('reconciliation.noSettlementSources')}
         />
       </DocumentSection>
+      {appendError ? <Alert variant='destructive'><AlertDescription>{appendError}</AlertDescription></Alert> : null}
+      {kind.id === 'receivable' ? (
+        <>
+          <DocumentSection title={t('reconciliation.outboundLines')}>
+            <LinesTable<SnapshotLine>
+              columns={columns} rows={doc.snapshotLines.filter((line) => line.side !== 'return')}
+              getRowId={(line) => line.id} emptyMessage={t('reconciliation.noSnapshotLines')}
+            />
+          </DocumentSection>
+          <DocumentSection title={t('reconciliation.returnLines')}>
+            <LinesTable<SnapshotLine>
+              columns={columns} rows={doc.snapshotLines.filter((line) => line.side === 'return')}
+              getRowId={(line) => line.id} emptyMessage={t('reconciliation.noSnapshotLines')}
+            />
+          </DocumentSection>
+        </>
+      ) : (
+        <DocumentSection title={t('reconciliation.snapshotLines')}>
+          <LinesTable<SnapshotLine>
+            columns={columns} rows={doc.snapshotLines}
+            getRowId={(line) => line.id} emptyMessage={t('reconciliation.noSnapshotLines')}
+          />
+        </DocumentSection>
+      )}
       <DocumentSection title={t('erp.docFiles.title')}>
         <DocFilesPanel
           files={doc.files ?? []} ids={(doc.files ?? []).map((file) => file.id)}
@@ -239,11 +369,19 @@ export function ReconDetailPage({ kind }: { readonly kind: ReconKind }): ReactEl
       <VoidReasonDialog
         open={confirming === 'void'}
         summary={doc.docNo}
+        details={voidEffects.length > 0 ? <VoidEffectList targets={voidEffects} /> : undefined}
         error={actionError ? <span role='alert'>{actionError}</span> : undefined}
         busy={busy}
         onCancel={() => setConfirming(undefined)}
         onConfirm={(reason) => void act('void', reason)}
       />
+      {kind.id === 'receivable' ? (
+        <SourceDocPicker
+          kind={kind} sourceKind='return' open={appending} onOpenChange={setAppending}
+          selected={[]}
+          onPick={(ids) => { void appendReturns(ids); }}
+        />
+      ) : null}
       <Outlet />
     </DocumentPage>
   );

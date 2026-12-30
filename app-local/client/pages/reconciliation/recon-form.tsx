@@ -2,8 +2,8 @@ import {
   ApiClientError, useApiClient, usePageBreadcrumb, useToaster,
 } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
-import { useEffect, useId, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
+import { useId, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useResolvedPath } from 'react-router';
 
 import { AmountField } from '#components/erp/amount-field';
@@ -12,9 +12,10 @@ import { DateField } from '#components/erp/date-field';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
+import { useValidationFocus } from '#components/erp/use-validation-focus';
+import { LinkedFieldError } from '#components/erp/page-fields';
 import {
-  dictChoices, partnerChoiceFrom,
-  useDictEntries, withKnownChoices, type DictEntry,
+  dictChoices, useDictEntries, type DictEntry,
 } from '#components/erp/options';
 import { PersonSelect } from '#components/erp/person-select';
 import { personSelectLabels } from '#components/erp/select-labels';
@@ -35,14 +36,17 @@ import {
 import { Textarea } from '#components/ui/textarea';
 
 import { useAncestorSearch } from '../../routing/route-context.js';
-import { ReconciliationClient, type PartnerRef, type ReconRecord } from './client.js';
+import { ReconciliationClient, type ReconRecord } from './client.js';
 import { ReconField } from './fields.js';
 import type { ReconKind } from './kinds.js';
 import { RECON_LIST_KEYS } from './page-id.js';
+import { formatAmount } from '../orders/model.js';
+import type { SourceDoc } from './client.js';
 import {
-  emptyReconForm, financeErrorText, reconFieldErrors, reconFormOf, reconInputOf,
-  validateRecon, type ReconFormValues,
+  emptyReconForm, financeErrorText, netPeriodOf, reconFieldErrors, reconFormOf, reconInputOf,
+  validateRecon, type ReconFormValues, type SourceMeta,
 } from './model.js';
+import { PartnerSelect } from './partner-select.js';
 import { SourceDocPicker } from './pickers.js';
 
 /** 新建、编辑应收与应付对账单。明细是勾选已过账单据后由服务摊开的只读快照。 */
@@ -66,16 +70,6 @@ export function ReconFormPage({ kind, editing }: {
   const record = useRecord<ReconRecord>(`${kind.api}/${encodeURIComponent(id)}`, editing && view.can);
   const projects = useDictEntries('project', dictView.can);
   const invoiceTypes = useDictEntries('invoice_type', dictView.can);
-  const [partners, setPartners] = useState<readonly PartnerRef[]>([]);
-
-  useEffect(() => {
-    if (!view.can) return;
-    const controller = new AbortController();
-    void client.partners(kind.partnerKind, { pageSize: 100 })
-      .then((page) => { if (!controller.signal.aborted) setPartners(page.items); })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [client, view.can, kind.partnerKind]);
 
   const owner = useResolvedPath(editing ? '../..' : '..').pathname;
   const listLevel = {
@@ -110,7 +104,6 @@ export function ReconFormPage({ kind, editing }: {
       client={client}
       initial={record.data ? reconFormOf(record.data, kind) : emptyReconForm()}
       record={record.data}
-      partners={partners}
       projects={projects.items}
       invoiceTypes={invoiceTypes.items}
       canConfirm={confirm.can}
@@ -124,7 +117,6 @@ interface ReconFormViewProps {
   readonly client: ReconciliationClient;
   readonly initial: ReconFormValues;
   readonly record: ReconRecord | undefined;
-  readonly partners: readonly PartnerRef[] | undefined;
   readonly projects: readonly DictEntry[] | undefined;
   readonly invoiceTypes: readonly DictEntry[] | undefined;
   readonly canConfirm: boolean;
@@ -132,9 +124,10 @@ interface ReconFormViewProps {
 }
 
 function ReconFormView({
-  kind, client, initial, record, partners, projects, invoiceTypes, canConfirm, optionsView,
+  kind, client, initial, record, projects, invoiceTypes, canConfirm, optionsView,
 }: ReconFormViewProps): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const toaster = useToaster();
   const navigate = useNavigate();
   const location = useLocation();
@@ -154,7 +147,9 @@ function ReconFormView({
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string>();
+  const { focusErrors } = useValidationFocus(formId);
   const [picking, setPicking] = useState(false);
+  const [pickingReturn, setPickingReturn] = useState(false);
   const leave = usePageLeave(touched && !saved, busy);
 
   const set = <K extends keyof ReconFormValues>(key: K, value: ReconFormValues[K]): void => {
@@ -162,20 +157,97 @@ function ReconFormView({
     setValues((old) => ({ ...old, [key]: value }));
     setErrors((old) => old[key] === undefined ? old : { ...old, [key]: undefined });
   };
+  const applySources = (
+    sourceIds: readonly string[],
+    returnDocIds: readonly string[],
+    meta: Readonly<Record<string, SourceMeta>>,
+  ): void => {
+    const nextMeta: Record<string, SourceMeta> = {};
+    for (const id of [...sourceIds, ...returnDocIds]) {
+      const entry = meta[id];
+      if (entry !== undefined) nextMeta[id] = entry;
+    }
+    const net = netPeriodOf(sourceIds, returnDocIds, meta);
+    setTouched(true);
+    setValues((old) => ({
+      ...old,
+      sourceIds,
+      returnDocIds,
+      sourceMeta: nextMeta,
+      ...(net === undefined ? {} : { periodAmount: net }),
+    }));
+    setErrors((old) => {
+      const next: Record<string, string | undefined> = { ...old };
+      delete next.sourceIds;
+      if (net !== undefined) delete next.periodAmount;
+      return next;
+    });
+  };
+  const pickSources = (
+    pickerSide: 'out' | 'in' | 'return',
+    ids: readonly string[],
+    docs: readonly SourceDoc[],
+  ): void => {
+    const meta: Record<string, SourceMeta> = { ...values.sourceMeta };
+    for (const doc of docs) {
+      meta[doc.id] = {
+        docNo: doc.docNo,
+        amount: typeof doc.amount === 'number' ? doc.amount : null,
+        side: pickerSide,
+      };
+    }
+    if (pickerSide === 'return') applySources(values.sourceIds, [...ids], meta);
+    else applySources([...ids], values.returnDocIds, meta);
+  };
+  const removeSource = (id: string): void => {
+    const meta: Record<string, SourceMeta> = { ...values.sourceMeta };
+    delete meta[id];
+    applySources(values.sourceIds.filter((one) => one !== id), values.returnDocIds, meta);
+    setErrors((old) => old[`settled-${id}`] === undefined ? old : { ...old, [`settled-${id}`]: undefined });
+  };
+  const removeReturn = (id: string): void => {
+    const meta: Record<string, SourceMeta> = { ...values.sourceMeta };
+    delete meta[id];
+    applySources(values.sourceIds, values.returnDocIds.filter((one) => one !== id), meta);
+    setErrors((old) => old[`settled-${id}`] === undefined ? old : { ...old, [`settled-${id}`]: undefined });
+  };
+  const setSettledAmount = (id: string, value: string): void => {
+    setTouched(true);
+    setValues((old) => ({
+      ...old,
+      settledAmounts: { ...old.settledAmounts, [id]: value },
+    }));
+    setErrors((old) => old[`settled-${id}`] === undefined ? old : { ...old, [`settled-${id}`]: undefined });
+  };
 
   const doSubmit = async (register: boolean): Promise<void> => {
     if (busy) return;
     const found = validateRecon(values, t);
     setErrors(found);
-    if (Object.values(found).some(Boolean)) return;
+    if (Object.values(found).some(Boolean)) {
+      focusErrors(found);
+      return;
+    }
     setBusy(true);
     setError(undefined);
     try {
       const input = reconInputOf(values, kind);
-      const result = record
+      let result = record
         ? await client.update(kind.api, record.id, input)
         : await client.create(kind.api, input);
-      if (register) await client.confirm(kind.api, result.id);
+      if (register) {
+        try {
+          result = await client.confirm(kind.api, result.id);
+        } catch (cause) {
+          // R-152：PATCH/新建成功但登记失败时，单据仍是草稿；如实说清已存草稿与失败原因。
+          setError(
+            t('reconciliation.saveDraftRegisterFailed', {
+              reason: financeErrorText(cause, t),
+            }),
+          );
+          return;
+        }
+      }
       toaster.show({
         type: 'success',
         title: register
@@ -190,7 +262,9 @@ function ReconFormView({
       { replace: true });
     } catch (cause) {
       setError(financeErrorText(cause, t));
-      setErrors(reconFieldErrors(cause));
+      const fieldErrors = reconFieldErrors(cause);
+      setErrors(fieldErrors);
+      focusErrors(fieldErrors);
       if (cause instanceof ApiClientError && cause.reason === 'RECON_NOT_DRAFT')
         void navigate({ pathname: '..', search: location.search }, { replace: true });
     } finally {
@@ -198,12 +272,16 @@ function ReconFormView({
     }
   };
 
-  const partnerChoices = withKnownChoices(
-    (partners ?? []).map((one) => ({ value: one.id, label: `${one.code} ${one.name}` })),
-    [partnerChoiceFrom(kind.partnerKind === 'customer' ? record?.customer : record?.supplier)],
-  );
   const projectChoices = dictChoices(projects);
   const typeChoices = dictChoices(invoiceTypes);
+  const choiceLabel = (
+    choices: readonly { readonly value: string; readonly label: string }[],
+    value: string,
+  ): string | undefined => choices.find((option) => option.value === value)?.label;
+  const sourceLabelOf = (id: string): string => {
+    const docNo = values.sourceMeta[id]?.docNo.trim() ?? '';
+    return docNo === '' ? id : docNo;
+  };
 
   return (
     <RouteChildPage>
@@ -216,16 +294,20 @@ function ReconFormView({
                 {t('actions.cancel')}
               </Button>
               {canConfirm ? (
-                <PendingButton type='button' busy={busy} action='post' onClick={() => void doSubmit(true)}>
+                <PendingButton type='button' lockGroup={formId} busy={busy} action='post' onClick={() => void doSubmit(true)}>
                   {t('reconciliation.saveAndRegister')}
                 </PendingButton>
               ) : null}
-              <PendingButton type='submit' form={formId} busy={busy} action='save'>{t('reconciliation.saveDraft')}</PendingButton>
+              <PendingButton type='submit' form={formId} lockGroup={formId} busy={busy} action='save'>{t('reconciliation.saveDraft')}</PendingButton>
             </>
           }
         />
         <FeedbackForm
-          onBlur={onBlur}
+          onBlur={(event) => {
+            // 来源按钮只是打开选单弹窗的触发器，不是待填字段；聚焦到弹窗时不能触发主表单校验。
+            if ((event.target as HTMLElement).id === `${formId}-sourceIds`) return;
+            onBlur(event);
+          }}
           id={formId}
           onSubmit={(event) => { event.preventDefault(); void doSubmit(false); }}
           submitting={busy}
@@ -235,7 +317,7 @@ function ReconFormView({
         >
           {error ? <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert> : null}
           <DetailSection title={t('reconciliation.header')}>
-            <FieldGroup className='grid gap-4 sm:grid-cols-2'>
+            <FieldGroup className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
               <ReconField id={`${formId}-reconDate`} label={t('reconciliation.reconDate')} required error={errors.reconDate}>
                 <DateField
                   id={`${formId}-reconDate`}
@@ -245,10 +327,16 @@ function ReconFormView({
                 />
               </ReconField>
               <ReconField id={`${formId}-partnerId`} label={t(kind.partnerKind === 'customer' ? 'reconciliation.customer' : 'reconciliation.supplier')} required error={errors.partnerId}>
-                <Select items={partnerChoices} value={values.partnerId || null} onValueChange={(next) => set('partnerId', next ?? '')}>
-                  <SelectTrigger id={`${formId}-partnerId`} className='w-full'><SelectValue placeholder={t(kind.partnerKind === 'supplier' ? 'erp.partyPick.supplier' : 'erp.partyPick.customer')} /></SelectTrigger>
-                  <SelectContent>{partnerChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-                </Select>
+                <PartnerSelect
+                  id={`${formId}-partnerId`}
+                  partnerKind={kind.partnerKind}
+                  resourceId={kind.resource.id}
+                  value={values.partnerId}
+                  onChange={(next) => set('partnerId', next)}
+                  selected={kind.partnerKind === 'customer' ? record?.customer ?? null : record?.supplier ?? null}
+                  required
+                  ariaLabel={t(kind.partnerKind === 'customer' ? 'reconciliation.customer' : 'reconciliation.supplier')}
+                />
               </ReconField>
               <ReconField id={`${formId}-periodAmount`} label={t('reconciliation.periodAmount')} required error={errors.periodAmount}>
                 <AmountField id={`${formId}-periodAmount`} label={t('reconciliation.periodAmount')} value={values.periodAmount} onChange={(value) => set('periodAmount', value)} min={0} />
@@ -269,14 +357,14 @@ function ReconFormView({
               {kind.typeDict === 'invoice_type' ? (
                 <ReconField id={`${formId}-invoiceTypeCode`} label={t('reconciliation.invoiceType')} error={errors.invoiceTypeCode}>
                   <Select items={typeChoices} value={values.invoiceTypeCode || null} onValueChange={(next) => set('invoiceTypeCode', next ?? '')}>
-                    <SelectTrigger id={`${formId}-invoiceTypeCode`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
+                    <SelectTrigger id={`${formId}-invoiceTypeCode`} className='w-full' title={choiceLabel(typeChoices, values.invoiceTypeCode)}><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
                     <SelectContent>{typeChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
                   </Select>
                 </ReconField>
               ) : null}
               <ReconField id={`${formId}-projectCode`} label={t('reconciliation.project')}>
                 <Select items={projectChoices} value={values.projectCode || null} onValueChange={(next) => set('projectCode', next ?? '')}>
-                  <SelectTrigger id={`${formId}-projectCode`} className='w-full'><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
+                  <SelectTrigger id={`${formId}-projectCode`} className='w-full' title={choiceLabel(projectChoices, values.projectCode)}><SelectValue placeholder={t('orderDocs.form.choose')} /></SelectTrigger>
                   <SelectContent>{projectChoices.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
                 </Select>
               </ReconField>
@@ -298,43 +386,103 @@ function ReconFormView({
           <DetailSection
             title={t('reconciliation.snapshotLines')}
             actions={
-              <Button type='button' size='sm' variant='outline' onClick={() => setPicking(true)}>
-                {t(kind.sourceKind === 'out' ? 'reconciliation.pickOutbound' : 'reconciliation.pickInbound')}
-              </Button>
+              <div className='flex flex-wrap gap-2'>
+                <Button
+                  id={`${formId}-sourceIds`}
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  aria-invalid={errors.sourceIds ? true : undefined}
+                  aria-describedby={errors.sourceIds ? `${formId}-sourceIds-error` : undefined}
+                  onClick={() => setPicking(true)}
+                >
+                  {t(kind.sourceKind === 'out' ? 'reconciliation.pickOutbound' : 'reconciliation.pickInbound')}
+                </Button>
+                {kind.id === 'receivable' ? (
+                  <Button type='button' size='sm' variant='outline' onClick={() => setPickingReturn(true)}>
+                    {t('reconciliation.pickSalesReturnDoc')}
+                  </Button>
+                ) : null}
+              </div>
             }
           >
             <p className='text-sm text-muted-foreground'>{t('reconciliation.snapshotHint')}</p>
-            {errors.sourceIds ? <p role='alert' className='text-sm text-destructive'>{errors.sourceIds}</p> : null}
+            <p className='text-sm text-muted-foreground'>{t('reconciliation.settledAmountHint')}</p>
+            {errors.sourceIds ? (
+              <p id={`${formId}-sourceIds-error`} tabIndex={-1} role='alert' className='text-sm text-destructive'>
+                {errors.sourceIds}
+              </p>
+            ) : null}
             <ul className='divide-y'>
-              {values.sourceIds.map((id) => (
-                <li key={id} className='flex flex-wrap items-center gap-2 py-2 text-sm'>
-                  <span className='tabular-nums'>{id}</span>
-                  <AmountField
-                    id={`${formId}-settled-${id}`}
-                    label={`${t('reconciliation.settledAmount')} ${id}`}
-                    value={values.settledAmounts[id] ?? ''}
-                    onChange={(value) => set('settledAmounts', { ...values.settledAmounts, [id]: value })}
-                    min={0}
-                    className='w-40'
-                  />
-                  {errors[`settled-${id}`]
-                    ? <span role='alert' className='text-sm text-destructive'>{errors[`settled-${id}`]}</span>
-                    : null}
-                  <Button type='button' variant='ghost' size='sm' onClick={() => set('sourceIds', values.sourceIds.filter((one) => one !== id))}>
-                    {t('reconciliation.removeSource')}
-                  </Button>
-                </li>
-              ))}
+              {values.sourceIds.map((id) => {
+                const label = sourceLabelOf(id);
+                return (
+                  <li key={id} className='flex flex-wrap items-center gap-2 py-2 text-sm'>
+                    <span className='tabular-nums' title={label}>{label}</span>
+                    <AmountField
+                      id={`${formId}-settled-${id}`}
+                      label={`${t('reconciliation.settledAmount')} ${label}`}
+                      value={values.settledAmounts[id] ?? ''}
+                      onChange={(value) => setSettledAmount(id, value)}
+                      min={0}
+                      className='w-40'
+                    />
+                    {errors[`settled-${id}`]
+                      ? (
+                        <LinkedFieldError controlId={`${formId}-settled-${id}`}>
+                          {errors[`settled-${id}`]}
+                        </LinkedFieldError>
+                      )
+                      : null}
+                    <Button type='button' variant='ghost' size='sm' onClick={() => removeSource(id)}>
+                      {t('reconciliation.removeSource')}
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
+            {kind.id === 'receivable' ? (
+              <div className='flex flex-col gap-2'>
+                <p className='text-sm font-medium'>{t('reconciliation.returnDocs')}</p>
+                <ul className='divide-y'>
+                  {values.returnDocIds.map((id) => {
+                    const meta = values.sourceMeta[id];
+                    const label = sourceLabelOf(id);
+                    return (
+                      <li key={id} className='flex flex-wrap items-center gap-2 py-2 text-sm'>
+                        <span className='tabular-nums' title={label}>{label}</span>
+                        {typeof meta?.amount === 'number' ? (
+                          <span className='tabular-nums text-muted-foreground'>
+                            {formatAmount(meta.amount, locale)}
+                          </span>
+                        ) : null}
+                        <Button type='button' variant='ghost' size='sm' onClick={() => removeReturn(id)}>
+                          {t('reconciliation.removeSource')}
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
           </DetailSection>
           <DetailSection title={t('erp.docFiles.title')}>
             <DocFilesPanel files={record?.files ?? []} ids={values.fileIds} disabled={busy} onChange={(ids) => set('fileIds', [...ids])} />
           </DetailSection>
           <SourceDocPicker
             kind={kind} open={picking} onOpenChange={setPicking}
+            partnerId={values.partnerId || undefined}
             selected={values.sourceIds}
-            onPick={(ids) => set('sourceIds', ids)}
+            onPick={(ids, docs) => pickSources(kind.sourceKind, ids, docs)}
           />
+          {kind.id === 'receivable' ? (
+            <SourceDocPicker
+              kind={kind} sourceKind='return' open={pickingReturn} onOpenChange={setPickingReturn}
+              partnerId={values.partnerId || undefined}
+              selected={values.returnDocIds}
+              onPick={(ids, docs) => pickSources('return', ids, docs)}
+            />
+          ) : null}
           {optionsView ? null : null}
           {leave.dialog}
         </FeedbackForm>

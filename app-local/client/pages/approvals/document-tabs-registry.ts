@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { renderFinanceRequestApprovalTab } from '../finance-requests/approval-tab.js';
 import { renderPurchaseRequestApprovalTab } from '../purchase-requests/approval-tab.js';
+import { renderStockDocApprovalTab } from '../stock-docs/approval-tab.js';
 import type { ApprovalDetail } from './client.js';
 
 /**
@@ -47,5 +48,14 @@ registerApprovalDocumentTabs('financeRequestDocs', [
     key: 'financeRequest',
     titleKey: 'financeRequestDocs.approvalTab.title',
     render: renderFinanceRequestApprovalTab,
+  },
+]);
+
+// R-119 第二片：手工其他出库的审批详情用自己的只读页签（读提交快照，不露成本与联系人）。
+registerApprovalDocumentTabs('stockDocs', [
+  {
+    key: 'stockDoc',
+    titleKey: 'stockDocs.approvalTab.title',
+    render: renderStockDocApprovalTab,
   },
 ]);

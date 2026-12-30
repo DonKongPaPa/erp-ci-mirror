@@ -222,3 +222,73 @@ test('混合税率：同一张订单两行分别 13% 与 9%，生成的单据两
   expect(Number(lineFor(doc, itemA).taxIncludedPrice)).toBe(113);
   expect(Number(lineFor(doc, itemB).taxIncludedPrice)).toBe(109);
 }, TIMEOUT);
+
+test('路径 B 带 null 价格、税率键（界面当前形状）：服务端把 null 当没给，从订单行补齐', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const itemA = await createItem(connection);
+  const itemB = await createItem(connection);
+  const { warehouseId, orderId } = await setup(admin, connection, [
+    { itemId: itemA, qty: 10, price: 113, taxRate: 6 },
+    { itemId: itemB, qty: 5, price: 218, taxRate: 9 },
+  ]);
+  const response = await admin.fetch('/stock-docs', write({
+    docType: 'in', reason: 'purchase_receipt',
+    sourceType: 'purchase_order', sourceId: orderId,
+    lines: [
+      {
+        itemId: itemA, warehouseId, qty: 10, taxRate: FORM_DEFAULT_TAX_RATE,
+        taxIncludedPrice: null, taxExcludedPrice: null,
+      },
+      {
+        itemId: itemB, warehouseId, qty: 5, taxRate: null,
+        taxIncludedPrice: null, taxExcludedPrice: null,
+      },
+    ],
+  }));
+  expect(response.status, `带 null 键的请求应被接受：${await response.clone().text()}`).toBe(201);
+  const doc = await jsonOf(response);
+  const lineA = lineFor(doc, itemA);
+  expect(Number(lineA.taxIncludedPrice), '含税单价为 null 时从订单行补齐').toBe(113);
+  expect(Number(lineA.taxRate), '默认税率被订单行税率覆盖').toBe(6);
+  const lineB = lineFor(doc, itemB);
+  expect(Number(lineB.taxIncludedPrice), '全 null 时也补含税单价').toBe(218);
+  expect(Number(lineB.taxRate), '税率为 null 时从订单行补齐').toBe(9);
+}, TIMEOUT);
+
+test('出库单从销售订单生成且界面价格、税率带 null：服务端补齐并落库', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const warehouse = await createWarehouse(admin);
+  const customer = await createPartner(admin, { isCustomer: true });
+  const item = await createItem(connection);
+  const order = await createOrder(admin, 'sales', {
+    customerId: customer.id,
+    orderDate: '2026-11-27',
+    lines: [{ itemId: item, qty: 10, price: 113, taxRate: 6 }],
+  });
+  expect(
+    (await admin.fetch(`/sales-orders/${String(order.id)}/submit`, write())).status,
+    '测试前置：销售订单提交成功',
+  ).toBe(200);
+  const response = await admin.fetch('/stock-docs', write({
+    docType: 'out', reason: 'sales_issue',
+    sourceType: 'sales_order', sourceId: String(order.id), partnerId: customer.id,
+    lines: [{
+      itemId: item, warehouseId: String(warehouse.id), qty: 10, taxRate: 0,
+      taxIncludedPrice: null, taxExcludedPrice: null,
+    }],
+  }));
+  expect(response.status, `销售出库建单失败：${await response.clone().text()}`).toBe(201);
+  const doc = await jsonOf(response);
+  const line = lineFor(doc, item);
+  expect(Number(line.taxIncludedPrice)).toBe(113);
+  expect(Number(line.taxRate), '订单行税率覆盖默认 0').toBe(6);
+  const stored = await connection.repository<Row>('stockDocLines').findOne({
+    filter: { docId: String(doc.id) },
+  });
+  expect(Number(stored?.taxIncludedPrice)).toBe(113);
+  expect(Number(stored?.taxRate)).toBe(6);
+}, TIMEOUT);

@@ -9,6 +9,7 @@ import { DocumentSection } from '#components/erp/document';
 import { useEntityList } from '#components/erp/list-state';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import { Alert, AlertDescription } from '#components/ui/alert';
+import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import {
   Dialog,
@@ -343,9 +344,9 @@ function IpqcCreateDialog({
             <Button type='button' variant='outline' disabled={busy} onClick={onClose}>
               {t('actions.cancel')}
             </Button>
-            <Button type='submit' disabled={busy}>
+            <PendingButton type='submit' busy={busy}>
               {t('workOrders.ipqc.submit')}
-            </Button>
+            </PendingButton>
           </div>
         </form>
       </DialogContent>

@@ -596,6 +596,7 @@ test('R-015 第三批: 附件整组绑定；详情只回四列；超过 10 个 4
   });
   expect(created.files).toEqual([{
     id: first.id, name: 'first.pdf', contentType: 'application/pdf', size: 24,
+    category: null,
   }]);
   const stored = await connection.repository<Row>('docFiles')
     .findOne({ filter: { id: String(first.id) } });
@@ -616,6 +617,7 @@ test('R-015 第三批: 附件整组绑定；详情只回四列；超过 10 个 4
   expect(rebound.status, `换绑附件失败：${await rebound.clone().text()}`).toBe(200);
   expect((await jsonOf(rebound)).files).toEqual([{
     id: second.id, name: 'second.pdf', contentType: 'application/pdf', size: 24,
+    category: null,
   }]);
 }, TIMEOUT);
 

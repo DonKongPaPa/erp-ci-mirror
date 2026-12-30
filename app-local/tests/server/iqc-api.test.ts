@@ -5,6 +5,7 @@ import {
   type TestSession,
 } from '@nocobase/app-plugin-authentication/testing';
 import { expect } from 'vitest';
+import type { Knex } from 'knex';
 
 import { createAppTest } from '../helpers/test-app.js';
 import { createItem } from '../helpers/inventory.js';
@@ -71,6 +72,14 @@ async function submittedPurchase(
     '采购订单提交失败',
   ).toBe(200);
   return order;
+}
+
+async function createWarehouse(admin: TestSession): Promise<string> {
+  const response = await admin.fetch('/warehouses', write({
+    code: unique('WH'), name: 'R070 检验仓',
+  }));
+  expect(response.status, `建仓库失败：${await response.clone().text()}`).toBe(201);
+  return String((await jsonOf(response)).id);
 }
 
 const line = (itemId: string, over: Row = {}): Row => ({
@@ -466,3 +475,369 @@ test('IQC 列表：status 支持逗号多值，检验结果只出完成检验的
   const denied = await keeper.session.fetch('/inspections?status=passed%2Cpartial%2Cfailed', { method: 'GET' });
   expect(denied.status, '仓管没有 view，结果查询 403').toBe(403);
 }, 60_000);
+
+/**
+ * R-070 补记：撤回完成、数量必填、供应商带出。
+ * 以真 Postgres 与真端点为准：状态、判定、完成时间、明细数量与操作记录都从库里读回。
+ */
+test('R-070 撤回完成：回到待检验、清判定与完成时间、保留明细并写操作记录', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'iqcrevoke', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const manager = await makeRoleUser(admin, testApp, 'iqcrevokemgr', 'quality_manager');
+  const itemId = await createItem(connection);
+  const order = await submittedPurchase(admin, itemId);
+
+  const created = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    verdict: 'pass',
+    lines: [line(itemId)],
+  }));
+  expect(created.status, `建检验单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  expect((await inspector.session.fetch(`/inspections/${id}/complete`, write())).status).toBe(200);
+  const completedRow = await connection.repository<Row>('inspectionOrders').findOne({
+    filter: { id },
+  });
+  expect(completedRow?.status).toBe('partial');
+  expect(completedRow?.completedAt).not.toBeNull();
+  const beforeLine = await connection.repository<Row>('inspectionLines').findOne({
+    filter: { orderId: id },
+  });
+
+  const revoked = await manager.session.fetch(`/inspections/${id}/revoke-complete`, write({
+    reason: 'R070 误点完成，重新核对',
+  }));
+  expect(revoked.status, `撤回完成失败：${await revoked.clone().text()}`).toBe(200);
+  const body = await jsonOf(revoked);
+  expect(body.status).toBe('pending');
+  expect(body.verdict).toBeNull();
+
+  const stored = await connection.repository<Row>('inspectionOrders').findOne({
+    filter: { id },
+  });
+  expect(stored?.status).toBe('pending');
+  expect(stored?.verdict).toBeNull();
+  expect(stored?.completedAt).toBeNull();
+  const afterLine = await connection.repository<Row>('inspectionLines').findOne({
+    filter: { orderId: id },
+  });
+  expect(Number(afterLine?.receivedQty)).toBe(Number(beforeLine?.receivedQty));
+  expect(Number(afterLine?.inspectionQty)).toBe(Number(beforeLine?.inspectionQty));
+  expect(Number(afterLine?.qualifiedQty)).toBe(Number(beforeLine?.qualifiedQty));
+  expect(Number(afterLine?.releasableQty)).toBe(Number(beforeLine?.releasableQty));
+
+  const logs = (await connection.query
+    .selectFrom('operationLogs')
+    .selectAll()
+    .where('docId', '=', id)
+    .where('action', '=', 'revokeComplete')
+    .execute()) as unknown as Row[];
+  expect(logs, '撤回完成应当写一条操作记录').toHaveLength(1);
+  expect(logs[0]?.docType).toBe('inspectionOrders');
+  expect(logs[0]?.reason).toBe('R070 误点完成，重新核对');
+
+  // 撤回后回到待检验，可以改明细再完成。
+  const edited = await inspector.session.fetch(`/inspections/${id}`, write({
+    lines: [line(itemId, { receivedQty: 10, inspectionQty: 8, qualifiedQty: 8, samplingQty: 2, samplingQualifiedQty: 2 })],
+  }, 'PATCH'));
+  expect(edited.status, `撤回后应可编辑：${await edited.clone().text()}`).toBe(200);
+});
+
+test('R-070 撤回完成：权限、状态与原因校验', async ({ testApp, connection }) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'iqcrevrule', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const manager = await makeRoleUser(admin, testApp, 'iqcrevrulmgr', 'quality_manager');
+  const itemId = await createItem(connection);
+  const order = await submittedPurchase(admin, itemId);
+
+  const pendingCreated = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    lines: [line(itemId)],
+  }));
+  expect(pendingCreated.status).toBe(201);
+  const pendingId = String((await jsonOf(pendingCreated)).id);
+  // 待检验不能撤回完成，状态不动。
+  const pendingTry = await manager.session.fetch(
+    `/inspections/${pendingId}/revoke-complete`, write({ reason: 'R070 尚未完成' }),
+  );
+  expect(pendingTry.status).toBe(422);
+  expect((await jsonOf(pendingTry)).error?.reason).toBe('INSPECTION_NOT_COMPLETED');
+  expect((await connection.repository<Row>('inspectionOrders').findOne({
+    filter: { id: pendingId },
+  }))?.status).toBe('pending');
+
+  // 作废后也不能撤回完成。
+  expect((await manager.session.fetch(`/inspections/${pendingId}/void`, write({
+    reason: 'R070 录错了重复单',
+  }))).status).toBe(200);
+  const voidTry = await manager.session.fetch(
+    `/inspections/${pendingId}/revoke-complete`, write({ reason: 'R070 已作废' }),
+  );
+  expect(voidTry.status).toBe(422);
+  expect((await jsonOf(voidTry)).error?.reason).toBe('INSPECTION_NOT_COMPLETED');
+
+  const doneOrder = await submittedPurchase(admin, itemId);
+  const doneCreated = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: doneOrder.id,
+    lines: [line(itemId)],
+  }));
+  expect(doneCreated.status).toBe(201);
+  const doneId = String((await jsonOf(doneCreated)).id);
+  expect((await inspector.session.fetch(`/inspections/${doneId}/complete`, write())).status).toBe(200);
+
+  // 没有 inspectionOrders.void 的检验员即使发空 body 也是 403，不是 400。
+  const denied = await inspector.session.fetch(`/inspections/${doneId}/revoke-complete`, write());
+  expect(denied.status, '检验员没有 void 动作').toBe(403);
+
+  // 原因必填：缺原因 400，状态与完成时间不变。
+  const noReason = await manager.session.fetch(`/inspections/${doneId}/revoke-complete`, write());
+  expect(noReason.status).toBe(400);
+  expect((await jsonOf(noReason)).error?.reason).toBe('OPLOG_REASON_REQUIRED');
+  const unchanged = await connection.repository<Row>('inspectionOrders').findOne({
+    filter: { id: doneId },
+  });
+  expect(unchanged?.status).toBe('partial');
+  expect(unchanged?.completedAt).not.toBeNull();
+});
+
+test('R-070 撤回完成：三类回链有引用就拒，草稿作废放行，已过账作废仍拦', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'iqcrevref', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const manager = await makeRoleUser(admin, testApp, 'iqcrevrefmgr', 'quality_manager');
+  const itemId = await createItem(connection);
+  const warehouseId = await createWarehouse(admin);
+  const order = await submittedPurchase(admin, itemId);
+
+  const created = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    lines: [line(itemId)],
+  }));
+  expect(created.status).toBe(201);
+  const id = String((await jsonOf(created)).id);
+  expect((await inspector.session.fetch(`/inspections/${id}/complete`, write())).status).toBe(200);
+  const lineRow = await connection.repository<Row>('inspectionLines').findOne({
+    filter: { orderId: id },
+  });
+  const lineId = String(lineRow?.id);
+
+  const receipt = (qty: number) => ({
+    docType: 'in', reason: 'purchase_receipt', inspectionId: id,
+    lines: [{ itemId, warehouseId, batchNo: '', qty, inspectionLineId: lineId }],
+  });
+  const draft = await admin.fetch('/stock-docs', write(receipt(1)));
+  expect(draft.status, `建入库草稿失败：${await draft.clone().text()}`).toBe(201);
+  const draftId = String((await jsonOf(draft)).id);
+
+  const blockedByDraft = await manager.session.fetch(`/inspections/${id}/revoke-complete`, write({
+    reason: 'R070 有草稿引用',
+  }));
+  expect(blockedByDraft.status, '被未作废的入库草稿引用不能撤回').toBe(422);
+  expect((await jsonOf(blockedByDraft)).error?.reason).toBe('INSPECTION_REFERENCED');
+
+  // 草稿作废（未过账）后引用放行，检验单能撤回；撤回后重新完成继续测已过账。
+  expect((await admin.fetch(`/stock-docs/${draftId}/void`, write({
+    reason: 'R070 录错了重复单',
+  }))).status).toBe(200);
+  const released = await manager.session.fetch(`/inspections/${id}/revoke-complete`, write({
+    reason: 'R070 草稿作废后撤回完成',
+  }));
+  expect(released.status, `草稿作废后应可撤回：${await released.clone().text()}`).toBe(200);
+  expect((await inspector.session.fetch(`/inspections/${id}/complete`, write())).status).toBe(200);
+  // 已过账的入库单也拦；已过账后作废（反向冲回）仍拦。
+  const posted = await admin.fetch('/stock-docs', write(receipt(2)));
+  expect(posted.status).toBe(201);
+  const postedId = String((await jsonOf(posted)).id);
+  expect((await admin.fetch(`/stock-docs/${postedId}/post`, write())).status).toBe(200);
+  const blockedByPosted = await manager.session.fetch(`/inspections/${id}/revoke-complete`, write({
+    reason: 'R070 有已过账引用',
+  }));
+  expect(blockedByPosted.status).toBe(422);
+  expect((await jsonOf(blockedByPosted)).error?.reason).toBe('INSPECTION_REFERENCED');
+  // 采购入库已过账后作废（红冲）留后片；这里把状态置为作废、保留 posted_at，
+  // 验占用口径「已过账的即使作废了也算」。
+  const knex = await connection.client<Knex>();
+  await knex('stock_docs').where({ id: postedId }).update({ status: 'void' });
+  const blockedByVoidedPosted = await manager.session.fetch(
+    `/inspections/${id}/revoke-complete`, write({ reason: 'R070 已过账作废仍占' }),
+  );
+  expect(blockedByVoidedPosted.status, '已过账后作废的单据仍算引用').toBe(422);
+  expect((await jsonOf(blockedByVoidedPosted)).error?.reason).toBe('INSPECTION_REFERENCED');
+
+  // 完工入库与销售出库两列同样拦住撤回完成（另一张已完成的检验单，普通草稿单改列）。
+  const secondOrder = await submittedPurchase(admin, itemId);
+  const secondCreated = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: secondOrder.id,
+    lines: [line(itemId)],
+  }));
+  expect(secondCreated.status).toBe(201);
+  const secondId = String((await jsonOf(secondCreated)).id);
+  expect((await inspector.session.fetch(`/inspections/${secondId}/complete`, write())).status).toBe(200);
+  const columnDoc = await admin.fetch('/stock-docs', write({
+    docType: 'in', reason: 'other_in',
+    lines: [{ itemId, warehouseId, batchNo: '', qty: 1 }],
+  }));
+  expect(columnDoc.status, `建普通草稿入库失败：${await columnDoc.clone().text()}`).toBe(201);
+  const columnDocId = String((await jsonOf(columnDoc)).id);
+  for (const column of ['fqc_inspection_id', 'oqc_inspection_id']) {
+    await knex('stock_docs').where({ id: columnDocId }).update({ [column]: secondId });
+    const blocked = await manager.session.fetch(`/inspections/${secondId}/revoke-complete`, write({
+      reason: `R070 ${column} 引用`,
+    }));
+    expect(blocked.status, `${column} 引用应当拦住撤回完成`).toBe(422);
+    expect((await jsonOf(blocked)).error?.reason).toBe('INSPECTION_REFERENCED');
+    await knex('stock_docs').where({ id: columnDocId }).update({ [column]: null });
+  }
+  const freed = await manager.session.fetch(`/inspections/${secondId}/revoke-complete`, write({
+    reason: 'R070 引用已清，撤回完成',
+  }));
+  expect(freed.status, `释放引用后应可撤回：${await freed.clone().text()}`).toBe(200);
+});
+
+test('R-070 数量必填：保存与完成都拒绝缺失或不合法的三个数量，位置指到行与字段', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'iqcreq', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const itemId = await createItem(connection);
+  const order = await submittedPurchase(admin, itemId);
+
+  const missing = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    lines: [{
+      itemId, inspectionTypeCode: 'full',
+      receivedQty: 10, inspectionQty: 8,
+      samplingQty: 2, samplingQualifiedQty: 2,
+    }],
+  }));
+  expect(missing.status, '合格数量留空时保存被拒').toBe(422);
+  const missingBody = await jsonOf(missing);
+  expect(missingBody.error?.reason).toBe('IQC_QTY_INVALID');
+  const violations = ((missingBody.error as Row).fieldViolations ?? []) as Row[];
+  expect(violations).toContainEqual(expect.objectContaining({ line: 1, field: 'qualifiedQty' }));
+
+  const created = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    lines: [line(itemId)],
+  }));
+  expect(created.status).toBe(201);
+  const id = String((await jsonOf(created)).id);
+
+  const nullUpdate = await inspector.session.fetch(`/inspections/${id}`, write({
+    lines: [{
+      itemId, inspectionTypeCode: 'full',
+      receivedQty: 10, inspectionQty: 8, qualifiedQty: null,
+      samplingQty: 2, samplingQualifiedQty: 2,
+    }],
+  }, 'PATCH'));
+  expect(nullUpdate.status, '更新路径同样拒绝空合格数量').toBe(422);
+  const nullBody = await jsonOf(nullUpdate);
+  expect(nullBody.error?.reason).toBe('IQC_QTY_INVALID');
+  expect(((nullBody.error as Row).fieldViolations ?? []) as Row[])
+    .toContainEqual(expect.objectContaining({ line: 1, field: 'qualifiedQty' }));
+
+  // 完成路径也校验库里的明细数量：合格数量大于检验数量被拒，状态仍是待检验。
+  const knex = await connection.client<Knex>();
+  await knex('inspection_lines').where({ order_id: id }).update({ qualified_qty: 99 });
+  const badComplete = await inspector.session.fetch(`/inspections/${id}/complete`, write());
+  expect(badComplete.status, '完成时明细数量不合法被拒').toBe(422);
+  const badBody = await jsonOf(badComplete);
+  expect(badBody.error?.reason).toBe('IQC_QTY_INVALID');
+  expect(((badBody.error as Row).fieldViolations ?? []) as Row[])
+    .toContainEqual(expect.objectContaining({ line: 1, field: 'qualifiedQty' }));
+  expect((await connection.repository<Row>('inspectionOrders').findOne({
+    filter: { id },
+  }))?.status).toBe('pending');
+});
+
+test('R-070 供应商带出：从采购订单新建检验单带上订单的供应商', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'iqcsup', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const itemId = await createItem(connection);
+  const order = await submittedPurchase(admin, itemId);
+  const knex = await connection.client<Knex>();
+  const po = await knex('purchase_orders').select('supplier_id').where({ id: order.id }).first<{
+    supplier_id: string;
+  }>();
+  expect(po?.supplier_id, '采购订单应当带供应商').toBeTruthy();
+  const supplier = await knex('suppliers as s')
+    .join('business_entities as e', 'e.id', 's.entity_id')
+    .select('s.id as id', 's.code as code', 'e.name as name')
+    .where('s.id', po!.supplier_id)
+    .first<{ id: string; code: string; name: string }>();
+  expect(supplier).toBeDefined();
+
+  const created = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    lines: [line(itemId)],
+  }));
+  expect(created.status, `建检验单失败：${await created.clone().text()}`).toBe(201);
+  const body = await jsonOf(created);
+  expect(body.supplier).toEqual({
+    id: supplier!.id, code: supplier!.code, name: supplier!.name,
+  });
+  const id = String(body.id);
+  const detail = await jsonOf(await inspector.session.fetch(`/inspections/${id}`));
+  expect(detail.supplier).toEqual({
+    id: supplier!.id, code: supplier!.code, name: supplier!.name,
+  });
+  const list = await jsonOf(await inspector.session.fetch(
+    `/inspections?purchaseOrderId=${encodeURIComponent(String(order.id))}`,
+  ));
+  const row = (list.items as Row[]).find((entry) => entry.id === id);
+  expect(row?.supplier).toEqual({
+    id: supplier!.id, code: supplier!.code, name: supplier!.name,
+  });
+});
+
+test('小修片 A 2：合格数大于检验数新建、修改、完成三处都拒绝', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const inspector = await makeRoleUser(admin, testApp, 'iqcguard', 'quality_inspector');
+  await createEmployee(connection, inspector.id);
+  const itemId = await createItem(connection);
+  const order = await submittedPurchase(admin, itemId);
+
+  const badCreate = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    lines: [line(itemId, { inspectionQty: 8, qualifiedQty: 9 })],
+  }));
+  expect(badCreate.status).toBe(422);
+  expect((await jsonOf(badCreate)).error?.reason).toBe('IQC_QTY_INVALID');
+
+  const created = await inspector.session.fetch('/inspections', write({
+    purchaseOrderId: order.id,
+    lines: [line(itemId)],
+  }));
+  expect(created.status, `建单失败：${await created.clone().text()}`).toBe(201);
+  const id = String((await jsonOf(created)).id);
+
+  const badUpdate = await inspector.session.fetch(`/inspections/${id}`, write({
+    lines: [line(itemId, { inspectionQty: 8, qualifiedQty: 9 })],
+  }, 'PATCH'));
+  expect(badUpdate.status).toBe(422);
+  expect((await jsonOf(badUpdate)).error?.reason).toBe('IQC_QTY_INVALID');
+
+  await connection.query.updateTable('inspection_lines')
+    .set({ inspection_qty: 8, qualified_qty: 9 })
+    .where('order_id', '=', id)
+    .execute();
+  const badComplete = await inspector.session.fetch(`/inspections/${id}/complete`, write());
+  expect(badComplete.status).toBe(422);
+  expect((await jsonOf(badComplete)).error?.reason).toBe('IQC_QTY_INVALID');
+  const stored = await connection.repository<Row>('inspectionOrders').findOne({ filter: { id } });
+  expect(stored?.status).toBe('pending');
+  const storedLine = await connection.repository<Row>('inspectionLines').findOne({ filter: { orderId: id } });
+  expect(Number(storedLine?.unqualifiedQty) >= 0).toBe(true);
+}, 30_000);

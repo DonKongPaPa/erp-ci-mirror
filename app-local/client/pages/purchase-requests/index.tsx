@@ -6,6 +6,7 @@ import { useMemo, useRef, useState, useEffect, type ReactElement } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { DataTable } from '#components/data-table';
+import { ConfirmDialog } from '#components/erp/confirm';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 import {
   departmentChoices,
@@ -83,6 +84,10 @@ export default function PurchaseRequestsPage(): ReactElement {
   const filtersOpen = expanded || applied > 0;
   const [busyId, setBusyId] = useState<string>();
   const [voidRow, setVoidRow] = useState<RequestSummary>();
+  const [confirmRow, setConfirmRow] = useState<{
+    readonly kind: 'submit' | 'convert';
+    readonly row: RequestSummary;
+  }>();
   const [actionError, setActionError] = useState<string>();
 
   const act = async (
@@ -157,7 +162,7 @@ export default function PurchaseRequestsPage(): ReactElement {
                     key: 'submit',
                     label: t('purchaseRequests.actions.submit'),
                     disabled: busyId === one.id,
-                    onClick: () => void actRef.current('submit', one),
+                    onClick: () => setConfirmRow({ kind: 'submit', row: one }),
                   }
                 : null,
               editable(one) && voiding.can
@@ -174,7 +179,7 @@ export default function PurchaseRequestsPage(): ReactElement {
                     key: 'convert',
                     label: t('purchaseRequests.actions.convert'),
                     disabled: busyId === one.id,
-                    onClick: () => void actRef.current('convert', one),
+                    onClick: () => setConfirmRow({ kind: 'convert', row: one }),
                   }
                 : null,
             ]}
@@ -196,6 +201,16 @@ export default function PurchaseRequestsPage(): ReactElement {
         cell: ({ row }) => (
           <span className='tabular-nums'>{row.original.requestDate}</span>
         ),
+      },
+      {
+        id: 'requiredDate',
+        header: t('purchaseRequests.fields.requiredDate'),
+        cell: ({ row }) =>
+          row.original.requiredDate ? (
+            <span className='tabular-nums'>{row.original.requiredDate}</span>
+          ) : (
+            <Dash />
+          ),
       },
       {
         id: 'department',
@@ -246,6 +261,7 @@ export default function PurchaseRequestsPage(): ReactElement {
       }
     >
       <DataTable<RequestSummary>
+        rowLink={(row) => (skeleton ? undefined : `/purchase-requests/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), writable)
@@ -290,6 +306,16 @@ export default function PurchaseRequestsPage(): ReactElement {
                     <span className='tabular-nums'>
                       {row.original.requestDate}
                     </span>
+                  ),
+                },
+                {
+                  label: t('purchaseRequests.fields.requiredDate'),
+                  value: row.original.requiredDate ? (
+                    <span className='tabular-nums'>
+                      {row.original.requiredDate}
+                    </span>
+                  ) : (
+                    <Dash />
                   ),
                 },
               ]}
@@ -355,6 +381,36 @@ export default function PurchaseRequestsPage(): ReactElement {
           {actionError}
         </p>
       ) : null}
+      <ConfirmDialog
+        open={confirmRow !== undefined}
+        title={
+          confirmRow === undefined
+            ? ''
+            : t(
+                `purchaseRequests.${confirmRow.kind === 'submit' ? 'submitConfirm' : 'convertConfirm'}.title`,
+                { name: confirmRow.row.docNo },
+              )
+        }
+        description={
+          confirmRow === undefined
+            ? ''
+            : t(
+                `purchaseRequests.${confirmRow.kind === 'submit' ? 'submitConfirm' : 'convertConfirm'}.description`,
+              )
+        }
+        confirmLabel={
+          confirmRow === undefined
+            ? ''
+            : t(`purchaseRequests.actions.${confirmRow.kind}`)
+        }
+        busy={busyId !== undefined}
+        onCancel={() => setConfirmRow(undefined)}
+        onConfirm={() => {
+          const target = confirmRow;
+          setConfirmRow(undefined);
+          if (target) void actRef.current(target.kind, target.row);
+        }}
+      />
       <VoidReasonDialog
         open={voidRow !== undefined}
         summary={voidRow?.docNo ?? ''}

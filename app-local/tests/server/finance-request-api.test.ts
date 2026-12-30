@@ -199,7 +199,9 @@ test('正向：建 → 提交 → 审批通过 → 自动生成一张支出草�
   expect(Object.keys(draft)).not.toContain('createdById');
   expect(Object.keys(draft.handler ?? {})).toEqual(['userId', 'name']);
   expect(JSON.stringify(draft)).not.toContain(staff.email);
-  expect(Object.keys(draft.files?.[0] ?? {})).toEqual(['id', 'name', 'contentType', 'size']);
+  // R-134 起附件视图带 category（doc-files 的 DocFileView）；键集合保持精确。
+  expect(Object.keys(draft.files?.[0] ?? {})).toEqual(['id', 'name', 'contentType', 'size', 'category']);
+  expect((draft.files?.[0] as { category?: unknown } | undefined)?.category).toBeNull();
 
   const submitted = await expectStatus(
     await staff.session.fetch(`${PATH}/${String(draft.id)}/submit`, write()), 200,

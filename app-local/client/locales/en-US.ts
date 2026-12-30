@@ -43,6 +43,7 @@ const enUS = {
     quality: 'Quality tickets',
     qualityAsk: 'Quality Q&A',
     feedbacks: 'Feedback sheets',
+    wechatSettings: 'WeChat intake settings',
     ai: 'AI',
     aiModels: 'Models',
     aiAgents: 'Agents',
@@ -239,6 +240,21 @@ const enUS = {
     saveFailed: 'Save failed',
     loadFailed: 'Failed to load precision settings',
     cannotDecrease: 'Precision cannot be lowered',
+  },
+  // R-132: company header and bank details printed on customer documents; all optional, root only.
+  companyInfo: {
+    title: 'Company information',
+    description: 'Header and signoff on customer-facing quotations, sales orders and sales issue notes; every field may be left blank.',
+    name: 'Company name',
+    address: 'Address',
+    phone: 'Phone',
+    bankName: 'Bank name',
+    accountNo: 'Account number',
+    save: 'Save',
+    saving: 'Saving',
+    saved: 'Company information saved',
+    saveFailed: 'The company information could not be saved.',
+    loadFailed: 'The company information could not be loaded.',
   },
   // RS-SET-027: three built-in print templates; set the default, no designer.
   docPrintTemplates: {
@@ -441,7 +457,14 @@ const enUS = {
       transitions: 'History',
       transitionsEmpty: 'No transitions yet.',
       transitionLine: '{{name}}: {{from}} → {{to}} · {{actor}} · {{time}}',
+      transitionInputLine: '{{label}}: {{value}}',
+      transitionInput: {
+        note: 'Note',
+        resolution: 'Resolution note',
+        reason: 'Reopen reason',
+      },
       actions: {
+        $create: 'Created',
         accept: 'Accept',
         resolve: 'Resolve',
         close: 'Close',
@@ -449,6 +472,39 @@ const enUS = {
         reassign: 'Reassign',
         changeAssignee: 'Change assignee',
         rejudge: 'Rejudge',
+      },
+    },
+    // R-003: read-only source document summary on the ticket detail.
+    sourceDoc: {
+      title: 'Source document',
+      typeLabel: 'Document type',
+      typePlaceholder: 'Choose a document type',
+      docNoLabel: 'Document number',
+      docNoPlaceholder: 'Enter a document number',
+      query: 'Search',
+      searching: 'Searching…',
+      notFound: 'Not found',
+      purchaseUnsupported: 'Viewing purchase orders is not supported yet',
+      emptyFeedback: 'This feedback has no source document recorded.',
+      feedbackLoadFailed: 'Could not read the feedback’s source document.',
+      loadFailed: 'Could not load the source document.',
+      forbidden: 'You cannot view this type of source document.',
+      noLines: 'No lines',
+      docNo: 'Document number',
+      status: 'Status',
+      customerName: 'Customer',
+      orderDate: 'Order date',
+      reconDate: 'Reconciliation date',
+      returnDate: 'Return date',
+      outDocNos: 'Outbound document numbers',
+      returnDocNos: 'Return document numbers',
+      columns: {
+        itemCode: 'Item code',
+        itemName: 'Item name',
+        qty: 'Quantity',
+        shippedQty: 'Shipped',
+        returnedQty: 'Returned',
+        returnQty: 'Return quantity',
       },
     },
     // R-003 确认并派单：表单里留空的值由服务端按规则取。
@@ -563,11 +619,12 @@ const enUS = {
       SCREENING_DRAFT_INCOMPLETE:
         'This draft is incomplete. Complete it before confirming.',
       SCREENING_REVIEW_CONFLICT:
-        'This draft was already reviewed by someone else. Refresh and try again.',
+        'This draft was just handled. Refresh to check.',
       TICKET_NOT_WRITTEN: 'The ticket could not be saved. Refresh and try again.',
       TICKET_NOT_READABLE: 'You do not have permission to view this ticket.',
       TICKET_VERSION_CONFLICT:
         'This ticket was changed by someone else. Refresh and try again.',
+      CONFLICT: 'This ticket was just handled. Refresh to check.',
       REVIEW_NOT_WRITTEN:
         'The review could not be saved. Refresh and try again.',
       forbidden: 'You do not have permission for this action.',
@@ -588,6 +645,9 @@ const enUS = {
     screenings: {
       title: 'Screening details',
       description: 'Category, severity, suggested owner and confidence.',
+      bizDocNo: 'Business document no.: {{docNo}}',
+      submittedAt: 'Submitted at: {{time}}',
+      feedbackExcerpt: 'Feedback excerpt: {{content}}',
       confidence: 'Confidence {{value}}',
       ownerAndModel: 'Suggested owner: {{owner}} · Model: {{model}}',
       empty: 'No screenings',
@@ -671,6 +731,58 @@ const enUS = {
     },
   },
   // R-004: a single question, one answer, and the aggregates the answer came from.
+  // R-001 S1: WeChat intake settings (group-to-customer mapping and its change log).
+  wechatSettings: {
+    title: 'WeChat intake settings',
+    description: 'Maintain the mapping from WeChat groups to customers. Disabling keeps the row and every change is recorded.',
+    new: 'New group customer',
+    empty: 'No group-to-customer mapping has been registered.',
+    columns: {
+      groupExternalId: 'Group id',
+      customerName: 'Customer',
+      status: 'Status',
+      note: 'Note',
+      updatedAt: 'Updated at',
+      updatedBy: 'Updated by id',
+    },
+    status: { active: 'Active', disabled: 'Disabled' },
+    actions: { viewChanges: 'View changes', edit: 'Edit', disable: 'Disable' },
+    createdToast: 'Registered {{name}}',
+    savedToast: 'Saved {{name}}',
+    disabledToast: 'Disabled {{name}}',
+    disableTitle: 'Disable {{name}}',
+    disableDescription: 'The row and its history are kept; only its status becomes disabled.',
+    form: {
+      newTitle: 'New group customer',
+      editTitle: 'Edit group customer',
+      newDescription: 'Register one WeChat group and its customer.',
+      editDescription: 'The group id cannot change; the customer name and note can.',
+      groupExternalId: 'Group id',
+      groupExternalIdHint: 'The group identifier from the reader, for example grp-demo-01.',
+      customerName: 'Customer',
+      note: 'Note',
+      noteHint: 'Internal note only; do not enter phone numbers, WeChat ids or sensitive customer data.',
+      groupExternalIdRequired: 'Enter a group id.',
+      customerNameRequired: 'Enter a customer name.',
+      tooLong: 'The value is too long.',
+    },
+    changes: {
+      title: 'Change records',
+      empty: 'No change records yet.',
+      columns: {
+        field: 'Field',
+        oldValue: 'Old value',
+        newValue: 'New value',
+        changedBy: 'Changed by id',
+        changedAt: 'Changed at',
+      },
+      fields: { created: 'Created', customerName: 'Customer', note: 'Note', status: 'Status' },
+    },
+    errors: {
+      duplicate: 'This group id is already registered.',
+      notFound: 'The record does not exist or has been removed.',
+    },
+  },
   qualityAsk: {
     page: {
       eyebrow: 'FQC',
@@ -747,27 +859,42 @@ const enUS = {
       statusAll: 'All',
       statusOpen: 'Open',
       statusDiscarded: 'Discarded',
+      progress: 'Progress',
+      progressAll: 'All',
+      progressPendingReview: 'Needs review',
+      progressInProgress: 'In progress',
+      progressClosed: 'Closed',
       pending: 'Pending',
       overdue: 'Overdue (7+ days)',
       q: 'Search',
-      qPlaceholder: 'Search customer, product, model, batch or text',
+      qPlaceholder: 'Search customer, product, model, batch, business document no. or text',
     },
     list: {
       customer: 'Customer',
       product: 'Product',
       batch: 'Batch',
+      bizDocNo: 'Business document no.',
       status: 'Status',
+      progress: 'Progress',
       createdAt: 'Created',
       actions: 'Actions',
       expand: 'Expand',
       collapse: 'Collapse',
       edit: 'Edit',
+      detail: 'Details',
     },
     status: { open: 'Open', discarded: 'Discarded' },
     outcomes: {
       suggested: 'Suggested',
       'needs-review': 'Needs review',
       reviewed: 'Reviewed',
+    },
+    bizDocTypes: {
+      sales_order: 'Sales order',
+      purchase_order: 'Purchase order',
+      receivable_recon: 'Receivable statement',
+      sales_return: 'Sales return',
+      other: 'Other',
     },
     form: {
       titleNew: 'New feedback',
@@ -781,6 +908,10 @@ const enUS = {
       productName: 'Product',
       model: 'Model',
       batchNo: 'Batch',
+      bizDocType: 'Business document type',
+      bizDocTypeNone: 'None',
+      bizDocNo: 'Business document no.',
+      bizDocNoTooLong: 'Business document number must be at most 64 characters.',
       content: 'Description',
       contentRequired: 'Enter a description before submitting.',
       contentReadonly:
@@ -829,6 +960,19 @@ const enUS = {
       screeningSummary: '{{outcome}} · {{summary}}',
       ticket: 'Ticket {{code}}',
       goConfirm: 'Go to quality tickets',
+    },
+    progress: {
+      stage: {
+        'needs-review': 'Needs review',
+        dispatched: 'Dispatched',
+        discarded: 'Discarded',
+      },
+      screenedAt: 'Screened {{time}}',
+      ticketLine: '{{code}} · {{state}} · {{assignee}}',
+      ticket: 'Ticket {{code}}',
+      assignee: 'Assignee {{name}}',
+      resolution: 'Resolution {{resolution}}',
+      closedAt: 'Closed {{time}}',
     },
     attachmentPurged: 'Content cleared under retention policy ({{date}})',
     errors: {
@@ -1152,8 +1296,10 @@ const enUS = {
     initiator: 'Initiator',
     header: 'Header',
     lines: 'Lines',
-    linesHint:
-      'Select a payable purchase order for each line, then enter the amount for this payment.',
+    linesHintExpense:
+      'Pick upstream documents, then fill in each amount. Paying beyond the unpaid amount is not blocked.',
+    linesHintInvoiceReceipt:
+      'Pick upstream documents, then fill in each amount. Receiving invoices beyond the uninvoiced amount is not blocked.',
     upstreamOrder: 'Upstream order',
     expenseAmount: 'Expense amount',
     invoiceAmount: 'Invoice amount',
@@ -1169,6 +1315,7 @@ const enUS = {
     removeLine: 'Remove line',
     saveDraft: 'Save draft',
     saveAndRegister: 'Save and register',
+    saveDraftRegisterFailed: 'Draft saved, registration failed: {{reason}}',
     register: 'Register',
     void: 'Void',
     notDraft: 'This record is no longer a draft, so it cannot be changed.',
@@ -1219,6 +1366,15 @@ const enUS = {
       titleWarehouse: 'Select a warehouse',
       titleProject: 'Select a project',
       titleItem: 'Select an item',
+    },
+    // R-120 second slice: detail pane and permission placeholders of the modal pickers.
+    pick: {
+      noPermission: 'No permission to view',
+      detailLoading: 'Loading details…',
+      detailFailed: 'Could not load details',
+      stock: 'Stock',
+      purchasePrice: 'Purchase price',
+      deliveryAddress: 'Delivery address',
     },
     // R-022 复刻补齐（第三批）RS-SAL-008：连续新建勾选框。
     continueCreate: 'Continue creating',
@@ -1285,12 +1441,55 @@ const enUS = {
     listData: {
       stale: 'Could not refresh this data. The values shown may be out of date.',
     },
+    dateTimeRange: {
+      label: 'Time range',
+      placeholder: 'Select time range',
+      from: 'Start',
+      to: 'End',
+      date: 'Date',
+      hour: 'Hour',
+      minute: 'Minute',
+      second: 'Second',
+      clear: 'Clear',
+      done: 'Done',
+      presets: {
+        last15m: 'Last 15 minutes',
+        lastHour: 'Last hour',
+        today: 'Today',
+        last24h: 'Last 24 hours',
+        last7d: 'Last 7 days',
+      },
+    },
     list: {
       filters: 'Filters',
       includeInactive: 'Include deactivated',
       resultCount: '{{count}} found',
       loadingRow: 'Loading, row {{row}}',
       all: 'All',
+      clear: 'Clear',
+      done: 'Done',
+      removeFilter: 'Remove filter: {{label}}',
+      rangeFrom: 'From',
+      rangeTo: 'To',
+      dateFrom: 'From date',
+      dateTo: 'To date',
+      dateRangeInvalid: 'The start date cannot be after the end date.',
+      dateRangeChip: 'Date {{from}} to {{to}}',
+      dateFromChip: 'From {{from}}',
+      dateToChip: 'Until {{to}}',
+      noResults: 'No results',
+    },
+    archivePicker: {
+      selected: 'Selected {{count}} {{unit}}',
+      title: 'Choose {{label}}',
+      description:
+        'Search and choose one or more; several values match any of them.',
+      searchPlaceholder: 'Search name or code',
+      selectedRegion: 'Selected',
+      noMatch: 'No matching options',
+      clear: 'Clear',
+      confirm: 'Confirm',
+      remove: 'Remove {{label}}',
     },
     status: { active: 'Active', inactive: 'Deactivated' },
     form: {
@@ -1322,6 +1521,10 @@ const enUS = {
       hint: 'Images and PDFs only, up to 10 MB each and {{count}} files at most.',
       invalid:
         'Only images and PDFs up to 10 MB can be attached, at most 10 files.',
+      categories: {
+        customerConfirmation: 'Customer confirmation',
+        other: 'Other attachment',
+      },
     },
     errors: {
       invalid: 'Some values are not valid. Check them and try again.',
@@ -1835,6 +2038,14 @@ const enUS = {
   // R-021 / R-022: copy shared by the purchase and sales order pages (ERP front-end design 2.4, 3.4, 3.5).
   orderDocs: {
     itemsMore: ' +{{count}} more',
+    // R-022 addendum: shipping progress on the list card (shipped / returned / net shipped).
+    shipProgress: 'Shipping progress',
+    // Small-fix A 1: a line with a price but no tax rate is not included in the totals.
+    missingTaxRateHint:
+      'Some lines have a unit price but no tax rate, so the amount is not calculated.',
+    // R-120 ⑧: picking an item already on the order increases its quantity instead of adding a second line.
+    itemAlreadyAdded:
+      'This item is already on the order; quantity increased by 1.',
     fields: {
       orderNo: 'Order number',
       // R-021 请购单转单回链：只有带 purchaseRequestId 的采购订单才画这一行。
@@ -1848,6 +2059,9 @@ const enUS = {
       submittedAt: 'Submitted at',
       item: 'Item',
       itemInLine: 'Item, line {{row}}',
+      // R-135: quotation pending line — the item-name input inside the item cell.
+      pendingItemNameInLine: 'Pending item name, line {{row}}',
+      pendingItemNamePlaceholder: 'Item name when no item is chosen',
       unit: 'Unit',
       // RS-SAL-005：明细图片列，只读物品首图。
       image: 'Image',
@@ -1861,8 +2075,23 @@ const enUS = {
       englishName: 'English name',
       price: 'Unit price',
       priceInLine: 'Unit price, line {{row}}',
+      // R-133: estimated unit cost column in the quotation lines editor (shared editor flag, default off).
+      unitCost: 'Estimated unit cost',
       qty: 'Quantity',
       qtyInLine: 'Quantity, line {{row}}',
+      // R-022 addendum: sales order shipped, returned, net shipped and unshipped.
+      shippedQty: 'Shipped',
+      returnedQty: 'Returned',
+      netShippedQty: 'Net shipped',
+      unshippedQty: 'Not shipped',
+      // A2-F01: read-only stock satisfaction on the sales order detail and review panel (need = unshipped quantity).
+      stockSatisfaction: 'Stock satisfaction (by unshipped quantity)',
+      stockSatisfactionAllWarehouses: 'Stock satisfaction (by unshipped quantity, all warehouses)',
+      // G02: the phone card's two-column grid cannot fit the full header; shorter card-only labels.
+      stockSatisfactionCard: 'Stock',
+      stockSatisfactionAllWarehousesCard: 'All stock',
+      // R-022 R022-02: on-hand column on the sales order detail and review panel (requires inventory.balanceView).
+      onHandQty: 'On hand',
       // RS-SAL-005: unit relation / base quantity / auxiliary unit, recorded only.
       unitRelation: 'Unit relation',
       unitRelationInLine: 'Unit relation, line {{row}}',
@@ -1901,6 +2130,14 @@ const enUS = {
       pickDeliveryAddress: 'Pick a preset address',
       noDeliveryAddressPreset: 'No preset address yet — type the address directly.',
       pickContact: 'Change contact',
+      changeItem: 'Change item',
+    },
+    // A2-F01: only enough / shortage, never absolute stock quantities.
+    stock: {
+      sufficient: 'Sufficient',
+      shortage: 'Short by {{qty}} units',
+      sameItemMerged: 'Same item merged across {{count}} lines',
+      purchaseRequested: 'Purchase requested: {{qty}}',
     },
     actions: {
       changeHandler: 'Change handler',
@@ -1975,6 +2212,16 @@ const enUS = {
         'The unit relation and auxiliary unit are limited to 32 characters.',
     },
     money: '¥{{amount}}',
+    // R-120 slice 1: draft readiness checklist on the form and the detail-page pre-submit check.
+    readiness: {
+      title: 'Before submitting',
+      missing: '{{count}} more item(s) needed before submitting',
+      ready: 'Ready to submit',
+      blocked: 'Still missing {{count}} item(s) — edit the order: {{issues}}',
+      separator: '; ',
+      itemLabel: '{{field}}: {{message}}',
+      lineItem: 'Line {{row}}: {{message}}',
+    },
   },
   // R-021: the purchase order pages (ERP front-end design 3.4).
   purchaseOrders: {
@@ -2054,9 +2301,16 @@ const enUS = {
     submittedToast: 'Purchase order "{{name}}" placed',
     cancelledToast: 'Cancelled purchase order "{{name}}"',
     madeToast: 'Created inbound document "{{name}}" (draft)',
+    submitConfirm: {
+      title: 'Place purchase order "{{name}}"?',
+      description:
+        'After placing the order the lines are locked and cannot be edited directly, and an inbound document can be created. This step cannot be undone; to change it, cancel the order and create a new one (an order that already has an inbound document cannot be cancelled).',
+    },
     cancelTitle: 'Cancel purchase order "{{name}}"?',
     cancelDescription:
-      'Nothing more can be received against it. An order that already has an inbound document cannot be cancelled.',
+      'A cancelled order cannot be restored and nothing more can be received against it. An order that already has an inbound document cannot be cancelled. This step cannot be undone.',
+    cancelRequestNote:
+      'After cancelling, purchase request {{docNo}} will return to Approved and can be converted again',
     // R-021 entry 11: the five ledger tabs, each gated by an action the session already holds.
     ledger: {
       receipt: 'Receipts',
@@ -2091,6 +2345,7 @@ const enUS = {
     fields: {
       docNo: 'Request no.',
       requestDate: 'Request date',
+      requiredDate: 'Required date',
       department: 'Request department',
       requester: 'Requester',
       project: 'Project',
@@ -2110,6 +2365,10 @@ const enUS = {
       itemLine: 'Item, line {{n}}',
       qtyLine: 'Quantity, line {{n}}',
       expectedPriceLine: 'Expected unit price, line {{n}}',
+      source: 'Source',
+      sourceSalesOrder: 'Sales order {{docNo}}',
+      sourceSalesOrderLabel: 'Source sales order',
+      sourceOrderStatus: '({{status}})',
     },
     status: {
       draft: 'Draft',
@@ -2142,6 +2401,12 @@ const enUS = {
       linesEmpty: 'No lines yet. Add at least one item.',
       notEditable: 'Only a draft or a rejected request can be changed.',
     },
+    prefill: {
+      description: 'Sales order {{docNo}} shortage',
+      noShortage: 'This order has no shortage lines',
+      source: 'Source: Sales order {{docNo}}',
+      sourceUnreadable: 'Source: Sales order (no permission to view)',
+    },
     actions: {
       new: 'New request',
       edit: 'Edit',
@@ -2164,9 +2429,20 @@ const enUS = {
       withdrawn: 'Withdrew purchase request "{{name}}"',
       converted: 'Converted purchase request "{{name}}" into a purchase order',
     },
+    submitConfirm: {
+      title: 'Submit purchase request "{{name}}" for approval?',
+      description:
+        'It enters the approval workflow and cannot be changed while under review. The requester can withdraw it from the detail page during approval (a reason is required).',
+    },
+    convertConfirm: {
+      title: 'Convert purchase request "{{name}}" to a purchase order?',
+      description:
+        'This creates a draft purchase order (no supplier yet; purchasing must add one before placing it) and marks the request "Converted". This step cannot be undone; to convert again, cancel the generated purchase order and the request returns to Approved.',
+    },
     voidTitle: 'Void purchase request "{{name}}"?',
     voidDescription:
       'A voided request can no longer be submitted or converted.',
+    notFilled: 'Not filled',
     money: '{{amount}}',
     errors: {
       departmentRequired: 'Choose a requesting department.',
@@ -2212,6 +2488,7 @@ const enUS = {
       edit: 'Edit',
       view: 'View',
       complete: 'Complete inspection',
+      revokeComplete: 'Revoke completion',
       void: 'Void',
       save: 'Save inspection',
       pickOrder: 'Choose purchase order',
@@ -2266,6 +2543,12 @@ const enUS = {
       referencedBy: 'Receipts referencing this inspection',
       // R-117: the sales issue linked from an OQC inspection.
       salesOut: 'Sales issue',
+      source: 'Source document',
+      sourceType: 'Source type',
+    },
+    sourceKind: {
+      workOrder: 'Work order',
+      productionReceipt: 'Posted production receipt',
     },
     filters: {
       status: 'Status',
@@ -2284,10 +2567,17 @@ const enUS = {
       choose: 'Choose',
       linesEmpty: 'Choose a purchase order to bring in its lines.',
       linesEmptyManual: 'Pick an item, then choose Add line.',
+      receivedQtyHint: 'Received quantity defaults to the unallocated purchase quantity; change it to the actual arrival, and fill in qualified quantity yourself.',
       notEditable: 'Only a pending inspection can be edited.',
     },
     discardTitle: 'Discard changes to inspection "{{name}}"?',
     discardDescription: 'Your unsaved changes will be lost.',
+    // Small-fix A 3: confirmation before completing an inspection.
+    completeConfirm: {
+      title: 'Complete inspection "{{name}}"?',
+      description:
+        'Verdict: {{verdict}}; releasable {{qty}}. Once completed the inspection can no longer be changed; you can revoke completion from the detail page unless an inbound or outbound document references it.',
+    },
     errors: {
       orderRequired: 'Choose a purchase order.',
       // R-117: upstream is required for IPQC/FQC/OQC only; free skips it.
@@ -2298,6 +2588,7 @@ const enUS = {
       itemRequired: 'Choose an item.',
       itemDuplicated: 'That item is already on a line.',
       qtyInvalid: 'Enter a valid quantity.',
+      qtyRequired: 'Line {{line}} {{field}} is required.',
       qtyPositive:
         'Received and inspected quantities must be greater than zero.',
       inspectionExceed: 'Inspected quantity cannot exceed received quantity.',
@@ -2311,11 +2602,14 @@ const enUS = {
       invalidInput: 'Check the highlighted fields and try again.',
       notFound: 'This inspection no longer exists.',
       notPending: 'Only a pending inspection can be changed or voided.',
+      notCompleted: 'Only a completed inspection can have its completion revoked.',
+      referenced: 'This inspection is referenced by an inbound or outbound document and its completion cannot be revoked.',
       sourceInvalid: 'The upstream document is not in a valid state for this inspection.',
       releasableExceed: 'The quantity exceeds the releasable balance.',
       verdictInvalid: 'The verdict must be pass or fail.',
       fqcNotReleasable: 'This inspection cannot be used for production receipt yet.',
       fqcReleasableExceed: 'The receipt quantity exceeds the releasable balance.',
+      fqcReceivedExceed: 'The FQC quantity exceeds the last operation good quantity remaining after previous inspections.',
       oqcNotReleasable: 'Outgoing inspection has not passed; this sales issue cannot be posted.',
       oqcReleasableExceed: 'The issued quantity exceeds the OQC releasable balance.',
       orderInvalid: 'This purchase order cannot be used for an inspection.',
@@ -2348,6 +2642,7 @@ const enUS = {
       created: 'Created {{name}}',
       saved: 'Saved {{name}}',
       completed: 'Completed {{name}}',
+      revoked: 'Completion revoked for {{name}}',
       voided: 'Voided {{name}}',
     },
     pickPurchaseOrder: 'Choose a purchase order to inspect',
@@ -2487,6 +2782,8 @@ const enUS = {
     deliveryAddress: 'Delivery address',
     payableLabel: 'Receivable total',
     paidLabel: 'Received amount',
+    receiptTotalLabel: 'Receipts total',
+    refundLabel: 'Refund amount',
     invoicedLabel: 'Invoiced amount',
     receiptTitle: 'Create outbound document',
     receiptDescription:
@@ -2507,6 +2804,7 @@ const enUS = {
     actions: {
       submit: 'Confirm',
       make: 'Create outbound document',
+      printIssue: 'Print issue note',
       done: 'Shipped',
       remaining: 'Not shipped',
       doneWord: 'shipped',
@@ -2516,6 +2814,7 @@ const enUS = {
       expense: 'Record expense',
       requestFunds: 'Request payment',
       returnDoc: 'Create return',
+      requestPurchase: 'Request purchase',
     },
     // RS-SAL-017: bulk downstream actions after selecting order rows. The old
     // system lists the actions; its merge rules were not recoverable, so the
@@ -2543,6 +2842,10 @@ const enUS = {
       issueFailedRows: 'Failed orders: {{rows}}. They are still selected.',
       invoiced: 'Created one invoice record',
       received: 'Created one receipt record',
+    },
+    purchaseRequests: {
+      tab: 'Purchase requests',
+      empty: 'No purchase requests linked to this order yet',
     },
     // RS-SAL-022/023: six ledger tabs and the to-do list of the same order.
     ledger: {
@@ -2573,9 +2876,63 @@ const enUS = {
       created: 'Task added',
       reviewer: 'Reviewer',
     },
+    // R-134: customer confirmation registration, clearing and withdrawing the submission.
+    customerConfirm: {
+      title: 'Customer confirmation',
+      confirmed: 'Confirmed',
+      unregistered: 'Not registered',
+      register: 'Record customer confirmation',
+      edit: 'Edit',
+      clear: 'Clear',
+      method: 'Confirmation method',
+      methodPlaceholder: 'How did the customer confirm the order?',
+      methodRequired: 'Choose a confirmation method',
+      methods: {
+        wechat: 'WeChat',
+        phone: 'Phone',
+        email: 'Email',
+        written: 'Written order',
+        in_person: 'In person',
+        other: 'Other',
+      },
+      notConfirmed: 'Not confirmed yet, submit anyway',
+      time: 'Confirmation time',
+      date: 'Confirmation date',
+      clock: 'Confirmation clock time',
+      timeRequired: 'Enter the confirmation time',
+      timeInvalid: 'The confirmation time is not valid',
+      note: 'Note (optional)',
+      notePlaceholder: 'Add details about how the customer confirmed (optional)',
+      credentials: 'Evidence (optional)',
+      registeredBy: 'Recorded by',
+      submitTitle: 'Confirm order "{{name}}"',
+      submitDescription:
+        'The order cannot be edited directly after submitting. While there is no order review or downstream document yet, you can withdraw the submission back to draft from the detail page.',
+      notConfirmedHint:
+        'After submitting the order shows "Customer confirmation: not registered"; you can record it later on the detail page.',
+      registerTitle: 'Record customer confirmation',
+      editTitle: 'Edit customer confirmation',
+      save: 'Save',
+      cancel: 'Cancel',
+      submitConfirm: 'Confirm and submit',
+      registeredToast: 'Customer confirmation recorded',
+      updatedToast: 'Customer confirmation updated',
+      clearedToast: 'Customer confirmation cleared',
+      clearTitle: 'Clear the customer confirmation?',
+      clearDescription:
+        'Clearing removes the customer confirmation and its evidence from the order; the reason is written to the operation log.',
+      clearReasonLabel: 'Reason for clearing (required)',
+      clearReasonPlaceholder: 'Enter why you are clearing the customer confirmation',
+      clearConfirm: 'Clear',
+      withdraw: 'Withdraw submission',
+      withdrawNote:
+        'After returning to draft you can change the lines; confirming again goes through the order review again.',
+      withdrawnToast: 'Withdrew the submission of "{{name}}"',
+    },
     // R-022 replica 4: list columns, six filters and the footer totals.
     fields: {
       customer: 'Customer',
+      customerConfirmation: 'Customer confirmation',
       currencyCode: 'Currency',
       taxIncludedTotal: 'Pre-discount total',
       payableTotal: 'Post-discount total',
@@ -2594,6 +2951,7 @@ const enUS = {
       settlement: 'Settlement',
       currency: 'Currency',
       salesParty: 'Sales party',
+      customerConfirmed: 'Customer confirmation',
     },
     receiptStatus: { none: 'Not shipped', partial: 'Partially shipped', done: 'Fully shipped' },
     invoiceStatus: { none: 'Not invoiced', partial: 'Partially invoiced', done: 'Fully invoiced' },
@@ -2602,6 +2960,7 @@ const enUS = {
       pageTotal: 'This page: {{amount}}',
       allTotal: 'All matching orders: {{amount}}',
       count: '{{count}} orders',
+      exceptCancelled: 'Excludes cancelled',
     },
     statusBar: {
       draft:
@@ -2622,7 +2981,7 @@ const enUS = {
     madeToast: 'Created outbound document "{{name}}" (draft)',
     cancelTitle: 'Cancel sales order "{{name}}"?',
     cancelDescription:
-      'Nothing more can be shipped against it. An order that already has an outbound document cannot be cancelled.',
+      'A cancelled order cannot be restored and nothing more can be shipped against it. An order that already has an outbound document cannot be cancelled. This step cannot be undone.',
   },
   // R-019 波 2：BOM 页面。展开树与金额列都由服务端裁定；页面只按动作显隐维护入口。
   boms: {
@@ -2673,7 +3032,7 @@ const enUS = {
       unitWorkload: 'Unit workload',
       workCenter: 'Work center',
       owner: 'Owner',
-      unitPrice: 'Unit price',
+      unitPrice: 'Unit price (yuan/piece)',
       attachments: 'Attachments',
       operationInRow: 'Operation {{row}}',
       stepNoInRow: 'Step number {{row}}',
@@ -2682,7 +3041,7 @@ const enUS = {
       unitWorkloadInRow: 'Unit workload {{row}}',
       workCenterInRow: 'Work center {{row}}',
       ownerInRow: 'Owner {{row}}',
-      unitPriceInRow: 'Unit price {{row}}',
+      unitPriceInRow: 'Unit price (yuan/piece) {{row}}',
       noteInRow: 'Note {{row}}',
     },
     status: { active: 'Active', inactive: 'Inactive' },
@@ -2733,6 +3092,22 @@ const enUS = {
       qty: 'Quantity',
       basePurchasePrice: 'Base purchase price',
       estimatedCost: 'Estimated cost',
+    },
+    unitCost: {
+      title: 'Estimated unit cost',
+      material: 'Material total',
+      operation: 'Operation total',
+      total: 'Total',
+      hidden: 'Not permitted',
+      completeness: 'Completeness',
+      incomplete: 'Incomplete',
+      reasons: 'Reasons',
+      messages: {
+        noEffectiveBom: 'No BOM is effective on that date',
+        missingPurchasePrice: 'Some materials have no base purchase price',
+        missingOperationPrice: 'Some operations have no unit price',
+        bomUnavailable: 'The BOM could not be exploded',
+      },
     },
   },
   // R-022 replica 7: the quotation parameters page.
@@ -2849,6 +3224,7 @@ const enUS = {
       unit: 'Unit',
       qty: 'Quantity',
       price: 'Tax-included unit price',
+      unitCost: 'Estimated unit cost',
       taxExcludedPrice: 'Tax-excluded unit price',
       taxRate: 'Tax rate',
       deliveryDate: 'Delivery date',
@@ -2909,18 +3285,52 @@ const enUS = {
       voided: 'Voided quotation "{{name}}"',
       converted: 'Converted quotation "{{name}}" into a sales order',
     },
+    confirmDialog: {
+      title: 'Confirm quotation "{{name}}"?',
+      description:
+        'Confirming finalizes the quotation internally: it can no longer be changed, and it can then be converted to a sales order. This step cannot be undone; to start over, void this quotation and create a new one.',
+    },
+    convertConfirm: {
+      title: 'Convert quotation "{{name}}" to a sales order?',
+      description:
+        'This creates a draft sales order (not yet submitted; confirm and submit it on the sales order page) and turns the quotation into "Converted". Each quotation can be converted only once, and this step cannot be undone.',
+    },
     voidTitle: 'Void quotation "{{name}}"?',
     voidDescription:
       'A voided quotation can no longer be confirmed or converted.',
     money: '¥{{amount}}',
+    unitCost: {
+      material: 'Material {{amount}}',
+      operation: 'Operations {{amount}}',
+      incomplete: 'Incomplete',
+      belowCost: 'Below estimated cost',
+      messages: {
+        noEffectiveBom: 'No BOM is effective on that date',
+        missingPurchasePrice: 'Some materials have no base purchase price',
+        missingOperationPrice: 'Some operations have no unit price',
+        bomUnavailable: 'The BOM could not be exploded',
+      },
+    },
+    confirmLowCost: {
+      title: 'Some lines are below estimated cost',
+      description:
+        'The unit prices below are lower than the estimated unit cost. Confirm this quotation anyway? Once confirmed the quotation cannot be changed; this step cannot be undone, so starting over requires voiding it and creating a new one.',
+      row: 'Line {{row}} {{item}}',
+      price: 'Unit price',
+      cost: 'Estimated unit cost',
+      confirm: 'Confirm anyway',
+    },
     errors: {
       dateRequired: 'Fill in the quote date.',
       dateInvalid: 'Write the date as YYYY-MM-DD, for example 2026-11-27.',
       validityInvalid:
         'The valid-until date cannot be earlier than the quote date.',
       linesRequired: 'Add at least one line.',
-      itemRequired: 'Choose an item.',
+      itemRequired: 'Line {{row}}: choose an item or fill in a pending item name.',
+      itemConflict: 'Line {{row}}: choose an item or fill in a pending item name, not both.',
       itemDuplicated: 'An item can appear on only one line.',
+      pendingItemNameTooLong: 'The pending item name can have at most 100 characters.',
+      lineItemPending: 'Line {{row}} has no item yet; choose one before confirming.',
       qtyRequired: 'Fill in the quantity.',
       qtyInvalid:
         'The quantity must be greater than 0, with at most four decimals.',
@@ -2941,6 +3351,7 @@ const enUS = {
       'Re-reviewing voids the currently confirmed review; history is kept, not deleted.',
     reviewer: 'Reviewer',
     chooseReviewer: 'Select a reviewer',
+    materialStock: 'Material stock status for this order',
     conclusion: 'Conclusion',
     note: 'Note',
     reviewedAt: 'Reviewed at',
@@ -2989,6 +3400,10 @@ const enUS = {
     production: 'Production',
     receipt: 'Receipt',
     shipping: 'Shipping',
+    // R-022 addendum: the shipping segment shows shipped, returned and net shipped.
+    shippedQty: 'Shipped',
+    returnedQty: 'Returned',
+    netShippedQty: 'Net shipped',
     payment: 'Payment',
     baselineDate: 'Delivery baseline',
     status: 'Order status',
@@ -3060,11 +3475,15 @@ const enUS = {
       newPurchaseOrder: 'New purchase order',
       newPurchaseRequest: 'New purchase request',
       newSalesOrder: 'New sales order',
+      salesReturns: 'Sales returns',
       orderReview: 'Order review',
       inventoryInbound: 'New inbound order',
       inventoryOutbound: 'New outbound order',
       stocktaking: 'New stocktaking',
       reconciliation: 'Reconciliation',
+      receivableRecons: 'Receivable statements',
+      payableRecons: 'Payable statements',
+      saleInvoiceRecords: 'Sale invoice records',
       expenses: 'Expense records',
       quality: 'Quality tickets',
       feedback: 'Feedback sheets',
@@ -3394,6 +3813,7 @@ const enUS = {
       // RS-INV-002: the system-number checkbox and the hand-filled number.
       useSystemNumber: 'Use system number',
       docNo: 'Document number (hand-filled)',
+      createdBy: 'Created by',
     },
     scan: {
       label: 'Scan items in',
@@ -3483,6 +3903,17 @@ const enUS = {
       'A sales issue must come from a sales order before it can be posted.',
     takerRequired:
       'Internal use needs a department and a person taking the goods before it can be posted.',
+    // R-119 slice 2: manual other-out requires approval before posting.
+    approval: {
+      submit: 'Submit for approval',
+      submittedToast: 'Submitted for approval',
+      pending: 'Awaiting approval.',
+      approved: 'Approved. It can be posted now.',
+      rejected: 'The approval was rejected. Edit the document and submit it again.',
+      requiredHint: 'A manual other-out document must be submitted for approval before posting.',
+      goApprove: 'Go to approval',
+    },
+    approvalTab: { title: 'Outbound order' },
     in: {
       title: 'Inbound orders',
       docDate: 'Inbound date',
@@ -3777,6 +4208,15 @@ const enUS = {
       organization: 'Organization',
       audit: 'Audit and operation logs',
     },
+    wechatGroups: {
+      title: 'WeChat group mapping',
+      tables: { groups: 'Group mapping', changes: 'Change records' },
+      actions: { view: 'View group mapping', manage: 'Maintain group mapping' },
+    },
+    wechatGroupChanges: {
+      title: 'WeChat group change records',
+      actions: { view: 'View change records' },
+    },
     fqc: {
       title: 'FQC quality feedback',
       messages: 'Customer messages',
@@ -3851,6 +4291,7 @@ const enUS = {
         stockVoid: 'Void stock documents',
         stockPriceView: 'View stock document prices',
         costView: 'View inventory cost',
+        balanceView: 'View on-hand quantity by item',
       },
     },
     // R-020 wave 2: purchase and sales returns; initiation, posting and finance view are separate actions.
@@ -3880,6 +4321,7 @@ const enUS = {
         void: 'Void sales returns',
         postView: 'View sales returns awaiting posting',
         financeView: 'View sales returns for receivables',
+        qualitySourceView: 'View source documents (quality tickets)',
       },
     },
     // R-076: three narrow print resources, each with print and printPrice.
@@ -3903,6 +4345,16 @@ const enUS = {
         print: 'Print purchase receipts',
         printPrice: 'Print purchase receipts with prices',
       },
+    },
+    docPrintQuotation: {
+      title: 'Print quotations',
+      tables: { orders: 'Quotations', lines: 'Quotation lines' },
+      actions: { print: 'Print quotations' },
+    },
+    docPrintSalesOrder: {
+      title: 'Print sales orders',
+      tables: { orders: 'Sales orders', lines: 'Sales order lines' },
+      actions: { print: 'Print sales orders' },
     },
     // R-079: operation log global query; admin only by default, no page in this slice.
     operationLogs: {
@@ -3949,6 +4401,20 @@ const enUS = {
         ship: 'Ship from sales orders',
         purchaseOptions: 'Select purchase lines from sales orders',
         proxyEntry: 'Change the handler (proxy entry)',
+        qualitySourceView: 'View source documents (quality tickets)',
+      },
+    },
+    // R-003: source-document narrow read on the receivable reconciliation resource.
+    receivableRecons: {
+      title: 'Receivable reconciliation statements',
+      tables: { records: 'Receivable reconciliation statements', lines: 'Reconciliation snapshot lines' },
+      actions: {
+        view: 'View receivable reconciliation statements',
+        create: 'Create receivable reconciliation statements',
+        update: 'Edit draft receivable reconciliation statements',
+        confirm: 'Confirm receivable reconciliation statements',
+        void: 'Void receivable reconciliation statements',
+        qualitySourceView: 'View source documents (quality tickets)',
       },
     },
     // R-064: the order review resource; ledgerView is an action of salesOrders above.
@@ -3962,6 +4428,20 @@ const enUS = {
         submit: 'Submit order reviews',
         confirm: 'Confirm delivery dates',
         void: 'Void order reviews',
+      },
+    },
+    // R-133: quotation resource with the six original actions plus the narrow viewCost action.
+    quotations: {
+      title: 'Quotations',
+      tables: { orders: 'Quotations', lines: 'Quotation lines' },
+      actions: {
+        view: 'View quotations',
+        create: 'Create quotations',
+        update: 'Edit draft quotations',
+        confirm: 'Confirm quotations',
+        convert: 'Convert to sales order',
+        void: 'Void quotations',
+        viewCost: 'View estimated unit cost (narrow)',
       },
     },
     // R-022 replica 7: quotation parameters and formulas share one resource with three actions and no delete.
@@ -3984,6 +4464,7 @@ const enUS = {
         update: 'Update customers',
         options: 'Pick customers (narrow)',
         financeLedgerView: 'View customer invoices and receipts (narrow)',
+        viewContacts: 'View customer contacts (narrow)',
       },
     },
     suppliers: {
@@ -4034,7 +4515,7 @@ const enUS = {
         void: 'Void invoice receipts',
       },
     },
-    // R-019: items, units of measure and item categories are one business resource; view reads, manage writes.
+    // R-019: items, units of measure and item categories are one business resource; view reads, create adds an item, manage writes.
     items: {
       title: 'Item master data',
       tables: {
@@ -4044,6 +4525,7 @@ const enUS = {
       },
       actions: {
         view: 'View item master data',
+        create: 'Create item master data',
         manage: 'Manage item master data',
       },
     },
@@ -4067,6 +4549,10 @@ const enUS = {
       tables: { departments: 'Departments', departmentMembers: 'Department members' },
       actions: { view: 'View business options' },
     },
+    // R-099: the narrow action title for the one-step FQC and receive endpoint (workOrders.fqcAndReceive).
+    production: {
+      actions: { fqcAndReceive: 'Complete FQC and receive' },
+    },
     recordAccess: {
       myDepartments: 'My departments',
       myDepartmentsAndBelow: 'My departments and below',
@@ -4085,6 +4571,8 @@ const enUS = {
       purchase: 'Purchasing',
       finance: 'Finance',
       sales: 'Sales',
+      // R-028 after-sales addendum: narrow customer-contact reader role.
+      afterSales: 'After-sales',
       planning: 'Planning',
       // R-019 波 2：新角色 craft（工艺）的名称；本片不做页面。
       craft: 'Craft',
@@ -4111,6 +4599,32 @@ const enUS = {
       docNoTaken: 'That document number is already used by another stock document.',
       insufficient: 'Insufficient stock; the whole document was rolled back.',
       emptyUpdate: 'At least one field is required.',
+      // R-020: source, partner, price and person rule codes; aligned with the server's inventory.errors.
+      sourceRequired: 'A sales issue must be posted with a source sales order.',
+      sourceInvalid: 'The source order does not exist or is no longer shippable.',
+      sourceLineInvalid: 'A line item is not on the source order.',
+      sourceQtyExceeds: 'The accumulated quantity exceeds the order remainder.',
+      sourceNotAllowed: 'This document reason cannot carry an order source.',
+      sourceSystemReserved: 'This source can only be written by the system and cannot be set manually.',
+      takerRequired: 'An internal issue needs both a department and a taker.',
+      partnerMismatch: 'The partner does not match the document reason.',
+      linePriceInvalid: 'A unit price or tax rate is invalid.',
+      discountInvalid: 'The discount must not be negative or exceed the tax-included total.',
+      dictCodeInvalid: 'The project code is not active in the dictionary.',
+      personInvalid: 'The handler or taker is not an active employee, or the department is inactive.',
+      itemTypeInvalid: 'A service item cannot be used on a stock document line.',
+      receiptNoGood: 'The last operation has no accumulated good quantity to receive.',
+      receiptExceedGood: 'The receipt exceeds the remaining good quantity of the last operation.',
+      receiptAlreadyReceived:
+        'This batch already has a production receipt; the one-step entry only handles an unreceived batch.',
+      // R-119 slice 2: manual other-out requires approval before posting.
+      approvalScopeInvalid: 'Only a manual other-out document can be submitted for approval.',
+      approvalRequired: 'Submit this outbound document for approval first.',
+      approvalNotApproved: 'The approval has not been approved yet.',
+      approvalRejected: 'The approval was rejected; edit the document and submit it again.',
+      approvalPending: 'This outbound document is awaiting approval and cannot be changed or submitted again.',
+      approvalApproved: 'This outbound document has been approved and cannot be submitted again or changed.',
+      approvalFailed: 'Could not submit for approval: no approver could be resolved.',
     },
   },
   // R-021/R-022: order rule-code messages; defaultValue in the route covers any missing key.
@@ -4131,6 +4645,8 @@ const enUS = {
       linesIssued: 'That line has already been fully issued.',
       qtyExceeds: 'The quantity exceeds what remains on that line.',
       emptyUpdate: 'Give at least one field to change.',
+      partnerRequired: 'Choose a supplier or customer before submitting the order.',
+      linesRequired: 'Add at least one line before submitting the order.',
       partnerNotFound: 'That supplier or customer does not exist.',
       partnerNotSupplier: 'That partner is not a supplier.',
       partnerNotCustomer: 'That partner is not a customer.',
@@ -4288,7 +4804,7 @@ const enUS = {
   operationLog: {
     tab: 'Operation log',
     description:
-      'Every recorded write, in reverse time order. Only the actor id and name are shown; no contact details.',
+      'Every recorded write, in reverse time order. Only the actor name is shown; no internal ids or contact details.',
     forbidden: 'You do not have permission to read these operation logs.',
     notFound: 'This record does not exist or has been removed.',
     empty: 'No operation records',
@@ -4299,6 +4815,16 @@ const enUS = {
     clearFilters: 'Clear filters',
     docTypePlaceholder: 'Document type',
     actionPlaceholder: 'Action code',
+    searchPlaceholder: 'Search document no., reason or actor',
+    searchDocTypes: 'Search document types',
+    searchActions: 'Search actions',
+    clearDocType: 'Clear document type',
+    clearAction: 'Clear action',
+    openDetail: 'View operation record {{time}}',
+    details: {
+      title: 'Operation record details',
+      description: 'One recorded write operation.',
+    },
     docTypes: {
       purchaseOrders: 'Purchase order',
       salesOrders: 'Sales order',
@@ -4322,6 +4848,40 @@ const enUS = {
       quotations: 'Quotation',
       orderReviews: 'Order review',
       internalProductionOrders: 'Internal production order',
+      labelTemplate: 'Label template',
+      supplierQuotations: 'Supplier quotation',
+      boms: 'BOM',
+      itemCategories: 'Item category',
+      workOrders: 'Work order',
+      workReports: 'Work report',
+      outsourcingOrders: 'Outsourcing order',
+      materialShortages: 'Material shortage',
+      employees: 'Employee',
+      departments: 'Department',
+      shifts: 'Shift',
+      positions: 'Position',
+      jobGrades: 'Job grade',
+      fqc: 'Quality ticket',
+      bizDict: 'Business dictionary',
+      quotationParams: 'Quotation parameter',
+      quotationFormulas: 'Quotation formula',
+      processDocuments: 'Process document',
+      productUnits: 'Product unit code',
+      reports: 'Report',
+      mesSettings: 'MES settings',
+      warehouses: 'Warehouse',
+      workCenters: 'Work center',
+      operations: 'Operation',
+      processRoutes: 'Process route',
+      processRouteSteps: 'Process route step',
+      defectItems: 'Defect item',
+      workTimeSetting: 'Work time setting',
+      operationPrices: 'Operation price',
+      approval: 'Approval',
+      partners: 'Business partner',
+      customers: 'Customer',
+      suppliers: 'Supplier',
+      documentCorrections: 'Correction request',
     },
     fields: {
       at: 'Time',
@@ -4331,6 +4891,9 @@ const enUS = {
       docNo: 'Document no.',
       changeSummary: 'Changes',
       reason: 'Reason',
+      reasonAndChanges: 'Reason and changes',
+      requestId: 'Request ID',
+      timeRange: 'Time range',
       from: 'From',
       to: 'To',
     },
@@ -4356,7 +4919,27 @@ const enUS = {
       remark: 'Remark',
       qty: 'Quantity',
       batchNo: 'Batch no.',
+      bizDocType: 'Business document type',
+      bizDocNo: 'Business document no.',
       printStatus: 'Print status',
+      customerConfirmMethod: 'Customer confirmation method',
+      customerConfirmedAt: 'Customer confirmation time',
+      customerConfirmNote: 'Customer confirmation note',
+      customerConfirmFiles: 'Customer confirmation evidence',
+      returnDocNos: 'Return document numbers',
+      returnAmount: 'Return amount',
+      periodAmount: 'Current period amount',
+      reconDate: 'Reconciliation date',
+      expectedPayDate: 'Expected payment date',
+      upstreamSalesOrderId: 'Upstream sales order',
+      lineCount: 'Line count',
+      lines: 'Lines',
+      estimatedTotal: 'Estimated purchase total',
+      deptName: 'Request department',
+      purchaseRequestId: 'Source purchase request',
+      approvalId: 'Approval',
+      approvalStatus: 'Approval status',
+      status: 'Status',
     },
     // Enum values and the placeholder for internal ids; unknown values still fall back to the raw text.
     changeValues: {
@@ -4374,6 +4957,10 @@ const enUS = {
       partial: 'Partial',
       received: 'Received',
       shipped: 'Shipped',
+      salesOrder: 'Sales order',
+      purchaseOrder: 'Purchase order',
+      receivableRecon: 'Receivable statement',
+      salesReturn: 'Sales return',
     },
     // Action codes and document types mirror the server registries; an unmapped code falls back to its raw value.
     actions: {
@@ -4382,13 +4969,18 @@ const enUS = {
       delete: 'Deleted',
       replace: 'Replaced',
       submit: 'Submitted',
+      'submit-approval': 'Submit for approval',
       cancel: 'Cancelled',
+      cancelConvert: 'Cancel conversion',
       void: 'Voided',
       approve: 'Approved',
       reject: 'Rejected',
       post: 'Posted',
       complete: 'Completed',
+      revokeComplete: 'Revoke completion',
       confirm: 'Confirmed',
+      correct: 'Corrected',
+      'append-return': 'Append return leg',
       copy: 'Copied',
       import: 'Imported',
       export: 'Exported',
@@ -4502,6 +5094,37 @@ const enUS = {
       upload: 'Upload',
       verify: 'Verify',
       withdraw: 'Withdraw',
+      registerCustomerConfirm: 'Record Customer Confirmation',
+      clearCustomerConfirm: 'Clear Customer Confirmation',
+      withdrawSubmit: 'Withdraw Submission',
+      activate: 'Activate',
+      addMembers: 'Add Members',
+      add_contact_record: 'Add Contact Record',
+      append: 'Append',
+      ask: 'Ask',
+      bulkUpdate: 'Bulk Update',
+      createNotificationRule: 'Create Notification Rule',
+      deactivate: 'Deactivate',
+      discard: 'Discard',
+      dispatch: 'Dispatch',
+      intake: 'Intake',
+      leave: 'Leave',
+      link: 'Link',
+      merge: 'Merge',
+      'oqc-waive': 'Waive OQC Inspection',
+      rehire: 'Rehire',
+      removeMember: 'Remove Member',
+      review: 'Review',
+      setDefault: 'Set Default',
+      setDefaultTemplate: 'Set Default Template',
+      setPrimary: 'Set Primary',
+      transferMembers: 'Transfer Members',
+      transition: 'Transition',
+      triage: 'Triage',
+      updateNotificationRule: 'Update Notification Rule',
+      updatePrecision: 'Update Precision',
+      updateReminderDays: 'Update Reminder Days',
+      upsert: 'Upsert',
     },
   },
   notificationLogs: {
@@ -4670,6 +5293,32 @@ const enUS = {
       internalUse: 'Issue note',
       'sales-issue': 'Sales issue note',
       'purchase-receipt': 'Purchase receipt note',
+      quotation: 'Quotation',
+      salesOrder: 'Sales order',
+    },
+    salesIssue: {
+      sender: 'Sender',
+    },
+    customer: {
+      date: 'Date',
+      validUntil: 'Valid until',
+      customer: 'Customer',
+      contactName: 'Contact',
+      contactPhone: 'Phone',
+      deliveryAddress: 'Address',
+      handler: 'Handler',
+      remark: 'Remark',
+      taxIncludedTotal: 'Total (incl. tax)',
+      taxExcludedTotal: 'Total (excl. tax)',
+      taxTotal: 'Tax',
+      discountAmount: 'Discount',
+      payableTotal: 'Amount payable',
+      watermark: 'VOID',
+      voidedTag: '(VOID)',
+      mobileHint: 'Use the browser print or share menu to save as PDF.',
+      copy: 'Copy document text',
+      copied: 'Document text copied',
+      copyFailed: 'Copy failed. Try again.',
     },
     // RS-MFG-012: one-page work-order sheet, no amounts, no print trace.
     workOrder: {
@@ -4704,6 +5353,8 @@ const enUS = {
       spec: 'Specification',
       unit: 'Unit',
       qty: 'Qty',
+      price: 'Unit price (tax incl.)',
+      deliveryDate: 'Delivery date',
       note: 'Note',
     },
     totalQty: 'Total qty',
@@ -4722,6 +5373,7 @@ const enUS = {
       financeRequest: { payment: 'Payment request', expense: 'Expense claim' },
       finance_request: 'Finance',
       document_correction: 'Correction',
+      stock_doc_other_out: 'Other outbound',
     },
     docLabels: {
       leave: 'Leave request',
@@ -4730,6 +5382,7 @@ const enUS = {
       financeRequest: { payment: 'Payment request', expense: 'Expense claim' },
       finance_request: 'Finance request',
       document_correction: 'Correction request',
+      stock_doc_other_out: 'Other outbound document',
     },
     submit: {
       title: '{{typeName}} submitted for approval',
@@ -4790,6 +5443,7 @@ const enUS = {
       purchase_request: 'Purchase request approval',
       leave: 'Leave approval',
       document_correction: 'Document correction approval',
+      stock_doc_other_out: 'Other outbound approval',
     },
     node: {
       manager: 'Manager review',
@@ -4799,8 +5453,10 @@ const enUS = {
     snapshot: {
       id: 'ID',
       docType: 'Document type',
+      docId: 'Document ID',
       docNo: 'Document no.',
       requestDate: 'Request date',
+      requiredDate: 'Required date',
       expenseTypeCode: 'Expense type code',
       expenseTypeLabel: 'Expense type',
       amount: 'Amount',
@@ -4819,6 +5475,7 @@ const enUS = {
       estimatedTotal: 'Estimated total',
       lines: 'Lines',
       demoKey: 'Demo marker',
+      salesOrderNo: 'Source sales order',
     },
     searchLabel: 'Search workflow, document or record key',
     status: {
@@ -4855,10 +5512,16 @@ const enUS = {
       notFound: 'This request is not available.',
       noAccess: 'You have no approval action on this request.',
       liveLinesHint: 'Lines come from the current request, not from what was submitted.',
+      outOfScope:
+        'This request is not in your viewing scope; use the approval status on the original document.',
+      approvedNotice:
+        'This request is approved and cannot be undone. The next node or the original document workflow continues from here.',
     },
     preview: {
       title: 'Document preview',
       goToDocument: 'Go to document',
+      documentOutOfScope:
+        'The original document is not in your viewing scope; use the approval content here.',
     },
     timeline: {
       delegated: 'Delegated to',
@@ -4880,10 +5543,19 @@ const enUS = {
       cancel: 'Cancel',
       confirm: 'Confirm',
       saved: 'Saved',
+      approveSaved: 'Approved; the result was saved',
+      rejectSaved: 'Rejected; the result was saved',
+      returnSaved: 'Returned; the result was saved',
+      delegateSaved: 'Delegated',
+      addSignSaved: 'Signer added',
+      withdrawSaved: 'Withdrawn',
+      abortSaved: 'Aborted',
+      resubmitSaved: 'Resubmitted',
+      assignSaved: 'Assigned',
       returnToNode: 'Return to node',
     },
     dialog: {
-      approve: 'Record your decision and an optional comment.',
+      approve: 'Record your decision and an optional comment. Approval cannot be undone.',
       reject: 'Record the rejection and an optional comment.',
       return: 'Return this request. You may choose the node to restart at.',
       withdraw: 'Withdraw this request while nobody has acted on it.',
@@ -4946,6 +5618,18 @@ const enUS = {
       createdAt: 'Requested at',
       details: 'Changes',
       approvalId: 'Approval',
+      applied: 'Writeback',
+    },
+    fieldLabels: {
+      contactName: 'Contact name',
+      contactPhone: 'Contact phone',
+      deliveryAddress: 'Delivery address',
+      projectCode: 'Project',
+      customerOrderNo: 'Customer order no.',
+      remark: 'Remark',
+      phone: 'Phone',
+      payerName: 'Payer',
+      invoiceToName: 'Invoice to',
     },
     status: {
       requested: 'Requested',
@@ -4961,6 +5645,18 @@ const enUS = {
     records: {
       tab: 'Correction records',
       empty: 'No approved corrections yet.',
+      applied: 'Applied to document',
+      recordOnly: 'Record only; document not changed',
+    },
+    withdraw: {
+      action: 'Withdraw request',
+      withdrawn: 'Correction request withdrawn.',
+      title: 'Withdraw correction request {{summary}}?',
+      description: 'The request will leave approval; the reason is kept in the operation log.',
+      reasonLabel: 'Withdrawal reason (required)',
+      reasonPlaceholder: 'Enter why you are withdrawing this correction request',
+      confirm: 'Withdraw',
+      cancel: 'Cancel',
     },
     detail: {
       title: 'Correction detail',
@@ -4984,7 +5680,10 @@ const enUS = {
       before: 'Before',
       after: 'After',
       afterPlaceholder: 'Select a new value',
-      detailNotSupported: 'Line-item corrections are not supported yet; only header fields can be requested here.',
+      detailNotSupported:
+        'Only header fields that do not affect quantities or amounts can be changed here; approval writes them directly to the document.',
+      fieldLimits:
+        'Quantities, prices, amounts, dates, warehouses and line items cannot be changed here: cancel and reopen when there are no downstream documents; handle downstream documents first otherwise.',
       submitted: 'Correction request submitted.',
     },
   },
@@ -5079,6 +5778,15 @@ const enUS = {
     voidTitle: 'Void stocktaking {{docNo}}',
     voidDescription:
       'The stocktaking becomes void and can no longer be finished.',
+    cancelConfirm: {
+      title: 'Cancel stocktaking {{summary}}?',
+      description:
+        'A cancelled stocktaking can no longer be finished or restored; the reason is kept in the operation log. This step cannot be undone; please give a reason.',
+      reasonLabel: 'Cancellation reason (required)',
+      reasonPlaceholder: 'Enter why you are cancelling this stocktaking',
+      confirm: 'Cancel stocktaking',
+      cancel: 'Cancel',
+    },
     finishTitle: 'Finish stocktaking',
     finishDescription:
       'Choose the supervisor who witnessed the count. Finishing generates the gain and loss stock documents.',
@@ -5200,6 +5908,13 @@ const enUS = {
   voidReason: {
     title: 'Void {{summary}}?',
     description: 'This document will be voided and cannot be restored. Please give a reason.',
+    effectTitle: 'Money effect of voiding',
+    docTypes: {
+      salesOrders: 'Order',
+      purchaseOrders: 'Purchase order',
+      receivableRecons: 'Statement',
+      payableRecons: 'Payable statement',
+    },
     reasonLabel: 'Void reason (required)',
     reasonPlaceholder: 'Enter why this document is being voided',
     quick: {
@@ -5208,6 +5923,25 @@ const enUS = {
       agreed: 'Agreed with the other party',
     },
     confirm: 'Void',
+    cancel: 'Cancel',
+  },
+  /** Revoking completion reuses the same reason dialog with its own copy. */
+  revokeCompleteReason: {
+    title: 'Revoke completion of {{summary}}?',
+    description: 'The inspection returns to pending, its verdict and completion time are cleared, and the reason is kept in the operation log.',
+    reasonLabel: 'Reason for revoking completion (required)',
+    reasonPlaceholder: 'Enter why you are revoking this completion',
+    confirm: 'Revoke completion',
+    cancel: 'Cancel',
+  },
+  /** Submitted order cancellation reuses the same reason dialog with its own copy. */
+  cancelOrderReason: {
+    title: 'Cancel order {{summary}}?',
+    description:
+      'A cancelled order cannot be restored and nothing more can be shipped or received against it. An order that already has a downstream document cannot be cancelled. This step cannot be undone; please give a reason.',
+    reasonLabel: 'Cancellation reason (required)',
+    reasonPlaceholder: 'Enter why this order is being cancelled',
+    confirm: 'Cancel order',
     cancel: 'Cancel',
   },
   /** 撤回复用同一套原因弹窗，只换这一组文案。 */
@@ -5225,6 +5959,10 @@ const enUS = {
       returnNotDraft: 'Only a draft return can be changed, posted or voided.',
       qtyExceed:
         'The returned quantity exceeds what the source line still allows.',
+      qtyExceedReceived:
+        'This line can return at most {{max}} (received {{sourceQty}}, already returned {{returnedQty}}).',
+      qtyExceedShipped:
+        'This line can return at most {{max}} (shipped {{sourceQty}}, already returned {{returnedQty}}).',
       sourceInvalid: 'The return source or its line is invalid.',
       partnerMixed: 'One return cannot mix different business partners.',
       warehouseNotFound: 'The warehouse does not exist.',
@@ -5305,6 +6043,12 @@ const enUS = {
       sourceEmpty: 'No source selected',
       linesEmpty: 'Choose a source document to bring in its lines.',
       notEditable: 'Only a draft return can be edited.',
+    },
+    sourceKinds: {
+      purchaseOrder: 'Purchase order',
+      salesOrder: 'Sales order',
+      purchaseReceipt: 'Inbound document',
+      salesIssue: 'Outbound document',
     },
     source: {
       title: 'Choose a return source',
@@ -5744,15 +6488,43 @@ const enUS = {
     totalAmount: 'Total amount',
     periodAmount: 'Current period amount',
     bindMode: 'Bind mode',
+    bindModeHint:
+      'Binding an order or a statement both write back the order received / invoiced / refunded amounts and the statement reconciliation columns: a confirmed income / invoice record bound to an order also counts in the two reconciliation columns of any confirmed statement whose snapshot includes that order (each record counts by its own binding, never twice); confirmed records bound to a statement also write back the corresponding order received / invoiced / refunded amounts (a single-order statement without per-line settlement amounts falls back to that order).',
     bindSalesOrder: 'Bind sales orders',
     bindReceivableRecon: 'Bind a receivable statement',
     bindNone: 'No binding',
     lines: 'Lines',
-    linesHint:
-      'Pick upstream documents, then fill in each amount. Over-collecting is not blocked.',
+    linesHintIncome:
+      'Pick upstream documents, then fill in each amount. Over-collecting beyond the outstanding receivable is not blocked.',
+    linesHintSaleInvoice:
+      'Pick upstream documents, then fill in each amount. Invoicing beyond the uninvoiced amount is not blocked.',
+    refund: 'Refund',
+    refundHint:
+      'Enter refund amounts as positive numbers; registering subtracts them from the order received and statement reconciled receipts.',
+    salesReturn: 'Linked sales return',
+    pickSalesReturn: 'Select a sales return',
+    pickReturnDocHint:
+      'Only posted sales returns for this customer are listed, with document number, return quantity and amount.',
+    pickReturnDocSearch: 'Search by return number',
+    pickReturnDoc: 'Select return {{docNo}}',
+    returnQty: 'Return quantity',
+    returnAmount: 'Amount',
+    pickSalesReturnDoc: 'Select sales return inbound documents',
+    returnDocs: 'Sales return inbound documents',
+    appendReturn: 'Append return documents',
+    appendReturnHint:
+      'Only posted sales-return inbound documents not used by another non-void statement are listed; the current period amount is recalculated as the net amount.',
+    appendReturnSuccess: 'Return documents appended; current period amount {{amount}}',
+    outboundLines: 'Outbound lines',
+    returnLines: 'Return lines',
+    refundedAmount: 'Refund amount',
     upstream: 'Upstream document',
+    settlementSources: 'Settlement sources',
+    settlementSourceKind: 'Type',
+    settlementSourceAmount: 'Amount',
+    noSettlementSources: 'No settlement sources',
     orderPayable: 'Payable after discount',
-    receivedBefore: 'Received before',
+    receivedBefore: 'Received before registration',
     invoicedBefore: 'Invoiced before',
     incomeAmount: 'Income amount',
     invoiceAmount: 'Invoice amount',
@@ -5761,6 +6533,7 @@ const enUS = {
     notDraft: 'Only drafts can be edited.',
     saveDraft: 'Save draft',
     saveAndRegister: 'Save and register',
+    saveDraftRegisterFailed: 'Draft saved, registration failed: {{reason}}',
     register: 'Register',
     confirmRecon: 'Confirm statement',
     void: 'Void',
@@ -5782,7 +6555,19 @@ const enUS = {
     snapshotLines: 'Snapshot lines',
     snapshotHint:
       'The lines are a snapshot of the posted documents selected below. Fill in the settlement amount for each document; it is fixed after confirmation.',
+    settledAmountHint:
+      'The amount already received plus invoiced; leave blank or enter 0 when nothing has been received or invoiced yet. Do not enter the amount to reconcile this period.',
     settledAmount: 'Settlement amount',
+    reconReceivableAmount: 'Receivable amount',
+    reconReceivedAmount: 'Received amount',
+    reconRemainingAmount: 'Remaining receivable',
+    refundableAmount: 'Refundable amount',
+    refundExceedsWarning:
+      'The refund amount exceeds the received amount. You can still save a draft; registering will be rejected.',
+    overReceivedWarning:
+      'The receipt amount exceeds the remaining receivable on this statement. It can still be saved or registered (over-collection is allowed).',
+    overReceivedOrderWarning:
+      'The receipt amount exceeds the remaining receivable on this order. It can still be saved or registered (over-collection is allowed).',
     sourceDoc: 'Source document',
     item: 'Item',
     itemCode: 'Item code',
@@ -5825,7 +6610,8 @@ const enUS = {
     pickOrderSearch: 'Search by order number',
     pickOrder: 'Select order {{orderNo}}',
     pick: 'Select',
-    pickRecon: 'Select a receivable statement',
+    pickRecon: 'Select a statement',
+    pickReconTitle: 'Select a receivable statement',
     pickReconHint:
       'Only confirmed statements are listed, with their two reconciled amounts.',
     pickReconSearch: 'Search by statement number',
@@ -5841,7 +6627,13 @@ const enUS = {
         'The same upstream document is already on this record.',
       partnerRequired: 'Pick a customer or supplier.',
       sourceRequired: 'Pick at least one posted document.',
+      refundNeedsBinding: 'A refund must be bound to a sales order or a receivable statement.',
+      refundUnmapped: 'This statement does not map to a single sales order (it has multiple orders, or contains outbound documents not created from an order); bind the refund to a specific sales order.',
+      refundExceedsReceivedOnVoid: 'Voiding this document would make the received amount negative: there are still refunds on this document that have not been voided; void the corresponding refund records first.',
+      reconSourcePairRequired: 'To change sources, send both the outbound and return document lists; send empty lists when there are none.',
+      returnAmountZero: 'The return inbound document has no line amounts, so the current period amount cannot be calculated; add the unit price first.',
       settledAmountInvalid: 'Enter a non-negative settlement amount with at most two decimals.',
+      incomeTypeRequired: 'Select an income type.',
       notFound:
         'This record no longer exists. Go back to the list and check the number.',
       notDraft: 'This record is no longer a draft and cannot be edited.',
@@ -6251,6 +7043,25 @@ const enUS = {
       },
     },
     operations: { empty: 'This work order has no operation lines yet.' },
+    // R-099: FQC-and-receive entry and related document links on the work order detail.
+    fqcReceipt: {
+      title: 'Final inspection and receipt',
+      action: 'Final inspection and receive',
+      confirmTitle: 'Confirm final inspection and receive for {{docNo}}?',
+      confirmDescription:
+        'Creates a passed final inspection and a production receipt and posts it immediately; stock changes at once and this step cannot be undone.',
+      confirmAction: 'Confirm and receive',
+      warehouse: 'Receiving warehouse',
+      chooseWarehouse: 'Choose a receiving warehouse',
+      inspections: 'Final inspections',
+      receipts: 'Production receipts',
+      done: 'Created the final inspection and posted the production receipt',
+      warehouseLoadFailed: 'Failed to load warehouses.',
+      alreadyReceived:
+        'This batch already has a production receipt; the one-step entry only handles an unreceived batch. Receive the remainder from the receipt page.',
+      alreadyInspected:
+        'This work order already has an inspection; finish it first and then receive from the inspection page.',
+    },
     // R-070 加片二：工单详情的 IPQC 区块，判定 fail 只记录不阻断。
     ipqc: {
       title: 'IPQC inspections',

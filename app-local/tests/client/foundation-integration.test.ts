@@ -102,6 +102,7 @@ describe('default Foundation integration', () => {
           ['precisionSettings', '/settings/precision'],
           ['docPrintTemplates', '/settings/doc-print-templates'],
           ['labelTemplates', '/settings/label-templates'],
+          ['companyInfo', '/settings/company-info'],
           ['downloadCenter', '/settings/download-center'],
           ['notificationManagement', '/settings/notifications/logs'],
           ['operationLogs', '/settings/operation-logs'],

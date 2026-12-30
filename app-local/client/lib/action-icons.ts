@@ -2,6 +2,7 @@ import {
   BadgeCheck,
   Ban,
   ClipboardCheck,
+  Copy,
   Download,
   Pencil,
   Plus,
@@ -22,6 +23,7 @@ export type ActionIconKey =
   | 'post'
   | 'void'
   | 'print'
+  | 'copy'
   | 'export'
   | 'review'
   | 'save'
@@ -34,6 +36,7 @@ export interface ActionIconMap {
   readonly post: LucideIcon;
   readonly void: LucideIcon;
   readonly print: LucideIcon;
+  readonly copy: LucideIcon;
   readonly export: LucideIcon;
   readonly review: LucideIcon;
   readonly save: LucideIcon;
@@ -47,6 +50,7 @@ export const ACTION_ICONS: ActionIconMap = {
   post: BadgeCheck,
   void: Ban,
   print: Printer,
+  copy: Copy,
   export: Download,
   review: ClipboardCheck,
   save: Save,

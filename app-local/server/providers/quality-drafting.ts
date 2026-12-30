@@ -29,6 +29,7 @@ import {
   ModelNotConfiguredError,
   qualityModelGatewayToken,
   type QualityModelGateway,
+  type QualityModelGatewayResult,
 } from './quality-model-gateway.js';
 
 /**
@@ -277,11 +278,12 @@ export interface DraftOptions {
   readonly cases?: DraftSimilarCaseSources;
 }
 
-/** 一次失败的模型调用：只记原因、耗时与来源，不含正文。 */
+/** 一次失败的模型调用：只记原因、耗时与来源，不含正文；撞限时带 resetAt。 */
 export interface DraftFailureEvent {
   readonly source: 'fqc.draft';
   readonly reason: 'timeout' | 'model-error';
   readonly durationMs: number;
+  readonly resetAt?: string;
 }
 
 export interface QualityDraftingService {
@@ -385,6 +387,41 @@ function termsOf(text: string): string[] {
     }
   }
   return [...terms];
+}
+
+/** 从网关错误里找撞限响应带的 `resetAt`；只看结构与字段，不记正文。 */
+function resetAtOf(error: unknown): string | null {
+  const keys = ['resetAt', 'reset_at', 'resetsAt', 'resets_at'];
+  const visited = new Set<unknown>();
+  const stack: { readonly value: unknown; readonly depth: number }[] = [
+    { value: error, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const entry = stack.pop()!;
+    if (
+      entry.depth > 5 ||
+      entry.value === null ||
+      typeof entry.value !== 'object' ||
+      visited.has(entry.value)
+    ) {
+      continue;
+    }
+    visited.add(entry.value);
+    const record = entry.value as Record<string, unknown>;
+    for (const key of keys) {
+      const raw = record[key];
+      if (raw === undefined || raw === null) continue;
+      if (raw instanceof Date) return raw.toISOString();
+      if (typeof raw === 'string' && raw.length > 0) return raw;
+      if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
+    }
+    for (const key of ['cause', 'originalError', 'data', 'body', 'response', 'retryError']) {
+      if (key in record) {
+        stack.push({ value: record[key], depth: entry.depth + 1 });
+      }
+    }
+  }
+  return null;
 }
 
 const isCategory = (value: unknown): value is DefectCategory =>
@@ -631,6 +668,7 @@ export function createQualityDraftingService(
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
+      let resetAtSeen: string | null = null;
       const deadline = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           timedOut = true;
@@ -667,13 +705,27 @@ export function createQualityDraftingService(
               .join('\n')}`,
           );
         }
-        const answer = await gateway.generate({
+        const request = {
           system: SYSTEM_PROMPT,
           prompt: promptSections.join('\n\n'),
           source: 'fqc.draft',
           maxOutputTokens: 800,
           signal: controller.signal,
-        });
+        };
+        let answer: QualityModelGatewayResult;
+        try {
+          answer = await gateway.generate(request);
+        } catch (error) {
+          const resetAt = resetAtOf(error);
+          if (resetAt === null) {
+            throw error;
+          }
+          // 撞限且响应带了 resetAt：记下原因并排队重试一次；还在同一个十五秒预算里，
+          // 重试仍失败就停在这一条，不阻塞后续消息的规则版草稿。
+          resetAtSeen = resetAt;
+          await Promise.resolve();
+          answer = await gateway.generate(request);
+        }
         return { answer, parsed: parseModelOutput(answer.text) };
       })();
       // 被放弃的那一支之后拒绝时不要变成未处理的拒绝。
@@ -716,6 +768,7 @@ export function createQualityDraftingService(
             source: 'fqc.draft',
             reason,
             durationMs: Date.now() - startedAt,
+            ...(resetAtSeen === null ? {} : { resetAt: resetAtSeen }),
           });
         }
         return rulesDraft(rules, {
@@ -843,6 +896,8 @@ export async function upgradeScreeningDraft(options: {
   readonly reader?: KnowledgeReader;
   readonly cases?: DraftSimilarCaseSources;
   readonly drafting: QualityDraftingService;
+  /** 连续多少次降级后标 needs-review；缺省 3（R-001 S4）。 */
+  readonly degradeThreshold?: number;
 }): Promise<DraftUpgradeResult> {
   const draft = await options.drafting.draft(
     {
@@ -851,6 +906,31 @@ export async function upgradeScreeningDraft(options: {
     },
     options.cases === undefined ? {} : { cases: options.cases },
   );
+  const threshold = Math.max(1, Math.floor(options.degradeThreshold ?? 3));
+  let needsReview = false;
+  if (draft.degraded) {
+    if (threshold <= 1) {
+      needsReview = true;
+    } else {
+      const previous = (await options.connection
+        .repository('fqcScreenings')
+        .findMany({
+          filter: (filter) => filter.string('id').ne(options.screeningId),
+          sort: {
+            kind: 'sort',
+            version: 1,
+            items: [
+              { kind: 'field', path: ['createdAt'], direction: 'desc' },
+              { kind: 'field', path: ['id'], direction: 'desc' },
+            ],
+          },
+          limit: threshold - 1,
+        })) as unknown as { readonly degraded?: unknown }[];
+      needsReview =
+        previous.length >= threshold - 1 &&
+        previous.every((row) => asFlag(row.degraded));
+    }
+  }
   const updatedAt = storedDateTime(new Date());
   const values: RepositoryRecord =
     draft.engine === 'model'
@@ -878,6 +958,7 @@ export async function upgradeScreeningDraft(options: {
           degradeReason: draft.degradeReason,
           knowledgeRefs: draft.knowledgeRefs,
           redacted: draft.redacted,
+          ...(needsReview ? { outcome: 'needs-review' as const } : {}),
           updatedAt,
         };
   return options.connection.transaction(async (transaction) => {

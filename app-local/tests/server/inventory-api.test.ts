@@ -14,6 +14,7 @@ import {
   createDictEntry, createEmployee, createOrder, createPartner, makeRoleUser,
 } from '../helpers/orders.js';
 import { createStandaloneServer } from '../../server/standalone.js';
+import { stockMutationsToken, type StockMutations } from '../../server/providers/inventory.js';
 
 /**
  * R-020 端点：建单自动取号、草稿改明细、过账改存量写流水、出库不够整单回滚、
@@ -1001,7 +1002,7 @@ test('RS-INV-002：改草稿显式手填换号、撞号 409；勾选或缺省时
 
 // RS-INV-002 × R-094：手填单号撞上委外回厂单仍按单号冲突处理，不能被委外来源分流。
 test('RS-INV-002 × R-094：手填单号撞上委外回厂单/委外来源单仍是 409 STOCK_DOC_NO_TAKEN', async ({
-  testApp, connection,
+  testApp, app, connection,
 }) => {
   const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
   const sourceWarehouse = await createWarehouse(admin);
@@ -1053,18 +1054,23 @@ test('RS-INV-002 × R-094：手填单号撞上委外回厂单/委外来源单仍
   expect(clashOnReceipt.status, `撞委外回厂单号应当 409：${await clashOnReceipt.clone().text()}`).toBe(409);
   expect((await jsonOf(clashOnReceipt)).error?.reason).toBe('STOCK_DOC_NO_TAKEN');
 
-  // 来源是委外单的手工单也不能按来源放行重复号：修复必须按约束名分流。
+  // 来源是委外单的系统来源单也不能按来源放行重复号：修复必须按约束名分流。
+  const stock = app.container.resolve(stockMutationsToken) as StockMutations;
   const manualBody = {
-    docType: 'in', reason: 'other_in', partnerId: partner.id,
-    sourceType: 'outsourcingOrder', sourceId: orderId,
+    docType: 'in' as const, reason: 'other_in' as const, partnerId: String(partner.id),
+    sourceType: 'outsourcingOrder' as const, sourceId: orderId,
     useSystemNumber: false, docNo: 'RK-OUTSRC-001',
     lines: [{ itemId: productItem, warehouseId: String(targetWarehouse.id), qty: 1 }],
   };
-  const manual = await admin.fetch('/stock-docs', write(manualBody));
-  expect(manual.status, `建委外来源手工单失败：${await manual.clone().text()}`).toBe(201);
-  const duplicate = await admin.fetch('/stock-docs', write(manualBody));
-  expect(duplicate.status, `委外来源手工单撞号应当 409：${await duplicate.clone().text()}`).toBe(409);
-  expect((await jsonOf(duplicate)).error?.reason).toBe('STOCK_DOC_NO_TAKEN');
+  const manual = await stock.createDoc(manualBody, admin.user.id);
+  expect(manual.docNo).toBe('RK-OUTSRC-001');
+  let duplicateError: unknown;
+  try {
+    await stock.createDoc(manualBody, admin.user.id);
+  } catch (error) {
+    duplicateError = error;
+  }
+  expect((duplicateError as { code?: string } | undefined)?.code).toBe('doc-no-taken');
   expect(
     await connection.repository<Row>('stockDocs').findMany({ filter: { docNo: 'RK-OUTSRC-001' } }),
   ).toHaveLength(1);

@@ -82,6 +82,7 @@ function rawRequest(overrides: Raw = {}): Raw {
     id: 'r1',
     docNo: 'QG-20261127-0001',
     requestDate: '2026-11-27',
+    requiredDate: '2026-12-29',
     status: 'draft',
     department: DEPARTMENT,
     requester: { userId: PERSON.userId, name: PERSON.name },
@@ -344,6 +345,8 @@ describe('R-021 请购单页面', () => {
     expect(within(card!).getByText(DEPARTMENT.name)).toBeVisible();
     expect(within(card!).getByText(L.fields.requestDate)).toBeVisible();
     expect(within(card!).getByText('2026-11-27')).toBeVisible();
+    expect(within(card!).getByText(L.fields.requiredDate)).toBeVisible();
+    expect(within(card!).getByText('2026-12-29')).toBeVisible();
     expect(within(card!).getByText(L.status.draft)).toBeVisible();
     // 行操作没有静默丢：卡上有同一套 ⋮ 菜单。
     expect(
@@ -639,6 +642,184 @@ describe('R-021 请购单页面', () => {
     },
   );
 
+  it('R-134：详情提交审批先弹确认框，取消不发请求，确认才提交', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET purchase-requests/r1': () => rawRequest({ status: 'draft' }),
+      'POST purchase-requests/r1/submit': () => rawRequest({ status: 'approving' }),
+    };
+    await renderAt('/purchase-requests/r1', writer);
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.submit }, WAIT),
+    );
+    const dialog = await screen.findByRole('alertdialog', {}, WAIT);
+    expect(dialog).toHaveTextContent(
+      L.submitConfirm.title.replace('{{name}}', 'QG-20261127-0001'),
+    );
+    expect(dialog).toHaveTextContent(L.submitConfirm.description);
+    expect(calls('POST', 'purchase-requests/r1/submit')).toHaveLength(0);
+    await user.click(
+      within(dialog).getByRole('button', { name: enUS.settings.cancel }),
+    );
+    await waitFor(
+      () => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+      WAIT,
+    );
+    expect(calls('POST', 'purchase-requests/r1/submit')).toHaveLength(0);
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.submit }, WAIT),
+    );
+    const reopened = await screen.findByRole('alertdialog', {}, WAIT);
+    await user.click(
+      within(reopened).getByRole('button', { name: L.actions.submit }),
+    );
+    await waitFor(
+      () => expect(calls('POST', 'purchase-requests/r1/submit')).toHaveLength(1),
+      WAIT,
+    );
+  });
+
+  it('R-134：详情转采购订单点取消不发请求', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET purchase-requests/r1': () => rawRequest({ status: 'approved' }),
+      'POST purchase-requests/r1/create-order': () => ({
+        request: rawRequest({ status: 'converted', convertedOrderId: 'o2' }),
+        purchaseOrderId: 'o2',
+      }),
+    };
+    await renderAt('/purchase-requests/r1', buyer);
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.convert }, WAIT),
+    );
+    const dialog = await screen.findByRole('alertdialog', {}, WAIT);
+    expect(dialog).toHaveTextContent(
+      L.convertConfirm.title.replace('{{name}}', 'QG-20261127-0001'),
+    );
+    expect(dialog).toHaveTextContent(L.convertConfirm.description);
+    expect(calls('POST', 'purchase-requests/r1/create-order')).toHaveLength(0);
+    await user.click(
+      within(dialog).getByRole('button', { name: enUS.settings.cancel }),
+    );
+    await waitFor(
+      () => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+      WAIT,
+    );
+    expect(calls('POST', 'purchase-requests/r1/create-order')).toHaveLength(0);
+  });
+
+  it('R-134：列表提交审批先弹确认框，取消不发请求，确认才提交', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET purchase-requests': () => page(listRow({ status: 'draft' })),
+      'POST purchase-requests/r1/submit': () => rawRequest({ status: 'approving' }),
+    };
+    await renderAt('/purchase-requests', writer);
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    await user.click(
+      await screen.findByRole('button', {
+        name: enUS.erp.fields.actionsFor.replace('{{name}}', 'QG-20261127-0001'),
+      }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: L.actions.submit }, WAIT),
+    );
+    const dialog = await screen.findByRole('alertdialog', {}, WAIT);
+    expect(dialog).toHaveTextContent(
+      L.submitConfirm.title.replace('{{name}}', 'QG-20261127-0001'),
+    );
+    expect(dialog).toHaveTextContent(L.submitConfirm.description);
+    expect(calls('POST', 'purchase-requests/r1/submit')).toHaveLength(0);
+    await user.click(
+      within(dialog).getByRole('button', { name: enUS.settings.cancel }),
+    );
+    await waitFor(
+      () => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+      WAIT,
+    );
+    expect(calls('POST', 'purchase-requests/r1/submit')).toHaveLength(0);
+    await user.click(
+      await screen.findByRole('button', {
+        name: enUS.erp.fields.actionsFor.replace('{{name}}', 'QG-20261127-0001'),
+      }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: L.actions.submit }, WAIT),
+    );
+    const reopened = await screen.findByRole('alertdialog', {}, WAIT);
+    await user.click(
+      within(reopened).getByRole('button', { name: L.actions.submit }),
+    );
+    await waitFor(
+      () => expect(calls('POST', 'purchase-requests/r1/submit')).toHaveLength(1),
+      WAIT,
+    );
+  });
+
+  it('R-134：列表转采购订单先弹确认框，取消不发请求，确认才提交', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'GET purchase-requests': () => page(listRow({ status: 'approved' })),
+      'POST purchase-requests/r1/create-order': () => ({
+        request: rawRequest({ status: 'converted', convertedOrderId: 'o2' }),
+        purchaseOrderId: 'o2',
+      }),
+    };
+    await renderAt('/purchase-requests', buyer);
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    await user.click(
+      await screen.findByRole('button', {
+        name: enUS.erp.fields.actionsFor.replace('{{name}}', 'QG-20261127-0001'),
+      }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: L.actions.convert }, WAIT),
+    );
+    const dialog = await screen.findByRole('alertdialog', {}, WAIT);
+    expect(dialog).toHaveTextContent(
+      L.convertConfirm.title.replace('{{name}}', 'QG-20261127-0001'),
+    );
+    expect(dialog).toHaveTextContent(L.convertConfirm.description);
+    expect(calls('POST', 'purchase-requests/r1/create-order')).toHaveLength(0);
+    await user.click(
+      within(dialog).getByRole('button', { name: enUS.settings.cancel }),
+    );
+    await waitFor(
+      () => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+      WAIT,
+    );
+    expect(calls('POST', 'purchase-requests/r1/create-order')).toHaveLength(0);
+    await user.click(
+      await screen.findByRole('button', {
+        name: enUS.erp.fields.actionsFor.replace('{{name}}', 'QG-20261127-0001'),
+      }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: L.actions.convert }, WAIT),
+    );
+    const reopened = await screen.findByRole('alertdialog', {}, WAIT);
+    await user.click(
+      within(reopened).getByRole('button', { name: L.actions.convert }),
+    );
+    await waitFor(
+      () =>
+        expect(calls('POST', 'purchase-requests/r1/create-order')).toHaveLength(1),
+      WAIT,
+    );
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('location')).toHaveTextContent(
+          '/purchase-orders/o2',
+        ),
+      WAIT,
+    );
+  });
+
   it('purchase 会话只在已通过时看到转采购订单，跳到生成的草稿订单', async () => {
     const user = userEvent.setup();
     handlers = {
@@ -661,6 +842,15 @@ describe('R-021 请购单页面', () => {
       WAIT,
     );
     await user.click(convert);
+    const dialog = await screen.findByRole('alertdialog', {}, WAIT);
+    expect(dialog).toHaveTextContent(
+      L.convertConfirm.title.replace('{{name}}', 'QG-20261127-0001'),
+    );
+    expect(dialog).toHaveTextContent(L.convertConfirm.description);
+    expect(calls('POST', 'purchase-requests/r1/create-order')).toHaveLength(0);
+    await user.click(
+      within(dialog).getByRole('button', { name: L.actions.convert }),
+    );
     await waitFor(
       () =>
         expect(calls('POST', 'purchase-requests/r1/create-order')).toHaveLength(
@@ -679,6 +869,22 @@ describe('R-021 请购单页面', () => {
       expect.arrayContaining([
         expect.objectContaining({ type: 'success' }),
       ]),
+    );
+  });
+
+  it('详情有审批单时「打开审批单」带来源参数返回原单', async () => {
+    handlers = {
+      ...handlers,
+      'GET purchase-requests/r1': () => rawRequest({ approvalId: 'a1' }),
+    };
+    await renderAt('/purchase-requests/r1', buyer);
+
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    expect(
+      await screen.findByRole('link', { name: L.actions.openApproval }, WAIT),
+    ).toHaveAttribute(
+      'href',
+      '/approvals/a1?from=purchaseRequests&fromId=r1',
     );
   });
 
@@ -768,5 +974,206 @@ describe('R-021 请购单页面', () => {
     await renderAt('/purchase-requests/new', writer);
     const cancel = await screen.findByRole('button', { name: L.actions.cancel }, WAIT);
     expect(cancel.querySelector('svg')).not.toBeNull();
+  });
+
+  it('列表显示需求日期列；空值画横线', async () => {
+    handlers = {
+      ...handlers,
+      'GET purchase-requests': () => page(listRow({ requiredDate: null })),
+    };
+    await renderAt('/purchase-requests', writer);
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    expect(screen.getByText(L.fields.requiredDate)).toBeVisible();
+    // 空需求日期的行画 —，不把字面 null 放上屏。
+    expect(screen.queryByText('null')).not.toBeInTheDocument();
+  });
+
+  it('详情显示需求日期', async () => {
+    handlers = {
+      ...handlers,
+      'GET purchase-requests/r1': () => rawRequest({ requiredDate: '2026-12-29' }),
+    };
+    await renderAt('/purchase-requests/r1', writer);
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    // 详情是列表的子路由，列表表头也在 DOM 里：按 dt 找详情字段再查值。
+    const label = screen.getAllByText(L.fields.requiredDate)
+      .find((element) => element.tagName === 'DT');
+    expect(label).toBeDefined();
+    expect(label!.nextElementSibling).toHaveTextContent('2026-12-29');
+  });
+
+  it('新建请购单的需求日期为空可填，提交带 requiredDate', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST purchase-requests': (call) => {
+        stored.created = call.json;
+        stored.request = rawRequest({
+          id: 'r9', docNo: 'QG-20261127-0011', ...(call.json as Raw),
+          department: DEPARTMENT,
+          requester: { userId: PERSON.userId, name: PERSON.name },
+          projectLabel: PROJECT.name,
+          status: 'draft', totalQty: 10, estimatedTotal: 50, lines: [], files: [],
+        });
+        return stored.request;
+      },
+      'GET purchase-requests/r9': () => stored.request,
+      'POST purchase-requests/r9/lines': () => stored.request,
+    };
+    await renderAt('/purchase-requests/new', writer);
+    const requiredDate = await screen.findByLabelText(
+      new RegExp(L.fields.requiredDate, 'u'),
+      {},
+      WAIT,
+    );
+    expect(requiredDate).toHaveValue('');
+    await choose(user, L.fields.department, DEPARTMENT.name);
+    await choosePerson(user, L.fields.requester, 'Sample', 'Sample Requester · Sample Planning Dept');
+    await user.click(await screen.findByRole('button', { name: L.actions.addLine }, WAIT));
+    await choose(user, L.fields.itemLine.replace('{{n}}', '1'), `${ITEM_A.code} ${ITEM_A.name}`);
+    await user.type(
+      await screen.findByRole('textbox', { name: L.fields.qtyLine.replace('{{n}}', '1') }, WAIT),
+      '10',
+    );
+    fireEvent.change(requiredDate, { target: { value: '2026-12-29' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT));
+    await waitFor(() => expect(stored.created).toBeDefined(), WAIT);
+    expect(stored.created).toMatchObject({ requiredDate: '2026-12-29' });
+  });
+
+  it('编辑请购单可改需求日期，请求体带新值', async () => {
+    const user = userEvent.setup();
+    const patched: Raw[] = [];
+    let current = rawRequest({ requiredDate: '2026-12-29' });
+    handlers = {
+      ...handlers,
+      'GET purchase-requests/r1': () => current,
+      'PATCH purchase-requests/r1': (call) => {
+        patched.push({ ...(call.json as Raw) });
+        current = rawRequest({ ...(call.json as Raw), requiredDate: current.requiredDate });
+        return current;
+      },
+      'POST purchase-requests/r1/lines': () => current,
+    };
+    await renderAt('/purchase-requests/r1/edit', writer);
+    const requiredDate = await screen.findByLabelText(
+      new RegExp(L.fields.requiredDate, 'u'),
+      {},
+      WAIT,
+    );
+    expect(requiredDate).toHaveValue('2026-12-29');
+    fireEvent.change(requiredDate, { target: { value: '2026-12-30' } });
+    await user.click(await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT));
+    await waitFor(() => expect(patched).toHaveLength(1), WAIT);
+    expect(patched[0]).toMatchObject({ requiredDate: '2026-12-30' });
+  });
+});
+
+describe('R-021 请购单校验定位与明细卡列名（r9 片 B）', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('保存被本地校验拦住：滚到第一个出错字段并聚焦、标 aria-invalid；补齐后旧错清除', async () => {
+    const scroll = vi.fn();
+    const proto = HTMLElement.prototype as { scrollIntoView?: unknown };
+    const previous = proto.scrollIntoView;
+    proto.scrollIntoView = scroll;
+    try {
+      const user = userEvent.setup();
+      await renderAt('/purchase-requests/new', writer);
+      await user.click(
+        await screen.findByRole('button', { name: L.actions.saveDraft }, WAIT),
+      );
+      const message = L.errors.departmentRequired;
+      await screen.findByText(message, {}, WAIT);
+      await waitFor(() => {
+        const department = screen.getByRole('combobox', { name: L.fields.department });
+        expect(department).toHaveFocus();
+        expect(department).toHaveAttribute('aria-invalid', 'true');
+        const described = (department.getAttribute('aria-describedby') ?? '')
+          .split(/\s+/u)
+          .filter(Boolean);
+        expect(
+          described.some((id) =>
+            document.getElementById(id)?.textContent?.includes(message),
+          ),
+        ).toBe(true);
+        expect(scroll).toHaveBeenCalledWith(
+          expect.objectContaining({ block: 'center' }),
+        );
+      }, WAIT);
+      expect(calls('POST', 'purchase-requests')).toHaveLength(0);
+
+      await choose(user, L.fields.department, DEPARTMENT.name);
+      await waitFor(() => {
+        expect(screen.queryByText(message)).not.toBeInTheDocument();
+        expect(
+          screen.getByRole('combobox', { name: L.fields.department }),
+        ).not.toHaveAttribute('aria-invalid', 'true');
+      }, WAIT);
+    } finally {
+      if (previous === undefined) delete proto.scrollIntoView;
+      else proto.scrollIntoView = previous;
+    }
+  });
+
+  it('详情明细卡给请购数量与空的预计单价 / 预计金额都带列名', async () => {
+    handlers = {
+      ...handlers,
+      'GET purchase-requests/r1': () => rawRequest({
+        lines: [{
+          id: 'l1',
+          itemId: ITEM_A.id,
+          qty: 10,
+          expectedPrice: null,
+          expectedAmount: null,
+          item: {
+            id: ITEM_A.id,
+            code: ITEM_A.code,
+            name: ITEM_A.name,
+            spec: null,
+            unitCode: ITEM_A.unitCode,
+          },
+        }],
+      }),
+    };
+    viewport(375);
+    await renderAt('/purchase-requests/r1', writer);
+    expect(await screen.findByText('QG-20261127-0001', {}, WAIT)).toBeVisible();
+    await waitFor(
+      () => expect(
+        document.querySelector('[data-slot="data-table-card-body"]'),
+      ).not.toBeNull(),
+      WAIT,
+    );
+    const card = document.querySelector(
+      '[data-slot="data-table-card-body"]',
+    ) as HTMLElement;
+    expect(within(card).getByText(L.fields.qty).parentElement).toHaveTextContent('10');
+    expect(within(card).getByText(L.fields.expectedPrice).parentElement)
+      .toHaveTextContent('—');
+    expect(within(card).getByText(L.fields.expectedAmount).parentElement)
+      .toHaveTextContent('—');
+  });
+
+  it('新建表单明细卡给请购数量、预计单价与空的预计金额都带列名', async () => {
+    viewport(375);
+    const user = userEvent.setup();
+    await renderAt('/purchase-requests/new', writer);
+    await user.click(
+      await screen.findByRole('button', { name: L.actions.addLine }, WAIT),
+    );
+    await waitFor(
+      () => expect(
+        document.querySelector('[data-slot="data-table-card-body"]'),
+      ).not.toBeNull(),
+      WAIT,
+    );
+    const card = document.querySelector(
+      '[data-slot="data-table-card-body"]',
+    ) as HTMLElement;
+    expect(within(card).getByText(L.fields.qty)).toBeVisible();
+    expect(within(card).getByText(L.fields.expectedPrice)).toBeVisible();
+    expect(within(card).getByText(L.fields.expectedAmount)).toBeVisible();
   });
 });

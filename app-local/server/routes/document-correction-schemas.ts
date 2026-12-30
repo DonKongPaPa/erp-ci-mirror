@@ -47,6 +47,7 @@ const CorrectionSchema = z.object({
   requestId: z.string(),
   createdAt: z.string(),
   decidedAt: z.string().nullable(),
+  appliedAt: z.string().nullable(),
 });
 
 export const CorrectionDetailResponse = z.object({ data: CorrectionSchema });

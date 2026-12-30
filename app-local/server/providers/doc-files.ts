@@ -30,6 +30,9 @@ export const DOC_FILE_TYPES: Readonly<Record<string, readonly string[]>> = {
   'application/pdf': ['pdf'],
 };
 export const DOC_FILE_MAX_COUNT = 10;
+/** R-134：附件类别。现在只做客户确认凭据这一类；别的类别以后再加。 */
+export const DOC_FILE_CATEGORIES = ['customer_confirmation'] as const;
+export type DocFileCategory = (typeof DOC_FILE_CATEGORIES)[number];
 
 /** R-079 接入批次⑥b：附件只记大小与类型，文件名可能带个人信息，只记「改过」。 */
 const OPLOG_FIELDS = ['size', 'contentType'] as const;
@@ -61,6 +64,7 @@ export interface DocFileRecord {
   readonly storageKey: string;
   /** 这一行在哪个盘；取内容按它选盘，不看上传时的配置。 */
   readonly disk: string;
+  readonly category: string | null;
   readonly createdById: string;
   readonly createdAt: string | Date;
 }
@@ -70,6 +74,7 @@ export interface DocFileView {
   readonly name: string;
   readonly contentType: string;
   readonly size: number;
+  readonly category: string | null;
 }
 
 interface DocFileRow {
@@ -81,6 +86,7 @@ interface DocFileRow {
   size: string | number;
   storage_key: string;
   disk: string;
+  category: string | null;
   created_by_id: string;
   created_at: string | Date;
 }
@@ -90,6 +96,7 @@ const view = (row: DocFileRow): DocFileView => ({
   name: row.name,
   contentType: row.content_type,
   size: Number(row.size),
+  category: row.category ?? null,
 });
 
 const record = (row: DocFileRow): DocFileRecord => ({
@@ -101,6 +108,7 @@ const record = (row: DocFileRow): DocFileRecord => ({
   size: Number(row.size),
   storageKey: row.storage_key,
   disk: row.disk,
+  category: row.category ?? null,
   createdById: row.created_by_id,
   createdAt: row.created_at,
 });
@@ -112,7 +120,9 @@ export function validMime(value: string): string {
 }
 
 export interface DocFiles {
-  upload(file: File, uploaderId: string, log?: OperationLogCall): Promise<DocFileView>;
+  upload(
+    file: File, uploaderId: string, log?: OperationLogCall, category?: string | null,
+  ): Promise<DocFileView>;
   find(knex: Knex, id: string): Promise<DocFileRecord | undefined>;
   filesOf(knex: Knex, ownerType: string, ownerId: string): Promise<readonly DocFileView[]>;
   /** 与单据保存同一事务：整组替换；没有 fileIds 时不碰绑定。 */
@@ -138,6 +148,26 @@ export interface DocFiles {
     ownerId: string,
     fileIds: readonly string[],
   ): Promise<void>;
+  /**
+   * R-134：按类别同步本对象的附件集合。只动这个类别的行，其它类别不碰。
+   * 新绑的文件必须是本人上传的无主文件（或本来就在本对象、类别一致）；
+   * 未传 fileIds 时不碰绑定。
+   */
+  syncCategory(
+    knex: Knex,
+    ownerType: string,
+    ownerId: string,
+    category: string,
+    fileIds: readonly string[] | undefined,
+    uploaderId: string,
+  ): Promise<void>;
+  /** R-134：释放本对象某个类别的全部附件（owner 置空）。 */
+  releaseCategory(
+    knex: Knex,
+    ownerType: string,
+    ownerId: string,
+    category: string,
+  ): Promise<void>;
   content(row: DocFileRecord): Promise<Readable>;
 }
 
@@ -149,7 +179,7 @@ export class DatabaseDocFiles implements DocFiles {
   ) {}
 
   public async upload(
-    file: File, uploaderId: string, log?: OperationLogCall,
+    file: File, uploaderId: string, log?: OperationLogCall, category?: string | null,
   ): Promise<DocFileView> {
     if (file.size > DOC_FILE_MAX_BYTES) return fail('file-too-many', 'file-too-large');
     const filename = (Buffer.from(file.name).toString('utf8').split(/[\\/]/u).pop() ?? '')
@@ -185,6 +215,7 @@ export class DatabaseDocFiles implements DocFiles {
         size: file.size,
         storage_key: storageKey,
         disk: this.storage.disk,
+        category: category ?? null,
         created_by_id: uploaderId,
         created_at: new Date(),
       });
@@ -203,7 +234,10 @@ export class DatabaseDocFiles implements DocFiles {
         });
       }
     });
-    return { id, name: filename, contentType: declared, size: file.size };
+    return {
+      id, name: filename, contentType: declared, size: file.size,
+      category: category ?? null,
+    };
   }
 
   public async find(knex: Knex, id: string): Promise<DocFileRecord | undefined> {
@@ -292,6 +326,57 @@ export class DatabaseDocFiles implements DocFiles {
     await knex('doc_files')
       .where({ owner_type: ownerType, owner_id: ownerId })
       .whereIn('id', [...fileIds])
+      .update({ owner_id: null });
+  }
+
+  public async syncCategory(
+    knex: Knex,
+    ownerType: string,
+    ownerId: string,
+    category: string,
+    fileIds: readonly string[] | undefined,
+    uploaderId: string,
+  ): Promise<void> {
+    if (fileIds === undefined) return;
+    if (fileIds.length > DOC_FILE_MAX_COUNT) return fail('file-too-many');
+    const seen = new Set<string>();
+    for (const fileId of fileIds) {
+      if (seen.has(fileId)) return fail('file-unavailable', fileId);
+      seen.add(fileId);
+      const row = await knex<DocFileRow>('doc_files').where({ id: fileId }).first();
+      if (row === undefined) return fail('file-not-found', fileId);
+      const sameOwner = row.owner_type === ownerType && row.owner_id === ownerId;
+      if (sameOwner) {
+        if (row.category !== category) return fail('file-unavailable', fileId);
+        continue;
+      }
+      if (row.owner_id !== null || row.created_by_id !== uploaderId) {
+        return fail('file-unavailable', fileId);
+      }
+      if (row.category !== null && row.category !== category) {
+        return fail('file-unavailable', fileId);
+      }
+    }
+    const release = knex('doc_files')
+      .where({ owner_type: ownerType, owner_id: ownerId, category });
+    if (fileIds.length === 0) {
+      await release.update({ owner_id: null });
+    } else {
+      await release.whereNotIn('id', [...fileIds]).update({ owner_id: null });
+      await knex('doc_files')
+        .whereIn('id', [...fileIds])
+        .update({ owner_type: ownerType, owner_id: ownerId, category });
+    }
+  }
+
+  public async releaseCategory(
+    knex: Knex,
+    ownerType: string,
+    ownerId: string,
+    category: string,
+  ): Promise<void> {
+    await knex('doc_files')
+      .where({ owner_type: ownerType, owner_id: ownerId, category })
       .update({ owner_id: null });
   }
 

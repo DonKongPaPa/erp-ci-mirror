@@ -1,6 +1,7 @@
 import type { ApiClient } from '@nocobase/app-client';
 
 import type { EntityPage } from '#components/erp/list-state';
+import type { BomUnitCost } from '#lib/unit-cost';
 
 /**
  * R-019 波 2 BOM 端点的客户端。端点直接回对象或一页，没有 `{ data }` 外层。
@@ -75,6 +76,8 @@ export interface Bom {
   readonly lines: readonly BomLine[];
   readonly operations: readonly BomOperation[];
   readonly files: readonly BomFile[];
+  /** R-133：详情成本块；列表不带。 */
+  readonly unitCost?: BomUnitCost;
 }
 
 /** 列表行不带配件行、工序区与附件。 */

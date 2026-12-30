@@ -39,6 +39,7 @@ import {
   type WorkOrderOperation,
 } from './model.js';
 import { WorkOrderIpqcBlock } from './ipqc-block.js';
+import { WorkOrderFqcReceiptBlock } from './fqc-receipt-block.js';
 import { WORK_ORDERS_PATH } from './page-id.js';
 import {
   PRODUCT_UNITS_PATH,
@@ -418,6 +419,10 @@ export default function WorkOrderDetailPage(): ReactElement {
               ) : null}
             </DocumentSection>
             <WorkOrderIpqcBlock workOrderId={id} workOrder={workOrder} />
+            <WorkOrderFqcReceiptBlock
+              workOrder={workOrder}
+              onDone={() => record.reload()}
+            />
             {generate.can ? (
               <DocumentSection title={t('productUnits.title')}>
                 <div className='flex flex-wrap items-center gap-3'>

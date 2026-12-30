@@ -31,7 +31,8 @@ const TARGETS = ['craft', 'quality_manager', 'quality_inspector'] as const;
 const itemViewActions = (grants: Grants): readonly string[] =>
   grants
     .filter((grant) => grant.resource.type === 'composite' && grant.resource.id === 'items')
-    .flatMap((grant) => grant.actions.map((action) => action.action).sort());
+    .flatMap((grant) => grant.actions.map((action) => action.action))
+    .sort();
 
 test('新库已含 items.view：升级命令重跑不写、revision 不变', async ({ app }) => {
   const authz = app.container.resolve(authorizationToken);
@@ -47,7 +48,7 @@ test('新库已含 items.view：升级命令重跑不写、revision 不变', asy
   }
   for (const role of TARGETS) {
     expect(itemViewActions((await authz.permissionSets.get(role))!.grants as unknown as Grants))
-      .toEqual(['view']);
+      .toEqual(role === 'craft' ? ['create', 'view'] : ['view']);
   }
 }, 30_000);
 

@@ -1,7 +1,7 @@
 import { labelOrDash } from '../../lib/display-values.js';
 import { useApiClient } from '@nocobase/app-client';
 import { useCan } from '@nocobase/app-plugin-authorization/client';
-import { useTranslation } from '@nocobase/i18n/client';
+import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Outlet } from 'react-router';
@@ -34,6 +34,7 @@ import {
   type WorkOrderRow,
   type WorkReportRow,
 } from './client.js';
+import { formatDateTime } from '../orders/model.js';
 import { goodRateText, inspectionStatusText, statusText } from './model.js';
 import { WORK_REPORT_ENDPOINTS, WORK_REPORTS_RESOURCE } from './page-id.js';
 
@@ -49,6 +50,7 @@ const FILTER_KEYS = [
 /** 报工列表：筛选都进地址栏；良品率与状态由服务端给出或算出，页面只显示。 */
 export default function WorkReportsPage(): ReactElement {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const api = useApiClient();
   const client = useMemo(() => new WorkReportsClient(api), [api]);
   const view = useCan({ resource: WORK_REPORTS_RESOURCE, action: 'view' });
@@ -175,10 +177,11 @@ export default function WorkReportsPage(): ReactElement {
       {
         id: 'reportedAt',
         header: t('workReports.fields.reportedAt'),
-        cell: ({ row }) => row.original.reportedAt ?? '',
+        cell: ({ row }) =>
+          row.original.reportedAt ? formatDateTime(row.original.reportedAt, locale) : '',
       },
     ],
-    [orders, shifts, t],
+    [orders, shifts, t, locale],
   );
 
   const skeleton = list.skeleton;
@@ -196,6 +199,7 @@ export default function WorkReportsPage(): ReactElement {
       }
     >
       <DataTable<WorkReportRow>
+        rowLink={(row) => (skeleton ? undefined : `${row.original.id}`)}
         columns={
           skeleton
             ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), false)

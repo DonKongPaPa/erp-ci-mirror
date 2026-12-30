@@ -22,6 +22,23 @@ import { ACTION_ICONS } from '#lib/action-icons';
 
 const CreateIcon = ACTION_ICONS.create;
 
+export {
+  ActiveFilterChips,
+  ArchivePickerFilter,
+  DateRangeFilter,
+  FilterPanel,
+  FilterSection,
+  MultiFilter,
+  RangeFilter,
+  SwitchFilter,
+  type ArchivePickerFilterProps,
+  type DateRangeFilterProps,
+  type FilterChip,
+  type FilterPanelProps,
+  type MultiFilterOption,
+  type RangeFilterProps,
+} from './filter-panel.js';
+
 /**
  * 基座 ERP 的页面构件（《基座ERP前端设计》第二节）。各模块的列表页、详情与表单直接拼这些；
  * 表格、空态与错误态、分页、清空筛选与重试都由 `DataTable` 出，这里只补它上面的一层。

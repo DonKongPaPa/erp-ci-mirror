@@ -1,4 +1,3 @@
-import { labelOrDash } from '../../lib/display-values.js';
 import {
   useApiClient,
   usePageBreadcrumb,
@@ -21,6 +20,7 @@ import {
 import type { DetailField } from '#components/erp/detail';
 import { errorText } from '#components/erp/messages';
 import { PendingButton } from '#components/pending-button';
+import { RecordLink } from '#components/record-link';
 import { Button } from '#components/ui/button';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 
@@ -97,6 +97,8 @@ export function ReturnDetailPage({ def }: { readonly def: ReturnKindDef }): Reac
     setActionError(undefined);
     try {
       await client.post(id);
+      // 本动作成功时清掉它之前产生的错误，不让红字与成功提示同屏。
+      setActionError(undefined);
       toaster.show({ type: 'success', title: t('returns.toasts.posted', { docNo: doc?.docNo ?? '' }) });
       record.reload();
     } catch (cause) {
@@ -135,12 +137,16 @@ export function ReturnDetailPage({ def }: { readonly def: ReturnKindDef }): Reac
           </span>
         ),
       },
-      { id: 'warehouse', header: t('returns.fields.warehouse'), cell: ({ row }) => labelOrDash(row.original.warehouse?.name, labelOrDash(row.original.warehouseId)) },
-      { id: 'batchNo', header: t('returns.fields.batchNo'), cell: ({ row }) => row.original.batchNo || <Dash /> },
-      { id: 'qty', header: t('returns.fields.qty'), cell: ({ row }) => qty(row.original.qty, locale) },
-      { id: 'remainQty', header: t('returns.fields.remainQty'), cell: ({ row }) => qty(row.original.remainQty, locale) },
-      { id: 'returnQty', header: t('returns.fields.returnQty'), cell: ({ row }) => qty(row.original.returnQty, locale) },
-      { id: 'note', header: t('returns.fields.note'), cell: ({ row }) => row.original.note ?? <Dash /> },
+      {
+        id: 'warehouse',
+        header: t('returns.fields.warehouse'),
+        cell: ({ row }) => row.original.warehouse?.name ? row.original.warehouse.name : <Dash />,
+      },
+      { id: 'batchNo', header: t('returns.fields.batchNo'), meta: { card: 'keep' as const }, cell: ({ row }) => row.original.batchNo || <Dash /> },
+      { id: 'qty', header: t('returns.fields.qty'), meta: { card: 'keep' as const }, cell: ({ row }) => qty(row.original.qty, locale) },
+      { id: 'remainQty', header: t('returns.fields.remainQty'), meta: { card: 'keep' as const }, cell: ({ row }) => qty(row.original.remainQty, locale) },
+      { id: 'returnQty', header: t('returns.fields.returnQty'), meta: { card: 'keep' as const }, cell: ({ row }) => qty(row.original.returnQty, locale) },
+      { id: 'note', header: t('returns.fields.note'), meta: { card: 'keep' as const }, cell: ({ row }) => row.original.note ?? <Dash /> },
     ],
     [t, locale],
   );
@@ -161,15 +167,24 @@ export function ReturnDetailPage({ def }: { readonly def: ReturnKindDef }): Reac
       </DocumentStatusBar>
     );
 
+  const sourceKindKey = doc === undefined
+    ? 'returns.sourceKinds.purchaseReceipt'
+    : doc.sourceType === 'order'
+      ? def.kind === 'purchase' ? 'returns.sourceKinds.purchaseOrder' : 'returns.sourceKinds.salesOrder'
+      : def.kind === 'purchase' ? 'returns.sourceKinds.purchaseReceipt' : 'returns.sourceKinds.salesIssue';
+  const sourceTarget = doc === undefined || doc.sourceDocNo === null || doc.sourceDocNo === undefined
+    ? undefined
+    : doc.sourceType === 'order'
+      ? `${def.kind === 'purchase' ? '/purchase-orders' : '/sales-orders'}/${encodeURIComponent(doc.sourceId)}`
+      : `${def.kind === 'purchase' ? '/inbound-orders' : '/outbound-orders'}/${encodeURIComponent(doc.sourceId)}`;
   const fields: (DetailField | false)[] = doc
     ? [
         {
           label: t('returns.fields.source'),
-          value: doc.sourceType === 'order'
-            ? t('returns.source.modeOrder')
-            : t('returns.source.modeDoc'),
+          value: sourceTarget !== undefined && doc.sourceDocNo
+            ? <RecordLink to={sourceTarget}>{`${t(sourceKindKey)} ${doc.sourceDocNo}`}</RecordLink>
+            : <Dash />,
         },
-        { label: t('returns.fields.sourceId'), value: doc.sourceId },
         {
           label: t(def.kind === 'purchase' ? 'returns.columns.supplier' : 'returns.columns.customer'),
           value: doc.partner?.name ?? <Dash />,

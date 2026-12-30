@@ -220,9 +220,13 @@ export default function FinanceRequestDetailPage(): ReactElement {
                 </PendingButton>
               ) : null}
               {request.status === 'approved' && convert.can ? (
-                <Button disabled={busy} onClick={() => void act('convert')}>
+                <PendingButton
+                  busy={busy}
+                  action='submit'
+                  onClick={() => void act('convert')}
+                >
                   {t('financeRequestDocs.actions.convert')}
-                </Button>
+                </PendingButton>
               ) : null}
             </>
           ) : undefined

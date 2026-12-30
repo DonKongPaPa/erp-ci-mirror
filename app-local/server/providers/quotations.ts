@@ -32,6 +32,11 @@ import {
   orderMutationsToken,
   type OrderMutations,
 } from './orders.js';
+import {
+  unitCostEstimatorToken,
+  type UnitCostEstimator,
+  type UnitCostView,
+} from './unit-cost.js';
 
 /**
  * R-022 复刻波 1：报价单的读写服务。金额算法与附件复用订单那一处，不另写一套。
@@ -49,6 +54,8 @@ export type QuotationRuleCode =
   | 'validity-invalid'
   | 'discount-invalid'
   | 'line-invalid'
+  | 'line-item-conflict'
+  | 'line-item-pending'
   | 'customer-invalid'
   | 'dict-code-invalid'
   | 'person-invalid';
@@ -80,7 +87,82 @@ const HEAD_WHITELIST = [
 const CREATE_WHITELIST = [...HEAD_WHITELIST, 'lineCount'] as const;
 const SENSITIVE_FIELDS = ['contactPhone', 'deliveryAddress', 'contactName', 'handlerUserId'] as const;
 const STATUS_WHITELIST = ['status'] as const;
+const CONFIRM_WHITELIST = ['status', 'lineCosts'] as const;
 const CONVERT_WHITELIST = ['status', 'convertedOrderId'] as const;
+
+/**
+ * G16：报价单转销售订单采用「附件不带」的契约，备注里指向附件的话在转出的订单里
+ * 没有对应文件，落库前去掉；没有命中时原样返回，保留原备注的空白。
+ */
+/** 附件指向的标记：详见附件、见附件（可带冒号）、附件：/附件:。 */
+const ATTACHMENT_MARKER = /(?:详见|见)\s*附件|附件\s*[:：]/u;
+
+/**
+ * 括号里的附件指向连同整个括号段一起去掉（中文/英文括号都认，同类型括号可嵌套）。
+ * 只删带指向的括号段，不碰括号外的正常备注文字。
+ */
+function stripBracketedAttachmentReferences(remark: string): {
+  readonly text: string;
+  readonly changed: boolean;
+} {
+  let text = '';
+  let changed = false;
+  let index = 0;
+  while (index < remark.length) {
+    const char = remark[index];
+    const close = char === '（' ? '）' : char === '(' ? ')' : undefined;
+    if (close === undefined) {
+      text += char;
+      index += 1;
+      continue;
+    }
+    let depth = 0;
+    let end = index;
+    while (end < remark.length) {
+      if (remark[end] === char) depth += 1;
+      else if (remark[end] === close) {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+      end += 1;
+    }
+    if (end >= remark.length) {
+      text += char;
+      index += 1;
+      continue;
+    }
+    const inner = remark.slice(index + 1, end);
+    if (ATTACHMENT_MARKER.test(inner)) {
+      changed = true;
+      index = end + 1;
+      continue;
+    }
+    text += remark.slice(index, end + 1);
+    index = end + 1;
+  }
+  return { text, changed };
+}
+
+/**
+ * 括号外独立的附件指向：从「见附件 / 详见附件 / 附件：」到所在分句结束（句号、
+ * 问号、叹号、分号、逗号或换行）一起删掉，文件名里的中文、全角字符、空格与括号
+ * 都在内；只删这一分句，不吞掉前面的正常业务文字。
+ */
+const STANDALONE_ATTACHMENT_REFERENCE =
+  /[ \t]*(?:(?:详见|见)\s*附件(?:\s*[:：])?|附件\s*[:：])[^\n。！？!?；;，,]*/gu;
+
+export function stripAttachmentReferences(remark: string): string {
+  const bracketed = stripBracketedAttachmentReferences(remark);
+  const result = bracketed.text.replace(STANDALONE_ATTACHMENT_REFERENCE, '');
+  if (!bracketed.changed && result === remark) return remark;
+  return result
+    .replace(/[ \t]{2,}/gu, ' ')
+    .replace(/[ \t]+([，。；,;：:])/gu, '$1')
+    .replace(/([，；,;])(?:[ \t]*[，；,;])+/gu, '$1')
+    .replace(/^[ \t，；,;：:]+/u, '')
+    .replace(/[ \t，；,;：:]+$/u, '')
+    .trim();
+}
 
 /** 操作人姓名按 byUserId 在同一事务里查快照，不扩路由层的授权。 */
 async function operationActor(knex: Knex, userId: string): Promise<OperationActor> {
@@ -99,7 +181,8 @@ export interface ItemSummary {
 export interface QuotationLineView {
   readonly id: string;
   readonly quotationId: string;
-  readonly itemId: string;
+  readonly itemId: string | null;
+  readonly pendingItemName: string | null;
   readonly qty: number;
   readonly price: number | null;
   readonly deliveryDate: string | null;
@@ -109,7 +192,9 @@ export interface QuotationLineView {
   readonly taxAmount: number | null;
   readonly taxIncludedAmount: number | null;
   readonly note: string | null;
-  readonly item: ItemSummary;
+  readonly item: ItemSummary | null;
+  /** R-133：只有现算成本时才带；没有 quotations.viewCost 的响应里不出现这个键。 */
+  readonly unitCost?: UnitCostView | null;
 }
 export interface PersonRef {
   readonly userId: string;
@@ -177,7 +262,8 @@ export interface QuotationListQuery {
   readonly pageSize: number;
 }
 export interface QuotationLineInput {
-  readonly itemId: string;
+  readonly itemId?: string | null;
+  readonly pendingItemName?: string | null;
   readonly qty: number;
   readonly price?: number | null;
   readonly taxExcludedPrice?: number | null;
@@ -266,7 +352,8 @@ interface HeaderRow {
 interface LineRow {
   id: string;
   quotation_id: string;
-  item_id: string;
+  item_id: string | null;
+  pending_item_name: string | null;
   qty: string | number;
   price: string | number | null;
   delivery_date: string | Date | null;
@@ -291,7 +378,7 @@ const dayString = (value: string | Date): string => {
   return `${value.getFullYear()}-${month}-${day}`;
 };
 const iso = (value: string | Date): string => String(value instanceof Date ? value.toISOString() : value);
-const today = (): string => {
+export const today = (): string => {
   const period = businessPeriod(new Date());
   return `${period.slice(0, 4)}-${period.slice(4, 6)}-${period.slice(6, 8)}`;
 };
@@ -306,21 +393,39 @@ async function countOf(base: Knex.QueryBuilder): Promise<number> {
   return Number(row?.count ?? 0);
 }
 
+const nonEmpty = (value: unknown): string | null => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text === '' ? null : text;
+};
+const itemIdOf = (line: QuotationLineInput): string | null => nonEmpty(line.itemId);
+const pendingNameOf = (line: QuotationLineInput): string | null => nonEmpty(line.pendingItemName);
+
 function validateLines(lines: readonly QuotationLineInput[]): void {
   // 空明细可以留在草稿里；「没行就确定」由 confirm 用 QUOTATION_EMPTY 拦。
   if (lines.length === 0) return;
   const seen = new Set<string>();
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
+    const row = index + 1;
+    const itemId = itemIdOf(line);
+    const pendingName = pendingNameOf(line);
+    // 一行要么选物料、要么填品名说明；两者都有或都没有都不合法。
+    if (itemId !== null && pendingName !== null) {
+      return fail('line-item-conflict', String(row));
+    }
+    if (itemId === null && pendingName === null) {
+      return fail('line-invalid', `line-required:${row}`);
+    }
     if (
-      typeof line.itemId !== 'string' || line.itemId.trim() === '' ||
       typeof line.qty !== 'number' || !Number.isFinite(line.qty) || line.qty <= 0 ||
       (line.price !== undefined && line.price !== null &&
         (!Number.isFinite(line.price) || line.price < 0))
     ) {
       return fail('line-invalid');
     }
-    if (seen.has(line.itemId)) return fail('line-invalid', 'duplicated-item');
-    seen.add(line.itemId);
+    if (itemId !== null) {
+      if (seen.has(itemId)) return fail('line-invalid', 'duplicated-item');
+      seen.add(itemId);
+    }
   }
 }
 
@@ -374,8 +479,11 @@ function fromOrder(error: unknown): never {
   }
 }
 
-async function assertItemsActive(knex: Knex, ids: readonly string[]): Promise<void> {
-  const uniqueIds = [...new Set(ids)];
+async function assertItemsActive(knex: Knex, ids: readonly (string | null | undefined)[]): Promise<void> {
+  // 待定行（item_id 为空）不在物料表里查；只查选了物料的行。
+  const uniqueIds = [...new Set(ids
+    .map((id) => nonEmpty(id))
+    .filter((id): id is string => id !== null))];
   if (uniqueIds.length === 0) return;
   const rows = await knex<{ id: string; status: string }>('items')
     .select('id', 'status').whereIn('id', uniqueIds);
@@ -425,8 +533,13 @@ async function requireActivePerson(knex: Knex, userId: string): Promise<void> {
   if (row === undefined || row.status !== 'active') fail('person-invalid', userId);
 }
 
-async function itemSummaries(knex: Knex, ids: readonly string[]): Promise<Map<string, ItemSummary>> {
-  const uniqueIds = [...new Set(ids)];
+async function itemSummaries(
+  knex: Knex,
+  ids: readonly (string | null | undefined)[],
+): Promise<Map<string, ItemSummary>> {
+  const uniqueIds = [...new Set(ids
+    .map((id) => nonEmpty(id))
+    .filter((id): id is string => id !== null))];
   if (uniqueIds.length === 0) return new Map();
   const rows = await knex<ItemRow>('items')
     .select('id', 'code', 'name', 'spec', 'unit_code').whereIn('id', uniqueIds);
@@ -457,11 +570,16 @@ async function dictLabels(knex: Knex, rows: readonly HeaderRow[]): Promise<Map<s
   return new Map(found.map((row) => [`${row.dict_type}:${row.code}`, row.name]));
 }
 
-function lineView(row: LineRow, item: ItemSummary | undefined): QuotationLineView {
+function lineView(
+  row: LineRow,
+  item: ItemSummary | undefined,
+  unitCost?: UnitCostView | null,
+): QuotationLineView {
   return {
     id: row.id,
     quotationId: row.quotation_id,
-    itemId: row.item_id,
+    itemId: row.item_id ?? null,
+    pendingItemName: row.pending_item_name ?? null,
     qty: num(row.qty),
     price: row.price === null || row.price === undefined ? null : num(row.price),
     deliveryDate: row.delivery_date === null || row.delivery_date === undefined
@@ -472,9 +590,8 @@ function lineView(row: LineRow, item: ItemSummary | undefined): QuotationLineVie
     taxAmount: row.tax_amount === null ? null : num(row.tax_amount),
     taxIncludedAmount: row.tax_included_amount === null ? null : num(row.tax_included_amount),
     note: row.note ?? null,
-    item: item ?? {
-      id: row.item_id, code: '', name: '', spec: null, unitCode: '',
-    },
+    item: item ?? null,
+    ...(unitCost === undefined ? {} : { unitCost }),
   };
 }
 
@@ -485,27 +602,43 @@ async function itemSummariesOf(
 ): Promise<Map<string, readonly QuotationItemSummary[]>> {
   if (quotationIds.length === 0) return new Map();
   const rows = (await knex('quotation_lines as l')
-    .join('items as i', 'i.id', 'l.item_id')
+    .leftJoin('items as i', 'i.id', 'l.item_id')
     .select(
       'l.quotation_id as quotation_id',
+      'l.item_id as item_id',
+      'l.pending_item_name as pending_item_name',
       'i.code as code',
       'i.name as name',
       'i.spec as spec',
       'i.unit_code as unit_code',
     )
     .whereIn('l.quotation_id', [...quotationIds])
-    .orderBy('i.code', 'asc')) as {
+    .orderBy('i.code', 'asc')
+    .orderBy('l.id', 'asc')) as {
     readonly quotation_id: string;
-    readonly code: string;
-    readonly name: string;
+    readonly item_id: string | null;
+    readonly pending_item_name: string | null;
+    readonly code: string | null;
+    readonly name: string | null;
     readonly spec: string | null;
-    readonly unit_code: string;
+    readonly unit_code: string | null;
   }[];
   const map = new Map<string, QuotationItemSummary[]>();
   for (const row of rows) {
     const list = map.get(row.quotation_id) ?? [];
-    if (!list.some((item) => item.code === row.code)) {
-      list.push({ code: row.code, name: row.name, spec: row.spec, unitCode: row.unit_code });
+    if (row.item_id === null || row.item_id === '') {
+      // 待定行：物品概要里带回品名说明，编码留空；同名待定行只出现一次。
+      const name = row.pending_item_name ?? '';
+      if (name !== '' && !list.some((item) => item.code === '' && item.name === name)) {
+        list.push({ code: '', name, spec: null, unitCode: '' });
+      }
+    } else if (row.code !== null && !list.some((item) => item.code === row.code)) {
+      list.push({
+        code: row.code,
+        name: row.name ?? '',
+        spec: row.spec ?? null,
+        unitCode: row.unit_code ?? '',
+      });
     }
     map.set(row.quotation_id, list);
   }
@@ -557,7 +690,7 @@ function headerView(
 
 export interface QuotationReader {
   list(query: QuotationListQuery): Promise<Page<QuotationSummary>>;
-  detail(id: string): Promise<QuotationRecord | undefined>;
+  detail(id: string, includeCost?: boolean): Promise<QuotationRecord | undefined>;
 }
 
 export interface QuotationMutations {
@@ -567,17 +700,41 @@ export interface QuotationMutations {
     byUserId: string,
     requestId: string,
     transaction?: DatabaseConnection,
+    includeCost?: boolean,
   ): Promise<QuotationRecord>;
-  update(id: string, input: UpdateQuotationInput, byUserId: string, requestId: string): Promise<QuotationRecord>;
-  confirm(id: string, byUserId: string, requestId: string): Promise<QuotationRecord>;
-  convert(id: string, byUserId: string, requestId: string): Promise<ConvertResult>;
-  void(id: string, byUserId: string, requestId: string, reason?: string): Promise<QuotationRecord>;
+  update(
+    id: string,
+    input: UpdateQuotationInput,
+    byUserId: string,
+    requestId: string,
+    includeCost?: boolean,
+  ): Promise<QuotationRecord>;
+  confirm(
+    id: string,
+    byUserId: string,
+    requestId: string,
+    includeCost?: boolean,
+  ): Promise<QuotationRecord>;
+  convert(
+    id: string,
+    byUserId: string,
+    requestId: string,
+    includeCost?: boolean,
+  ): Promise<ConvertResult>;
+  void(
+    id: string,
+    byUserId: string,
+    requestId: string,
+    reason?: string,
+    includeCost?: boolean,
+  ): Promise<QuotationRecord>;
 }
 
 export class DatabaseQuotationReader implements QuotationReader {
   public constructor(
     private readonly database: DatabaseManager,
     private readonly docFiles: DocFiles,
+    private readonly unitCosts: UnitCostEstimator,
   ) {}
 
   private async knex(): Promise<Knex> {
@@ -642,9 +799,9 @@ export class DatabaseQuotationReader implements QuotationReader {
     };
   }
 
-  public async detail(id: string): Promise<QuotationRecord | undefined> {
+  public async detail(id: string, includeCost = false): Promise<QuotationRecord | undefined> {
     const knex = await this.knex();
-    return await readDetail(knex, id, this.docFiles);
+    return await readDetail(knex, id, this.docFiles, this.unitCosts, includeCost);
   }
 }
 
@@ -652,6 +809,8 @@ async function readDetail(
   knex: Knex,
   id: string,
   docFiles: DocFiles,
+  unitCosts: UnitCostEstimator,
+  includeCost = false,
 ): Promise<QuotationRecord | undefined> {
   const row = await knex<HeaderRow>('quotations').where({ id }).first();
   if (row === undefined) return undefined;
@@ -667,6 +826,16 @@ async function readDetail(
   const lineRows = await knex<LineRow>('quotation_lines').where({ quotation_id: id }).orderBy('id', 'asc');
   const items = await itemSummaries(knex, lineRows.map((line) => line.item_id));
   const files = await docFiles.filesOf(knex, 'quotation', id);
+  const costs = new Map<string, UnitCostView | null>();
+  if (includeCost) {
+    const asOf = dayString(row.quote_date);
+    const uniqueIds = [...new Set(lineRows
+      .map((line) => nonEmpty(line.item_id))
+      .filter((itemId): itemId is string => itemId !== null))];
+    for (const itemId of uniqueIds) {
+      costs.set(itemId, await unitCosts.estimateItem(itemId, asOf));
+    }
+  }
   return {
     ...headerView(
       row,
@@ -675,7 +844,13 @@ async function readDetail(
       handlers.get(row.handler_user_id ?? '') ?? null,
       labels,
     ),
-    lines: lineRows.map((line) => lineView(line, items.get(line.item_id))),
+    lines: lineRows.map((line) => {
+      const itemId = nonEmpty(line.item_id);
+      const item = itemId === null ? undefined : items.get(itemId);
+      if (!includeCost) return lineView(line, item);
+      const unitCost = itemId === null ? null : costs.get(itemId) ?? null;
+      return lineView(line, item, unitCost);
+    }),
     files,
   };
 }
@@ -686,6 +861,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
     private readonly codes: CodeService,
     private readonly orders: OrderMutations,
     private readonly docFiles: DocFiles,
+    private readonly unitCosts: UnitCostEstimator,
   ) {}
 
   private async knex(tx?: DatabaseConnection): Promise<Knex> {
@@ -706,8 +882,12 @@ export class DatabaseQuotationMutations implements QuotationMutations {
     return row;
   }
 
-  private async detailIn(knex: Knex, id: string): Promise<QuotationRecord> {
-    const record = await readDetail(knex, id, this.docFiles);
+  private async detailIn(
+    knex: Knex,
+    id: string,
+    includeCost = false,
+  ): Promise<QuotationRecord> {
+    const record = await readDetail(knex, id, this.docFiles, this.unitCosts, includeCost);
     if (record === undefined) return fail('quotation-not-found', id);
     return record;
   }
@@ -720,10 +900,13 @@ export class DatabaseQuotationMutations implements QuotationMutations {
   ): Promise<void> {
     for (const [index, line] of lines.entries()) {
       const amount = amounts[index];
+      const itemId = itemIdOf(line);
       await knex('quotation_lines').insert({
         id: randomUUID(),
         quotation_id: quotationId,
-        item_id: line.itemId.trim(),
+        // 待定行没有物料：item_id 存 null；有物料才 trim。
+        item_id: itemId,
+        pending_item_name: itemId === null ? pendingNameOf(line) : null,
         qty: line.qty,
         price: amount.price,
         delivery_date: line.deliveryDate ?? null,
@@ -742,6 +925,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
       .where({ quotation_id: quotationId }).orderBy('id', 'asc');
     return rows.map((row) => ({
       itemId: row.item_id,
+      pendingItemName: row.pending_item_name,
       qty: num(row.qty),
       price: row.price === null || row.price === undefined ? null : num(row.price),
       taxExcludedPrice: row.tax_excluded_price === null || row.tax_excluded_price === undefined
@@ -758,6 +942,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
     byUserId: string,
     requestId: string,
     transaction?: DatabaseConnection,
+    includeCost = false,
   ): Promise<QuotationRecord> {
     validateLines(input.lines);
     const quoteDate = input.quoteDate ?? today();
@@ -767,7 +952,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
       if (input.customerId !== undefined && input.customerId !== null) {
         await requireCustomer(knex, input.customerId);
       }
-      await assertItemsActive(knex, input.lines.map((line) => line.itemId));
+      await assertItemsActive(knex, input.lines.map((line) => itemIdOf(line)));
       if (input.warehouseId !== undefined && input.warehouseId !== null) {
         await requireWarehouse(knex, input.warehouseId);
       }
@@ -834,11 +1019,17 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         sensitiveFields: SENSITIVE_FIELDS,
       });
       await this.docFiles.bind(knex, 'quotation', id, input.fileIds, byUserId);
-      return await this.detailIn(knex, id);
+      return await this.detailIn(knex, id, includeCost);
     });
   }
 
-  public async update(id: string, input: UpdateQuotationInput, byUserId: string, requestId: string): Promise<QuotationRecord> {
+  public async update(
+    id: string,
+    input: UpdateQuotationInput,
+    byUserId: string,
+    requestId: string,
+    includeCost = false,
+  ): Promise<QuotationRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, id);
@@ -872,7 +1063,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
       }
       if (input.lines !== undefined) {
         validateLines(input.lines);
-        await assertItemsActive(knex, input.lines.map((line) => line.itemId));
+        await assertItemsActive(knex, input.lines.map((line) => itemIdOf(line)));
       }
       const patch: Record<string, unknown> = {
         ...(input.quoteDate === undefined ? {} : { quote_date: input.quoteDate }),
@@ -929,29 +1120,75 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         sensitiveFields: SENSITIVE_FIELDS,
       });
       await this.docFiles.bind(knex, 'quotation', id, input.fileIds, byUserId);
-      return await this.detailIn(knex, id);
+      return await this.detailIn(knex, id, includeCost);
     });
   }
 
-  public async confirm(id: string, byUserId: string, requestId: string): Promise<QuotationRecord> {
+  public async confirm(
+    id: string,
+    byUserId: string,
+    requestId: string,
+    includeCost = false,
+  ): Promise<QuotationRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, id);
       if (header.status !== 'draft') return fail('not-confirmed');
-      const lines = await knex<{ id: string }>('quotation_lines').where('quotation_id', id);
+      const lines = await knex<{
+        id: string;
+        quotation_id: string;
+        item_id: string | null;
+        price: string | number | null;
+      }>('quotation_lines')
+        .select('id', 'item_id', 'price').where({ quotation_id: id }).orderBy('id', 'asc');
       if (lines.length === 0) return fail('empty');
+      // 确认前每一行都要选好物料；行号与详情同序（按 id 升序），说清是第几行。
+      const pendingIndex = lines.findIndex((line) => nonEmpty(line.item_id) === null);
+      if (pendingIndex !== -1) return fail('line-item-pending', String(pendingIndex + 1));
+      const asOf = dayString(header.quote_date);
+      const costByItem = new Map<string, UnitCostView | null>();
+      const lineCosts: {
+        readonly line: number;
+        readonly price: number | null;
+        readonly unitCost: number | null;
+        readonly belowCost: boolean;
+      }[] = [];
+      for (const [index, line] of lines.entries()) {
+        const itemId = nonEmpty(line.item_id);
+        if (itemId !== null && !costByItem.has(itemId)) {
+          costByItem.set(itemId, await this.unitCosts.estimateItem(itemId, asOf));
+        }
+        const cost = itemId === null ? null : costByItem.get(itemId) ?? null;
+        const price = line.price === null || line.price === undefined ? null : num(line.price);
+        const unitCost = cost?.totalCost ?? null;
+        lineCosts.push({
+          line: index + 1,
+          price,
+          unitCost,
+          // G15：成本不完整时这一行的偏低阈值不算数，不记为低于成本。
+          belowCost: cost?.complete === true &&
+            price !== null &&
+            unitCost !== null &&
+            price < unitCost,
+        });
+      }
       await knex('quotations').where({ id }).update({ status: 'confirmed', updated_at: new Date() });
       await recordOperation(knex, await operationActor(knex, byUserId), {
         docType: 'quotations',
         docId: id,
         docNo: header.doc_no,
         action: 'confirm',
-        changeSummary: { changed: [{ field: 'status', before: header.status, after: 'confirmed' }] },
+        changeSummary: {
+          changed: [
+            { field: 'status', before: header.status, after: 'confirmed' },
+            { field: 'lineCosts', after: lineCosts },
+          ],
+        },
         requestId,
-        whitelist: STATUS_WHITELIST,
+        whitelist: CONFIRM_WHITELIST,
         sensitiveFields: [],
       });
-      return await this.detailIn(knex, id);
+      return await this.detailIn(knex, id, includeCost);
     });
   }
 
@@ -959,7 +1196,12 @@ export class DatabaseQuotationMutations implements QuotationMutations {
    * 确认后手动全量转一次。整段在一个事务里，并先对报价单头加行锁：并发两次转单必然串行，
    * 后一次看到 converted 就被拒，库里带该 quotationId 的销售订单恰好一张。
    */
-  public async convert(id: string, byUserId: string, requestId: string): Promise<ConvertResult> {
+  public async convert(
+    id: string,
+    byUserId: string,
+    requestId: string,
+    includeCost = false,
+  ): Promise<ConvertResult> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, id);
@@ -970,12 +1212,17 @@ export class DatabaseQuotationMutations implements QuotationMutations {
       const lineRows = await knex<LineRow>('quotation_lines')
         .where({ quotation_id: id }).orderBy('id', 'asc');
       if (lineRows.length === 0) return fail('empty');
+      // 转单只对已确认的报价单开放；若库内仍有待定行（异常/历史数据），同样拒绝。
+      const pendingIndex = lineRows.findIndex((line) => nonEmpty(line.item_id) === null);
+      if (pendingIndex !== -1) return fail('line-item-pending', String(pendingIndex + 1));
       let order;
       try {
         order = await this.orders.create('sales', {
           partnerId: header.customer_id,
           orderDate: dayString(header.quote_date),
-          remark: '',
+          // 小修片 A 第 4 条：报价单备注原文带进销售订单；空备注保持空串，附件不带。
+          // G16：附件不带之后，备注里「见附件 xxx」这类话不再成立，转单时去掉。
+          remark: stripAttachmentReferences(header.remark ?? ''),
           warehouseId: header.warehouse_id,
           contactName: header.contact_name,
           contactPhone: header.contact_phone,
@@ -987,7 +1234,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
           discountAmount: num(header.discount_amount ?? 0),
           quotationId: id,
           lines: lineRows.map((line) => ({
-            itemId: line.item_id,
+            itemId: line.item_id ?? '',
             qty: num(line.qty),
             price: line.price === null ? null : num(line.price),
             taxExcludedPrice: line.tax_excluded_price === null ? null : num(line.tax_excluded_price),
@@ -1018,11 +1265,20 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         whitelist: CONVERT_WHITELIST,
         sensitiveFields: [],
       });
-      return { quotation: await this.detailIn(knex, id), salesOrderId: String(order.id) };
+      return {
+        quotation: await this.detailIn(knex, id, includeCost),
+        salesOrderId: String(order.id),
+      };
     });
   }
 
-  public async void(id: string, byUserId: string, requestId: string, reason?: string): Promise<QuotationRecord> {
+  public async void(
+    id: string,
+    byUserId: string,
+    requestId: string,
+    reason?: string,
+    includeCost = false,
+  ): Promise<QuotationRecord> {
     return await this.inTransaction(undefined, async (tx) => {
       const knex = await this.knex(tx);
       const header = await this.requireHeader(knex, id);
@@ -1042,7 +1298,7 @@ export class DatabaseQuotationMutations implements QuotationMutations {
         whitelist: STATUS_WHITELIST,
         sensitiveFields: [],
       });
-      return await this.detailIn(knex, id);
+      return await this.detailIn(knex, id, includeCost);
     });
   }
 }
@@ -1058,7 +1314,11 @@ export default class QuotationsProvider extends ServiceProvider<Application> {
   public override register(): void {
     this.app.container.singleton(quotationReaderToken, () => {
       const database = this.app.container.resolve(databaseManagerToken);
-      return new DatabaseQuotationReader(database, this.app.container.resolve(docFilesToken));
+      return new DatabaseQuotationReader(
+        database,
+        this.app.container.resolve(docFilesToken),
+        this.app.container.resolve(unitCostEstimatorToken),
+      );
     });
     this.app.container.singleton(quotationMutationsToken, () => {
       const database = this.app.container.resolve(databaseManagerToken);
@@ -1067,6 +1327,7 @@ export default class QuotationsProvider extends ServiceProvider<Application> {
         this.app.container.resolve(codeServiceToken),
         this.app.container.resolve(orderMutationsToken),
         this.app.container.resolve(docFilesToken),
+        this.app.container.resolve(unitCostEstimatorToken),
       );
     });
   }

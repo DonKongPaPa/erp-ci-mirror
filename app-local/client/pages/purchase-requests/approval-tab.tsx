@@ -3,7 +3,7 @@ import { unitName, useItemDictionaries } from '../items/dictionaries.js';
 import { useLocale, useTranslation } from '@nocobase/i18n/client';
 import type { ColumnDef } from '@tanstack/react-table';
 import { type ReactElement } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 
 import { DetailFields } from '#components/erp/detail';
 import { LinesTable } from '#components/erp/document';
@@ -19,6 +19,7 @@ import { Dash } from './fields.js';
 interface RequestSnapshot {
   readonly docNo?: unknown;
   readonly requestDate?: unknown;
+  readonly requiredDate?: unknown;
   readonly department?: unknown;
   readonly requester?: unknown;
   readonly projectLabel?: unknown;
@@ -28,6 +29,8 @@ interface RequestSnapshot {
   readonly description?: unknown;
   readonly totalQty?: unknown;
   readonly estimatedTotal?: unknown;
+  // R-130 第一片：快照里的来源销售订单单号（只有单号）。
+  readonly salesOrderNo?: unknown;
 }
 
 const text = (value: unknown): string =>
@@ -57,6 +60,7 @@ function PurchaseRequestApprovalContent({
 }): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
+  const location = useLocation();
   const round =
     detail.rounds.find((item) => item.round === detail.currentRound) ??
     detail.rounds.at(-1);
@@ -85,11 +89,13 @@ function PurchaseRequestApprovalContent({
     },
     {
       id: 'qty',
+      meta: { mobile: 'field', card: 'keep' as const },
       header: t('purchaseRequests.fields.qty'),
       cell: ({ row }) => formatNumber(row.original.qty, locale),
     },
     {
       id: 'expectedPrice',
+      meta: { mobile: 'field', card: 'keep' as const },
       header: t('purchaseRequests.fields.expectedPrice'),
       cell: ({ row }) =>
         row.original.expectedPrice === null ? (
@@ -100,6 +106,7 @@ function PurchaseRequestApprovalContent({
     },
     {
       id: 'expectedAmount',
+      meta: { mobile: 'field', card: 'keep' as const },
       header: t('purchaseRequests.fields.expectedAmount'),
       cell: ({ row }) =>
         row.original.expectedAmount === null ? (
@@ -121,6 +128,10 @@ function PurchaseRequestApprovalContent({
             value: text(snap.requestDate),
           },
           {
+            label: t('purchaseRequests.fields.requiredDate'),
+            value: text(snap.requiredDate) || t('purchaseRequests.notFilled'),
+          },
+          {
             label: t('purchaseRequests.fields.department'),
             value: text(department?.name),
           },
@@ -128,22 +139,40 @@ function PurchaseRequestApprovalContent({
             label: t('purchaseRequests.fields.requester'),
             value: text(requester?.name),
           },
-          {
-            label: t('purchaseRequests.fields.project'),
-            value: text(snap.projectLabel) || text(snap.projectCode),
-          },
-          {
-            label: t('purchaseRequests.fields.customText1'),
-            value: text(snap.customText1),
-          },
-          {
-            label: t('purchaseRequests.fields.customText2'),
-            value: text(snap.customText2),
-          },
+          ...(text(snap.projectLabel) === '' && text(snap.projectCode) === ''
+            ? []
+            : [
+                {
+                  label: t('purchaseRequests.fields.project'),
+                  value: text(snap.projectLabel) || text(snap.projectCode),
+                },
+              ]),
+          ...(text(snap.customText1) === ''
+            ? []
+            : [
+                {
+                  label: t('purchaseRequests.fields.customText1'),
+                  value: text(snap.customText1),
+                },
+              ]),
+          ...(text(snap.customText2) === ''
+            ? []
+            : [
+                {
+                  label: t('purchaseRequests.fields.customText2'),
+                  value: text(snap.customText2),
+                },
+              ]),
           {
             label: t('purchaseRequests.fields.description'),
             value: text(snap.description),
           },
+          ...(text(snap.salesOrderNo) === ''
+            ? []
+            : [{
+                label: t('purchaseRequests.fields.sourceSalesOrderLabel'),
+                value: text(snap.salesOrderNo),
+              }]),
           {
             label: t('purchaseRequests.fields.totalQty'),
             value:
@@ -180,7 +209,7 @@ function PurchaseRequestApprovalContent({
           variant='outline'
           size='sm'
           nativeButton={false}
-          render={<Link to='preview' />}
+          render={<Link to={`preview${location.search}`} />}
         >
           {t('purchaseRequests.actions.openRequest')}
         </Button>

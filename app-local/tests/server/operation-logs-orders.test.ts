@@ -409,6 +409,51 @@ test('PATCH /sales-orders/:id → update', async ({ testApp, connection }) => {
   expectLog(added, { docType: 'salesOrders', action: 'update', docId: String(order.id) });
 }, TIMEOUT);
 
+test('G21 PATCH /sales-orders/:id：只记实际改动，并包含明细行数量与合计变化', async ({ testApp, connection }) => {
+  const admin = await adminSession(testApp);
+  const item = await createItem(connection);
+  const order = await makeOrder(admin, connection, 'sales', {
+    orderDate: '2026-11-20',
+    remark: '订单测试',
+    lines: [{ itemId: item, qty: 20, price: 60, taxRate: 0 }],
+  });
+  const before = await logRows(connection);
+  const response = await admin.fetch(`/sales-orders/${String(order.id)}`, write({
+    // 表头原样回传（未变），只有明细数量 20 → 15 变了。
+    orderDate: '2026-11-20',
+    remark: '订单测试',
+    warehouseId: null,
+    lines: [{ itemId: item, qty: 15, price: 60, taxRate: 0 }],
+  }, 'PATCH'));
+  expect(response.status, `改销售单失败：${await response.clone().text()}`).toBe(200);
+  const added = addedRows(before, await logRows(connection));
+  const log = expectLog(added, {
+    docType: 'salesOrders', action: 'update', docId: String(order.id),
+  });
+  const summary = JSON.parse(String(log.changeSummary)) as {
+    changed: { field: string; before?: unknown; after?: unknown; changed?: boolean }[];
+  };
+  const byField = new Map(summary.changed.map((entry) => [entry.field, entry]));
+  // 未变的表头字段不再混进 changed。
+  for (const field of ['orderDate', 'remark', 'warehouseId', 'customerId']) {
+    expect(byField.has(field), `${field} 未变，不该进变更摘要`).toBe(false);
+  }
+  // 明细行的实际改动：数量 20 → 15（不含价格列）。
+  const lines = byField.get('lines');
+  expect(lines, '变更摘要要包含明细行改动').toBeDefined();
+  expect(lines!.before).toEqual([
+    expect.objectContaining({ line: 1, itemId: item, qty: 20 }),
+  ]);
+  expect(lines!.after).toEqual([
+    expect.objectContaining({ line: 1, itemId: item, qty: 15 }),
+  ]);
+  expect(JSON.stringify(lines)).not.toContain('price');
+  // 合计变化：20 → 15 件、1200 → 900。
+  expect(byField.get('totalQty')).toMatchObject({ before: 20, after: 15 });
+  expect(byField.get('taxIncludedTotal')).toMatchObject({ before: 1200, after: 900 });
+  expect(byField.get('payableTotal')).toMatchObject({ before: 1200, after: 900 });
+}, TIMEOUT);
+
 test('POST /sales-orders/:id/submit → submit', async ({ testApp, connection }) => {
   const admin = await adminSession(testApp);
   const order = await makeOrder(admin, connection, 'sales');

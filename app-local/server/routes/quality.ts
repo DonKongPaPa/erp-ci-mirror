@@ -1,5 +1,6 @@
 import {
   authenticationToken,
+  isServiceAccount,
   type AuthEnv,
 } from '@nocobase/app-plugin-authentication';
 import {
@@ -38,11 +39,15 @@ import {
   type AppApiRouteContribution,
 } from '@nocobase/app-server/router';
 import {
+  getRequestLocale,
+  getRequestTranslator,
+} from '@nocobase/i18n/server';
+import {
   LifecycleError,
   lifecycleErrorFields,
   type JsonObject,
 } from '@nocobase/lifecycle';
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
 import { bodyLimit } from 'hono/body-limit';
@@ -84,6 +89,8 @@ import {
   TicketCandidatesQuery,
   TicketDetailSchema,
   TicketSchema,
+  TicketSourceDocQuery,
+  TicketSourceDocSchema,
   UpdateFeedbackBody,
   type CreateFeedbackInput,
   type IngestMessageInput,
@@ -115,6 +122,7 @@ import {
   type AskResult,
 } from '../providers/quality-ask.js';
 import { qualityModelGatewayToken } from '../providers/quality-model-gateway.js';
+import { qualitySourceDocReaderToken } from '../providers/quality-source-doc.js';
 import {
   inTicketScope,
   ticketScopeOfDecision,
@@ -193,21 +201,11 @@ const UNKNOWN_ACTOR_NAME = '—';
  * R-026 S4：附件的上传与取内容。
  *
  * 只调插件的服务端文件仓储，不登记它的 HTTP 路由：公开的内容路由根本不存在。
- * 盘与对象前缀取 feedbackFiles 配置（默认私有盘 local、前缀 fqc-feedback）；
- * 单个文件上限比盘级上限小。类型收在声明的 MIME 与扩展名对得上的四种，
- * 插件不做内容嗅探，所以这里也不声称做过。
+ * 盘、对象前缀、单个文件上限、multipart 余量与允许的类型清单一律取 feedbackFiles
+ * 配置（R-008 S2a 的同一处配置，不另写常量）；插件不做内容嗅探，所以这里也不声称做过。
  */
-const FEEDBACK_FILE_MAX_BYTES = 10 * 1024 * 1024;
-// multipart 的边界与头部开销；按请求长度先挡住明显过大的体，精确大小在解析后按文件判。
-const FEEDBACK_FILE_BODY_SLACK = 64 * 1024;
 // 只用于构造仓储（getUrl 的地址形态），本应用从不登记这条路由。
 const FEEDBACK_FILE_ACCESS_PATH = '/quality/feedback-files-private';
-const FEEDBACK_FILE_TYPES: Readonly<Record<string, readonly string[]>> = {
-  'image/jpeg': ['jpg', 'jpeg'],
-  'image/png': ['png'],
-  'image/webp': ['webp'],
-  'application/pdf': ['pdf'],
-};
 
 /** 与插件内容路由同一套类型归一：非法类型落回 application/octet-stream。 */
 function feedbackMime(value: string): string {
@@ -344,6 +342,8 @@ export interface FeedbackIngestInput {
   readonly externalId?: string | null;
   readonly senderName?: string | null;
   readonly senderContact?: string | null;
+  readonly senderGroupId?: string | null;
+  readonly groupExternalId?: string | null;
   readonly content: string;
   readonly contentType: string;
   readonly receivedAt?: string;
@@ -351,6 +351,8 @@ export interface FeedbackIngestInput {
   readonly productName?: string | null;
   readonly model?: string | null;
   readonly batchNo?: string | null;
+  readonly bizDocType?: string | null;
+  readonly bizDocNo?: string | null;
   readonly attachmentIds?: readonly string[] | null;
   readonly ownerId: string | null;
 }
@@ -532,14 +534,71 @@ const INGEST_LOG: Readonly<Record<string, {
   readonly whitelist: readonly string[]; readonly sensitiveFields: readonly string[];
 }>> = {
   submit: {
-    whitelist: ['channel', 'customerName', 'productName', 'model', 'batchNo', 'content'],
+    whitelist: ['channel', 'customerName', 'productName', 'model', 'batchNo', 'bizDocType', 'bizDocNo', 'content'],
     sensitiveFields: ['senderContact', 'senderName'],
   },
   intake: {
-    whitelist: ['channel', 'externalId', 'content', 'customerName', 'productName', 'model', 'batchNo'],
-    sensitiveFields: ['senderContact', 'senderName'],
+    whitelist: ['channel', 'externalId', 'content', 'customerName', 'productName', 'model', 'batchNo', 'bizDocType', 'bizDocNo'],
+    sensitiveFields: ['senderContact', 'senderName', 'senderGroupId'],
   },
 };
+
+/** 从 `wt:<读群号>:<群id>:<serverId>` 里取群 id；不带这个形状时为空，不改既有契约。 */
+export function wechatGroupExternalIdOf(
+  externalId: string | null | undefined,
+): string | null {
+  if (typeof externalId !== 'string' || !externalId.startsWith('wt:')) {
+    return null;
+  }
+  const rest = externalId.slice(3);
+  const first = rest.indexOf(':');
+  const last = rest.lastIndexOf(':');
+  if (first <= 0 || last <= first + 1) {
+    return null;
+  }
+  const groupId = rest.slice(first + 1, last);
+  return groupId.length > 0 ? groupId : null;
+}
+
+/**
+ * R-001 S4：微信路径按 `(channel, groupExternalId)` 查对应表得到客户名；查不到时
+ * 保留请求体给的客户名（R-026 既有契约），两者都没有就留空由内部人员补。
+ * 群 id 取显式字段，缺省时从 deterministic 的 externalId 里取。
+ */
+async function resolveWechatCustomerName(
+  transaction: DatabaseConnection,
+  input: FeedbackIngestInput,
+): Promise<string | null> {
+  const provided = input.customerName ?? null;
+  if (input.channel !== 'wechat') {
+    return provided;
+  }
+  const groupExternalId =
+    typeof input.groupExternalId === 'string' && input.groupExternalId.length > 0
+      ? input.groupExternalId
+      : wechatGroupExternalIdOf(input.externalId);
+  if (groupExternalId === null) {
+    return provided;
+  }
+  const row = (await transaction
+    .repository('fqcWechatGroups')
+    .findOne({
+      filter: (filter) =>
+        filter.and([
+          filter.string('channel').eq('wechat'),
+          filter.string('groupExternalId').eq(groupExternalId),
+          filter.string('status').eq('active'),
+        ]),
+    })) as { readonly customerName?: unknown } | undefined;
+  if (
+    row !== undefined &&
+    typeof row.customerName === 'string' &&
+    row.customerName.length > 0
+  ) {
+    return row.customerName;
+  }
+  return provided;
+}
 
 export async function ingestFeedback(
   input: FeedbackIngestInput,
@@ -562,6 +621,7 @@ export async function ingestFeedback(
   const now = new Date();
   const storedNow = storedDateTime(now);
   const receivedAt = input.receivedAt ? new Date(input.receivedAt) : now;
+  const customerName = await resolveWechatCustomerName(transaction, input);
   const result = screen(input.content);
   const attachmentIds = [...(input.attachmentIds ?? [])];
   const messageId = randomUUID();
@@ -581,14 +641,17 @@ export async function ingestFeedback(
     externalId: feedbackExternalId(input.externalId),
     senderName: input.senderName ?? null,
     senderContact: input.senderContact ?? null,
+    senderGroupId: input.senderGroupId ?? null,
     content: input.content,
     rawContentType: input.contentType,
     receivedAt: storedDateTime(receivedAt),
     status: 'open',
-    customerName: input.customerName ?? null,
+    customerName,
     productName: input.productName ?? null,
     model: input.model ?? null,
     batchNo: input.batchNo ?? null,
+    bizDocType: input.bizDocType ?? null,
+    bizDocNo: input.bizDocNo ?? null,
     attachmentIds,
     ...(input.ownerId === null ? {} : { ownerId: input.ownerId }),
     createdAt: storedNow,
@@ -647,6 +710,9 @@ export async function ingestFeedback(
       ...(input.senderContact === undefined || input.senderContact === null
         ? []
         : [{ field: 'senderContact', after: input.senderContact }]),
+      ...(input.senderGroupId === undefined || input.senderGroupId === null
+        ? []
+        : [{ field: 'senderGroupId', after: input.senderGroupId }]),
       ...(input.customerName === undefined || input.customerName === null
         ? []
         : [{ field: 'customerName', after: input.customerName }]),
@@ -659,6 +725,12 @@ export async function ingestFeedback(
       ...(input.batchNo === undefined || input.batchNo === null
         ? []
         : [{ field: 'batchNo', after: input.batchNo }]),
+      ...(input.bizDocType === undefined || input.bizDocType === null
+        ? []
+        : [{ field: 'bizDocType', after: input.bizDocType }]),
+      ...(input.bizDocNo === undefined || input.bizDocNo === null
+        ? []
+        : [{ field: 'bizDocNo', after: input.bizDocNo }]),
     ];
     await recordOperation(await transaction.client<Knex>(), opActor(operation.actor), {
       docType: 'fqc',
@@ -691,11 +763,18 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     const authz = app.container.resolve(authorizationToken);
     const screening = app.container.resolve(qualityScreeningToken);
     const drafting = app.container.resolve(qualityDraftingToken);
+    const degradeThresholdOf = (): number =>
+      app.config.get<QualityConfig>('quality')?.drafting?.degradeThreshold ?? 3;
     const askService = app.container.resolve(qualityAskToken);
+    const sourceDocs = app.container.resolve(qualitySourceDocReaderToken);
     const database = app.container.resolve(databaseManagerToken);
     const logger = app.container.has(loggingToken)
       ? app.container.resolve(loggingToken).getLogger('quality')
       : undefined;
+    const feedbackFilesConfig = app.config.get<FeedbackFilesConfig>('feedbackFiles');
+    if (feedbackFilesConfig === undefined) {
+      throw new Error('feedbackFiles config is not registered');
+    }
 
     /**
      * 投递只写消息与初筛两张表（R-003：工单在人工确认草稿之后才建）。
@@ -726,6 +805,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           externalId: input.externalId,
           senderName: input.senderName,
           senderContact: input.senderContact,
+          senderGroupId: input.senderGroupId,
+          groupExternalId: input.groupExternalId,
           content: input.content,
           contentType: input.contentType,
           ...(input.receivedAt === undefined ? {} : { receivedAt: input.receivedAt }),
@@ -733,6 +814,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           productName: input.productName ?? null,
           model: input.model ?? null,
           batchNo: input.batchNo ?? null,
+          bizDocType: input.bizDocType ?? null,
+          bizDocNo: input.bizDocNo ?? null,
           attachmentIds: input.attachmentIds ?? [],
           ownerId: null,
         },
@@ -783,6 +866,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           ...(reader === undefined ? {} : { reader }),
           ...(cases === undefined ? {} : { cases }),
           drafting,
+          degradeThreshold: degradeThresholdOf(),
         });
         return upgrade.written ? (upgrade.values ?? null) : null;
       } catch (error) {
@@ -854,14 +938,37 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       reason: string,
       httpStatus: 400 | 413 | 415 | undefined,
       message: string,
+      localized?: { readonly locale: string; readonly message: string },
     ) =>
       new ApiError({
         status,
         reason,
         domain: 'quality',
         message,
+        ...(localized === undefined ? {} : { localizedMessage: localized }),
         ...(httpStatus === undefined ? {} : { httpStatus }),
       });
+
+    /** 上传被拒时按请求语言去 server/locales 取话；缺词条回落英文原话，绝不把英文当提示。 */
+    const fileErrorAt = (
+      context: Context<AuthEnv & AuthorizationEnv>,
+      status: 'INVALID_ARGUMENT' | 'PERMISSION_DENIED',
+      reason: string,
+      httpStatus: 400 | 413 | 415 | undefined,
+      message: string,
+      key: string,
+      values: Record<string, unknown> = {},
+    ) => {
+      const locale = getRequestLocale(context) ?? 'zh-CN';
+      const translate = getRequestTranslator(context);
+      return fileError(status, reason, httpStatus, message, {
+        locale,
+        message: translate(`quality.errors.${key}`, {
+          defaultValue: message,
+          ...values,
+        }),
+      });
+    };
 
     /** 上传端点在授权中间件里记下调用者，解析期的 bodyLimit 之前不再重复授权。 */
     const uploadOwner = new WeakMap<Context<AuthEnv & AuthorizationEnv>, string>();
@@ -875,16 +982,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       transaction?: DatabaseConnection,
     ) => {
       // 盘与前缀只从配置取：换盘是部署改配置，不是改这里的代码。
-      const storage = app.config.get<FeedbackFilesConfig>('feedbackFiles');
-      if (storage === undefined) {
-        throw new Error('feedbackFiles config is not registered');
-      }
       return app.container
         .resolve(serverFileRepositoryManagerToken)
         .repository('fqcFeedbackFiles', {
           connection: 'main',
-          disk: storage.disk,
-          storagePrefix: storage.storagePrefix,
+          disk: feedbackFilesConfig.disk,
+          storagePrefix: feedbackFilesConfig.storagePrefix,
           accessPath: FEEDBACK_FILE_ACCESS_PATH,
           policy: feedbackFileUploadPolicy(ownerId),
           ...(transaction === undefined ? {} : { transaction }),
@@ -1203,14 +1306,144 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
               ? `/api/quality/feedbacks/${id}/attachments/${String(file.id)}`
               : `/api/quality/feedbacks/mine/${id}/attachments/${String(file.id)}`,
           })),
-          canEdit: status === 'open',
-          canDiscard: status === 'open' && ticket === null,
+          canEdit: maintain && status === 'open',
+          canDiscard: maintain && status === 'open' && ticket === null,
           ...(maintain && related.screenings.has(id)
             ? { screening: related.screenings.get(id) }
             : {}),
           ...(maintain ? { ticket } : {}),
         };
       });
+    }
+
+    interface FeedbackProgressScreening {
+      readonly outcome: string;
+      readonly summary: string | null;
+      readonly createdAt: unknown;
+    }
+
+    interface FeedbackProgressTicket {
+      readonly code: string;
+      readonly state: string;
+      readonly assigneeName: string | null;
+      readonly resolution: string | null;
+      readonly closedAt: unknown;
+    }
+
+    interface FeedbackProgress {
+      readonly status: string;
+      readonly stage: 'needs-review' | 'dispatched' | 'discarded' | null;
+      readonly screening: FeedbackProgressScreening | null;
+      readonly ticket: FeedbackProgressTicket | null;
+    }
+
+    type ProgressFilter = 'pending-review' | 'in-progress' | 'closed';
+
+    /**
+     * 提交人的进度：初筛与工单只取展示需要的最小列，按 messageId / sourceMessageId 归堆。
+     * 调用方已按「提交反馈」授权，ids 只来自它按「仅本人」范围取到的行；这里读关联表
+     * 不再套用户的授权范围（声明里提交反馈读不了初筛与工单），也不会把别的单拼进来。
+     */
+    async function progressOf(ids: readonly string[]): Promise<{
+      screenings: Map<string, FeedbackProgressScreening>;
+      tickets: Map<string, FeedbackProgressTicket>;
+    }> {
+      if (ids.length === 0) {
+        return { screenings: new Map(), tickets: new Map() };
+      }
+      const query = database.connection().query;
+      const screeningRows = (await query
+        .selectFrom('fqcScreenings')
+        .select(['messageId', 'outcome', 'summary', 'createdAt'])
+        .where('messageId', 'in', [...ids])
+        .execute()) as unknown as ReadonlyArray<Record<string, unknown>>;
+      const ticketRows = (await query
+        .selectFrom('fqcTickets')
+        .select([
+          'sourceMessageId',
+          'code',
+          'state',
+          'assigneeId',
+          'resolution',
+          'closedAt',
+        ])
+        .where('sourceMessageId', 'in', [...ids])
+        .execute()) as unknown as ReadonlyArray<Record<string, unknown>>;
+      const names = await namesOf(
+        ticketRows.map((row) => asText(row.assigneeId)),
+      );
+      const screenings = new Map<string, FeedbackProgressScreening>();
+      for (const row of screeningRows) {
+        const messageId = asText(row.messageId);
+        if (messageId.length === 0 || screenings.has(messageId)) continue;
+        screenings.set(messageId, {
+          outcome: asText(row.outcome),
+          summary:
+            row.summary === null || row.summary === undefined
+              ? null
+              : asText(row.summary),
+          createdAt: row.createdAt,
+        });
+      }
+      const tickets = new Map<string, FeedbackProgressTicket>();
+      for (const row of ticketRows) {
+        const messageId = asText(row.sourceMessageId);
+        if (messageId.length === 0 || tickets.has(messageId)) continue;
+        const assigneeId = asText(row.assigneeId);
+        tickets.set(messageId, {
+          code: asText(row.code),
+          state: asText(row.state),
+          assigneeName:
+            assigneeId.length === 0 ? null : (names.get(assigneeId) ?? null),
+          resolution:
+            row.resolution === null || row.resolution === undefined
+              ? null
+              : asText(row.resolution),
+          closedAt: row.closedAt ?? null,
+        });
+      }
+      return { screenings, tickets };
+    }
+
+    function progressForRow(
+      row: Record<string, unknown>,
+      related: {
+        readonly screenings: Map<string, FeedbackProgressScreening>;
+        readonly tickets: Map<string, FeedbackProgressTicket>;
+      },
+    ): FeedbackProgress {
+      const id = String(row.id);
+      const status = asText(row.status);
+      const screening = related.screenings.get(id) ?? null;
+      const ticket = related.tickets.get(id) ?? null;
+      const stage =
+        status === 'discarded'
+          ? ('discarded' as const)
+          : ticket !== null
+            ? ('dispatched' as const)
+            : screening !== null && screening.outcome !== 'reviewed'
+              ? ('needs-review' as const)
+              : null;
+      return { status, stage, screening, ticket };
+    }
+
+    function progressMatches(
+      row: Record<string, unknown>,
+      related: Parameters<typeof progressForRow>[1],
+      filter: ProgressFilter,
+    ): boolean {
+      const progress = progressForRow(row, related);
+      if (filter === 'pending-review') {
+        return (
+          progress.status === 'open' &&
+          progress.ticket === null &&
+          progress.screening?.outcome !== 'reviewed'
+        );
+      }
+      if (filter === 'in-progress') {
+        return progress.ticket !== null && progress.ticket.state !== 'closed';
+      }
+      return progress.ticket !== null && progress.ticket.state === 'closed';
     }
 
     // 先登录，再授权。投递的调用方是服务账号的 API 密钥：这类密钥不带范围也按带范围
@@ -1233,8 +1466,29 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     router.use('/quality/ask', auth.required(), authz.middleware());
     router.use('/quality/feedbacks', auth.required(), authz.middleware());
     router.use('/quality/feedbacks/*', auth.required(), authz.middleware());
-    router.use('/quality/feedback-files', auth.required(), authz.middleware());
-    router.use('/quality/feedback-files/*', auth.required(), authz.middleware());
+    // R-001 S3：机器上传端点放行只持「投递」的服务账号；其余端点仍只认浏览器会话。
+    // Hono 的 `/path/*` 也匹配 `/path` 本身，所以基路径由上面这条带 scopedKeys 的
+    // 登录处理，下面那条只给真正落在子路径上的请求补会话登录。
+    // 框架的登录中间件按 AuthEnv 定类型；本路由的上下文多带 authz，运行时同一份上下文可直接调用。
+    const sessionOnlyAuth = auth.required() as unknown as MiddlewareHandler<
+      AuthEnv & AuthorizationEnv
+    >;
+    router.use(
+      '/quality/feedback-files',
+      auth.required({ scopedKeys: true }),
+      authz.middleware(),
+    );
+    router.use(
+      '/quality/feedback-files/*',
+      async (context, next) => {
+        if (context.get('auth') !== undefined) {
+          await next();
+          return;
+        }
+        return sessionOnlyAuth(context, next);
+      },
+      authz.middleware(),
+    );
 
     /**
      * 投递的个数上限回与网页入口相同的 TOO_MANY_ATTACHMENTS：schema 的 `.max(10)`
@@ -1380,6 +1634,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
               ...(reader === undefined ? {} : { reader }),
               ...(cases === undefined ? {} : { cases }),
               drafting,
+              degradeThreshold: degradeThresholdOf(),
             });
             if (upgrade.written) {
               screening = { ...ingested, ...upgrade.values };
@@ -1476,6 +1731,57 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     );
 
     /**
+     * R-003：处理质量工单的人只读来源单据。外层认「处理工单」，内层按类型再认对应
+     * 资源的 `qualitySourceView`（没有就 403）。按单号精确查，只回最小摘要；查不到
+     * 回 `{ data: null }`（页面显示「没找到」），不区分不存在与无权。静态段必须排在
+     * `/quality/tickets/:ticketId` 之前。
+     */
+    router.get(
+      '/quality/tickets/source-doc',
+      describeRoute({
+        tags: ['Quality'],
+        summary: 'Read one source document summary for a quality ticket',
+        operationId: 'getQualityTicketSourceDoc',
+        responses: {
+          '200': dataResponse(
+            z.object({ data: TicketSourceDocSchema.nullable() }),
+          ),
+          '400': apiErrorResponse(400),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context, next) => {
+        await authorizeFqc(context, 'ticket');
+        await next();
+      },
+      apiValidator('query', TicketSourceDocQuery),
+      async (context) => {
+        await authorizeFqc(context, 'ticket');
+        const query = context.req.valid('query') as {
+          readonly type: 'sales_order' | 'receivable_recon' | 'sales_return';
+          readonly no: string;
+        };
+        const resource =
+          query.type === 'sales_order'
+            ? 'salesOrders'
+            : query.type === 'receivable_recon'
+              ? 'receivableRecons'
+              : 'salesReturns';
+        const decision = await context.get('authz').authorize({
+          resource: { type: 'composite', id: resource },
+          action: 'qualitySourceView',
+        });
+        if (decision.effect === 'deny') {
+          throw new AuthorizationDeniedError(decision);
+        }
+        const summary = await sourceDocs.find(query.type, query.no);
+        return context.json({ data: summary ?? null });
+      },
+    );
+
+    /**
      * S6 详情：工单一行 + 确认记录 + 流转历史。
      *
      * 两处授权细节：① 行本身按「查看」取，范围外与不存在同形 404；② 确认记录用
@@ -1552,9 +1858,19 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           actorName: reviewNames.get(asText(review.actorId)) ?? UNKNOWN_ACTOR_NAME,
           createdAt: review.createdAt,
         }));
-        let transitions: unknown[] = [];
+        let transitions: Record<string, unknown>[] = [];
         try {
-          transitions = (await lifecycle.history('fqcTickets', ticketId)).transitions as unknown[];
+          const raw = (await lifecycle.history('fqcTickets', ticketId))
+            .transitions as unknown as Record<string, unknown>[];
+          // G28：流转日志只存 actorId；与确认记录同一口径解析成姓名，页面不显示账号 id。
+          const transitionNames = await namesOf(
+            raw.map((entry) => asText(entry.actorId)),
+          );
+          transitions = raw.map((entry) => ({
+            ...entry,
+            actorName:
+              transitionNames.get(asText(entry.actorId)) ?? UNKNOWN_ACTOR_NAME,
+          }));
         } catch (error) {
           if (!(error instanceof LifecycleError)) throw error;
         }
@@ -3235,9 +3551,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
                 senderName: body.channel === 'proxy' ? (body.senderName ?? null) : null,
                 senderContact:
                   body.channel === 'proxy' ? (body.senderContact ?? null) : null,
+                senderGroupId: null,
                 productName: body.productName ?? null,
                 model: body.model ?? null,
                 batchNo: body.batchNo ?? null,
+                bizDocType: body.bizDocType ?? null,
+                bizDocNo: body.bizDocNo ?? null,
                 attachmentIds: body.attachmentIds ?? [],
                 ownerId: actorId,
               },
@@ -3309,7 +3628,12 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       },
       apiValidator('query', MineFeedbackQuery),
       async (context) => {
-        const { status, page, pageSize } = context.req.valid('query');
+        const {
+          status,
+          progress: progressFilter,
+          page,
+          pageSize,
+        } = context.req.valid('query');
         const decision = await authorizeFqc(context, 'submit');
         const repo = database
           .connection()
@@ -3320,25 +3644,103 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             ? undefined
             : (filter: FilterBuilder) =>
                 filter.string('status').eq(status);
+        const sort = {
+          kind: 'sort' as const,
+          version: 1 as const,
+          // 同一毫秒创建时靠 id 定序，否则跨页会重复或漏行。
+          items: [
+            { kind: 'field' as const, path: ['createdAt'], direction: 'desc' as const },
+            { kind: 'field' as const, path: ['id'], direction: 'desc' as const },
+          ],
+        };
+        if (progressFilter !== undefined) {
+          // 进度筛选要在分页之前做：先把本人的行按「仅本人」范围取全，再按进度过滤。
+          const allRows = (await repo.findMany({
+            ...(filter === undefined ? {} : { filter }),
+            sort,
+          })) as unknown as Record<string, unknown>[];
+          const related = await progressOf(allRows.map((row) => String(row.id)));
+          const matched = allRows.filter((row) =>
+            progressMatches(row, related, progressFilter),
+          );
+          const pageRows = matched.slice((page - 1) * pageSize, page * pageSize);
+          const decorated = await decorate(pageRows, false, decision);
+          return context.json({
+            data: decorated.map((row) => ({
+              ...row,
+              progress: progressForRow(
+                row as unknown as Record<string, unknown>,
+                related,
+              ),
+            })),
+            meta: { page, pageSize, total: matched.length },
+          });
+        }
         const rows = (await repo.findMany({
           ...(filter === undefined ? {} : { filter }),
           limit: pageSize,
           offset: (page - 1) * pageSize,
-          sort: {
-            kind: 'sort',
-            version: 1,
-            // 同一毫秒创建时靠 id 定序，否则跨页会重复或漏行。
-            items: [
-              { kind: 'field', path: ['createdAt'], direction: 'desc' },
-              { kind: 'field', path: ['id'], direction: 'desc' },
-            ],
-          },
+          sort,
         })) as unknown as Record<string, unknown>[];
         const total =
           filter === undefined ? await repo.count() : await repo.count({ filter });
+        const related = await progressOf(rows.map((row) => String(row.id)));
+        const decorated = await decorate(rows, false, decision);
         return context.json({
-          data: await decorate(rows, false, decision),
+          data: decorated.map((row) => ({
+            ...row,
+            progress: progressForRow(
+              row as unknown as Record<string, unknown>,
+              related,
+            ),
+          })),
           meta: { page, pageSize, total },
+        });
+      },
+    );
+
+    /** 提交人读自己那张反馈单的详情：只读，按建单人本人判；别人的单与不存在同形。 */
+    router.get(
+      '/quality/feedbacks/mine/:feedbackId',
+      describeRoute({
+        tags: ['Quality'],
+        summary: 'Get one feedback sheet submitted by the current user',
+        operationId: 'getMyFeedback',
+        responses: {
+          '200': dataResponse(FeedbackSchema),
+          '401': apiErrorResponse(401),
+          '403': apiErrorResponse(403),
+          '404': apiErrorResponse(404),
+          '500': apiErrorResponse(500),
+        },
+      }),
+      async (context) => {
+        const id = context.req.param('feedbackId');
+        const decision = await authorizeFqc(context, 'submit');
+        const policy = policyOf(decision, 'fqcMessages');
+        const row =
+          policy.read === false
+            ? undefined
+            : ((await database
+                .connection()
+                .repository('fqcMessages')
+                .withPolicy(policy)
+                .findOne({ filter: { id } })) as unknown as
+                | Record<string, unknown>
+                | undefined);
+        if (!row) {
+          throw notFound(id);
+        }
+        const related = await progressOf([String(row.id)]);
+        const [decorated] = await decorate([row], false, decision);
+        return context.json({
+          data: {
+            ...decorated,
+            progress: progressForRow(
+              decorated as unknown as Record<string, unknown>,
+              related,
+            ),
+          },
         });
       },
     );
@@ -3431,6 +3833,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
                     filter.string('productName').includes(q, { mode: 'insensitive' }),
                     filter.string('model').includes(q, { mode: 'insensitive' }),
                     filter.string('batchNo').includes(q, { mode: 'insensitive' }),
+                    filter.string('bizDocNo').includes(q, { mode: 'insensitive' }),
                     filter.text('content').includes(q, { mode: 'insensitive' }),
                   ]),
                 ]),
@@ -3544,7 +3947,15 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             throw notOpen();
           }
           const fields: Record<string, unknown> = {};
-          for (const key of ['customerName', 'productName', 'model', 'batchNo', 'note'] as const) {
+          for (const key of [
+            'customerName',
+            'productName',
+            'model',
+            'batchNo',
+            'bizDocType',
+            'bizDocNo',
+            'note',
+          ] as const) {
             if (key in body) {
               fields[key] = body[key];
             }
@@ -3632,7 +4043,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             docType: 'fqc', docId: id, action: 'update',
             changeSummary: { changed },
             requestId: actor.requestId,
-            whitelist: ['customerName', 'productName', 'model', 'batchNo', 'note'],
+            whitelist: ['customerName', 'productName', 'model', 'batchNo', 'bizDocType', 'bizDocNo', 'note'],
             sensitiveFields: [],
           });
           return await repo.findOne({ filter: { id } });
@@ -3736,9 +4147,11 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
     );
 
     /**
-     * 上传一个附件（表单提交之前）。先按「提交反馈」授权，再碰请求体；没有资格的人
-     * 发一个坏掉的请求体也得到 403。类型按上传声明与扩展名判，大小按文件精确判，
-     * 请求长度先把明显过大的体挡在解析之前。失败时既不写盘也不写库。
+     * 上传一个附件（表单提交之前）。先授权再碰请求体；没有资格的人发一个坏掉的
+     * 请求体也得到 403。浏览器会话按「提交反馈」授权（R-008 原样）；服务账号只按
+     * 「投递」授权（R-001 S3），因此只持「投递」的适配器账号可以上传。类型按上传
+     * 声明与扩展名判，大小按文件精确判，请求长度先把明显过大的体挡在解析之前，
+     * 上限、余量与类型清单都取 feedbackFiles 配置。失败时既不写盘也不写库。
      */
     router.post(
       '/quality/feedback-files',
@@ -3768,27 +4181,28 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           '500': apiErrorResponse(500),
         },
       }),
-      // 先授权再读请求体：没有 submit 的人一律 403，坏请求体也不会先得到 400。
-      // 两道新闸也在授权之后、碰请求体之前判；并发名额用 try/finally 覆盖整个下游链，
-      // 响应或抛错都释放。Hono 的 bodyLimit 信任 content-length；谎报或缺失的客户端
-      // 会绕过解析前预检，所以在挂硬闸之前把该头去掉。
+      // 先授权再读请求体：没有 submit 的浏览器会话、没有 intake 的服务账号一律 403，
+      // 坏请求体也不会先得到 400。两道新闸也在授权之后、碰请求体之前判；并发名额用
+      // try/finally 覆盖整个下游链，响应或抛错都释放。Hono 的 bodyLimit 信任
+      // content-length；谎报或缺失的客户端会绕过解析前预检，所以在挂硬闸之前把该头去掉。
       async (context, next) => {
-        await authorizeFqc(context, 'submit');
         const session = context.get('auth');
+        if (isServiceAccount(session?.user)) {
+          // R-001 S3：服务账号走「投递」，不借人工的「提交反馈」权限。
+          await authorizeFqc(context, 'intake');
+        } else {
+          await authorizeFqc(context, 'submit');
+        }
         if (!session?.user?.id) {
           throw principalRequired();
         }
         const actorId = String(session.user.id);
         uploadOwner.set(context, actorId);
-        const storage = app.config.get<FeedbackFilesConfig>('feedbackFiles');
-        if (storage === undefined) {
-          throw new Error('feedbackFiles config is not registered');
-        }
         const knex = await database.connection().client<Knex>();
         const rows = await knex('fqc_feedback_files')
           .where({ owner_id: actorId }).whereNull('feedback_id')
           .count<{ count: string | number }[]>({ count: '*' });
-        if (Number(rows[0].count) >= storage.orphanLimitPerUser) {
+        if (Number(rows[0].count) >= feedbackFilesConfig.orphanLimitPerUser) {
           throw new ApiError({
             status: 'RESOURCE_EXHAUSTED',
             reason: 'ATTACHMENT_QUOTA_EXCEEDED',
@@ -3796,7 +4210,7 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
             message: 'Too many unattached feedback attachments.',
           });
         }
-        if (!uploadGate.acquire(storage.uploadConcurrency)) {
+        if (!uploadGate.acquire(feedbackFilesConfig.uploadConcurrency)) {
           throw new ApiError({
             status: 'RESOURCE_EXHAUSTED',
             reason: 'UPLOAD_BUSY',
@@ -3808,13 +4222,17 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           const length = context.req.header('content-length');
           if (
             length !== undefined &&
-            Number(length) > FEEDBACK_FILE_MAX_BYTES + FEEDBACK_FILE_BODY_SLACK
+            Number(length) >
+              feedbackFilesConfig.maxFileSize + feedbackFilesConfig.bodyHeadroom
           ) {
-            throw fileError(
+            throw fileErrorAt(
+              context,
               'INVALID_ARGUMENT',
               'FILE_TOO_LARGE',
               413,
-              `A feedback attachment may be at most ${FEEDBACK_FILE_MAX_BYTES} bytes.`,
+              `A feedback attachment may be at most ${feedbackFilesConfig.maxFileSize} bytes.`,
+              'fileTooLarge',
+              { max: feedbackFilesConfig.maxFileSize },
             );
           }
           context.req.raw.headers.delete('content-length');
@@ -3825,16 +4243,19 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
       },
       // 解析期硬闸：即使请求头谎报或分块传输，也在读完之前中断并回 413。
       bodyLimit({
-        maxSize: FEEDBACK_FILE_MAX_BYTES + FEEDBACK_FILE_BODY_SLACK,
+        maxSize: feedbackFilesConfig.maxFileSize + feedbackFilesConfig.bodyHeadroom,
         onError: (c) =>
           apiErrorHandler(
-            fileError(
+            fileErrorAt(
+              c as Context<AuthEnv & AuthorizationEnv>,
               'INVALID_ARGUMENT',
               'FILE_TOO_LARGE',
               413,
               `A feedback attachment request body may be at most ${
-                FEEDBACK_FILE_MAX_BYTES + FEEDBACK_FILE_BODY_SLACK
+                feedbackFilesConfig.maxFileSize + feedbackFilesConfig.bodyHeadroom
               } bytes.`,
+              'fileTooLarge',
+              { max: feedbackFilesConfig.maxFileSize },
             ),
             c,
           ),
@@ -3846,39 +4267,48 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         }
         const media = context.req.header('content-type')?.toLowerCase() ?? '';
         if (!media.startsWith('multipart/form-data;')) {
-          throw fileError(
+          throw fileErrorAt(
+            context,
             'INVALID_ARGUMENT',
             'UNSUPPORTED_MEDIA_TYPE',
             415,
             'Expected multipart/form-data.',
+            'unsupportedMediaType',
           );
         }
         let body: Record<string, unknown>;
         try {
           body = await context.req.parseBody({ all: true });
         } catch {
-          throw fileError(
+          throw fileErrorAt(
+            context,
             'INVALID_ARGUMENT',
             'INVALID_MULTIPART',
             400,
             'Invalid multipart body.',
+            'invalidMultipart',
           );
         }
         const file = body.file;
         if (!(file instanceof File) || Array.isArray(file)) {
-          throw fileError(
+          throw fileErrorAt(
+            context,
             'INVALID_ARGUMENT',
             'FILE_REQUIRED',
             undefined,
             'Exactly one `file` is required.',
+            'fileRequired',
           );
         }
-        if (file.size > FEEDBACK_FILE_MAX_BYTES) {
-          throw fileError(
+        if (file.size > feedbackFilesConfig.maxFileSize) {
+          throw fileErrorAt(
+            context,
             'INVALID_ARGUMENT',
             'FILE_TOO_LARGE',
             413,
-            `A feedback attachment may be at most ${FEEDBACK_FILE_MAX_BYTES} bytes.`,
+            `A feedback attachment may be at most ${feedbackFilesConfig.maxFileSize} bytes.`,
+            'fileTooLarge',
+            { max: feedbackFilesConfig.maxFileSize },
           );
         }
         // 文件名里的路径与声明的扩展名都要对上；请求体里另塞的字段一概不读。
@@ -3886,21 +4316,25 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
         const dot = filename.lastIndexOf('.');
         const ext = dot > 0 ? filename.slice(dot + 1).toLowerCase() : '';
         const declared = String(file.type).toLowerCase();
-        if (FEEDBACK_FILE_TYPES[declared]?.includes(ext) !== true) {
-          throw fileError(
+        if (feedbackFilesConfig.allowedTypes[declared]?.includes(ext) !== true) {
+          throw fileErrorAt(
+            context,
             'INVALID_ARGUMENT',
             'FILE_TYPE_NOT_ALLOWED',
             415,
             `Attachment type ${declared} with extension "${ext}" is not allowed.`,
+            'fileTypeNotAllowed',
           );
         }
         // 魔数校验只多一道闸：前四个响应头照旧，不靠内容嗅探放行任何类型。
         if (!matchesAttachmentMagic(new Uint8Array(await file.arrayBuffer()), declared, ext)) {
-          throw fileError(
+          throw fileErrorAt(
+            context,
             'INVALID_ARGUMENT',
             'ATTACHMENT_TYPE_MISMATCH',
             400,
             'The attachment bytes do not match the declared type.',
+            'attachmentTypeMismatch',
           );
         }
         const actor = actorOf(context);
@@ -3924,6 +4358,8 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes(
           {
             data: {
               id: record.id,
+              // R-001 S3：契约里也叫 attachmentId；与 R-026 的 id 是同一个标识，两者都回。
+              attachmentId: record.id,
               filename: record.filename,
               mimeType: record.mimeType,
               size: Number(record.size),

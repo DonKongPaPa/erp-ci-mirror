@@ -194,6 +194,7 @@ export default function OutsourcingListPage(): ReactElement {
       }
     >
       <DataTable<OutsourcingSummary>
+        rowLink={(row) => (skeleton ? undefined : `${detailLink(row.original)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(

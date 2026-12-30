@@ -17,7 +17,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Outlet, Route, Routes, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
 import ItemDetailPage from '../../client/pages/items/detail.js';
@@ -137,6 +137,20 @@ function change(overrides: Record<string, unknown> = {}): Record<string, unknown
 
 let permissions: AuthorizationSnapshot;
 let handlers: Readonly<Record<string, (call: ApiCall) => unknown>>;
+
+/**
+ * 服务端 executeIdempotentMutation 的真实格式规则（@nocobase/app-server/dist/router/idempotency.js）：
+ * 13 位毫秒时间戳点 UUIDv4，首尾锚定，不允许任何后缀。
+ */
+const OPERATION_KEY_PATTERN =
+  /^\d{13}\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+
+interface CapturedRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly idempotencyKey: string | null;
+}
+let capturedRequests: CapturedRequest[];
 const v2Fixture = () =>
   doc({
     id: 'd2',
@@ -167,6 +181,7 @@ function LocationProbe(): ReactElement {
 
 async function renderAt(route: string, grants: AuthorizationSnapshot) {
   permissions = grants;
+  const answer = answerApi(api);
   return renderWithApp(
     <AuthenticationProvider>
       <LocationProbe />
@@ -197,7 +212,21 @@ async function renderAt(route: string, grants: AuthorizationSnapshot) {
       route,
       namespace: packageMetadata.name,
       namespaces: { [packageMetadata.name]: enUS },
-      fetch: answerApi(api),
+      // answerApi 只把 method/path/query/json 交给夹具，看不到请求头；
+      // 上传工艺文件的事故正出在 Idempotency-Key 值上，所以在这里把真实请求头记下来。
+      fetch: async (request: Request) => {
+        const { pathname } = new URL(request.url);
+        const apiIndex = pathname.indexOf('/api/');
+        capturedRequests.push({
+          method: request.method,
+          path:
+            apiIndex === -1
+              ? pathname.replace(/^\/+/u, '')
+              : pathname.slice(apiIndex + '/api/'.length),
+          idempotencyKey: request.headers.get('Idempotency-Key'),
+        });
+        return answer(request);
+      },
       services: (app) => {
         app.container.instance(authenticationClientToken, { getSession });
         app.container.singleton(
@@ -214,6 +243,16 @@ const calls = (method: string, path: string): ApiCall[] =>
     .map(([call]) => call)
     .filter((call) => call.method === method && call.path === path);
 
+const idempotencyKeyOf = (method: string, path: string): string => {
+  const matches = capturedRequests.filter(
+    (request) => request.method === method && request.path === path,
+  );
+  expect(matches.length, `${method} ${path} 应该实际发出过请求`).toBeGreaterThan(0);
+  const key = matches.at(-1)?.idempotencyKey;
+  expect(key, `${method} ${path} 必须带 Idempotency-Key 请求头`).toBeTruthy();
+  return String(key);
+};
+
 async function choose(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
@@ -226,6 +265,7 @@ async function choose(
 beforeEach(() => {
   api.mockClear();
   getSession.mockClear();
+  capturedRequests = [];
   documentRows = [v2Fixture(), doc()];
   handlers = {
     'GET items/i1': () => ITEM,
@@ -343,6 +383,66 @@ describe('R-067 物料详情的工艺文件页签', () => {
       reason: 'Tolerance revised',
       recipients: [{ userId: 'u2', name: 'Planner B' }],
     });
+
+    // 两个提交实际发出的 Idempotency-Key 都必须符合服务端格式，且互不相同。
+    const versionKey = idempotencyKeyOf('POST', 'process-documents');
+    expect(
+      versionKey,
+      `上传新版本的 Idempotency-Key 必须是 13 位毫秒时间戳 + UUIDv4，实际是 ${versionKey}`,
+    ).toMatch(OPERATION_KEY_PATTERN);
+    const changeKey = idempotencyKeyOf('POST', 'process-documents/d3/changes');
+    expect(
+      changeKey,
+      `提交变更申请的 Idempotency-Key 必须是 13 位毫秒时间戳 + UUIDv4，实际是 ${changeKey}`,
+    ).toMatch(OPERATION_KEY_PATTERN);
+    expect(versionKey).not.toBe(changeKey);
+  });
+
+  it('追加版本路径同样发出合法且互不相同的 Idempotency-Key', async () => {
+    const user = userEvent.setup();
+    await renderAt('/items/i1', manager);
+    await user.click(await screen.findByRole('tab', { name: enUS.processDocs.tab }, WAIT));
+    expect(await screen.findByText('plate-drawing-v2.pdf', {}, WAIT)).toBeVisible();
+    await user.click(screen.getAllByRole('button', { name: /Actions for/u })[0]!);
+    await user.click(
+      await screen.findByRole('menuitem', { name: enUS.processDocs.actions.uploadVersion }, WAIT),
+    );
+
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    await user.upload(
+      await within(dialog).findByLabelText(enUS.processDocs.upload.file, {}, WAIT),
+      new File(['pdf'], 'plate-drawing-v3.pdf', { type: 'application/pdf' }),
+    );
+    await user.type(
+      await within(dialog).findByLabelText(enUS.processDocs.upload.reason, {}, WAIT),
+      'Version updated',
+    );
+    await user.click(
+      await within(dialog).findByRole('button', { name: enUS.processDocs.upload.submit }, WAIT),
+    );
+    await waitFor(() => expect(calls('POST', 'process-documents').length).toBeGreaterThan(0), WAIT);
+    expect(calls('POST', 'process-documents').at(-1)?.json).toMatchObject({
+      itemId: 'i1',
+      category: 'drawing',
+      name: 'plate-drawing-v3.pdf',
+      docKey: 'k1',
+    });
+    await waitFor(
+      () => expect(calls('POST', 'process-documents/d3/changes').length).toBeGreaterThan(0),
+      WAIT,
+    );
+
+    const versionKey = idempotencyKeyOf('POST', 'process-documents');
+    expect(
+      versionKey,
+      `追加版本的 Idempotency-Key 必须是 13 位毫秒时间戳 + UUIDv4，实际是 ${versionKey}`,
+    ).toMatch(OPERATION_KEY_PATTERN);
+    const changeKey = idempotencyKeyOf('POST', 'process-documents/d3/changes');
+    expect(
+      changeKey,
+      `追加版本的变更申请 Idempotency-Key 必须是 13 位毫秒时间戳 + UUIDv4，实际是 ${changeKey}`,
+    ).toMatch(OPERATION_KEY_PATTERN);
+    expect(versionKey).not.toBe(changeKey);
   });
 
   it('只有 view 与 download 的会话看不到上传与停用，但能下载', async () => {
@@ -373,9 +473,75 @@ describe('R-067 物料详情的工艺文件页签', () => {
     expect(await screen.findByText('plate-drawing-v2.pdf', {}, WAIT)).toBeVisible();
     await waitFor(() => expect(calls('GET', 'process-documents').length).toBeGreaterThan(1), WAIT);
   });
+
+  it('工艺文件页签分类筛选后出现条件 chip，移除后列表恢复', async () => {
+    const user = userEvent.setup();
+    await renderAt('/items/i1', manager);
+    await user.click(await screen.findByRole('tab', { name: enUS.processDocs.tab }, WAIT));
+    expect(await screen.findByText('plate-drawing-v2.pdf', {}, WAIT)).toBeVisible();
+
+    await choose(user, enUS.processDocs.filters.category, enUS.processDocs.categories.drawing);
+    const chips = await screen.findByTestId('active-filter-chips', {}, WAIT);
+    const remove = within(chips).getByRole('button', {
+      name: 'Remove filter: Drawing',
+    });
+    expect(remove).toBeVisible();
+    await user.click(remove);
+    await waitFor(() => {
+      expect(calls('GET', 'process-documents').at(-1)?.query?.category).toBeUndefined();
+    }, WAIT);
+    expect(await screen.findByText('plate-drawing-v2.pdf', {}, WAIT)).toBeVisible();
+    expect(screen.queryByTestId('active-filter-chips')).not.toBeInTheDocument();
+  });
 });
 
 describe('R-067 近期变更列表页', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('手机卡片在骨架态只画骨架，加载后渲染真实变更卡', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('767'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const pending = Promise.withResolvers<unknown>();
+    handlers = {
+      ...handlers,
+      'GET process-documents/changes': () => pending.promise,
+    };
+    await renderAt('/process-documents/changes', planner);
+    await waitFor(
+      () =>
+        expect(
+          document.querySelectorAll('[data-slot="record-card"]').length,
+        ).toBeGreaterThan(0),
+      WAIT,
+    );
+    pending.resolve(page(change()));
+    expect(await screen.findByText('Tolerance revised', {}, WAIT)).toBeVisible();
+  });
+
+  it('筛选后显示条件 chip，移除后恢复全量', async () => {
+    const user = userEvent.setup();
+    await renderAt('/process-documents/changes', planner);
+    expect(await screen.findByText('Tolerance revised', {}, WAIT)).toBeVisible();
+
+    await choose(user, enUS.processDocChanges.filters.category, enUS.processDocs.categories.drawing);
+    const chips = await screen.findByTestId('active-filter-chips', {}, WAIT);
+    const remove = within(chips).getByRole('button', {
+      name: 'Remove filter: Drawing',
+    });
+    expect(remove).toBeVisible();
+    await user.click(remove);
+    await waitFor(() => {
+      expect(calls('GET', 'process-documents/changes').at(-1)?.query?.category).toBeUndefined();
+    }, WAIT);
+    expect(await screen.findByText('Tolerance revised', {}, WAIT)).toBeVisible();
+    expect(screen.queryByTestId('active-filter-chips')).not.toBeInTheDocument();
+  });
   it('按服务端回包形状显示列，收件人只显示标识与姓名，能跳到物料详情', async () => {
     const user = userEvent.setup();
     await renderAt('/process-documents/changes', planner);

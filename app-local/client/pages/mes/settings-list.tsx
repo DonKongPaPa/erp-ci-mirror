@@ -436,6 +436,8 @@ export function MesSettingsList({
       }
     >
       <DataTable<SettingsRow>
+        rowLink={(row) => (skeleton ? undefined : `${MES_PATHS[kind]}/${encodeURIComponent(row.original.id)}/edit${location.search}`)}
+        cardMaxFields={Infinity}
         columns={
           skeleton
             ? skeletonColumns(

@@ -440,6 +440,11 @@ export function FeedbackForm({
         if (ref) ref.current = element;
       }}
       onSubmit={(event) => {
+        // A picker dialog nested in a document form (in the React tree, even through a portal) renders its own
+        // FeedbackForm for its search / filter bar. Its submit must stay inside that form: a bubbled submit event
+        // has `target` = the inner form and `currentTarget` = this one. Treating it as this form's submit ran the
+        // outer document validation or saved a draft when the user only clicked the picker's filter button (R-150).
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         const current = feedback.begin();
         attemptRef.current = current;

@@ -49,6 +49,9 @@ const ROLE_TITLES: Readonly<Record<string, { readonly title: string }>> = {
   warehouse: { title: 'permissionSets.business.warehouse' },
   purchase: { title: 'permissionSets.business.purchase' },
   sales: { title: 'permissionSets.business.sales' },
+  after_sales: { title: 'permissionSets.business.afterSales' },
+  finance: { title: 'permissionSets.business.finance' },
+  planning: { title: 'permissionSets.business.planning' },
   craft: { title: 'permissionSets.business.craft' },
   production: { title: 'permissionSets.business.production' },
 };

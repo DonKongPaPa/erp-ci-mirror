@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { FileIdsSchema } from './schemas.js';
+import { FileIdsSchema, UnitCostSchema } from './schemas.js';
 
 /**
  * R-022 复刻波 1 端点的 zod schema。只挡形状与长度；业务规则（有效期、优惠、明细、
@@ -14,7 +14,8 @@ const id = z.string().min(1).max(64);
 const status = z.enum(['draft', 'confirmed', 'converted', 'void']);
 
 const lineInput = z.object({
-  itemId: id,
+  itemId: id.nullable().optional(),
+  pendingItemName: z.string().trim().min(1).max(100).nullable().optional(),
   qty: z.number(),
   price: z.number().nullable().optional(),
   taxExcludedPrice: z.number().nullable().optional(),
@@ -64,6 +65,15 @@ export const UpdateQuotationBody = z.object({
   lines: z.array(lineInput).optional(),
 });
 
+/** R-133 现查：itemId 必填，date 省略按当天。 */
+export const UnitCostQuery = z.object({
+  itemId: id,
+  date: day.optional(),
+});
+export const UnitCostResultSchema = z.object({
+  unitCost: UnitCostSchema.nullable(),
+});
+
 const itemSummary = z.object({
   id: z.string(), code: z.string(), name: z.string(),
   spec: z.string().nullable(), unitCode: z.string(),
@@ -71,7 +81,8 @@ const itemSummary = z.object({
 const quotationLine = z.object({
   id: z.string(),
   quotationId: z.string(),
-  itemId: z.string(),
+  itemId: z.string().nullable(),
+  pendingItemName: z.string().nullable(),
   qty: z.number(),
   price: z.number().nullable(),
   deliveryDate: z.string().nullable(),
@@ -81,7 +92,9 @@ const quotationLine = z.object({
   taxAmount: z.number().nullable(),
   taxIncludedAmount: z.number().nullable(),
   note: z.string().nullable(),
-  item: itemSummary,
+  item: itemSummary.nullable(),
+  /** R-133：只在调用方持有 quotations.viewCost 时出现；待定行 / 无成本物料为 null。 */
+  unitCost: UnitCostSchema.nullable().optional(),
 });
 const person = z.object({ userId: z.string(), name: z.string() });
 const partner = z.object({ id: z.string(), code: z.string(), name: z.string() });

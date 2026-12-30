@@ -103,11 +103,14 @@ const SALES_ORDER = {
   customer: { id: 'c1', code: 'CU-1', name: 'Sample Customer', status: 'active' },
   supplierId: undefined,
   supplier: undefined,
+  paidAmount: 3,
+  receivedAmount: 88.5,
 };
 const PURCHASE_DETAIL = {
   ...PURCHASE_ORDER,
   status: 'ordered',
   submittedAt: NOW,
+  paidAmount: 66.5,
   deliveryAddress: '18 Sample Road, Building 5',
   settlementCode: 'cash',
   settlementLabel: 'Cash on delivery',
@@ -308,8 +311,19 @@ describe('回归：销售侧行为不变', () => {
     expect(filename).toBe('salesOrders.csv');
     const { labels, rows } = csvParts(content);
     expect(labels).toEqual(visibleHeaders());
+    expect(labels).toContain(enUS.salesOrders.paidLabel);
+    const paidIndex = labels.indexOf(enUS.salesOrders.paidLabel);
+    expect(rows[0]!.split(',')[paidIndex]).toBe('88.5');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toContain(SALES_ORDER.orderNo);
+  });
+
+  it('采购订单详情仍读采购侧的 paidAmount 显示已付金额', async () => {
+    await renderAt('/purchase-orders/po1');
+    expect(await screen.findByText(PURCHASE_ORDER.orderNo, {}, WAIT))
+      .toBeInTheDocument();
+    expect(screen.getByText(enUS.purchaseOrders.paidLabel)).toBeVisible();
+    expect(screen.getByText('¥66.50')).toBeVisible();
   });
 
   it('RS-SAL-005：销售详情同样出现五列物品属性', async () => {

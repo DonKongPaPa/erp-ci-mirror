@@ -1,6 +1,6 @@
 import type { useTranslation } from '@nocobase/i18n/client';
 
-import type { PickerLabels } from './picker.js';
+import type { PickerLabels } from '#components/erp/archive-picker';
 
 /** 档案选择器在打样页里的文案：页面把字段名与单位传进来，控件内不再调 `t()`。 */
 export function pickerLabels(

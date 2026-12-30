@@ -1,10 +1,12 @@
 import {
   createElement,
+  useContext,
   type ComponentProps,
   type MouseEvent,
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { RowActionCardContext } from './row-action-card-context.js';
 import { EllipsisVerticalIcon } from 'lucide-react';
 import { Button } from '#components/ui/button';
 import { iconForAction, type ActionIconKey } from '#lib/action-icons';
@@ -49,7 +51,6 @@ export interface RowActionsProps {
    */
   readonly exposed?: readonly string[];
 }
-
 // Menu items render in a portal, but React events still bubble to the row: a click on the trigger or an item must
 // not also run the row's own click handler.
 function stop(event: MouseEvent): void {
@@ -73,6 +74,7 @@ export function RowActions({
   const inside = available.filter((action) => !exposed.includes(action.key));
   const regular = inside.filter((action) => !action.destructive);
   const destructive = inside.filter((action) => action.destructive);
+  const inCard = useContext(RowActionCardContext);
   if (available.length === 0) return null;
   return (
     // ui-component-exception: 容器只把行点击停下来（stop）以免打开行详情，自身不响应鼠标或键盘
@@ -116,7 +118,11 @@ export function RowActions({
                 variant='ghost'
                 size='icon-sm'
                 aria-label={label}
-                className='min-h-[var(--tap-target-desktop)] min-w-[var(--tap-target-desktop)]'
+                className={
+                  inCard
+                    ? 'min-h-[var(--card-action-target)] min-w-[var(--card-action-target)]'
+                    : 'min-h-[var(--tap-target-desktop)] min-w-[var(--tap-target-desktop)]'
+                }
               />
             }
           >

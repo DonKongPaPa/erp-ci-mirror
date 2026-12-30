@@ -30,6 +30,7 @@ import { LinesTable } from '#components/erp/document';
 import { DetailSection } from '#components/erp/detail';
 import type { FieldErrors } from '#components/erp/form-dialog';
 import { useBlurValidation } from '#components/erp/use-blur-validation';
+import { useValidationFocus } from '#components/erp/use-validation-focus';
 import { errorText } from '#components/erp/messages';
 import { PersonSelectField } from '#components/erp/page-fields';
 import { PageContainer } from '#components/page-container';
@@ -77,6 +78,7 @@ import {
   inspectionFormFromOrder,
   inspectionFormOf,
   lineFromOrder,
+  qualifiedQtyError,
   SOURCE_SCENES,
   validateInspectionForm,
   type InspectionFormValues,
@@ -87,7 +89,11 @@ import {
   INSPECTIONS_RESOURCE,
 } from './page-id.js';
 import { InspectionOrderPickerDialog } from './order-picker.js';
-import { InspectionSourcePickerDialog, type SourcePick } from './source-picker.js';
+import {
+  InspectionSourcePickerDialog,
+  type SourcePick,
+  type SourcePickKind,
+} from './source-picker.js';
 import { useInspection } from './record.js';
 
 /** 焦点必须看得见：这一组页面统一用可读的轮廓，不依赖外壳的浅色阴影。 */
@@ -295,10 +301,18 @@ function InspectionForm({
   const [newItemId, setNewItemId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const { focusErrors } = useValidationFocus(formId);
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
   const [picking, setPicking] = useState(false);
   const [sourcePicking, setSourcePicking] = useState(false);
+  const [sourceKind, setSourceKind] = useState<SourcePickKind | ''>(
+    editing && inspection?.stockDoc
+      ? 'production_receipt'
+      : editing && inspection?.workOrder
+        ? 'work_order'
+        : '',
+  );
   const [confirmLeave, setConfirmLeave] = useState(false);
   const leave = usePageLeave(touched && !saved, busy);
   const doLeave = (): void => {
@@ -320,6 +334,14 @@ function InspectionForm({
       ...old,
       lines: old.lines.map((line) => (line.key === key ? { ...line, ...patch } : line)),
     }));
+    // 改动后收回这一行过期的提示；合格数/检验数的交叉校验由渲染时的即时提示接上。
+    setErrors((old) => {
+      const next = { ...old };
+      for (const field of Object.keys(patch)) delete next[`${field}-${key}`];
+      delete next[`inspectionQty-${key}`];
+      delete next[`qualifiedQty-${key}`];
+      return next;
+    });
   }, []);
   const removeLine = useCallback((key: string): void => {
     setTouched(true);
@@ -327,6 +349,11 @@ function InspectionForm({
       ...old,
       lines: old.lines.filter((line) => line.key !== key),
     }));
+    setErrors((old) =>
+      Object.fromEntries(
+        Object.entries(old).filter(([errorKey]) => !errorKey.endsWith(`-${key}`)),
+      ),
+    );
   }, []);
   const applyOrder = (order: OrderOption): void => {
     setTouched(true);
@@ -349,6 +376,7 @@ function InspectionForm({
       sourceId: source.id,
       sourceLabel: source.docNo,
     }));
+    setSourceKind(source.kind ?? '');
     setErrors((old) => ({ ...old, sourceId: undefined }));
   };
 
@@ -365,9 +393,9 @@ function InspectionForm({
         unitCode: item.unit ?? '',
         purchaseQty: '0',
         inspectionTypeCode: 'full',
-        receivedQty: '1',
-        inspectionQty: '1',
-        qualifiedQty: '1',
+        receivedQty: '',
+        inspectionQty: '',
+        qualifiedQty: '',
         samplingQty: '0',
         samplingQualifiedQty: '0',
         lossQty: '0',
@@ -384,7 +412,10 @@ function InspectionForm({
     if (busy) return;
     const found = validateInspectionForm(values, t);
     setErrors(found);
-    if (Object.values(found).some(Boolean)) return;
+    if (Object.values(found).some(Boolean)) {
+      focusErrors(found);
+      return;
+    }
     setBusy(true);
     setError(undefined);
     try {
@@ -415,7 +446,9 @@ function InspectionForm({
       );
     } catch (next) {
       setError(errorText(next, t));
-      setErrors(inspectionFieldErrors(next));
+      const fieldErrors = inspectionFieldErrors(next, values.lines, t);
+      setErrors(fieldErrors);
+      focusErrors(fieldErrors);
       if (
         next instanceof ApiClientError &&
         next.reason === 'IQC_NOT_PENDING'
@@ -443,7 +476,11 @@ function InspectionForm({
   const sourceFieldLabel = values.scene === 'ipqc'
     ? t('inspections.fields.workOrder')
     : values.scene === 'fqc'
-      ? t('inspections.fields.stockDoc')
+      ? sourceKind === 'production_receipt' || (editing && inspection?.stockDoc)
+        ? t('inspections.fields.stockDoc')
+        : sourceKind === 'work_order' || (editing && inspection?.workOrder)
+          ? t('inspections.fields.workOrder')
+          : t('inspections.fields.source')
       : t('inspections.fields.salesOut');
   const typeChoices: Choice[] = ['full', 'sampling', 'exempt'].map((code) => ({
     value: code,
@@ -473,7 +510,11 @@ function InspectionForm({
           const line = row.original;
           const label = t('inspections.fields.inspectionTypeLine', { n: row.index + 1 });
           return (
-            <CellField invalid={Boolean(errors[`inspectionTypeCode-${line.key}`])}>
+            <CellField
+              invalid={Boolean(errors[`inspectionTypeCode-${line.key}`])}
+              error={errors[`inspectionTypeCode-${line.key}`]}
+              controlId={`${formId}-inspectionTypeCode-${line.key}`}
+            >
               <Select
                 items={typeChoices}
                 value={line.inspectionTypeCode || null}
@@ -482,7 +523,10 @@ function InspectionForm({
                 }
                 disabled={busy}
               >
-                <SelectTrigger aria-label={label}>
+                <SelectTrigger
+                  id={`${formId}-inspectionTypeCode-${line.key}`}
+                  aria-label={label}
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -500,6 +544,7 @@ function InspectionForm({
       {
         id: 'purchaseQty',
         header: t('inspections.fields.purchaseQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => <span className='tabular-nums'>{row.original.purchaseQty || <Dash />}</span>,
       },
       {
@@ -511,7 +556,7 @@ function InspectionForm({
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
               <NumberField
-                id={`${formId}-received-${line.key}`}
+                id={`${formId}-receivedQty-${line.key}`}
                 label={t('inspections.fields.receivedQtyLine', { n: row.index + 1 })}
                 value={line.receivedQty}
                 onChange={(value) => setLine(line.key, { receivedQty: value })}
@@ -533,7 +578,7 @@ function InspectionForm({
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
               <NumberField
-                id={`${formId}-inspectionTypeCode-${line.key}`}
+                id={`${formId}-inspectionQty-${line.key}`}
                 label={t('inspections.fields.inspectionQtyLine', { n: row.index + 1 })}
                 value={line.inspectionQty}
                 onChange={(value) => setLine(line.key, { inspectionQty: value })}
@@ -553,10 +598,11 @@ function InspectionForm({
         cell: ({ row }) => {
           const line = row.original;
           const suffix = `qualifiedQty-${line.key}`;
+          const message = errors[suffix] ?? qualifiedQtyError(line, t);
           return (
-            <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
+            <CellField invalid={Boolean(message)} error={message}>
               <NumberField
-                id={`${formId}-qualified-${line.key}`}
+                id={`${formId}-qualifiedQty-${line.key}`}
                 label={t('inspections.fields.qualifiedQtyLine', { n: row.index + 1 })}
                 value={line.qualifiedQty}
                 onChange={(value) => setLine(line.key, { qualifiedQty: value })}
@@ -579,7 +625,7 @@ function InspectionForm({
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
               <NumberField
-                id={`${formId}-sampling-${line.key}`}
+                id={`${formId}-samplingQty-${line.key}`}
                 label={t('inspections.fields.samplingQtyLine', { n: row.index + 1 })}
                 value={line.samplingQty}
                 onChange={(value) => setLine(line.key, { samplingQty: value })}
@@ -601,7 +647,7 @@ function InspectionForm({
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
               <NumberField
-                id={`${formId}-sampling-qualified-${line.key}`}
+                id={`${formId}-samplingQualifiedQty-${line.key}`}
                 label={t('inspections.fields.samplingQualifiedQtyLine', { n: row.index + 1 })}
                 value={line.samplingQualifiedQty}
                 onChange={(value) => setLine(line.key, { samplingQualifiedQty: value })}
@@ -623,7 +669,7 @@ function InspectionForm({
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
               <NumberField
-                id={`${formId}-loss-${line.key}`}
+                id={`${formId}-lossQty-${line.key}`}
                 label={t('inspections.fields.lossQtyLine', { n: row.index + 1 })}
                 value={line.lossQty}
                 onChange={(value) => setLine(line.key, { lossQty: value })}
@@ -645,7 +691,7 @@ function InspectionForm({
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
               <NumberField
-                id={`${formId}-retained-${line.key}`}
+                id={`${formId}-retainedQty-${line.key}`}
                 label={t('inspections.fields.retainedQtyLine', { n: row.index + 1 })}
                 value={line.retainedQty}
                 onChange={(value) => setLine(line.key, { retainedQty: value })}
@@ -661,6 +707,7 @@ function InspectionForm({
       {
         id: 'unqualifiedQty',
         header: t('inspections.fields.unqualifiedQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           <span data-testid={`unqualified-${row.index}`} className='tabular-nums'>
             {derivedOf(row.original).unqualified}
@@ -670,6 +717,7 @@ function InspectionForm({
       {
         id: 'releasableQty',
         header: t('inspections.fields.releasableQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           <span data-testid={`releasable-${row.index}`} className='tabular-nums'>
             {derivedOf(row.original).releasable}
@@ -679,6 +727,7 @@ function InspectionForm({
       {
         id: 'returnQty',
         header: t('inspections.fields.returnQty'),
+        meta: { card: 'keep' as const },
         cell: ({ row }) => (
           <span data-testid={`return-${row.index}`} className='tabular-nums'>
             {derivedOf(row.original).return}
@@ -694,6 +743,7 @@ function InspectionForm({
           return (
             <CellField invalid={Boolean(errors[suffix])} error={errors[suffix]}>
               <Input
+                id={`${formId}-note-${line.key}`}
                 aria-label={t('inspections.fields.noteLine', { n: row.index + 1 })}
                 disabled={busy}
                 value={line.note}
@@ -766,7 +816,10 @@ function InspectionForm({
                 id={`${formId}-scene`}
                 label={t('inspections.fields.scene')}
                 value={values.scene}
-                onChange={(value) => set('scene', (value ?? 'iqc') as InspectionScene)}
+                onChange={(value) => {
+                  set('scene', (value ?? 'iqc') as InspectionScene);
+                  setSourceKind('');
+                }}
                 options={sceneChoices}
                 placeholder={t('inspections.form.chooseScene')}
                 disabled={busy || editing}
@@ -846,7 +899,12 @@ function InspectionForm({
           </DetailSection>
           <DetailSection title={t('inspections.fields.lines')}>
             {errors.lines ? (
-              <p role='alert' className='text-sm text-destructive'>{errors.lines}</p>
+              <p id={`${formId}-lines-error`} tabIndex={-1} role='alert' className='text-sm text-destructive'>{errors.lines}</p>
+            ) : null}
+            {values.scene === 'iqc' ? (
+              <p data-testid='received-qty-hint' className='text-xs text-muted-foreground'>
+                {t('inspections.form.receivedQtyHint')}
+              </p>
             ) : null}
             {values.scene !== 'iqc' && !editing ? (
               <div className='flex flex-wrap items-end gap-2'>

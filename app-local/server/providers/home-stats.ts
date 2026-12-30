@@ -179,6 +179,55 @@ export class DatabaseHomeStatsReader {
   }
 
   /**
+   * RS-HOM-007 工序：工序没有自己的计划日期列，按父工单的 plannedEndAt 派生；
+   * 每道未完工工序一行，父工单未完结且落在窗口内才进，链接到父工单详情。
+   */
+  public async operationReminders(days: number, now: Date): Promise<readonly HomeReminderRow[]> {
+    const knex = await this.knex();
+    const rows = (await knex('work_order_operations as op')
+      .join('work_orders as wo', 'wo.id', 'op.work_order_id')
+      .leftJoin('operations as o', 'o.id', 'op.operation_id')
+      .select(
+        'op.id as id',
+        'op.step_no as step_no',
+        'wo.id as work_order_id',
+        'wo.doc_no as doc_no',
+        'wo.planned_end_at as planned_end_at',
+        'o.code as operation_code',
+        'o.name as operation_name',
+      )
+      .whereNotNull('wo.planned_end_at')
+      .whereNot('op.status', 'completed')
+      .whereNotIn('wo.status', ['completed', 'closed'])
+      .orderBy('wo.planned_end_at', 'asc')
+      .limit(100)) as unknown as readonly {
+      id: string;
+      step_no: number;
+      work_order_id: string;
+      doc_no: string;
+      planned_end_at: string | Date;
+      operation_code: string | null;
+      operation_name: string | null;
+    }[];
+    const today = SHANGHAI_DAY.format(now);
+    return rows.flatMap((row) => {
+      const date = dayOf(row.planned_end_at);
+      if (date === null) return [];
+      const overdueDays = daysFrom(today, date);
+      if (overdueDays < -days) return [];
+      const operationName = row.operation_name ?? row.operation_code ?? `#${String(row.step_no)}`;
+      return [{
+        id: String(row.id),
+        label: `${String(row.doc_no)} · ${String(operationName)}`,
+        party: null,
+        date,
+        overdueDays,
+        href: `/work-orders/${String(row.work_order_id)}`,
+      }];
+    });
+  }
+
+  /**
    * RS-HOM-007 退货：没有到期日，「待处理」按未过账（draft）取，滞留天数按创建日算；
    * 采购与销售各按自己的读授权进查询，没授权的那种不读、不出现在结果里。
    */
@@ -226,8 +275,8 @@ export class DatabaseHomeStatsReader {
   ): Promise<FinanceStats> {
     const knex = await this.knex();
     const [salesRevenue, purchaseExpense] = await Promise.all([
-      this.sumOf(knex, 'income_records', 'income_date', gates.sales, query),
-      this.sumOf(knex, 'expense_records', 'expense_date', gates.purchase, query),
+      this.sumOf(knex, 'income_records', 'income_date', gates.sales, query, true),
+      this.sumOf(knex, 'expense_records', 'expense_date', gates.purchase, query, false),
     ]);
     return { salesRevenue, purchaseExpense, currency: BASE_CURRENCY };
   }
@@ -243,16 +292,21 @@ export class DatabaseHomeStatsReader {
     dateColumn: string,
     allowed: boolean,
     query: FinanceStatsQuery,
+    signedIncome: boolean,
   ): Promise<number> {
     if (!allowed) return 0;
-    // 两张表同形（total_amount、status、各自的日期列）；sum 的行形状经 unknown 收窄。
-    const rows = (await knex(table)
+    const base = knex(table)
       .where('status', 'confirmed')
       .modify((builder) => {
         if (query.from !== undefined) void builder.where(dateColumn, '>=', query.from);
         if (query.to !== undefined) void builder.where(dateColumn, '<=', query.to);
-      })
-      .sum({ total: 'total_amount' })) as unknown as readonly {
+      });
+    // 收入表的退款行金额存正数，合计时按 is_refund 取负；支出表没有退款。
+    const rows = (signedIncome
+      ? await base.select(knex.raw(
+        'coalesce(sum(case when is_refund then -total_amount else total_amount end), 0) as total',
+      ))
+      : await base.sum({ total: 'total_amount' })) as unknown as readonly {
       total?: string | number;
     }[];
     return Number(rows[0]?.total ?? 0);

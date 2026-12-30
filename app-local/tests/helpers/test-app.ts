@@ -15,15 +15,23 @@ import {
 import type { Knex } from 'knex';
 import { test } from 'vitest';
 
+/** Keep in sync with TEMPLATE_DB_SWITCH_ENV in template-db.ts; read here without loading that module when off. */
+const TEMPLATE_DB_SWITCH_ENV = 'HS_TEST_TEMPLATE_DB';
+
+function templateDatabaseSwitchEnabled(): boolean {
+  const value = process.env[TEMPLATE_DB_SWITCH_ENV]?.trim().toLowerCase();
+  return !['0', 'false', 'no', 'off'].includes(value ?? '');
+}
+
 /**
  * R-046：测试应用的收尾。
  *
  * 框架的 `TestApp.close()` 只做「关应用 → 丢测试库」。`server.close()` 关掉的是应用自己
  * 管理的资源（含连接池），并不能覆盖直接调用 `server.fetch()` 的在途请求：客户端测试
  * 点了提交就往下走，请求还在服务端的事务里，收尾的 `drop schema … cascade` 就会与它
- * 争锁。这里在框架之外补三步：先等在途请求落地，再关应用；关完再看一眼测试库的锁；
- * 最后按 Postgres 的方言重建 drop，遇到死锁、锁不可用、对象被占用时只结束持有该
- * schema 内对象锁的会话并重试。
+ * 争锁。这里在框架之外补三步：先等在途请求落地，再关应用；关完再等测试库里的锁释放
+ * （上限 `SCHEMA_LOCK_WAIT_MS`，每 250 毫秒查一次，不结束任何会话）；等到就按 Postgres
+ * 的方言重建 drop，等不到就保留结构并抛出带占用者证据的错误，让这一个测试文件失败。
  *
  * 框架缺口（不在这里打补丁，靠上面的重试兜住）：realtime 的会话校验定时器由框架的
  * `setInterval` 驱动，不随 `server.close()` 等待；调度器里正在执行的 job 回调也没有被
@@ -42,8 +50,9 @@ const RETRYABLE_DROP_CODES = new Set([
 const MAX_DROP_ATTEMPTS = 5;
 const DROP_LOCK_TIMEOUT = '3s';
 const IN_FLIGHT_TIMEOUT_MS = 10_000;
-const SCHEMA_QUIESCE_TIMEOUT_MS = 2_000;
-const SCHEMA_QUIESCE_INTERVAL_MS = 100;
+const SCHEMA_LOCK_WAIT_MS = 30_000;
+const SCHEMA_LOCK_POLL_INTERVAL_MS = 250;
+const LOCK_HOLDER_QUERY_PREVIEW_LENGTH = 200;
 
 type AnyError = { code?: unknown; cause?: unknown; errors?: unknown };
 
@@ -68,14 +77,26 @@ function errorMessage(error: unknown): string {
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
+export interface TestAppTeardownOptions {
+  /** How long cleanup waits for sessions locking the test schemas to release; 30s by default. */
+  readonly schemaLockWaitMs?: number;
+}
+
+export interface StabilizeTestAppOptions extends TestAppTeardownOptions {
+  readonly drop?: () => Promise<void>;
+  /** Template-mode teardown: drop the cloned database, then remove its temporary directory. */
+  readonly dropDatabase?: () => Promise<void>;
+}
+
 /**
  * A `TestApp` whose `close()` waits for in-flight requests and drops its Postgres
- * schemas with a bounded retry, ending only the sessions that hold locks inside
- * those schemas.
+ * schemas only after lock-holding sessions release them. Sessions are never
+ * terminated; if they do not release within the wait limit, cleanup fails with
+ * their details and leaves the schemas and temp directory in place.
  */
 export function stabilizeTestApp(
   app: TestApp,
-  options: { readonly drop?: () => Promise<void> } = {},
+  options: StabilizeTestAppOptions = {},
 ): TestApp {
   const pending = new Set<Promise<unknown>>();
   let inFlight = 0;
@@ -110,8 +131,11 @@ export function stabilizeTestApp(
         // 假应用夹具没有数据库：用它自带的 drop 记录收尾顺序，不连库。
         await options.drop();
         await rm(app.config.directory, { recursive: true, force: true });
+      } else if (options.dropDatabase) {
+        await options.dropDatabase();
+        await rm(app.config.directory, { recursive: true, force: true });
       } else {
-        await disposeTestDatabases(app.config);
+        await disposeTestDatabases(app.config, options.schemaLockWaitMs);
       }
     }
   };
@@ -119,10 +143,27 @@ export function stabilizeTestApp(
   return { ...app, fetch, request, close };
 }
 
+export type CreateTestAppHelperOptions = CreateTestAppOptions &
+  TestAppTeardownOptions;
+
 export async function createTestApp(
-  options: CreateTestAppOptions,
+  options: CreateTestAppHelperOptions & { readonly template?: boolean },
 ): Promise<TestApp> {
-  return stabilizeTestApp(await createFrameworkTestApp(options));
+  if (options.template ?? templateDatabaseSwitchEnabled()) {
+    const { createTemplateTestApp, templateDatabaseEligible } =
+      await import('./template-db.js');
+    if (templateDatabaseEligible(options)) {
+      return createTemplateTestApp(options);
+    }
+  }
+  const {
+    schemaLockWaitMs,
+    template: _template,
+    ...frameworkOptions
+  } = options;
+  return stabilizeTestApp(await createFrameworkTestApp(frameworkOptions), {
+    schemaLockWaitMs,
+  });
 }
 
 /** The Postgres schemas this test application owns. */
@@ -151,7 +192,7 @@ export async function openTestDatabaseAdmin(app: TestApp): Promise<{
  * same way.
  */
 export function createAppTest(
-  options: CreateTestAppOptions & { readonly scope?: 'file' | 'test' },
+  options: CreateTestAppHelperOptions & { readonly scope?: 'file' | 'test' },
 ) {
   const { scope = 'file', ...appOptions } = options;
   return test.extend({
@@ -220,13 +261,14 @@ async function settleInFlight(
   }
 }
 
-async function disposeTestDatabases(config: TestAppConfig): Promise<void> {
-  try {
-    // 测试只连 Postgres：没有 SQLite else 分支，真实应用一律走带重试的 schema drop。
-    await dropPostgresSchemas(config);
-  } finally {
-    await rm(config.directory, { recursive: true, force: true });
-  }
+async function disposeTestDatabases(
+  config: TestAppConfig,
+  lockWaitMs?: number,
+): Promise<void> {
+  // 测试只连 Postgres：没有 SQLite else 分支，真实应用一律走带等待与重试的 schema drop。
+  // drop 在等锁超时后抛错时必须原样抛出且不清临时目录：保留配置与证据供排查。
+  await dropPostgresSchemas(config, lockWaitMs);
+  await rm(config.directory, { recursive: true, force: true });
 }
 
 function schemaNames(config: TestAppConfig): readonly string[] {
@@ -255,13 +297,18 @@ async function createAdmin(config: TestAppConfig): Promise<DatabaseManager> {
   });
 }
 
-async function dropPostgresSchemas(config: TestAppConfig): Promise<void> {
+async function dropPostgresSchemas(
+  config: TestAppConfig,
+  lockWaitMs: number = SCHEMA_LOCK_WAIT_MS,
+): Promise<void> {
   const names = schemaNames(config);
   const admin = await createAdmin(config);
   try {
     const client = await admin.connection().client();
     await client.raw(`set lock_timeout = '${DROP_LOCK_TIMEOUT}'`);
-    await quiesceSchemaLocks(client, names);
+    const waitLimitMs = Math.max(0, lockWaitMs);
+    const lockDeadline = Date.now() + waitLimitMs;
+    await waitForSchemaLockRelease(client, names, lockDeadline, waitLimitMs);
     for (let attempt = 1; ; attempt += 1) {
       try {
         for (const name of names) {
@@ -277,9 +324,15 @@ async function dropPostgresSchemas(config: TestAppConfig): Promise<void> {
         ) {
           throw error;
         }
-        const terminated = await terminateSchemaLockHolders(client, names);
         console.warn(
-          `[r046] drop schema ${names.join(', ')} failed (${code}: ${errorMessage(error)}); terminated ${terminated.length} lock-holding session(s)${terminated.length > 0 ? ` (${terminated.join(', ')})` : ''}; retry ${attempt}/${MAX_DROP_ATTEMPTS - 1} in ${retryDelay(attempt)}ms.`,
+          `[r046] drop schema ${names.join(', ')} failed (${code}: ${errorMessage(error)}); waiting for lock-holding session(s) to release (no sessions are terminated); retry ${attempt}/${MAX_DROP_ATTEMPTS - 1} in ${retryDelay(attempt)}ms.`,
+        );
+        await waitForSchemaLockRelease(
+          client,
+          names,
+          lockDeadline,
+          waitLimitMs,
+          error,
         );
         await sleep(retryDelay(attempt));
       }
@@ -294,33 +347,66 @@ function retryDelay(attempt: number): number {
 }
 
 /**
- * Gives work that is still releasing the schema a moment to finish before the
- * drop starts. A session that never finishes is left to the drop's lock
- * timeout and the cleanup below, so a stuck transaction cannot extend the wait
- * without bound.
+ * Waits for every session holding a lock inside the test schemas to release it.
+ * A session that does not release within the limit fails this cleanup with
+ * evidence and leaves the schemas in place; it is never terminated.
  */
-async function quiesceSchemaLocks(
+async function waitForSchemaLockRelease(
   client: Knex,
   names: readonly string[],
+  deadline: number,
+  waitLimitMs: number,
+  dropError?: unknown,
 ): Promise<void> {
-  const deadline = Date.now() + SCHEMA_QUIESCE_TIMEOUT_MS;
   let holders = await schemaLockHolders(client, names);
   if (holders.length === 0) return;
-  while (holders.length > 0 && Date.now() < deadline) {
-    await sleep(SCHEMA_QUIESCE_INTERVAL_MS);
+  console.warn(
+    `[r046] schema ${names.join(', ')} has ${holders.length} lock-holding session(s) (${holders.map((holder) => holder.pid).join(', ')}); waiting up to ${waitLimitMs}ms for them to release; no sessions are terminated.`,
+  );
+  while (holders.length > 0) {
+    if (Date.now() >= deadline) {
+      const evidence = holders
+        .map((holder) => describeLockHolder(holder))
+        .join('\n');
+      const original =
+        dropError === undefined
+          ? ''
+          : `\nOriginal drop error: ${errorMessage(dropError)}`;
+      const message = `[r046] schema ${names.join(', ')} is still locked after waiting ${waitLimitMs}ms; no sessions were terminated and the schema was left in place.\nLock-holding session(s):\n${evidence}${original}`;
+      throw dropError === undefined
+        ? new Error(message)
+        : new Error(message, { cause: dropError });
+    }
+    await sleep(SCHEMA_LOCK_POLL_INTERVAL_MS);
     holders = await schemaLockHolders(client, names);
-  }
-  if (holders.length > 0) {
-    console.warn(
-      `[r046] schema ${names.join(', ')} still has ${holders.length} lock-holding session(s) (${holders.map((holder) => holder.pid).join(', ')}) after ${SCHEMA_QUIESCE_TIMEOUT_MS}ms; the drop retry will end them if the lock does not clear.`,
-    );
   }
 }
 
 interface LockHolder {
   readonly pid: number;
+  readonly application_name: string | null;
+  readonly usename: string | null;
+  readonly client_addr: string | null;
+  readonly backend_start: string | Date | null;
+  readonly xact_start: string | Date | null;
   readonly state: string | null;
   readonly query: string | null;
+}
+
+function describeLockHolder(holder: LockHolder): string {
+  const value = (field: string | number | Date | null | undefined): string =>
+    field === null || field === undefined
+      ? '(null)'
+      : field instanceof Date
+        ? field.toISOString()
+        : String(field);
+  const query = (holder.query ?? '').slice(0, LOCK_HOLDER_QUERY_PREVIEW_LENGTH);
+  return (
+    `  pid=${value(holder.pid)} application_name=${value(holder.application_name)} ` +
+    `usename=${value(holder.usename)} client_addr=${value(holder.client_addr)} ` +
+    `backend_start=${value(holder.backend_start)} xact_start=${value(holder.xact_start)} ` +
+    `state=${value(holder.state)} query=${JSON.stringify(query)}`
+  );
 }
 
 async function schemaLockHolders(
@@ -328,7 +414,14 @@ async function schemaLockHolders(
   names: readonly string[],
 ): Promise<readonly LockHolder[]> {
   const rows = await client.raw(
-    `select distinct a.pid, a.state, a.query
+    `select distinct a.pid,
+            a.application_name,
+            a.usename,
+            a.client_addr::text as client_addr,
+            a.backend_start,
+            a.xact_start,
+            a.state,
+            left(a.query, ${LOCK_HOLDER_QUERY_PREVIEW_LENGTH}) as query
        from pg_locks l
        join pg_stat_activity a on a.pid = l.pid
       where a.pid <> pg_backend_pid()
@@ -348,22 +441,4 @@ async function schemaLockHolders(
     [names, names],
   );
   return (rows.rows ?? rows) as readonly LockHolder[];
-}
-
-async function terminateSchemaLockHolders(
-  client: Knex,
-  names: readonly string[],
-): Promise<readonly number[]> {
-  const holders = await schemaLockHolders(client, names);
-  const pids = [...new Set(holders.map((holder) => holder.pid))];
-  const terminated: number[] = [];
-  for (const pid of pids) {
-    const rows = await client.raw(
-      'select pg_terminate_backend(?) as terminated',
-      [pid],
-    );
-    const row = (rows.rows ?? rows)[0] as { terminated?: boolean } | undefined;
-    if (row?.terminated === true) terminated.push(pid);
-  }
-  return terminated;
 }

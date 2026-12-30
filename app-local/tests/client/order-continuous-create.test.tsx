@@ -131,8 +131,12 @@ const PICKER_FIELDS = new Set([
 ]);
 
 async function choose(name: string, option: string): Promise<void> {
-  if (PICKER_FIELDS.has(name)) {
-    await userEvent.click(await screen.findByRole('button', { name }, WAIT));
+  const itemLine = /^Item, line \d+$/u.test(name);
+  if (PICKER_FIELDS.has(name) || itemLine) {
+    // 两步录入：点「添加明细」已经打开物料选择器，此时直接选行；换物料才点行内按钮。
+    if (!itemLine || screen.queryByRole('dialog') === null) {
+      await userEvent.click(await screen.findByRole('button', { name }, WAIT));
+    }
     const dialog = await screen.findByRole('dialog', {}, WAIT);
     const candidates = [option];
     const space = option.indexOf(' ');

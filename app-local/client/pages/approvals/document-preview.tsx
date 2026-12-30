@@ -106,6 +106,14 @@ export default function ApprovalDocumentPreviewPage(): ReactElement {
     collectionName === 'purchaseRequests' ? docKey : '',
     collectionName === 'purchaseRequests' && purchaseView.can && docKey !== '',
   );
+  // 原单范围外与不存在都是 404：不把「不在查看范围」说成「不存在」，也不给打不开的入口。
+  const originalOutOfScope =
+    (detail?.collectionName === 'financeRequestDocs' &&
+      financeView.can &&
+      financeRecord.notFound) ||
+    (detail?.collectionName === 'purchaseRequests' &&
+      purchaseView.can &&
+      purchaseRecord.notFound);
 
   let body: ReactNode;
   if (detail === undefined) {
@@ -124,6 +132,10 @@ export default function ApprovalDocumentPreviewPage(): ReactElement {
         </DocumentSection>
         <AttachmentSection files={financeRecord.data.files} t={t} />
       </>
+    ) : financeRecord.notFound ? (
+      <p role='alert' className='text-sm'>
+        {t('approvals.preview.documentOutOfScope')}
+      </p>
     ) : (
       statusLine(financeRecord.error, 'status.loading', t)
     );
@@ -141,6 +153,10 @@ export default function ApprovalDocumentPreviewPage(): ReactElement {
         </DocumentSection>
         <AttachmentSection files={purchaseRecord.data.files} t={t} />
       </>
+    ) : purchaseRecord.notFound ? (
+      <p role='alert' className='text-sm'>
+        {t('approvals.preview.documentOutOfScope')}
+      </p>
     ) : (
       statusLine(purchaseRecord.error, 'status.loading', t)
     );
@@ -159,7 +175,7 @@ export default function ApprovalDocumentPreviewPage(): ReactElement {
   }
 
   const documentPath =
-    detail === undefined
+    detail === undefined || originalOutOfScope
       ? null
       : (DOCUMENT_PATHS[detail.collectionName]?.(detail.dataKey) ?? null);
   const title =

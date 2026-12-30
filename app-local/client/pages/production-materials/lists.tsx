@@ -276,6 +276,7 @@ function ProductionDocList({ config }: { readonly config: ListConfig }): ReactEl
         </p>
       ) : null}
       <DataTable<IssueDoc | ReturnDoc>
+        rowLink={(row) => (list.skeleton ? undefined : `${config.base}/${encodeURIComponent(row.original.id)}${location.search}`)}
         columns={list.skeleton
           ? skeletonColumns(columns, (row) => t('erp.list.loadingRow', { row }), false)
           : columns}

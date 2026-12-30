@@ -217,6 +217,7 @@ export function StocktakingListPage(): ReactElement {
       }
     >
       <DataTable<StocktakingSummary>
+        rowLink={(row) => (skeleton ? undefined : `${detailLink(row.original)}${location.search}`)}
         columns={
           skeleton
             ? skeletonColumns(

@@ -13,13 +13,14 @@ import {
   renderWithApp,
   type ApiCall,
 } from '@nocobase/app-testing/client';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactElement } from 'react';
 import { Route, Routes, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import enUS from '../../client/locales/en-US.js';
+import zhCN from '../../client/locales/zh-CN.js';
 import InboundOrderDetailPage from '../../client/pages/inbound-orders/detail.js';
 import InboundOrderEditPage from '../../client/pages/inbound-orders/edit.js';
 import InboundOrdersPage from '../../client/pages/inbound-orders/index.js';
@@ -30,6 +31,7 @@ import OutboundOrderDetailPage from '../../client/pages/outbound-orders/detail.j
 import OutboundOrderEditPage from '../../client/pages/outbound-orders/edit.js';
 
 import { rememberPrintTrace } from '../../client/pages/doc-print/trace.js';
+import { emptyForm, emptyLine, inputOf } from '../../client/pages/stock-docs/model.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
 /**
@@ -163,7 +165,11 @@ function LocationProbe(): ReactElement {
   );
 }
 
-async function renderAt(route: string, grants: AuthorizationSnapshot) {
+async function renderAt(
+  route: string,
+  grants: AuthorizationSnapshot,
+  copy: typeof enUS | typeof zhCN = enUS,
+) {
   permissions = grants;
   return renderWithApp(
     <AuthenticationProvider>
@@ -186,7 +192,7 @@ async function renderAt(route: string, grants: AuthorizationSnapshot) {
     {
       route,
       namespace: packageMetadata.name,
-      namespaces: { [packageMetadata.name]: enUS },
+      namespaces: { [packageMetadata.name]: copy },
       fetch: answerApi(api),
       services: (app) => {
         app.container.instance(authenticationClientToken, { getSession });
@@ -1035,6 +1041,130 @@ describe('R-020 出库单', () => {
       reason: enUS.voidReason.quick.duplicate,
     });
     expect(calls('GET', 'stock-docs/d1')).toHaveLength(2);
+  });
+
+  it('过账确认框同步连点两次只发一次 POST（防连点锁）', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'stock-docs/d1')
+        return outDoc({ lines: [line({ qty: 10 })] });
+      if (call.method === 'GET' && call.path === 'stock/balances')
+        return {
+          items: [{ itemId: 'i1', warehouseId: 'w1', batchNo: '', qty: 45 }],
+          total: 1,
+          page: 1,
+          pageSize: 100,
+        };
+      if (call.method === 'POST' && call.path === 'stock-docs/d1/post')
+        return gate.then(() => outDoc({ status: 'posted', postedAt: at }));
+      return lookups(call);
+    };
+    await renderAt('/outbound-orders/d1', keeper);
+    const post = await screen.findByRole('button', { name: 'Post' }, WAIT);
+    await waitFor(() => expect(post).toBeEnabled(), WAIT);
+
+    await userEvent.click(post);
+    const confirm = await screen.findByRole(
+      'alertdialog',
+      { name: 'Post CK-20261127-0001?' },
+      WAIT,
+    );
+    const confirmButton = within(confirm).getByRole('button', { name: 'Post' });
+    // 同一批事件里连点两次（手机连触的竞态）：busy 状态还没重渲染，必须靠同步锁挡下第二次。
+    await act(async () => {
+      confirmButton.click();
+      expect(
+        confirmButton.disabled ||
+          confirmButton.getAttribute('aria-busy') === 'true',
+      ).toBe(true);
+      confirmButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(calls('POST', 'stock-docs/d1/post')).toHaveLength(1);
+    await act(async () => {
+      release();
+    });
+    await waitFor(
+      () => expect(calls('POST', 'stock-docs/d1/post')).toHaveLength(1),
+      WAIT,
+    );
+    expect(
+      await screen.findByText('Posted. Stock has decreased.', {}, WAIT),
+    ).toBeVisible();
+  });
+
+  it('过账被拒（单据已不是草稿）时显示中文提示，不端出 Stock rule violated 原文', async () => {
+    let posted = false;
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'stock-docs/d1')
+        return outDoc(
+          posted
+            ? { status: 'posted', postedAt: at }
+            : { lines: [line({ qty: 10 })] },
+        );
+      if (call.method === 'GET' && call.path === 'stock/balances')
+        return {
+          items: [{ itemId: 'i1', warehouseId: 'w1', batchNo: '', qty: 45 }],
+          total: 1,
+          page: 1,
+          pageSize: 100,
+        };
+      if (call.method === 'POST' && call.path === 'stock-docs/d1/post') {
+        posted = true;
+        return rejected(
+          422,
+          'STOCK_DOC_NOT_DRAFT',
+          'Stock rule violated: doc-not-draft',
+        );
+      }
+      return lookups(call);
+    };
+    const view = await renderAt('/outbound-orders/d1', keeper, zhCN);
+    const post = await screen.findByRole(
+      'button',
+      { name: zhCN.stockDocs.post },
+      WAIT,
+    );
+    await waitFor(() => expect(post).toBeEnabled(), WAIT);
+
+    await userEvent.click(post);
+    const confirm = await screen.findByRole(
+      'alertdialog',
+      {
+        name: zhCN.stockDocs.out.postTitle.replace(
+          '{{docNo}}',
+          'CK-20261127-0001',
+        ),
+      },
+      WAIT,
+    );
+    await userEvent.click(
+      await within(confirm).findByRole(
+        'button',
+        { name: zhCN.stockDocs.post },
+        WAIT,
+      ),
+    );
+
+    await waitFor(
+      () =>
+        expect(view.toasts()).toEqual([
+          expect.objectContaining({
+            type: 'error',
+            title: zhCN.inventory.errors.docNotDraft,
+          }),
+        ]),
+      WAIT,
+    );
+    const fullText = document.body.textContent ?? '';
+    expect(fullText).not.toContain('Stock rule violated');
+    expect(fullText).not.toContain('doc-not-draft');
+    expect(
+      await screen.findByText(zhCN.inventory.errors.docNotDraft, {}, WAIT),
+    ).toBeVisible();
   });
 
   it('returns straight to the document after saving, without a discard prompt', async () => {
@@ -2008,6 +2138,810 @@ describe('R-020 复刻补齐第三批：手填单号、扫码录单与行末菜�
     ).not.toBeInTheDocument();
     expect(
       within(postedMenu).queryByRole('menuitem', { name: /Delete/i }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('订单带价：界面没填的单价、税率不发 null', () => {
+  it('从销售订单或采购订单选行时，空价格与税率键直接省略', () => {
+    for (const [reason, sourceType] of [
+      ['sales_issue', 'sales_order'],
+      ['purchase_receipt', 'purchase_order'],
+    ] as const) {
+      const body = inputOf({
+        ...emptyForm(reason),
+        sourceType,
+        sourceId: 'o1',
+        // 选过订单后表单标记为带加片的形状，旧写法会把空价格序列化成 null。
+        hasAddons: true,
+        lines: [{ ...emptyLine(), itemId: 'i1', warehouseId: 'w1', qty: '10' }],
+      });
+      const line = body.lines[0]!;
+      expect(line, `${sourceType} 不应发 taxIncludedPrice: null`).not.toHaveProperty('taxIncludedPrice');
+      expect(line, `${sourceType} 不应发 taxExcludedPrice: null`).not.toHaveProperty('taxExcludedPrice');
+      expect(line, `${sourceType} 不应发 taxRate: null`).not.toHaveProperty('taxRate');
+    }
+  });
+
+  it('对照：手填单据清空价格仍按原样发 null', () => {
+    const body = inputOf({
+      ...emptyForm('other_in'),
+      hasAddons: true,
+      lines: [{ ...emptyLine(), itemId: 'i1', warehouseId: 'w1', qty: '10' }],
+    });
+    const line = body.lines[0]!;
+    expect(line.taxIncludedPrice, '非订单来源保持旧行为').toBeNull();
+    expect(line.taxRate).toBeNull();
+  });
+});
+
+describe('G02 手机出入库单详情明细卡保留数量与金额', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const pricedKeeper: AuthorizationSnapshot = {
+    unrestricted: false,
+    permissions: [
+      ...keeper.permissions,
+      permission('inventory', ['stockPriceView']),
+    ],
+  };
+  const pricedLine = () => line({
+    qty: 120,
+    baseQty: 60,
+    unitRelation: '1:2',
+    auxUnit: 'BOX',
+    taxRate: 13,
+    taxIncludedPrice: 11.3,
+    taxExcludedPrice: 10,
+    taxExcludedAmount: 100,
+    taxAmount: 13,
+    taxIncludedAmount: 113,
+    productionDate: '2026-11-01',
+    expiryDate: '2026-12-01',
+    note: 'Sample line',
+  });
+  const pricedDoc = (out: boolean) =>
+    (out ? outDoc({ lines: [pricedLine()] }) : doc({ lines: [pricedLine()] }));
+  const pairs: readonly (readonly [string, string])[] = [
+    ['Quantity', '120'],
+    ['Base-unit quantity', '60'],
+    ['Tax-included price', '¥11.30'],
+    ['Tax-excluded price', '¥10.00'],
+    ['Tax-excluded amount', '¥100.00'],
+    ['Tax amount', '¥13.00'],
+    ['Tax-included amount', '¥113.00'],
+  ];
+  const headerNames = [
+    'Item',
+    'Warehouse',
+    'Batch',
+    'Quantity',
+    'Unit relation',
+    'Base-unit quantity',
+    'Auxiliary unit',
+    'Tax rate',
+    'Tax-included price',
+    'Tax-excluded price',
+    'Tax-excluded amount',
+    'Tax amount',
+    'Tax-included amount',
+    'Production date',
+    'Expiry date',
+    'Note',
+  ];
+
+  it('手机口径下数量与金额列都带列名且值可见（入库与出库）', async () => {
+    for (const [route, out] of [
+      ['/inbound-orders/d1', false],
+      ['/outbound-orders/d1', true],
+    ] as const) {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 767px)',
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      answer = (call) => {
+        if (call.method === 'GET' && call.path === 'stock-docs/d1')
+          return pricedDoc(out);
+        return lookups(call);
+      };
+      const view = await renderAt(route, pricedKeeper);
+      const linesSection = (await screen.findByRole(
+        'heading', { name: enUS.stockDocs.lines }, WAIT,
+      )).closest('section') as HTMLElement;
+      await waitFor(
+        () => expect(linesSection.querySelector('[data-slot="data-table-card-body"]')).not.toBeNull(),
+        WAIT,
+      );
+      const card = linesSection.querySelector('[data-slot="data-table-card-body"]') as HTMLElement;
+      for (const [label, value] of pairs) {
+        const term = within(card).getByText(label);
+        expect(term.parentElement).toHaveTextContent(value);
+      }
+      view.unmount();
+    }
+  });
+
+  it('桌面口径下明细表格仍按全部列显示（入库与出库）', async () => {
+    for (const [route, out] of [
+      ['/inbound-orders/d1', false],
+      ['/outbound-orders/d1', true],
+    ] as const) {
+      answer = (call) => {
+        if (call.method === 'GET' && call.path === 'stock-docs/d1')
+          return pricedDoc(out);
+        return lookups(call);
+      };
+      const view = await renderAt(route, pricedKeeper);
+      expect(await screen.findByText(out ? 'CK-20261127-0001' : 'RK-20261127-0001', {}, WAIT)).toBeVisible();
+      const linesSection = (await screen.findByRole(
+        'heading', { name: enUS.stockDocs.lines }, WAIT,
+      )).closest('section') as HTMLElement;
+      const table = linesSection.querySelector('table') as HTMLElement;
+      expect(table).not.toBeNull();
+      for (const name of headerNames) {
+        expect(await within(table).findByRole('columnheader', { name }, WAIT)).toBeVisible();
+      }
+      view.unmount();
+    }
+  });
+});
+
+describe('r9 片 B：出入库校验定位、过账后现存量与手机列表卡列名', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const pricedKeeper: AuthorizationSnapshot = {
+    unrestricted: false,
+    permissions: [
+      ...keeper.permissions,
+      permission('inventory', ['stockPriceView']),
+    ],
+  };
+
+  it('保存被拦：滚到第一个出错字段并聚焦、标 aria-invalid；选好物料后旧错清除', async () => {
+    const scroll = vi.fn();
+    const proto = HTMLElement.prototype as { scrollIntoView?: unknown };
+    const previous = proto.scrollIntoView;
+    proto.scrollIntoView = scroll;
+    try {
+      answer = lookups;
+      const user = userEvent.setup();
+      await renderAt('/inbound-orders/new', keeper);
+      await user.click(
+        await screen.findByRole('button', { name: 'Save draft' }, WAIT),
+      );
+      const itemSelect = await screen.findByRole(
+        'combobox',
+        { name: 'Item, line 1' },
+        WAIT,
+      );
+      const message = enUS.erp.form.required;
+      await waitFor(() => {
+        expect(itemSelect).toHaveFocus();
+        expect(itemSelect).toHaveAttribute('aria-invalid', 'true');
+        const described = (itemSelect.getAttribute('aria-describedby') ?? '')
+          .split(/\s+/u)
+          .filter(Boolean);
+        expect(
+          described.some((id) =>
+            document.getElementById(id)?.textContent?.includes(message),
+          ),
+        ).toBe(true);
+        expect(scroll).toHaveBeenCalledWith(
+          expect.objectContaining({ block: 'center' }),
+        );
+      }, WAIT);
+      expect(calls('POST', 'stock-docs')).toHaveLength(0);
+      const errorId = (itemSelect.getAttribute('aria-describedby') ?? '')
+        .split(/\s+/u)[0]!;
+
+      await user.click(itemSelect);
+      await user.click(
+        await screen.findByRole('option', { name: 'M001 Sample Sheet Metal' }, WAIT),
+      );
+      await waitFor(() => {
+        expect(itemSelect).not.toHaveAttribute('aria-invalid', 'true');
+        expect(document.getElementById(errorId)).toBeNull();
+      }, WAIT);
+    } finally {
+      if (previous === undefined) delete proto.scrollIntoView;
+      else proto.scrollIntoView = previous;
+    }
+  });
+
+  it('过账后的出库单明细卡仍显示现存量列名与数值', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'stock-docs/d1')
+        return outDoc({ status: 'posted', lines: [line({ qty: 2 })], postedAt: at });
+      if (call.method === 'GET' && call.path === 'stock/balances')
+        return pageOf([{ itemId: 'i1', warehouseId: 'w1', batchNo: '', qty: 0 }]);
+      return lookups(call);
+    };
+    await renderAt('/outbound-orders/d1', keeper);
+    const linesSection = (await screen.findByRole(
+      'heading', { name: enUS.stockDocs.lines }, WAIT,
+    )).closest('section') as HTMLElement;
+    await waitFor(
+      () => expect(
+        linesSection.querySelector('[data-slot="data-table-card-body"]'),
+      ).not.toBeNull(),
+      WAIT,
+    );
+    const card = linesSection.querySelector(
+      '[data-slot="data-table-card-body"]',
+    ) as HTMLElement;
+    await waitFor(() => {
+      const term = within(card).getByText(enUS.stockDocs.columns.onHand);
+      expect(term.parentElement).toHaveTextContent('0');
+    }, WAIT);
+  });
+
+  it.each([
+    ['/inbound-orders', false],
+    ['/outbound-orders', true],
+  ] as const)('手机列表卡的物品摘要带列名、不落成无标签的头部数字（%s）', async (route, out) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'stock-docs') {
+        return pageOf([
+          (out ? outDoc : doc)({
+            status: 'posted',
+            itemSummary: [{ code: 'M001', name: 'Sample Sheet Metal' }],
+            partner: { id: 'p1', name: 'Sample Partner Company' },
+          }),
+        ]);
+      }
+      return lookups(call);
+    };
+    await renderAt(route, keeper);
+    expect(
+      await screen.findByText(out ? 'CK-20261127-0001' : 'RK-20261127-0001', {}, WAIT),
+    ).toBeVisible();
+    await waitFor(
+      () => expect(
+        document.querySelector('[data-slot="data-table-card-body"]'),
+      ).not.toBeNull(),
+      WAIT,
+    );
+    const card = document.querySelector(
+      '[data-slot="data-table-card-body"]',
+    ) as HTMLElement;
+    const label = within(card).getByText(enUS.stockDocs.columns.itemSummary);
+    expect(label.parentElement).toHaveTextContent('M001 Sample Sheet Metal');
+    expect(within(card).getByText(enUS.stockDocs.columns.createdAt)).toBeVisible();
+  });
+
+  it.each([
+    ['/inbound-orders', false],
+    ['/outbound-orders', true],
+  ] as const)('手机列表卡给应付/应收合计带列名，空的迁移档案列省略（%s）', async (route, out) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'stock-docs') {
+        return pageOf([
+          (out ? outDoc : doc)({
+            status: 'posted',
+            sourceSystem: null,
+            payableTotal: 500,
+            itemSummary: [{ code: 'M001', name: 'Sample Sheet Metal' }],
+            partner: { id: 'p1', name: 'Sample Partner Company' },
+          }),
+        ]);
+      }
+      return lookups(call);
+    };
+    await renderAt(route, pricedKeeper);
+    const docNo = out ? 'CK-20261127-0001' : 'RK-20261127-0001';
+    expect(await screen.findByText(docNo, {}, WAIT)).toBeVisible();
+    await waitFor(
+      () => expect(
+        document.querySelector('[data-slot="data-table-card-body"]'),
+      ).not.toBeNull(),
+      WAIT,
+    );
+    const card = document.querySelector(
+      '[data-slot="data-table-card-body"]',
+    ) as HTMLElement;
+    const amountLabel = within(card).getByText(
+      out ? enUS.salesOrders.payableLabel : enUS.purchaseOrders.payableLabel,
+    );
+    expect(amountLabel.parentElement).toHaveTextContent('¥500.00');
+    expect(within(card).queryByText(enUS.legacyDocs.archive)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['/inbound-orders', false],
+    ['/outbound-orders', true],
+  ] as const)('手机列表卡有旧档案来源时显示迁移档案列与值（%s）', async (route, out) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'stock-docs') {
+        return pageOf([
+          (out ? outDoc : doc)({
+            status: 'posted',
+            sourceSystem: 'legacy',
+            itemSummary: [{ code: 'M001', name: 'Sample Sheet Metal' }],
+            partner: { id: 'p1', name: 'Sample Partner Company' },
+          }),
+        ]);
+      }
+      return lookups(call);
+    };
+    await renderAt(route, keeper);
+    const docNo = out ? 'CK-20261127-0001' : 'RK-20261127-0001';
+    expect(await screen.findByText(docNo, {}, WAIT)).toBeVisible();
+    await waitFor(
+      () => expect(
+        document.querySelector('[data-slot="data-table-card-body"]'),
+      ).not.toBeNull(),
+      WAIT,
+    );
+    const card = document.querySelector(
+      '[data-slot="data-table-card-body"]',
+    ) as HTMLElement;
+    const archiveLabels = within(card).getAllByText(enUS.legacyDocs.archive);
+    expect(archiveLabels.length).toBeGreaterThanOrEqual(2);
+    expect(
+      archiveLabels.some((node) =>
+        node.closest('dd')?.textContent?.includes(enUS.legacyDocs.archive),
+      ),
+    ).toBe(true);
+  });
+});
+describe('R-150：选单弹窗点「筛选」不提交外层表单', () => {
+  const pickKeeper: AuthorizationSnapshot = {
+    unrestricted: false,
+    permissions: [
+      ...keeper.permissions,
+      permission('salesOrders', ['ship']),
+      permission('purchaseOrders', ['receive']),
+    ],
+  };
+  const salesNarrow = {
+    id: 'so1',
+    orderNo: 'XS-20261201-0001',
+    orderDate: '2026-12-01',
+    status: 'ordered',
+    warehouseId: 'w1',
+    latestDeliveryDate: null,
+    contactName: null,
+    contactPhone: null,
+    customer: { id: 'c1', code: 'CU1', name: 'Sample Customer' },
+    lines: [{
+      id: 'sl1',
+      itemId: 'i1',
+      qty: 10,
+      receivedQty: 0,
+      shippedQty: 0,
+      remainingQty: 10,
+      deliveryDate: null,
+      item: { id: 'i1', code: 'M001', name: 'Sample Sheet Metal', spec: '1.5mm', unitCode: 'KG' },
+    }],
+  };
+  const purchaseNarrow = {
+    id: 'po1',
+    orderNo: 'CG-20261201-0001',
+    orderDate: '2026-12-01',
+    status: 'ordered',
+    warehouseId: 'w1',
+    latestDeliveryDate: null,
+    contactName: null,
+    contactPhone: null,
+    supplier: { id: 's1', code: 'SU1', name: 'Sample Vendor' },
+    lines: [{
+      id: 'pl1',
+      itemId: 'i1',
+      qty: 8,
+      receivedQty: 0,
+      remainingQty: 8,
+      deliveryDate: null,
+      item: { id: 'i1', code: 'M001', name: 'Sample Sheet Metal', spec: '1.5mm', unitCode: 'KG' },
+    }],
+  };
+
+  function pickerAnswer(path: string, row: unknown) {
+    return (call: ApiCall): unknown => {
+      if (call.method === 'GET' && call.path === path) return pageOf([row]);
+      if (call.method === 'POST' && call.path === 'stock-docs')
+        return doc({ id: 'd9', docNo: 'CK-20261201-0009' });
+      return lookups(call);
+    };
+  }
+
+  async function chooseReason(
+    user: ReturnType<typeof userEvent.setup>,
+    label: string,
+  ): Promise<void> {
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: label }, WAIT));
+  }
+
+  it('出库新建空表单：点「筛选」不触发外层校验，也不保存', async () => {
+    answer = pickerAnswer('sales-orders/shippable', salesNarrow);
+    const user = userEvent.setup();
+    await renderAt('/outbound-orders/new', pickKeeper);
+    await screen.findByRole('heading', { name: 'New outbound order' }, WAIT);
+    await chooseReason(user, enUS.stockDocs.reasons.sales_issue);
+    await user.click(await screen.findByRole('button', { name: 'Select a sales order' }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT),
+      'XS-20261201',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'sales-orders/shippable' &&
+              call.query?.q === 'XS-20261201',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(screen.queryByText('Required.')).not.toBeInTheDocument();
+    expect(calls('POST', 'stock-docs')).toEqual([]);
+  });
+
+  it('出库新建已选单：点「筛选」不提交外层表单，已填内容不丢', async () => {
+    answer = pickerAnswer('sales-orders/shippable', salesNarrow);
+    const user = userEvent.setup();
+    await renderAt('/outbound-orders/new', pickKeeper);
+    await screen.findByRole('heading', { name: 'New outbound order' }, WAIT);
+    await chooseReason(user, enUS.stockDocs.reasons.sales_issue);
+    await user.click(await screen.findByRole('button', { name: 'Select a sales order' }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: 'Select order XS-20261201-0001' }, WAIT),
+    );
+    expect(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+    ).toHaveValue('10');
+
+    await user.click(await screen.findByRole('button', { name: 'Select a sales order' }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT),
+      'XS-20261201',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'sales-orders/shippable' &&
+              call.query?.q === 'XS-20261201',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(calls('POST', 'stock-docs')).toEqual([]);
+    expect(screen.queryByText('Required.')).not.toBeInTheDocument();
+    // 弹窗关闭后已填内容仍在。
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+    ).toHaveValue('10');
+    expect(screen.getByRole('textbox', { name: 'Quantity, line 1' })).toBeInTheDocument();
+  });
+
+  it('入库新建空表单：采购订单弹窗点「筛选」不触发外层校验，也不保存', async () => {
+    answer = pickerAnswer('purchase-orders/receivable', purchaseNarrow);
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', pickKeeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT),
+      'CG-20261201',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'purchase-orders/receivable' &&
+              call.query?.q === 'CG-20261201',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(screen.queryByText('Required.')).not.toBeInTheDocument();
+    expect(calls('POST', 'stock-docs')).toEqual([]);
+  });
+
+  it('入库新建已选单：采购订单弹窗点「筛选」不提交外层表单，已填内容不丢', async () => {
+    answer = pickerAnswer('purchase-orders/receivable', purchaseNarrow);
+    const user = userEvent.setup();
+    await renderAt('/inbound-orders/new', pickKeeper);
+    await screen.findByRole('heading', { name: 'New inbound order' }, WAIT);
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.click(
+      await screen.findByRole('button', { name: 'Select order CG-20261201-0001' }, WAIT),
+    );
+    expect(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+    ).toHaveValue('8');
+
+    await user.click(await screen.findByRole('button', { name: 'Select a purchase order' }, WAIT));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT),
+      'CG-20261201',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'purchase-orders/receivable' &&
+              call.query?.q === 'CG-20261201',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(calls('POST', 'stock-docs')).toEqual([]);
+    expect(screen.queryByText('Required.')).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+    ).toHaveValue('8');
+  });
+});
+
+describe('R-150：出库草稿编辑页选单弹窗点「筛选」也不提交外层表单', () => {
+  it('更新路径：点「筛选」不发 PATCH / POST，已填内容不丢', async () => {
+    const editKeeper: AuthorizationSnapshot = {
+      unrestricted: false,
+      permissions: [
+        ...keeper.permissions,
+        permission('salesOrders', ['ship']),
+      ],
+    };
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'stock-docs/d1')
+        return outDoc({ reason: 'sales_issue', lines: [line({ qty: 5 })] });
+      if (call.method === 'GET' && call.path === 'sales-orders/shippable')
+        return pageOf([{
+          id: 'so1',
+          orderNo: 'XS-20261201-0001',
+          orderDate: '2026-12-01',
+          status: 'ordered',
+          warehouseId: 'w1',
+          latestDeliveryDate: null,
+          contactName: null,
+          contactPhone: null,
+          customer: { id: 'c1', code: 'CU1', name: 'Sample Customer' },
+          lines: [{
+            id: 'sl1',
+            itemId: 'i1',
+            qty: 10,
+            receivedQty: 0,
+            shippedQty: 0,
+            remainingQty: 10,
+            deliveryDate: null,
+            item: { id: 'i1', code: 'M001', name: 'Sample Sheet Metal', spec: '1.5mm', unitCode: 'KG' },
+          }],
+        }]);
+      if (call.method === 'PATCH' && call.path === 'stock-docs/d1')
+        return outDoc({ reason: 'sales_issue', lines: [line({ qty: 5 })] });
+      return lookups(call);
+    };
+    const user = userEvent.setup();
+    await renderAt('/outbound-orders/d1/edit', editKeeper);
+    expect(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+    ).toHaveValue('5');
+    await user.click(
+      await screen.findByRole('button', { name: 'Select a sales order' }, WAIT),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Search by order number' }, WAIT),
+      'XS',
+    );
+    await user.click(await screen.findByRole('button', { name: 'Filters' }, WAIT));
+    await waitFor(
+      () =>
+        expect(
+          api.mock.calls.some(
+            ([call]) =>
+              call.method === 'GET' &&
+              call.path === 'sales-orders/shippable' &&
+              call.query?.q === 'XS',
+          ),
+        ).toBe(true),
+      WAIT,
+    );
+    expect(calls('PATCH', 'stock-docs/d1')).toEqual([]);
+    expect(calls('POST', 'stock-docs')).toEqual([]);
+    expect(screen.queryByText('Required.')).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(
+      await screen.findByRole('textbox', { name: 'Quantity, line 1' }, WAIT),
+    ).toHaveValue('5');
+  });
+});
+
+
+describe('R-150：选单弹窗响应式布局', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const pickKeeper: AuthorizationSnapshot = {
+    unrestricted: false,
+    permissions: [
+      ...keeper.permissions,
+      permission('salesOrders', ['ship']),
+    ],
+  };
+  const itemSummaryText = 'M-20261227-0026 传动轴、P-20261227-0002 零件清洗机';
+  const salesOrderWithSummary = {
+    id: 'so1',
+    orderNo: 'XS-20261201-0001',
+    orderDate: '2026-12-01',
+    status: 'ordered',
+    warehouseId: 'w1',
+    latestDeliveryDate: null,
+    contactName: null,
+    contactPhone: null,
+    customer: { id: 'c1', code: 'CU1', name: 'Sample Customer' },
+    itemSummary: [
+      { code: 'M-20261227-0026', name: '传动轴', spec: null, unitCode: 'PCS' },
+      { code: 'P-20261227-0002', name: '零件清洗机', spec: null, unitCode: 'PCS' },
+    ],
+    lines: [{
+      id: 'sl1',
+      itemId: 'i1',
+      qty: 10,
+      receivedQty: 0,
+      shippedQty: 0,
+      remainingQty: 10,
+      deliveryDate: null,
+      item: { id: 'i1', code: 'M001', name: 'Sample Sheet Metal', spec: '1.5mm', unitCode: 'KG' },
+    }],
+  };
+
+  async function openSalesPicker(): Promise<void> {
+    const user = userEvent.setup();
+    answer = (call) => {
+      if (call.method === 'GET' && call.path === 'sales-orders/shippable')
+        return pageOf([salesOrderWithSummary]);
+      return lookups(call);
+    };
+    await renderAt('/outbound-orders/new', pickKeeper);
+    await screen.findByRole('heading', { name: 'New outbound order' }, WAIT);
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }, WAIT));
+    await user.click(
+      await screen.findByRole('option', { name: enUS.stockDocs.reasons.sales_issue }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Select a sales order' }, WAIT),
+    );
+  }
+
+  it('弹窗内容列可收缩，重开保留数据后仍是同一栅格宽度约束', async () => {
+    await openSalesPicker();
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    expect(dialog).toHaveClass('grid-cols-1');
+    expect(dialog.className).toContain('*:min-w-0');
+    expect(await screen.findByText(itemSummaryText, {}, WAIT)).toHaveClass(
+      'break-words',
+    );
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Select a sales order' }, WAIT),
+    );
+    const reopened = await screen.findByRole('dialog', {}, WAIT);
+    expect(reopened).toHaveClass('grid-cols-1');
+    expect(reopened.className).toContain('*:min-w-0');
+    expect(
+      await within(reopened).findByText(itemSummaryText, {}, WAIT),
+    ).toHaveClass('break-words');
+  });
+
+  it('手机卡片把物料摘要放在带标签的可换行字段里', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('max-width'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    await openSalesPicker();
+    const dialog = await screen.findByRole('dialog', {}, WAIT);
+    const list = await within(dialog).findByRole('list', {}, WAIT);
+    const card = list.querySelector('li')!;
+    expect(
+      within(card).getByText(enUS.stockDocs.columns.itemSummary),
+    ).toBeVisible();
+    const summary = within(card).getByText(itemSummaryText);
+    expect(summary.closest('dd')).toHaveClass('min-w-0', 'break-words');
+    expect(summary.closest('span.shrink-0')).toBeNull();
+  });
+});
+
+describe('D-301 退货入库单的往来单位标签按原因判侧', () => {
+  const inboundWithPartner = (
+    reason: string,
+    partner: { id: string; code: string; name: string },
+  ) => doc({
+    reason,
+    partner,
+    partnerId: partner.id,
+    sourceType: reason === 'sales_return' ? 'sales_order' : 'purchase_order',
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('桌面：销售退货入库单把客户标为 Customer，采购入库仍标 Supplier', async () => {
+    const customer = { id: 'c1', code: 'CU001', name: 'Sample Customer' };
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'stock-docs/d1'
+        ? inboundWithPartner('sales_return', customer)
+        : lookups(call);
+    await renderAt('/inbound-orders/d1', keeper);
+    const customerValue = await screen.findByText('Sample Customer', {}, WAIT);
+    const customerField = customerValue.closest('div') as HTMLElement;
+    expect(within(customerField).getByText(enUS.partners.kind.customer)).toBeVisible();
+    expect(
+      within(customerField).queryByText(enUS.partners.kind.supplier),
+    ).not.toBeInTheDocument();
+
+    const supplier = { id: 's1', code: 'SU001', name: 'Sample Supplier' };
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'stock-docs/d1'
+        ? inboundWithPartner('purchase_receipt', supplier)
+        : lookups(call);
+    await renderAt('/inbound-orders/d1', keeper);
+    const supplierValue = await screen.findByText('Sample Supplier', {}, WAIT);
+    const supplierField = supplierValue.closest('div') as HTMLElement;
+    expect(within(supplierField).getByText(enUS.partners.kind.supplier)).toBeVisible();
+  });
+
+  it('手机 375：销售退货入库单详情同样标 Customer 不标 Supplier', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const customer = { id: 'c1', code: 'CU001', name: 'Sample Customer' };
+    answer = (call) =>
+      call.method === 'GET' && call.path === 'stock-docs/d1'
+        ? inboundWithPartner('sales_return', customer)
+        : lookups(call);
+    await renderAt('/inbound-orders/d1', keeper);
+    const customerValue = await screen.findByText('Sample Customer', {}, WAIT);
+    const customerField = customerValue.closest('div') as HTMLElement;
+    expect(within(customerField).getByText(enUS.partners.kind.customer)).toBeVisible();
+    expect(
+      within(customerField).queryByText(enUS.partners.kind.supplier),
     ).not.toBeInTheDocument();
   });
 });

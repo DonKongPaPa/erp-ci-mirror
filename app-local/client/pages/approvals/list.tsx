@@ -16,6 +16,7 @@ import {
   skeletonColumns,
   skeletonRows,
 } from '#components/erp/list-skeleton';
+import { RecordCardShell } from '#components/erp/record-card';
 import { RecordLink } from '#components/record-link';
 import { Skeleton } from '#components/ui/skeleton';
 import { StatusBadge } from '#components/status-badge';
@@ -54,7 +55,8 @@ function TaskCard({
   readonly locale: string;
 }): ReactElement {
   return (
-    <article
+    <RecordCardShell
+      to={to}
       data-testid='task-card'
       className='flex min-w-0 flex-col gap-2 rounded-lg border border-border p-4 text-sm'
     >
@@ -73,9 +75,11 @@ function TaskCard({
         </span>
       </div>
       {card.actions ? (
-        <div className='flex justify-end'>{card.actions}</div>
+        <div className='flex justify-end' data-row-link-ignore=''>
+          {card.actions}
+        </div>
       ) : null}
-    </article>
+    </RecordCardShell>
   );
 }
 
@@ -288,6 +292,16 @@ export function ApprovalListPage({
       }
     >
       <DataTable<MineRow | TaskRow>
+        rowLink={(row) => {
+          if (skeleton) return undefined;
+          const to = mine
+            ? linkTo(row.original.id)
+            : linkTo(
+                (row.original as TaskRow).approvalId,
+                (row.original as TaskRow).id,
+              );
+          return `${to.pathname}${to.search}`;
+        }}
         columns={
           skeleton
             ? skeletonColumns(

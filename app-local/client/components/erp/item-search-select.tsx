@@ -13,6 +13,7 @@
  */
 import { useMemo } from 'react';
 
+import { ArchivePickerFilter } from './filter-panel.js';
 import { useOptionPage } from './options.js';
 import {
   SearchSelect,
@@ -30,18 +31,16 @@ interface ItemRow {
 
 export type ItemSearchSelectProps = ArchiveSelectProps;
 
-export function ItemSearchSelect({
-  error: validationError,
-  ...props
-}: ItemSearchSelectProps) {
+function useItemChoices(enabled: boolean) {
   const { items, error, loading, reload } = useOptionPage<ItemRow>(
     'items/options',
-    true,
+    enabled,
   );
   const choices = useMemo<SearchChoice[]>(
     () =>
       (items ?? []).map((row) => {
-        const label = `${row.code} ${row.name}${row.unit ? ` ${row.unit}` : ''}`.trim();
+        const label =
+          `${row.code} ${row.name}${row.unit ? ` ${row.unit}` : ''}`.trim();
         return {
           value: row.id,
           label,
@@ -50,6 +49,14 @@ export function ItemSearchSelect({
       }),
     [items],
   );
+  return { choices, error, loading, reload };
+}
+
+export function ItemSearchSelect({
+  error: validationError,
+  ...props
+}: ItemSearchSelectProps) {
+  const { choices, error, loading, reload } = useItemChoices(true);
   return (
     <SearchSelect
       {...props}
@@ -58,6 +65,35 @@ export function ItemSearchSelect({
       loading={loading}
       loadError={error}
       onRetry={reload}
+    />
+  );
+}
+
+/** 筛选面板里的物料多选：选项来自同一份窄端点，控件是 ArchivePicker。 */
+export function ItemPickerFilter({
+  id = 'item-picker',
+  label,
+  values,
+  unit,
+  onChange,
+  enabled = true,
+}: {
+  readonly id?: string;
+  readonly label: string;
+  readonly values: readonly string[];
+  readonly unit: string;
+  readonly onChange: (values: readonly string[]) => void;
+  readonly enabled?: boolean;
+}) {
+  const { choices } = useItemChoices(enabled);
+  return (
+    <ArchivePickerFilter
+      id={id}
+      label={label}
+      values={values}
+      choices={choices}
+      unit={unit}
+      onChange={onChange}
     />
   );
 }

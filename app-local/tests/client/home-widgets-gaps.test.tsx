@@ -69,10 +69,16 @@ const approvalUser: AuthorizationSnapshot = {
 };
 const purchaseOnly: AuthorizationSnapshot = {
   unrestricted: false,
-  permissions: [{
-    resource: { type: 'composite', id: 'purchaseOrders' },
-    actions: ['ledgerView'],
-  }],
+  permissions: [
+    {
+      resource: { type: 'composite', id: 'purchaseOrders' },
+      actions: ['ledgerView', 'view'],
+    },
+    {
+      resource: { type: 'page', id: 'purchaseOrders' },
+      actions: ['access'],
+    },
+  ],
 };
 
 const FAVORITES = [

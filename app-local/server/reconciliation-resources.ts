@@ -136,11 +136,57 @@ const withActions = (
     return result;
   });
 
+/**
+ * R-003：质量工单来源单据的窄读。应收对账单摘要只回单号、对账日期、状态、客户名称
+ * 与出库 / 退货的单号列表；不读任何金额、联系人、电话、经办人、备注。
+ */
+const qualitySourceReconRead = defineDatabasePermission((permission) =>
+  permission.collection('receivableRecons')
+    .title(title('authorization.receivableRecons.tables.records'))
+    .read(['id', 'docNo', 'reconDate', 'status', 'customerId']),
+);
+const qualitySourceSnapshotLineRead = defineDatabasePermission((permission) =>
+  permission.collection('reconSnapshotLines')
+    .title(title('authorization.reconSnapshotLines.tables.lines'))
+    .read(['reconId', 'side', 'sourceDocId']),
+);
+const qualitySourceStockDocRead = defineDatabasePermission((permission) =>
+  permission.collection('stockDocs')
+    .title(title('authorization.inventory.tables.stockDocs'))
+    .read(['id', 'docNo']),
+);
+const qualitySourceReconCustomerRead = defineDatabasePermission((permission) =>
+  permission.collection('customers')
+    .title(title('authorization.partners.tables.customers'))
+    .read(['id', 'entityId']),
+);
+const qualitySourceReconEntityRead = defineDatabasePermission((permission) =>
+  permission.collection('businessEntities')
+    .title(title('authorization.partners.tables.entities'))
+    .read(['id', 'name']),
+);
+
 export const incomeRecords = withActions('incomeRecords', 'incomeRecords', 'incomeRecordLines');
 export const saleInvoiceRecords = withActions(
   'saleInvoiceRecords', 'saleInvoiceRecords', 'saleInvoiceRecordLines',
 );
-export const receivableRecons = withActions('receivableRecons', 'receivableRecons');
+export const receivableRecons = defineCompositeResource('receivableRecons', (resource) => {
+  let result = resource.title(title('authorization.receivableRecons.title'));
+  for (const action of ACTIONS) {
+    result = result.action(action, (definition) =>
+      definition.title(title(`authorization.receivableRecons.actions.${action}`))
+        .grant('receivableRecons', action === 'view'
+          ? read('receivableRecons')
+          : write('receivableRecons')));
+  }
+  return result.action('qualitySourceView', (definition) =>
+    definition.title(title('authorization.receivableRecons.actions.qualitySourceView'))
+      .grant('receivableRecons', qualitySourceReconRead)
+      .grant('reconSnapshotLines', qualitySourceSnapshotLineRead)
+      .grant('stockDocs', qualitySourceStockDocRead)
+      .grant('customers', qualitySourceReconCustomerRead)
+      .grant('businessEntities', qualitySourceReconEntityRead));
+});
 export const payableRecons = withActions('payableRecons', 'payableRecons');
 
 export type ReconciliationAction = Action;

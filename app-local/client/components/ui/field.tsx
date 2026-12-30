@@ -50,7 +50,7 @@ function FieldGroup({ className, ...props }: React.ComponentProps<'div'>) {
 }
 
 const fieldVariants = cva(
-  'group/field flex w-full gap-2 data-[invalid=true]:text-destructive',
+  'group/field flex min-w-0 w-full gap-2 data-[invalid=true]:text-destructive',
   {
     variants: {
       orientation: {
