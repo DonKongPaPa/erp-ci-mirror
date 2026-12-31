@@ -88,6 +88,11 @@ async function makeOnlineWorkOrder(
   const issued = await admin.fetch(`/internal-production-orders/${orderId}/issue`, write());
   expect(issued.status, `下达失败：${await issued.clone().text()}`).toBe(200);
   const workOrderId = String(((await issued.clone().json() as Row).workOrderIds as string[])[0]);
+  // R-155 S2 起 0 工序工单不能上线，夹具先补一道工序再上线。
+  await connection.query.insertInto('work_order_operations').values({
+    id: randomUUID(), workOrderId, operationId: randomUUID(), stepNo: 0, planQty: 100,
+    status: 'issued',
+  }).execute();
   expect((await admin.fetch(`/work-orders/${workOrderId}/online`, write())).status).toBe(200);
   return workOrderId;
 }

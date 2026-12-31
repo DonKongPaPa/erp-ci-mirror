@@ -116,6 +116,11 @@ async function makeOnlineWorkOrder(
   const issued = await admin.fetch(`/internal-production-orders/${orderId}/issue`, write());
   expect(issued.status, `下达失败：${await issued.clone().text()}`).toBe(200);
   const workOrderId = ((await jsonOf(issued)).workOrderIds as string[])[0]!;
+  // R-155 S2 起 0 工序工单不能上线，夹具先补一道工序再上线。
+  await connection.query.insertInto('work_order_operations').values({
+    id: randomUUID(), workOrderId, operationId: randomUUID(), stepNo: 0, planQty: 100,
+    status: 'issued',
+  }).execute();
   expect((await admin.fetch(`/work-orders/${workOrderId}/online`, write())).status).toBe(200);
   return { workOrderId, departmentId, productionUserId };
 }
@@ -147,19 +152,21 @@ test('R-020 加片三：建单按锁版 BOM 带计划量；issued 被拒；超�
   const warehouseId = await makeWarehouse(admin);
   const { workOrderId } = await makeOnlineWorkOrder(admin, connection, productId);
 
+  // R-155 S3（R12Q-08 默认「乘」）：计划消耗量 = BOM 单耗 10 × 工单计划数 100。
   const first = await createIssue(admin, workOrderId, warehouseId, materialId, 6);
-  expect((first.lines as Row[])[0]?.plannedQty).toBe(10);
+  expect((first.lines as Row[])[0]?.plannedQty).toBe(1000);
   expect((first.lines as Row[])[0]?.overIssued).toBe(false);
   expect(Object.keys(((first.lines as Row[])[0] as Row).item as Row).sort()).toEqual(
     ['code', 'id', 'name', 'spec', 'unitCode'],
   );
-  const second = await createIssue(admin, workOrderId, warehouseId, materialId, 5);
+  // 累计 6 + 995 = 1001 > 1000：服务端不拦，只标记超耗。
+  const second = await createIssue(admin, workOrderId, warehouseId, materialId, 995);
   expect((second.lines as Row[])[0]?.overIssued).toBe(true);
 
   const explode = await admin.fetch(`/boms/explode?productId=${productId}&asOf=2026-03-01&levels=1`);
   expect(explode.status).toBe(200);
   const totals = ((await jsonOf(explode)).totals as Row[]).find((row) => row.itemId === materialId);
-  expect(totals?.qty, '缺料查询仍按计划量 10 冲减，不按 11').toBe(10);
+  expect(totals?.qty, '缺料查询仍按单耗 10 展开，不按实领 1001').toBe(10);
 
   const bad = await admin.fetch('/production-issues', write({
     workOrderId, warehouseId,
@@ -323,7 +330,10 @@ test('R-020 加片三：改草稿重查工单状态并重算占用（5 改 6，�
     lines: [{ itemId: materialId, qty: 6 }],
   }, 'PATCH'));
   expect(changed.status, `改草稿失败：${await changed.clone().text()}`).toBe(200);
-  expect(((await jsonOf(changed)).lines as Row[])[0]?.qty).toBe(6);
+  const changedBody = await jsonOf(changed);
+  expect((changedBody.lines as Row[])[0]?.qty).toBe(6);
+  // 更新路径同样按工单计划数重算计划消耗量：BOM 单耗 10 × 工单计划数 100。
+  expect((changedBody.lines as Row[])[0]?.plannedQty).toBe(1000);
   expect(await service.occupiedOf(materialId, warehouseId), '占用按新行重算').toBe(6);
 
   const knex = await connection.client<Knex>();

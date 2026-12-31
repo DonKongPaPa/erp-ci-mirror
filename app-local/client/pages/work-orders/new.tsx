@@ -16,6 +16,7 @@ import { personSelectLabels } from '#components/erp/select-labels';
 import { FormRoute } from '#components/erp/form-route';
 import { NumberField } from '#components/erp/number-field';
 import { useOptionPage } from '#components/erp/options';
+import { Alert, AlertDescription } from '#components/ui/alert';
 import { Input } from '#components/ui/input';
 import {
   Select,
@@ -486,6 +487,17 @@ export default function WorkOrderNewPage(): ReactElement {
                   )}
                 </FormField>
               </FormGrid>
+              {values.productId !== '' &&
+              !routes.loading &&
+              routes.error === undefined &&
+              routes.items !== undefined &&
+              matchedRoutes.length === 0 ? (
+                <Alert variant='destructive'>
+                  <AlertDescription>
+                    {t('workOrders.warnings.noMatchingRoute')}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
               {steps.length > 0 ? (
                 <div className='flex flex-col gap-3'>
                   <h3 className='text-sm font-medium'>

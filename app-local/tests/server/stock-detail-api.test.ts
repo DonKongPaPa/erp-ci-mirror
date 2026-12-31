@@ -222,6 +222,12 @@ test('库存明细查询：未完工工单计入生产占用与在产；完工�
   const issued = await admin.fetch(`/internal-production-orders/${orderId}/issue`, write());
   expect(issued.status, `下达失败：${await issued.clone().text()}`).toBe(200);
   const workOrderId = ((await jsonOf(issued)).workOrderIds as string[])[0]!;
+  // R-155 S2 起 0 工序工单不能上线，先在夹具里补一道工序再上线。
+  const knex = await connection.client<Knex>();
+  await knex('work_order_operations').insert({
+    id: randomUUID(), work_order_id: workOrderId, operation_id: randomUUID(),
+    step_no: 1, plan_qty: 100, good_qty: 100, bad_qty: 0, reopen_count: 0, status: 'online',
+  });
   expect((await admin.fetch(`/work-orders/${workOrderId}/online`, write())).status).toBe(200);
 
   // 应领 100 × 10 = 1000，已领 400 → 生产占用 600；在产 = 计划 100 − 已入库 0。
@@ -238,11 +244,6 @@ test('库存明细查询：未完工工单计入生产占用与在产；完工�
   expect(productRow.qty).toBe(0);
 
   // 完工入库 100 后在产归 0；工单完工（不再是未完工）后生产占用归 0。
-  const knex = await connection.client<Knex>();
-  await knex('work_order_operations').insert({
-    id: randomUUID(), work_order_id: workOrderId, operation_id: randomUUID(),
-    step_no: 1, plan_qty: 100, good_qty: 100, bad_qty: 0, reopen_count: 0, status: 'online',
-  });
   const receipt = await admin.fetch('/stock-docs', write({
     docType: 'in', reason: 'production_receipt', workOrderId,
     lines: [{ itemId: product, warehouseId, qty: 100 }],
@@ -336,11 +337,12 @@ test('库存明细查询：工单下别的产品的完工入库不算在产', as
   const issued = await admin.fetch(`/internal-production-orders/${orderId}/issue`, write());
   expect(issued.status, `下达失败：${await issued.clone().text()}`).toBe(200);
   const workOrderId = ((await jsonOf(issued)).workOrderIds as string[])[0]!;
-  expect((await admin.fetch(`/work-orders/${workOrderId}/online`, write())).status).toBe(200);
+  // R-155 S2 起 0 工序工单不能上线，先在夹具里补一道工序再上线。
   await knex('work_order_operations').insert({
     id: randomUUID(), work_order_id: workOrderId, operation_id: randomUUID(),
     step_no: 1, plan_qty: 100, good_qty: 100, bad_qty: 0, reopen_count: 0, status: 'online',
   });
+  expect((await admin.fetch(`/work-orders/${workOrderId}/online`, write())).status).toBe(200);
 
   // 完工入库 100，但行上是别的产品：接口按工单累计良品判定，允许建；在产只扣本产品的入库。
   const receipt = await admin.fetch('/stock-docs', write({

@@ -199,6 +199,7 @@
       "tests/project/ci-mirror.test.ts",
       "tests/project/test-tiering.test.ts",
       "tests/project/gate-concurrency.test.ts",
+      "tests/project/gate-unit-sharding.test.ts",
       "tests/project/gate-db-tier-static.test.ts",
       "tests/project/gate-upstream-unit.test.ts",
       "tests/project/deploy-dist-configs.test.ts",

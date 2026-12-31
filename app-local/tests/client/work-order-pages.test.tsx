@@ -740,3 +740,150 @@ describe('R028-02 工单负责人下拉', () => {
     await waitFor(() => expect(personCalls().at(-1)?.query?.q).toBe('张'), WAIT);
   });
 });
+
+describe('R-155 S2 工单工序', () => {
+  it('手工建单选流程：工序行默认跟随计划数量，提交带 processRouteId 与 operations', async () => {
+    const user = userEvent.setup();
+    await renderAt('/work-orders/new', unrestricted);
+    await user.click(await screen.findByRole('combobox', { name: '建单方式' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: '手工建单' }, WAIT));
+    await user.click(await screen.findByRole('combobox', { name: '成品' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: /ITEM-1/u }, WAIT));
+    const qty = await screen.findByRole('textbox', { name: '计划数量' }, WAIT);
+    fireEvent.change(qty, { target: { value: '30' } });
+    await user.click(await screen.findByRole('combobox', { name: '工艺流程' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: /GY-0001/u }, WAIT));
+    const stepQty = await screen.findByRole('spinbutton', { name: /编造工序计划数量/u }, WAIT);
+    await waitFor(() => expect(stepQty).toHaveValue(30), WAIT);
+
+    await user.click(await screen.findByRole('button', { name: '保存' }, WAIT));
+    await waitFor(() => expect(writeCalls.length).toBeGreaterThan(0), WAIT);
+    const created = writeCalls.find((call) => call.path === 'work-orders' && call.method === 'POST');
+    expect(created, '应发出 POST /work-orders').toBeDefined();
+    expect(created!.json as Record<string, unknown>).toMatchObject({
+      productId: 'item1',
+      planQty: 30,
+      processRouteId: 'pr1',
+      operations: [{ operationId: 'op1', planQty: 30 }],
+    });
+  });
+
+  it('成品没有匹配的启用工艺流程时显示空态警告', async () => {
+    const answerBefore = answer;
+    answer = (call) => {
+      if (call.path === 'process-routes')
+        return PAGE({
+          ...PROCESS_ROUTE,
+          id: 'pr2',
+          docNo: 'GY-0002',
+          name: '别的成品的工艺流程',
+          productId: 'other-item',
+        });
+      return answerBefore(call);
+    };
+    try {
+      const user = userEvent.setup();
+      await renderAt('/work-orders/new', unrestricted);
+      await user.click(await screen.findByRole('combobox', { name: '销售订单' }, WAIT));
+      await user.click(await screen.findByRole('option', { name: /SO-0001/u }, WAIT));
+      await screen.findByText(/ITEM-1/u, {}, WAIT);
+      const warning = await screen.findByText(/没有启用且成品匹配的工艺流程/u, {}, WAIT);
+      expect(warning).toBeVisible();
+      expect(warning.textContent).toContain('也不能上线');
+    } finally {
+      answer = answerBefore;
+    }
+  });
+
+  it('有匹配流程时不显示空态警告（对照组）', async () => {
+    const user = userEvent.setup();
+    await renderAt('/work-orders/new', unrestricted);
+    await user.click(await screen.findByRole('combobox', { name: '销售订单' }, WAIT));
+    await user.click(await screen.findByRole('option', { name: /SO-0001/u }, WAIT));
+    await screen.findByText(/ITEM-1/u, {}, WAIT);
+    await user.click(await screen.findByRole('combobox', { name: '工艺流程' }, WAIT));
+    expect(await screen.findByRole('option', { name: /GY-0001/u }, WAIT)).toBeVisible();
+    expect(screen.queryByText(/没有启用且成品匹配的工艺流程/u)).toBeNull();
+  });
+
+  it('0 工序上线规则码映射成中文提示', () => {
+    const message = ruleMessage('WO_NO_OPERATIONS', zhText);
+    expect(message).toContain('工序');
+    expect(message).toContain('上线');
+    expect(message).not.toContain('WO_NO_OPERATIONS');
+  });
+
+  it('0 工序工单上线被拒后确认框保留并显示 role=alert 中文原因，状态不变', async () => {
+    const user = userEvent.setup();
+    detail = workOrder({ status: 'issued', operations: [] });
+    const answerBefore = answer;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'work-orders/wo1/online')
+        return Response.json(
+          {
+            error: {
+              reason: 'WO_NO_OPERATIONS',
+              message: 'Production rule violated: WO_NO_OPERATIONS',
+              localizedMessage: {
+                locale: 'zh-CN',
+                message: 'Production rule violated: WO_NO_OPERATIONS',
+              },
+            },
+          },
+          { status: 422 },
+        );
+      return answerBefore(call);
+    };
+    try {
+      await renderAt('/work-orders/wo1', unrestricted);
+      await screen.findAllByText('GD-0001', {}, WAIT);
+      await user.click(await screen.findByRole('button', { name: '上线' }, WAIT));
+      const dialog = await screen.findByRole('alertdialog', WAIT);
+      await user.click(
+        await within(dialog).findByRole('button', { name: '确认上线' }, WAIT),
+      );
+      const alert = await screen.findByRole('alert', {}, WAIT);
+      expect(alert).toBeVisible();
+      expect(alert.textContent).toContain(
+        '工单没有工序，不能上线；请重新建单并从工艺流程带出工序。',
+      );
+      expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+      expect(screen.queryByText('工单已上线')).not.toBeInTheDocument();
+      expect(screen.getAllByText('下达').length).toBeGreaterThan(0);
+      expect(screen.queryByText(/Production rule violated/u)).not.toBeInTheDocument();
+    } finally {
+      answer = answerBefore;
+    }
+  });
+
+  it('上线成功路径不受影响：关闭确认框、提示已上线并刷新为上线状态', async () => {
+    const user = userEvent.setup();
+    detail = workOrder({ status: 'issued' });
+    const answerBefore = answer;
+    answer = (call) => {
+      if (call.method === 'POST' && call.path === 'work-orders/wo1/online') {
+        detail = workOrder({ status: 'online' });
+        return detail;
+      }
+      return answerBefore(call);
+    };
+    try {
+      await renderAt('/work-orders/wo1', unrestricted);
+      await screen.findAllByText('GD-0001', {}, WAIT);
+      await user.click(await screen.findByRole('button', { name: '上线' }, WAIT));
+      const dialog = await screen.findByRole('alertdialog', WAIT);
+      await user.click(
+        await within(dialog).findByRole('button', { name: '确认上线' }, WAIT),
+      );
+      await waitFor(
+        () => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+        WAIT,
+      );
+      expect(await screen.findByText('工单已上线', {}, WAIT)).toBeVisible();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getAllByText('上线').length).toBeGreaterThan(0);
+    } finally {
+      answer = answerBefore;
+    }
+  });
+});

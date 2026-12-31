@@ -1869,6 +1869,13 @@ const appRoutes: AppClientRouteContribution = defineAppRoutes([
     path: '/internal-production-orders',
     children: [
       {
+        componentLoader: () => import('./pages/internal-production/new.js'),
+        name: 'internalProductionOrderNew',
+        path: 'new',
+        breadcrumb: { title: 'internalProduction.newTitle' },
+        presentation: { kind: 'child-page' },
+      },
+      {
         componentLoader: () => import('./pages/internal-production/detail.js'),
         name: 'internalProductionOrder',
         path: ':orderId',

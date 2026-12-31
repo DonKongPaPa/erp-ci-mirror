@@ -71,6 +71,7 @@ export interface WorkOrderOption {
   readonly productId: string;
   readonly product: Ref | null;
   readonly status: string;
+  readonly planQty: number;
   readonly demandDate: string | null;
   readonly lockedBom: { readonly bomId: string; readonly effectiveFrom: string } | null;
 }
@@ -178,6 +179,14 @@ export class ProductionMaterialsClient {
       path: `production-issues/${encodeURIComponent(id)}/void`,
       method: 'POST',
       json: { reason },
+    });
+  }
+
+  /** R-155 S3：过账由仓管做（POST /production-issues/:id/post，库存不足回 422）。 */
+  postIssue(id: string): Promise<IssueDoc> {
+    return this.api.request<IssueDoc>({
+      path: `production-issues/${encodeURIComponent(id)}/post`,
+      method: 'POST',
     });
   }
 

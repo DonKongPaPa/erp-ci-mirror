@@ -16,6 +16,7 @@ import {
 } from '#components/erp/document';
 import type { DetailField } from '#components/erp/detail';
 import { errorText } from '#components/erp/messages';
+import { PendingButton } from '#components/pending-button';
 import { Button } from '#components/ui/button';
 import { VoidReasonDialog } from '#components/erp/void-reason-dialog';
 
@@ -36,7 +37,7 @@ function qty(value: number, locale: string): ReactNode {
   return <span className='tabular-nums'>{formatNumber(value, locale, 2)}</span>;
 }
 
-/** 详情：单头与行、状态、作废（草稿且有动作），过账去库存单据页。 */
+/** 详情：单头与行、状态、过账与作废（草稿且有动作）；过账后生成出库单。 */
 export function IssueDetailPage(): ReactElement {
   const { t } = useTranslation();
   const { locale } = useLocale();
@@ -45,14 +46,33 @@ export function IssueDetailPage(): ReactElement {
   const id = useParams().issueId ?? '';
   const client = useMemo(() => new ProductionMaterialsClient(api), [api]);
   const view = useCan({ resource: ISSUE_RESOURCE, action: 'view' });
+  const posting = useCan({ resource: ISSUE_RESOURCE, action: 'post' });
   const voiding = useCan({ resource: ISSUE_RESOURCE, action: 'void' });
-  const canRead = view.can || voiding.can;
+  const canRead = view.can || posting.can || voiding.can;
   const load = useCallback(() => client.detailIssue(id), [client, id]);
   const record = useDoc<IssueDoc>(load, id, canRead);
   const doc = record.data;
   const [voidOpen, setVoidOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
+
+  /** R-155 S3：仓管过账——生成并过账 internal_use 出库单，库存按数量减少。 */
+  const runPost = async (): Promise<void> => {
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      const posted = await client.postIssue(id);
+      toaster.show({
+        type: 'success',
+        title: t('productionMaterials.toasts.issuePosted', { docNo: posted.docNo }),
+      });
+      record.reload();
+    } catch (cause) {
+      setActionError(errorHint(cause, t));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const runVoid = async (reason: string): Promise<void> => {
     setBusy(true);
@@ -136,16 +156,31 @@ export function IssueDetailPage(): ReactElement {
         }
         status={status}
         actions={
-          doc?.status === 'draft' && voiding.can ? (
-            <Button
-              variant='outline'
-              disabled={busy}
-              data-testid='issue-detail-void'
-              onClick={() => setVoidOpen(true)}
-            >
-              <ActionGlyph action='void' />
-              {t('productionMaterials.actions.void')}
-            </Button>
+          doc?.status === 'draft' && (posting.can || voiding.can) ? (
+            <>
+              {voiding.can ? (
+                <Button
+                  variant='outline'
+                  disabled={busy}
+                  data-testid='issue-detail-void'
+                  onClick={() => setVoidOpen(true)}
+                >
+                  <ActionGlyph action='void' />
+                  {t('productionMaterials.actions.void')}
+                </Button>
+              ) : null}
+              {posting.can ? (
+                <PendingButton
+                  type='button'
+                  busy={busy}
+                  action='post'
+                  data-testid='issue-detail-post'
+                  onClick={() => void runPost()}
+                >
+                  {t('productionMaterials.actions.post')}
+                </PendingButton>
+              ) : null}
+            </>
           ) : undefined
         }
       >

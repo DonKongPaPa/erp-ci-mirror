@@ -62,6 +62,7 @@ const viewer: AuthorizationSnapshot = {
   permissions: [permission('workOrders', ['view'])],
 };
 
+const blockerText = (code: string): string => zhText(`workOrders.fqcReceipt.blockers.${code}`);
 const workOrder = (fqcReceipt: Record<string, unknown>) => ({
   id: 'wo1',
   docNo: 'GD-0001',
@@ -127,7 +128,7 @@ beforeEach(() => {
   api.mockClear();
   getSession.mockClear();
   writes = [];
-  detail = workOrder({ ready: true, lastGoodQty: 80, inspections: [], receipts: [] });
+  detail = workOrder({ ready: true, blockers: [], lastGoodQty: 80, inspections: [], receipts: [] });
   answer = (call: ApiCall) => {
     if (call.method !== 'GET') {
       writes.push(call);
@@ -195,6 +196,7 @@ describe('工单详情完工检验并入库', () => {
   it('未满足条件时不出现按钮；已有检验与入库时显示链接', async () => {
     detail = workOrder({
       ready: false,
+      blockers: ['WO_ALREADY_INSPECTED', 'WO_HAS_RECEIPT_DOC'],
       lastGoodQty: 80,
       inspections: [{ id: 'ins1', docNo: 'JY-FQC-0001', status: 'passed', verdict: 'pass' }],
       receipts: [{ id: 'sd1', docNo: 'RK-0001', status: 'posted' }],
@@ -210,12 +212,15 @@ describe('工单详情完工检验并入库', () => {
     expect(receiptLink).toHaveAttribute('href', '/inbound-orders/sd1');
   });
 
-  it('没有 workOrders.fqcAndReceive 的会话看不到按钮', async () => {
+  it('没有 workOrders.fqcAndReceive 的会话看不到按钮，但显示权限说明', async () => {
     await renderAt('/work-orders/wo1', viewer);
     await screen.findAllByText('GD-0001', {}, WAIT);
     expect(
       screen.queryByRole('button', { name: zhText('workOrders.fqcReceipt.action') }),
     ).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(zhText('workOrders.fqcReceipt.noPermission'), {}, WAIT),
+    ).toBeVisible();
   });
 
   it('旧的检验单创建与入库过账权限组合不再显示按钮，只认 fqcAndReceive', async () => {
@@ -234,9 +239,10 @@ describe('工单详情完工检验并入库', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('旧路已部分入库时说明这批已经入过库，不只是藏起按钮', async () => {
+  it('已有未作废的入库单时列出缺项码，不只是藏起按钮', async () => {
     detail = workOrder({
       ready: false,
+      blockers: ['WO_HAS_RECEIPT_DOC'],
       lastGoodQty: 80,
       inspections: [],
       receipts: [{ id: 'sd1', docNo: 'RK-0001', status: 'posted' }],
@@ -247,7 +253,60 @@ describe('工单详情完工检验并入库', () => {
       screen.queryByRole('button', { name: zhText('workOrders.fqcReceipt.action') }),
     ).not.toBeInTheDocument();
     expect(
-      await screen.findByText(zhText('workOrders.fqcReceipt.alreadyReceived'), {}, WAIT),
+      await screen.findByText(blockerText('WO_HAS_RECEIPT_DOC'), {}, WAIT),
     ).toBeVisible();
+    expect(screen.queryByText('WO_HAS_RECEIPT_DOC')).not.toBeInTheDocument();
+  });
+
+  it('缺项且没有关联单据时区块不消失，按固定顺序逐条列出缺项且不显示按钮', async () => {
+    detail = workOrder({
+      ready: false,
+      blockers: ['WO_NO_OPERATIONS', 'WO_NO_GOOD_QTY', 'WO_NO_POSTED_REPORT'],
+      lastGoodQty: 0,
+      inspections: [],
+      receipts: [],
+    });
+    await renderAt('/work-orders/wo1', full);
+    await screen.findAllByText('GD-0001', {}, WAIT);
+    const heading = await screen.findByRole(
+      'heading',
+      { name: zhText('workOrders.fqcReceipt.title') },
+      WAIT,
+    );
+    const section = heading.closest('section');
+    expect(section).not.toBeNull();
+    const statuses = within(section as HTMLElement).getAllByRole('status');
+    expect(statuses.map((one) => one.textContent)).toEqual([
+      blockerText('WO_NO_OPERATIONS'),
+      blockerText('WO_NO_GOOD_QTY'),
+      blockerText('WO_NO_POSTED_REPORT'),
+    ]);
+    for (const code of ['WO_NO_OPERATIONS', 'WO_NO_GOOD_QTY', 'WO_NO_POSTED_REPORT']) {
+      expect(statuses.some((one) => one.textContent?.includes(code))).toBe(false);
+    }
+    expect(
+      screen.queryByRole('button', { name: zhText('workOrders.fqcReceipt.action') }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('缺项时没有权限也照常列出缺项，不显示权限说明', async () => {
+    detail = workOrder({
+      ready: false,
+      blockers: ['WO_NO_OPERATIONS', 'WO_NO_GOOD_QTY', 'WO_NO_POSTED_REPORT'],
+      lastGoodQty: 0,
+      inspections: [],
+      receipts: [],
+    });
+    await renderAt('/work-orders/wo1', viewer);
+    await screen.findAllByText('GD-0001', {}, WAIT);
+    expect(
+      await screen.findByText(blockerText('WO_NO_OPERATIONS'), {}, WAIT),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(zhText('workOrders.fqcReceipt.noPermission')),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: zhText('workOrders.fqcReceipt.action') }),
+    ).not.toBeInTheDocument();
   });
 });

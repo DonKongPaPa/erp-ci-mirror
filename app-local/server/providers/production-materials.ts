@@ -16,7 +16,7 @@ import type { Knex } from 'knex';
 import { recordOperation, type OperationLogInput } from '../helpers/record-operation.js';
 
 import { bomExploderToken, type BomExploder } from './bom-explode.js';
-import { BomRuleError } from './boms.js';
+import { BomRuleError, round4 } from './boms.js';
 import { CODE_PREFIXES, codeServiceToken, type CodeService } from './codes.js';
 import {
   stockMutationsToken,
@@ -301,6 +301,8 @@ export class DatabaseProductionMaterialsService
       effectiveQty: number;
     }[] = [];
     try {
+      // R-155 S3（R12Q-08 默认「乘」）：单台展开后按工单计划数乘开，计划消耗量 = 单耗 × planQty。
+      const planQty = num(workOrder.plan_qty);
       const exploded = await this.bomExploder.explode(
         String(workOrder.product_id),
         iso(workOrder.demand_date) ?? today(),
@@ -310,7 +312,7 @@ export class DatabaseProductionMaterialsService
       matched = exploded.nodes.map((node) => ({
         nodeId: node.nodeId,
         itemId: node.itemId,
-        effectiveQty: node.effectiveQty,
+        effectiveQty: round4(node.effectiveQty * planQty),
       }));
     } catch (error) {
       if (error instanceof BomRuleError && error.code === 'not-effective') {

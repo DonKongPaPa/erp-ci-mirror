@@ -3962,6 +3962,7 @@ const enUS = {
     productUnits: {
       title: 'Product unit codes',
       hint: 'After choosing a work order, scan or type each code. One code means one piece, so the code count must equal the total quantity.',
+      workOrderRequired: 'Unit codes cannot be entered without a work order. Choose a work order (with FQC) first.',
       scanLabel: 'Product unit code (scan or type)',
       placeholder: 'Scan or type a unit code',
       action: 'Add code',
@@ -6947,22 +6948,30 @@ const enUS = {
     description:
       'Issue an internal production order into work orders; once every work order is completed, mark production complete.',
     detailTitle: 'Internal production order detail',
+    newTitle: 'New internal production order',
+    newDescription:
+      'Fill in the department, production user and lines; save as a draft, then choose a process route for each product line when issuing.',
     empty: 'No internal production orders yet.',
     actionsFor: 'Actions for {{name}}',
     actions: {
+      new: 'New internal production order',
       issue: 'Issue',
       complete: 'Production complete',
       issueMaterial: 'Issue materials',
       returnMaterial: 'Return materials',
       receipt: 'Finished-goods receipt',
       openWorkOrder: 'Open work order',
+      addLine: 'Add line',
+      removeLine: 'Remove line',
     },
     status: { draft: 'Draft', issued: 'Issued', completed: 'Completed' },
     filters: { status: 'Status' },
     fields: {
       docNo: 'Document no.',
       demandDate: 'Demand date',
+      productionDepartment: 'Production department',
       productionUser: 'Production user',
+      salesOrder: 'Sales order',
       status: 'Status',
       remark: 'Remark',
       createdAt: 'Created at',
@@ -6970,6 +6979,7 @@ const enUS = {
       item: 'Item',
       plannedQty: 'Planned qty',
       note: 'Note',
+      lineNote: 'Line note',
     },
     sections: {
       header: 'Header',
@@ -6981,7 +6991,20 @@ const enUS = {
     linesEmpty: 'This internal production order has no lines yet.',
     workOrdersEmpty: 'No work orders have been issued yet.',
     issueHint:
-      'Issuing creates work orders from the product lines and locks the BOM version; materials and receipts open after that.',
+      'Issuing creates work orders from the product lines and locks the BOM version; a selected process route generates its operations by step, while no route leaves 0 operations and blocks going online; materials and receipts open after that.',
+    permissions: {
+      noOptions:
+        'This role cannot read department and person options, so an internal production order cannot be created here; ask planning to create it.',
+    },
+    issueDialog: {
+      title: 'Issue internal production order {{docNo}}',
+      description:
+        'Choose a process route for each product line; issuing generates operations from the route steps.',
+      processRoute: 'Process route',
+      noRouteOption: 'No process route',
+      noRouteWarning:
+        'No process route is selected for this product; the issued work order will have 0 operations and cannot go online.',
+    },
     confirm: {
       issue: 'Issue internal production order {{docNo}}?',
       complete: 'Mark internal production order {{docNo}} as production complete?',
@@ -6989,6 +7012,7 @@ const enUS = {
         'The change is written immediately; production completion requires every work order to be completed and cannot be undone.',
     },
     toasts: {
+      created: 'Internal production order created',
       issued: 'Issued {{count}} work order(s)',
       completed: 'Internal production order completed',
     },
@@ -7057,10 +7081,22 @@ const enUS = {
       receipts: 'Production receipts',
       done: 'Created the final inspection and posted the production receipt',
       warehouseLoadFailed: 'Failed to load warehouses.',
-      alreadyReceived:
-        'This batch already has a production receipt; the one-step entry only handles an unreceived batch. Receive the remainder from the receipt page.',
-      alreadyInspected:
-        'This work order already has an inspection; finish it first and then receive from the inspection page.',
+      blockers: {
+        WO_NOT_ONLINE:
+          'The work order is neither online nor completed, so final inspection and receive cannot start.',
+        WO_NO_OPERATIONS:
+          'This work order has no operation lines, so final inspection and receive cannot start.',
+        WO_NO_GOOD_QTY:
+          'The last operation has no accumulated good quantity, so final inspection and receive cannot start.',
+        WO_NO_POSTED_REPORT:
+          'The last operation has no posted work report, so final inspection and receive cannot start.',
+        WO_ALREADY_INSPECTED:
+          'This work order already has a final inspection that is not void; continue from that inspection.',
+        WO_HAS_RECEIPT_DOC:
+          'This work order already has a production receipt that is not void; open the receipt to view it.',
+      },
+      noPermission:
+        'You do not have the final inspection and receive action permission, so the one-step entry is unavailable.',
     },
     // R-070 加片二：工单详情的 IPQC 区块，判定 fail 只记录不阻断。
     ipqc: {
@@ -7110,6 +7146,10 @@ const enUS = {
     },
     sections: { header: 'Details', operations: 'Operations' },
     mode: { sales: 'From a sales order', manual: 'Create manually' },
+    warnings: {
+      noMatchingRoute:
+        'No active process route matches this product. The work order will have no operations and cannot go online; maintain a process route for this product first.',
+    },
     confirm: {
       online: 'Start work order {{docNo}}?',
       complete: 'Complete work order {{docNo}}?',
@@ -7136,6 +7176,8 @@ const enUS = {
       WORK_ORDER_NOT_COPYABLE: 'A closed work order cannot be copied',
       INTERNAL_ORDER_NOT_COMPLETED:
         'Some work orders under this internal production order are not completed',
+      WO_NO_OPERATIONS:
+        'A work order without operations cannot go online; create a new work order with operations from a process route.',
     },
     errors: {
       generic: 'The action was rejected. Check your input and try again.',
@@ -7413,7 +7455,7 @@ const enUS = {
   productionMaterials: {
     status: { draft: 'Draft', posted: 'Posted', void: 'Void' },
     statusBar: {
-      draft: 'Draft — the warehouse keeper posts this document in the stock document page.',
+      draft: 'Draft — waiting for the warehouse keeper to post.',
       posted: 'Posted — the stock movement has been recorded.',
       void: 'Void — this document no longer takes part in stock or occupancy.',
     },
@@ -7456,6 +7498,7 @@ const enUS = {
       newIssue: 'New issue',
       newReturn: 'New return',
       save: 'Save draft',
+      post: 'Post',
       void: 'Void',
       confirmVoid: 'Confirm void',
       addLine: 'Add line',
@@ -7472,9 +7515,9 @@ const enUS = {
     },
     hints: {
       issueLines: '{{count}} issue line(s) — planned quantity and issued so far come from the server.',
-      overIssue: 'The cumulative issued quantity exceeds the plan. This is allowed and marked as over-issued.',
+      overIssue: 'The cumulative issued quantity exceeds the planned consumption; it will be marked as over-issued when saved.',
       takerDepartment: 'Derived by the server from the work order; not sent in the request.',
-      destination: 'To post this document, go to the stock document page:',
+      destination: 'Stock documents created by posting can be viewed on the stock document page:',
     },
     description: {
       issue: 'Issue materials against a work order; only online or completed work orders can be selected.',
@@ -7521,6 +7564,7 @@ const enUS = {
     toasts: {
       issueCreated: 'Draft issue created',
       returnCreated: 'Draft return created',
+      issuePosted: 'Issue {{docNo}} posted',
       issueVoided: 'Issue voided',
       returnVoided: 'Return voided',
     },

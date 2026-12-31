@@ -781,8 +781,13 @@ function StockDocForm({
 
   const validateForSubmit = (): FieldErrors => {
     let found = validateDocForm(values, t);
-    // 码数必须等于本次入库明细数量合计：不等就不发请求，并在扫码块说明原因。
-    if (def.kind === 'in' && values.reason === 'production_receipt' && canPickUnit) {
+    // R-155 S4：只在表单里已经录了单台码时校验码数 = 明细合计；不带码就不带键，
+    // 服务端不校验单台码（与服务端口径一致）。
+    if (
+      def.kind === 'in' &&
+      values.reason === 'production_receipt' &&
+      values.productUnitCodes.length > 0
+    ) {
       const total = values.lines.reduce(
         (sum, line) => sum + (parseQty(line.qty) ?? 0),
         0,
@@ -1746,63 +1751,62 @@ function StockDocForm({
               <p className='text-sm text-muted-foreground'>
                 {t('stockDocs.productUnits.hint')}
               </p>
-              {values.workOrderId === '' ? (
-                <p role='status' className='text-sm text-muted-foreground'>
-                  {t('stockDocs.productUnits.hint')}
-                </p>
-              ) : (
-                <div
-                  id={`${formId}-productUnitCodes`}
-                  tabIndex={-1}
-                  className='flex flex-col gap-2'
-                >
-                  <ScanField
-                    label={t('stockDocs.productUnits.scanLabel')}
-                    placeholder={t('stockDocs.productUnits.placeholder')}
-                    actionLabel={t('stockDocs.productUnits.action')}
-                    disabled={busy}
-                    onCode={addUnitCode}
-                  />
-                  {errors.productUnitCodes ? (
-                    <p role='alert' className='text-sm text-destructive'>
-                      {errors.productUnitCodes}
-                    </p>
-                  ) : null}
-                  {values.productUnitCodes.length === 0 ? (
-                    <p role='status' className='text-sm text-muted-foreground'>
-                      {t('stockDocs.productUnits.empty')}
-                    </p>
-                  ) : (
-                    <ul className='flex flex-wrap gap-2'>
-                      {values.productUnitCodes.map((code) => (
-                        <li
-                          key={code}
-                          className='flex items-center gap-2 rounded-lg border border-border px-3 py-1 text-sm'
-                        >
-                          <span className='tabular-nums'>{code}</span>
-                          <Button
-                            type='button'
-                            variant='ghost'
-                            size='sm'
-                            disabled={busy}
-                            aria-label={t('stockDocs.productUnits.remove', {
-                              code,
-                            })}
-                            onClick={() => removeUnitCode(code)}
-                          >
-                            <XIcon aria-hidden='true' />
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <p className='text-sm text-muted-foreground'>
-                    {t('stockDocs.productUnits.count', {
-                      count: values.productUnitCodes.length,
-                    })}
+              <div
+                id={`${formId}-productUnitCodes`}
+                tabIndex={-1}
+                className='flex flex-col gap-2'
+              >
+                <ScanField
+                  label={t('stockDocs.productUnits.scanLabel')}
+                  placeholder={t('stockDocs.productUnits.placeholder')}
+                  actionLabel={t('stockDocs.productUnits.action')}
+                  disabled={busy || values.workOrderId === ''}
+                  onCode={addUnitCode}
+                />
+                {values.workOrderId === '' ? (
+                  <p role='status' className='text-sm text-muted-foreground'>
+                    {t('stockDocs.productUnits.workOrderRequired')}
                   </p>
-                </div>
-              )}
+                ) : null}
+                {errors.productUnitCodes ? (
+                  <p role='alert' className='text-sm text-destructive'>
+                    {errors.productUnitCodes}
+                  </p>
+                ) : null}
+                {values.productUnitCodes.length === 0 ? (
+                  <p role='status' className='text-sm text-muted-foreground'>
+                    {t('stockDocs.productUnits.empty')}
+                  </p>
+                ) : (
+                  <ul className='flex flex-wrap gap-2'>
+                    {values.productUnitCodes.map((code) => (
+                      <li
+                        key={code}
+                        className='flex items-center gap-2 rounded-lg border border-border px-3 py-1 text-sm'
+                      >
+                        <span className='tabular-nums'>{code}</span>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          disabled={busy}
+                          aria-label={t('stockDocs.productUnits.remove', {
+                            code,
+                          })}
+                          onClick={() => removeUnitCode(code)}
+                        >
+                          <XIcon aria-hidden='true' />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className='text-sm text-muted-foreground'>
+                  {t('stockDocs.productUnits.count', {
+                    count: values.productUnitCodes.length,
+                  })}
+                </p>
+              </div>
             </div>
           </DocumentSection>
         ) : null}

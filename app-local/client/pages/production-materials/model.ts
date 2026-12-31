@@ -74,8 +74,7 @@ export function validateIssueForm(values: IssueFormValues, t: Translate): FieldE
     if (!line.qty.trim()) errors[`qty-${line.key}`] = t('erp.form.required');
     else if (parseQty(line.qty) === undefined)
       errors[`qty-${line.key}`] = t('productionMaterials.errors.qtyInvalid');
-    if (line.issuedQty + (parseQty(line.qty) ?? 0) > line.plannedQty)
-      errors[`qty-${line.key}`] = t('productionMaterials.errors.qtyExceed');
+    // 超耗不在前端拦截：与服务端一致，超过计划消耗量由服务端标记 over_issued。
     if ([...(line.note ?? '').trim()].length > MAX.note)
       errors[`note-${line.key}`] = t('productionMaterials.errors.noteTooLong');
   }

@@ -61,6 +61,7 @@ const RULE_STATUS: Readonly<
   'owner-inactive': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'not-copyable': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
   'internal-not-completed': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
+  'no-operations': { status: 'FAILED_PRECONDITION', httpStatus: 422 },
 };
 const RULE_REASON: Readonly<Record<ProductionRuleCode, string>> = {
   'not-found': 'WO_NOT_FOUND',
@@ -72,6 +73,7 @@ const RULE_REASON: Readonly<Record<ProductionRuleCode, string>> = {
   'owner-inactive': 'WO_INVALID_INPUT',
   'not-copyable': 'WORK_ORDER_NOT_COPYABLE',
   'internal-not-completed': 'INTERNAL_ORDER_NOT_COMPLETED',
+  'no-operations': 'WO_NO_OPERATIONS',
 };
 
 function apiError(
@@ -200,6 +202,23 @@ export const CreateInternalBody = z.object({
   lines: z.array(InternalLineBody),
 });
 export const UpdateInternalBody = CreateInternalBody.partial().passthrough();
+const IssueOperationBody = z.object({
+  operationId: z.string().min(1).max(64),
+  planQty: z.number(),
+});
+const IssueRouteBody = z.object({
+  processRouteId: optionalId.nullable(),
+  operations: z.array(IssueOperationBody).optional(),
+});
+/** R-155 S2：下达可选带工艺流程与工序；S5 增加按成品映射 routesByItemId。空 body 仍合法，所以不进 apiValidator。 */
+export const IssueInternalBody = z.object({
+  processRouteId: optionalId.nullable(),
+  operations: z.array(IssueOperationBody).optional(),
+  routesByItemId: z.record(
+    z.string().min(1).max(64),
+    IssueRouteBody,
+  ).optional(),
+});
 export const CreateWorkOrderBody = z.object({
   productId: z.string().min(1).max(64),
   planQty: z.number(),
@@ -359,17 +378,33 @@ export const apiRoutes: AppApiRouteContribution<Application> = defineApiRoutes((
     describeRoute({
       tags: ['MES internal production orders'],
       summary: 'Issue an internal production order into work orders (locks BOM version)',
+      description:
+        'Optionally carries processRouteId and operations[{operationId, planQty}], or routesByItemId[itemId] = { processRouteId?, operations? } per product line, to bring in workflow operations; validation reuses the POST /work-orders rules.',
       operationId: 'issueInternalProductionOrder',
       responses: {
         '200': objectResponse(z.object({ workOrderIds: z.array(z.string()) }), 'The issued work orders'),
+        '400': apiErrorResponse(400),
         '401': apiErrorResponse(401), '403': apiErrorResponse(403),
         '404': apiErrorResponse(404), '422': unprocessable, '500': apiErrorResponse(500),
       },
     }),
     async (context) => {
       await authorize(context, 'internalProductionOrders', 'issue');
+      const raw: unknown = await context.req.json().catch(() => undefined);
+      const parsed = IssueInternalBody.safeParse(raw ?? {});
+      if (!parsed.success) {
+        // 空 body 合法所以不走 apiValidator；形状不对时按框架同款 INVALID_INPUT 回 400。
+        throw new ApiError({
+          status: 'INVALID_ARGUMENT',
+          reason: 'INVALID_INPUT',
+          domain: 'app',
+          message: 'The issue body accepts processRouteId, operations[{operationId, planQty}] and routesByItemId[itemId] = { processRouteId?, operations? }.',
+        });
+      }
       const result = await withMappedErrors(context, () =>
-        orders.issueInternal(context.req.param('id'), actorOf(context), requestIdOf(context)));
+        orders.issueInternal(
+          context.req.param('id'), actorOf(context), requestIdOf(context), parsed.data,
+        ));
       return context.json(result);
     },
   );

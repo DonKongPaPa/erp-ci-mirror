@@ -39,6 +39,7 @@ interface WarehouseOption {
  * R-099：工单详情的完工检验与入库区块。
  * 只在「末道工序已报工过账、还没入库、还没检验」时可点「完工检验并入库」；
  * 做完后列出关联的 FQC 检验单与生产入库单链接。
+ * R-155 S6：区块在详情带摘要时始终渲染；不能操作时逐条列出缺项码（只读信息，权限仍由服务端守）。
  */
 export function WorkOrderFqcReceiptBlock({
   workOrder,
@@ -72,9 +73,7 @@ export function WorkOrderFqcReceiptBlock({
     .map((one) => ({ value: one.id, label: one.name }));
   const summary = workOrder.fqcReceipt;
   if (summary === undefined) return null;
-  const canAct = summary.ready && fqcAndReceive.can;
-  const hasLinks = summary.inspections.length > 0 || summary.receipts.length > 0;
-  if (!canAct && !hasLinks) return null;
+  const canAct = summary.ready && summary.blockers.length === 0 && fqcAndReceive.can;
 
   const submit = async (): Promise<void> => {
     if (busy || warehouseId === '') return;
@@ -136,14 +135,18 @@ export function WorkOrderFqcReceiptBlock({
               </ul>
             </div>
           ) : null}
-          {!canAct && summary.receipts.length > 0 ? (
-            <p className='text-sm text-muted-foreground'>
-              {t('workOrders.fqcReceipt.alreadyReceived')}
-            </p>
+          {summary.blockers.length > 0 ? (
+            <div className='flex flex-col gap-1'>
+              {summary.blockers.map((code) => (
+                <p key={code} role='status' className='text-sm text-muted-foreground'>
+                  {t(`workOrders.fqcReceipt.blockers.${code}`)}
+                </p>
+              ))}
+            </div>
           ) : null}
-          {!canAct && summary.receipts.length === 0 && summary.inspections.length > 0 ? (
-            <p className='text-sm text-muted-foreground'>
-              {t('workOrders.fqcReceipt.alreadyInspected')}
+          {summary.blockers.length === 0 && !fqcAndReceive.isPending && !fqcAndReceive.can ? (
+            <p role='status' className='text-sm text-muted-foreground'>
+              {t('workOrders.fqcReceipt.noPermission')}
             </p>
           ) : null}
           {canAct ? (

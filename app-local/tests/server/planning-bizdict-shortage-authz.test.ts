@@ -268,7 +268,8 @@ test('反向断言：planning 仍无库存页、库存读写与价格成本授�
   const principal = authz.for({ principal: { type: 'user', id: planner.userId } });
   const forbidden = [
     ['page', 'stock', 'access'],
-    ['composite', 'inventory', 'warehouseView'],
+    // R-155 S3：planning 为了领料表单的仓库下拉拿到 inventory.warehouseView（只读仓库列表），
+    // 仍没有库存页、库存读写与成本价格授权；下面逐条保持不变。
     ['composite', 'inventory', 'stockView'],
     ['composite', 'inventory', 'stockWrite'],
     ['composite', 'inventory', 'stockPost'],

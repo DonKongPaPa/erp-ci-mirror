@@ -180,6 +180,10 @@ test('R-023 W3-4: 没有 priceView 的会话在报工详情里也拿不到工价
   const created = await admin.fetch('/work-orders', write({ productId, planQty: 10 }));
   expect(created.status, `建工单失败：${await created.clone().text()}`).toBe(201);
   const workOrderId = String((await jsonOf(created)).id);
+  await connection.query.insertInto('work_order_operations').values({
+    id: operationId, workOrderId, operationId: randomUUID(), stepNo: 1, planQty: 10,
+    status: 'online',
+  }).execute();
   expect((await shop.fetch(`/work-orders/${workOrderId}/online`, write())).status).toBe(200);
 
   const employeeUserId = shopUserId;
@@ -188,10 +192,6 @@ test('R-023 W3-4: 没有 priceView 的会话在报工详情里也拿不到工价
   await connection.query.insertInto('shifts').values({
     id: shiftId, title: '编造的班次', startMinute: 480, endMinute: 1080,
     active: true, sortOrder: 0, createdAt: new Date(), updatedAt: new Date(),
-  }).execute();
-  await connection.query.insertInto('work_order_operations').values({
-    id: operationId, workOrderId, operationId: randomUUID(), stepNo: 1, planQty: 10,
-    status: 'online',
   }).execute();
   const report = await shop.fetch('/work-reports', write({
     workOrderOperationId: operationId, shiftId, employeeUserId,

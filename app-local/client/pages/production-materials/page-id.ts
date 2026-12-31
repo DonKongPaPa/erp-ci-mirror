@@ -27,5 +27,5 @@ export const ISSUE_LIST_KEYS = [
 ] as const;
 export const RETURN_LIST_KEYS = ISSUE_LIST_KEYS;
 
-/** 过账由仓管在库存单据页做；详情只给出去向，不在这里放过账按钮。 */
+/** R-155 S3：仓管在领料单详情过账；过账后生成的库存单据在库存单据页查看。 */
 export const DOC_BASE = { in: '/inbound-orders', out: '/outbound-orders' } as const;

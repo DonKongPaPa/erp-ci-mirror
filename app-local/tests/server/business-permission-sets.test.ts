@@ -60,6 +60,11 @@ import { warehouseFqcAndReceiveGrant } from '../../database/main/seeds/202612230
 import {
   wechatGroupGrantsFor,
 } from '../../database/main/seeds/202612230005_seed_wechat_group_grants.js';
+import {
+  bomExplodeGrant as issueBomExplodeGrant,
+  inventoryWarehouseViewGrant as issueInventoryWarehouseViewGrant,
+  warehouseIssueViewGrant,
+} from '../../database/main/seeds/202612310001_seed_production_issue_grants.js';
 import { financePageGrants as expectedFinancePageGrants } from '../../database/main/seeds/202611280004_seed_finance_page_grants.js';
 import financeRequestGrantsSeed, {
   financeFinanceRequestGrant,
@@ -1079,6 +1084,13 @@ const SEED_ADDITIONS: Readonly<Record<string, RoleGrants>> = {
   '202612230005_seed_wechat_group_grants': {
     quality_manager: wechatGroupGrantsFor('quality_manager'),
     quality_inspector: wechatGroupGrantsFor('quality_inspector'),
+  },
+  // R-155 S3：领料走通补仓管 productionIssues.view、production/planning 的
+  // inventory.warehouseView 与 boms.explode；planning 的 explode 在 022 已有，期望只加 warehouseView。
+  '202612310001_seed_production_issue_grants': {
+    warehouse: [warehouseIssueViewGrant],
+    production: [issueInventoryWarehouseViewGrant, issueBomExplodeGrant],
+    planning: [issueInventoryWarehouseViewGrant],
   },
 };
 

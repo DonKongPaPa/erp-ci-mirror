@@ -150,8 +150,8 @@ export default function WorkOrderDetailPage(): ReactElement {
         setConfirm(undefined);
         record.reload();
       } catch (error) {
+        // 失败时保留确认框：错误以 role='alert' 渲染在框内，用户看得到被拒的原因，也能直接取消或重试。
         setActionError(workOrderErrorText(error, t));
-        setConfirm(undefined);
       } finally {
         setBusy(false);
       }

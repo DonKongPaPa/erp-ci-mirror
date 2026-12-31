@@ -11,7 +11,7 @@ import { apiClientToken } from '@nocobase/app-client';
 import { answerApi, renderWithApp, type ApiCall } from '@nocobase/app-testing/client';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveAppClientContributions } from '@nocobase/app-client/plugins';
@@ -48,6 +48,7 @@ const WORK_ORDER = {
   productId: 'p1',
   product: { id: 'p1', code: 'P-1', name: 'Sample product' },
   status: 'online',
+  planQty: 5,
   demandDate: '2026-11-29',
   lockedBom: { bomId: 'b1', docNo: 'BOM-1', version: '1', effectiveFrom: '2026-11-01', effectiveTo: null },
 };
@@ -113,6 +114,30 @@ const keeper: AuthorizationSnapshot = {
   unrestricted: false,
   permissions: [grant('productionIssues', ['void']), grant('materialReturns', ['void'])],
 };
+/** R-155 S3：仓管补 productionIssues.view 后进得了领料单页；过账动作仍是 post。 */
+const store: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    grant('productionIssues', ['view', 'post', 'void']),
+    grant('materialReturns', ['view', 'post', 'void']),
+    grant('workOrders', ['view', 'receiptView']),
+  ],
+};
+/** R-155 S3：production 角色补 warehouseView 与 explode 后的实际授权（领料表单依赖）。 */
+const productionRole: AuthorizationSnapshot = {
+  unrestricted: false,
+  permissions: [
+    grant('productionIssues', ['view', 'create', 'update']),
+    grant('materialReturns', ['view', 'create', 'update']),
+    grant('workOrders', ['view', 'operate']),
+    grant('workReports', ['view', 'create', 'post']),
+    grant('internalProductionOrders', ['view', 'create', 'update', 'issue']),
+    grant('mesSettings', ['view']),
+    grant('inventory', ['warehouseView']),
+    grant('boms', ['explode']),
+    grant('items', ['view']),
+  ],
+};
 const nobody: AuthorizationSnapshot = { unrestricted: false, permissions: [] };
 
 let permissions: AuthorizationSnapshot;
@@ -147,8 +172,17 @@ beforeEach(() => {
   };
 });
 
-async function renderAt(route: string, grants: AuthorizationSnapshot, locale = 'en-US') {
+async function renderAt(
+  route: string,
+  grants: AuthorizationSnapshot,
+  locale = 'en-US',
+  nestedIssues = false,
+) {
   permissions = grants;
+  function LocationProbe() {
+    const location = useLocation();
+    return <span data-testid='location'>{location.pathname}</span>;
+  }
   const issueModule = await import('../../client/pages/production-issue-docs/index.js');
   const issueNewModule = await import('../../client/pages/production-issue-docs/new.js');
   const issueDetailModule = await import('../../client/pages/production-issue-docs/detail.js');
@@ -157,10 +191,21 @@ async function renderAt(route: string, grants: AuthorizationSnapshot, locale = '
   const returnDetailModule = await import('../../client/pages/material-return-docs/detail.js');
   return renderWithApp(
     <AuthenticationProvider>
+      <LocationProbe />
       <Routes>
-        <Route path='/production-issue-docs' element={<issueModule.default />} />
-        <Route path='/production-issue-docs/new' element={<issueNewModule.default />} />
-        <Route path='/production-issue-docs/:issueId' element={<issueDetailModule.default />} />
+        {nestedIssues ? (
+          // 与 routes.ts 一致：新建与详情是挂在领料单列表下的子路由，相对导航 '../' 回到列表。
+          <Route path='/production-issue-docs' element={<issueModule.default />}>
+            <Route path='new' element={<issueNewModule.default />} />
+            <Route path=':issueId' element={<issueDetailModule.default />} />
+          </Route>
+        ) : (
+          <>
+            <Route path='/production-issue-docs' element={<issueModule.default />} />
+            <Route path='/production-issue-docs/new' element={<issueNewModule.default />} />
+            <Route path='/production-issue-docs/:issueId' element={<issueDetailModule.default />} />
+          </>
+        )}
         <Route path='/material-return-docs' element={<returnModule.default />} />
         <Route path='/material-return-docs/new' element={<returnNewModule.default />} />
         <Route path='/material-return-docs/:returnId' element={<returnDetailModule.default />} />
@@ -335,22 +380,116 @@ describe('R-020 工单领料 / 退料页面：新建', () => {
       issueDate: today(),
       warehouseId: 'w1',
       remark: '',
-      lines: [{ itemId: 'item1', plannedQty: 10, bomNodeId: 'n1', qty: 4, note: '' }],
+      // R-155 S3：计划消耗量 = BOM 单耗 10 × 工单计划数 5 = 50。
+      lines: [{ itemId: 'item1', plannedQty: 50, bomNodeId: 'n1', qty: 4, note: '' }],
     });
     // 只列 online / completed：两个请求都带 status，不会把 issued / closed 工单拉进来。
     const woCalls = api.mock.calls.filter((call) => call[0].path === 'work-orders');
     expect(woCalls.map((call) => String(call[0].query?.status ?? ''))).toEqual(['online', 'completed']);
   });
 
-  it('本次领料超过上限时，提交前就能看到超耗提示且不发请求', async () => {
+  it('R-155 S3：production 角色的领料表单能选仓库，计划消耗量按单耗 × 工单计划数带出', async () => {
     const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST production-issues': (call) => {
+        stored.body = call.json;
+        return issue({ id: 'issue9', docNo: 'LL-20261129-0009' });
+      },
+    };
+    await renderAt('/production-issue-docs/new', productionRole, 'zh-CN');
+    await user.click(await screen.findByRole('combobox', { name: zhCN.productionMaterials.fields.workOrder }, WAIT));
+    await user.click(await screen.findByRole('option', { name: /WO-20261129-0001/u }, WAIT));
+    // 计划消耗量不是 0.00：单耗 10 × 工单计划数 5。
+    expect(await screen.findByText('50.00', {}, WAIT)).toBeVisible();
+    await user.click(await screen.findByRole('combobox', { name: zhCN.productionMaterials.fields.warehouse }, WAIT));
+    const option = await screen.findByRole('option', { name: /Sample main warehouse/u }, WAIT);
+    expect(option).toBeVisible();
+    await user.click(option);
+    const qty = await screen.findByRole('textbox', { name: zhCN.productionMaterials.fields.thisQty }, WAIT);
+    fireEvent.change(qty, { target: { value: '4' } });
+    await user.click(await screen.findByRole('button', { name: zhCN.productionMaterials.actions.save }, WAIT));
+    await waitFor(() => expect(stored.body).toBeDefined(), WAIT);
+    expect(stored.body).toMatchObject({
+      workOrderId: 'wo1',
+      warehouseId: 'w1',
+      lines: [{ itemId: 'item1', plannedQty: 50, qty: 4 }],
+    });
+  });
+
+  it('R-155 S3：本次领料超过计划消耗量只标记超耗，不拦截提交（与服务端一致）', async () => {
+    const user = userEvent.setup();
+    const stored: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST production-issues': (call) => {
+        stored.body = call.json;
+        return issue({ id: 'issue9', docNo: 'LL-20261129-0009' });
+      },
+    };
     await renderAt('/production-issue-docs/new', maker, 'zh-CN');
     await user.click(await screen.findByRole('combobox', { name: zhCN.productionMaterials.fields.workOrder }, WAIT));
     await user.click(await screen.findByRole('option', { name: /WO-20261129-0001/u }, WAIT));
+    await user.click(await screen.findByRole('combobox', { name: zhCN.productionMaterials.fields.warehouse }, WAIT));
+    await user.click(await screen.findByRole('option', { name: /Sample main warehouse/u }, WAIT));
     const qty = await screen.findByRole('textbox', { name: zhCN.productionMaterials.fields.thisQty }, WAIT);
-    fireEvent.change(qty, { target: { value: '11' } });
-    expect(await screen.findByText(zhCN.productionMaterials.errors.qtyExceed, {}, WAIT)).toBeVisible();
-    expect(api.mock.calls.some((call) => call[0].method === 'POST' && call[0].path === 'production-issues')).toBe(false);
+    // 计划消耗量 50（单耗 10 × 计划数 5），领 51 即超耗。
+    fireEvent.change(qty, { target: { value: '51' } });
+    const hint = await screen.findByTestId('issue-over-item1', {}, WAIT);
+    expect(hint).toBeVisible();
+    expect(hint.getAttribute('role')).toBe('status');
+    expect(hint.textContent).toContain(zhCN.productionMaterials.hints.overIssue);
+    // 不拦提交：请求照发，超耗由服务端写 over_issued。
+    await user.click(await screen.findByRole('button', { name: zhCN.productionMaterials.actions.save }, WAIT));
+    await waitFor(() => expect(stored.body).toBeDefined(), WAIT);
+    expect(stored.body).toMatchObject({
+      workOrderId: 'wo1',
+      warehouseId: 'w1',
+      lines: [{ itemId: 'item1', plannedQty: 50, qty: 51 }],
+    });
+  });
+});
+
+describe('R-155 S3：领料单保存后离开守卫', () => {
+  it('保存成功后清除未保存状态：慢请求下直接离开新建页，不弹放弃确认', async () => {
+    const user = userEvent.setup();
+    handlers = {
+      ...handlers,
+      'POST production-issues': async () => {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        return issue({ id: 'issue9', docNo: 'LL-20261129-0009' });
+      },
+    };
+    await renderAt('/production-issue-docs/new', maker, 'zh-CN', true);
+    await user.click(await screen.findByRole('combobox', { name: zhCN.productionMaterials.fields.workOrder }, WAIT));
+    await user.click(await screen.findByRole('option', { name: /WO-20261129-0001/u }, WAIT));
+    await user.click(await screen.findByRole('combobox', { name: zhCN.productionMaterials.fields.warehouse }, WAIT));
+    await user.click(await screen.findByRole('option', { name: /Sample main warehouse/u }, WAIT));
+    const qty = await screen.findByRole('textbox', { name: zhCN.productionMaterials.fields.thisQty }, WAIT);
+    fireEvent.change(qty, { target: { value: '4' } });
+    await user.click(await screen.findByRole('button', { name: zhCN.productionMaterials.actions.save }, WAIT));
+
+    // 保存成功必须真的离开新建页回到列表；若还弹「放弃确认」，导航会被挡住，这里会超时。
+    await waitFor(
+      () => expect(screen.getByTestId('location')).toHaveTextContent(/^\/production-issue-docs\/?$/u),
+      WAIT,
+    );
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('未保存时离开新建页仍弹出放弃确认并拦住导航', async () => {
+    const user = userEvent.setup();
+    await renderAt('/production-issue-docs/new', maker, 'zh-CN', true);
+    await user.click(await screen.findByRole('combobox', { name: zhCN.productionMaterials.fields.workOrder }, WAIT));
+    await user.click(await screen.findByRole('option', { name: /WO-20261129-0001/u }, WAIT));
+    await user.click(await screen.findByRole('button', { name: zhCN.actions.cancel }, WAIT));
+
+    const dialog = await screen.findByRole('alertdialog', {}, WAIT);
+    expect(
+      await within(dialog).findByText(zhCN.settings.discardTitle, {}, WAIT),
+    ).toBeVisible();
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/production-issue-docs\/new$/u);
   });
 });
 
@@ -375,5 +514,36 @@ describe('R-020 工单领料 / 退料页面：权限与状态', () => {
     expect(await screen.findByText('LL-20261129-0001', {}, WAIT)).toBeVisible();
     expect(await screen.findByText('已过账', {}, WAIT)).toBeVisible();
     expect(screen.queryByTestId('issue-detail-void')).not.toBeInTheDocument();
+    // 没有 post 动作的会话看不到过账按钮。
+    expect(screen.queryByTestId('issue-detail-post')).not.toBeInTheDocument();
+  });
+
+  it('R-155 S3：仓管能进领料单列表与详情，草稿可过账且过账后状态变为已过账', async () => {
+    const user = userEvent.setup();
+    const first = await renderAt('/production-issue-docs', store, 'zh-CN');
+    expect(await screen.findByText('LL-20261129-0001', {}, WAIT)).toBeVisible();
+    // 仓管没有 create：新建入口不渲染，但列表照常可读。
+    expect(screen.queryByRole('button', { name: zhCN.productionMaterials.actions.newIssue })).not.toBeInTheDocument();
+    first.unmount();
+
+    const posted: Raw = {};
+    handlers = {
+      ...handlers,
+      'POST production-issues/issue1/post': (call) => {
+        posted.body = call.json ?? true;
+        return issue({ status: 'posted' });
+      },
+    };
+    await renderAt('/production-issue-docs/issue1', store, 'zh-CN');
+    expect(await screen.findByText('LL-20261129-0001', {}, WAIT)).toBeVisible();
+    const postButton = await screen.findByTestId('issue-detail-post', {}, WAIT);
+    expect(postButton).toBeVisible();
+    expectActionIcon(postButton, ACTION_ICONS.post, '领料单详情过账');
+    // 过账接口返回已过账后，页面重读详情并换成已过账状态，按钮消失。
+    handlers = { ...handlers, 'GET production-issues/issue1': () => issue({ status: 'posted' }) };
+    await user.click(postButton);
+    await waitFor(() => expect(posted.body).toBeDefined(), WAIT);
+    expect(await screen.findByText(zhCN.productionMaterials.status.posted, {}, WAIT)).toBeVisible();
+    expect(screen.queryByTestId('issue-detail-post')).not.toBeInTheDocument();
   });
 });

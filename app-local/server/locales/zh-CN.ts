@@ -933,6 +933,7 @@ const zhCN: AppServerResource = {
       'invalid-input': '工单填写的内容不合法，请检查成品、计划数量与工序后重试。',
       'not-copyable': '已关闭的工单不能复制。',
       'internal-not-completed': '内部生产单下还有未完成的工单，不能标记生产完成。',
+      'no-operations': '工单没有工序，不能上线；请重新建单并从工艺流程带出工序。',
     },
   },
 };

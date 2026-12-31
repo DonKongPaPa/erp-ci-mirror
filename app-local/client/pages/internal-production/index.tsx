@@ -9,6 +9,7 @@ import {
   FilterRow,
   FilterToggle,
   ListPage,
+  NewButton,
   ResultCount,
   SelectFilter,
 } from '#components/erp/list-page';
@@ -59,6 +60,10 @@ export default function InternalProductionPage(): ReactElement {
   const view = useCan({
     resource: { type: 'composite', id: INTERNAL_PRODUCTION_RESOURCE },
     action: 'view',
+  });
+  const create = useCan({
+    resource: { type: 'composite', id: INTERNAL_PRODUCTION_RESOURCE },
+    action: 'create',
   });
   const list = useEntityList<InternalOrderRow>({
     path: INTERNAL_PRODUCTION_ENDPOINT,
@@ -118,6 +123,14 @@ export default function InternalProductionPage(): ReactElement {
     <ListPage
       title={t('internalProduction.title')}
       description={t('internalProduction.description')}
+      actions={
+        create.can ? (
+          <NewButton
+            to={`${INTERNAL_PRODUCTION_PATH}/new${location.search}`}
+            label={t('internalProduction.actions.new')}
+          />
+        ) : undefined
+      }
     >
       <DataTable<InternalOrderRow>
         rowLink={(row) => (skeleton ? undefined : `${INTERNAL_PRODUCTION_PATH}/${encodeURIComponent(row.original.id)}${location.search}`)}

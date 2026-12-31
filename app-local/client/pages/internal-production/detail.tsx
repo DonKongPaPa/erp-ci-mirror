@@ -27,8 +27,10 @@ import {
   type ChildWorkOrder,
   type InternalOrderDetail,
   type InternalOrderLine,
+  type IssueInternalOrderInput,
 } from './client.js';
 import { InternalOrderStatusBadge } from './index.js';
+import { IssueOrderDialog } from './issue-dialog.js';
 import {
   INTERNAL_PRODUCTION_PATH,
   INTERNAL_PRODUCTION_RESOURCE,
@@ -64,6 +66,8 @@ export default function InternalProductionDetailPage(): ReactElement {
   const [workOrders, setWorkOrders] = useState<readonly ChildWorkOrder[]>([]);
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState<'issue' | 'complete'>();
+  // 每次打开下达弹窗换一个 key，清掉上一次按成品选过的工艺流程。
+  const [issueSeq, setIssueSeq] = useState(0);
   const [busy, setBusy] = useState(false);
   const items = useOptionPage<ItemOption>('items', view.can);
 
@@ -105,12 +109,15 @@ export default function InternalProductionDetailPage(): ReactElement {
     { label: order?.docNo ?? t('internalProduction.detailTitle') },
   ]);
 
-  const run = async (action: 'issue' | 'complete'): Promise<void> => {
+  const run = async (
+    action: 'issue' | 'complete',
+    body?: IssueInternalOrderInput,
+  ): Promise<void> => {
     setBusy(true);
     setError(undefined);
     try {
       if (action === 'issue') {
-        const result = await client.issue(id);
+        const result = await client.issue(id, body);
         toaster.show({
           type: 'success',
           title: t('internalProduction.toasts.issued', {
@@ -287,9 +294,14 @@ export default function InternalProductionDetailPage(): ReactElement {
       ]
     : [];
 
+  const openIssueDialog = (): void => {
+    setIssueSeq((value) => value + 1);
+    setConfirming('issue');
+  };
+
   const actions =
     order?.status === 'draft' && issue.can ? (
-      <PendingButton busy={busy} onClick={() => setConfirming('issue')}>
+      <PendingButton busy={busy} onClick={openIssueDialog}>
         {t('internalProduction.actions.issue')}
       </PendingButton>
     ) : order?.status === 'issued' && complete.can ? (
@@ -344,24 +356,28 @@ export default function InternalProductionDetailPage(): ReactElement {
           </>
         ) : null}
       </DocumentPage>
+      {order ? (
+        <IssueOrderDialog
+          key={issueSeq}
+          open={confirming === 'issue'}
+          order={order}
+          itemName={itemName}
+          busy={busy}
+          onCancel={() => setConfirming(undefined)}
+          onConfirm={(body) => void run('issue', body)}
+        />
+      ) : null}
       <ConfirmDialog
-        open={confirming !== undefined}
-        title={t(
-          confirming === 'complete'
-            ? 'internalProduction.confirm.complete'
-            : 'internalProduction.confirm.issue',
-          { docNo: order?.docNo ?? '' },
-        )}
+        open={confirming === 'complete'}
+        title={t('internalProduction.confirm.complete', {
+          docNo: order?.docNo ?? '',
+        })}
         description={t('internalProduction.confirm.description')}
-        confirmLabel={t(
-          confirming === 'complete'
-            ? 'internalProduction.actions.complete'
-            : 'internalProduction.actions.issue',
-        )}
+        confirmLabel={t('internalProduction.actions.complete')}
         busy={busy}
         onCancel={() => setConfirming(undefined)}
         onConfirm={() => {
-          if (confirming !== undefined) void run(confirming);
+          if (confirming === 'complete') void run('complete');
         }}
       />
     </>

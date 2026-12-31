@@ -940,6 +940,8 @@ const enUS = {
       'not-copyable': 'A closed work order cannot be copied.',
       'internal-not-completed':
         'Some work orders under this internal production order are not completed, so it cannot be marked production completed.',
+      'no-operations':
+        'A work order without operations cannot go online; create a new work order with operations from a process route.',
     },
   },
 } as const;

@@ -226,15 +226,26 @@ if [ ! -d "$APP/node_modules" ]; then
   fail "app-local/node_modules 不存在，先在 app-local 下跑 pnpm install"
 fi
 
-# vitest worker 上限（R-055 / R-058 / R-148）：本机留 4 核给桌面、至多 8，至少 2；
+# vitest worker 上限（R-055 / R-058 / R-148 / R-156）：本机留 4 核给桌面、至少 2；
 # CI 上不留核 —— 上限直接取核数（4 核 runner 就是 4），下限仍为 2。
 # R-148 片 B：合并前档位（pr）不跑全量、占用小，并行进程单独定 —— 默认 4（本机仍留 4 核给桌面、
-# 至多 4、至少 2），只有负载很高（>=12）时才收紧到 2；全量 unit 的本机上限留在 8，不升到 12；
-# fast / docs / unit / beta / all 维持原算法。VITEST_MAX_WORKERS 仍可覆盖。生效值与核数
-# 都写进闸门输出与 verdict.json，以后看一眼判据就知道有没有被钳位。
+# 至多 4、至少 2），只有负载很高（>=12）时才收紧到 2；fast / docs 的本机上限仍是 8。
+# R-156（第 8 次批次全量后）：「8 个 worker 本身会把 16 核机器的 load 从 2 顶到 9–10」导致片 1
+# 3 条 30 秒超时，所以全量单测（unit / beta / all）的本机上限从 8 降到 4，可用
+# GATE_UNIT_WORKER_CAP 覆盖（默认 4，至少 2）；负载收紧阶梯保留（>=4 → 4、>=8 → 3、>=12 → 2）。
+# VITEST_MAX_WORKERS 仍可覆盖全部档位。生效值与核数都写进闸门输出与 verdict.json。
+# R-156：每次调用都记下本次采样的 load1、初始上限（GATE_BASE_WORKERS）、负载上限
+# （GATE_LOAD_CAP）与是否被负载钳位（GATE_WORKERS_CLAMPED）——unit 分片每片重新调用一次。
 compute_vitest_workers() {
   GATE_RUNNER_CORES="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)"
   GATE_VITEST_WORKERS="${VITEST_MAX_WORKERS:-}"
+  # HS_GATE_LOAD_OVERRIDE 只给守门测试注入用（假 PATH 里没法伪造 /proc/loadavg）。
+  local load1; load1="${HS_GATE_LOAD_OVERRIDE:-$(cut -d' ' -f1 /proc/loadavg 2>/dev/null | cut -d. -f1)}"
+  case "${load1:-0}" in ''|*[!0-9]*) load1=0 ;; esac
+  GATE_LOAD1="$load1"
+  GATE_BASE_WORKERS=""
+  GATE_LOAD_CAP=""
+  GATE_WORKERS_CLAMPED=0
   gate_on_ci=0
   if [ "${CI:-0}" = "true" ] || [ "${GITHUB_ACTIONS:-}" = "true" ]; then
     gate_on_ci=1
@@ -245,9 +256,6 @@ compute_vitest_workers() {
     GATE_WORKER_MODE="本机留 4 核给桌面、至多 8"
   fi
   if [ -z "$GATE_VITEST_WORKERS" ]; then
-    # HS_GATE_LOAD_OVERRIDE 只给守门测试注入用（假 PATH 里没法伪造 /proc/loadavg）。
-    local load1; load1="${HS_GATE_LOAD_OVERRIDE:-$(cut -d' ' -f1 /proc/loadavg 2>/dev/null | cut -d. -f1)}"
-    case "${load1:-0}" in ''|*[!0-9]*) load1=0 ;; esac
     if [ "${STAGE:-}" = "pr" ]; then
       # R-148 片 B：pr 档默认 4 并行（本机留 4 核；至少 2、至多 4）。只有负载 >=12（很高）
       # 才收紧到 2 —— 这台 16 核机器在负载 4–11 时仍有空间跑定向测试；pr 不跑全量，
@@ -261,11 +269,30 @@ compute_vitest_workers() {
       fi
       [ "$GATE_VITEST_WORKERS" -lt 2 ] && GATE_VITEST_WORKERS=2
       [ "$GATE_VITEST_WORKERS" -gt 4 ] && GATE_VITEST_WORKERS=4
+      GATE_BASE_WORKERS="$GATE_VITEST_WORKERS"
+      if [ "$gate_on_ci" -eq 0 ]; then
+        GATE_LOAD_CAP=4
+      fi
       if [ "$gate_on_ci" -eq 0 ] && [ "$load1" -ge 12 ] && [ "$GATE_VITEST_WORKERS" -gt 2 ]; then
+        GATE_LOAD_CAP=2
+        GATE_WORKERS_CLAMPED=1
         GATE_VITEST_WORKERS=2
         GATE_WORKER_MODE="$GATE_WORKER_MODE；按负载 ${load1} 收紧到 2"
       fi
     else
+      local local_cap=8
+      case "${STAGE:-}" in
+        unit|beta|all)
+          local_cap="${GATE_UNIT_WORKER_CAP:-4}"
+          case "$local_cap" in
+            ''|*[!0-9]*) fail "GATE_UNIT_WORKER_CAP 必须是正整数，收到：$local_cap" ;;
+          esac
+          [ "$local_cap" -ge 2 ] || fail "GATE_UNIT_WORKER_CAP 必须至少为 2"
+          if [ "$gate_on_ci" -eq 0 ]; then
+            GATE_WORKER_MODE="本机留 4 核给桌面、至多 ${local_cap}"
+          fi
+          ;;
+      esac
       if [ "$gate_on_ci" -eq 1 ]; then
         GATE_VITEST_WORKERS="$GATE_RUNNER_CORES"
       else
@@ -274,20 +301,24 @@ compute_vitest_workers() {
       fi
       [ "$GATE_VITEST_WORKERS" -lt 2 ] && GATE_VITEST_WORKERS=2
       if [ "$gate_on_ci" -eq 0 ]; then
-        [ "$GATE_VITEST_WORKERS" -gt 8 ] && GATE_VITEST_WORKERS=8
+        [ "$GATE_VITEST_WORKERS" -gt "$local_cap" ] && GATE_VITEST_WORKERS="$local_cap"
       fi
+      GATE_BASE_WORKERS="$GATE_VITEST_WORKERS"
       # 2026-12-03：上面「留 4 核给桌面」的假设只在**只有一个 gate 在跑**时成立。
       # 多路 agent 并行时每路都以为自己是独占的，于是五六个 gate 各开 8 worker = 负载冲到 20–40，
       # 随机哪个测试撞 30s 阈值就红 —— 2026-12-03 凌晨 #757 两轮 gate 各 6 条超时、**失败文件每轮不同**，
       # 就是同一个并发模式。这里按当前负载动态收紧：负载越高，worker 越少。
       if [ "$gate_on_ci" -eq 0 ]; then
-        local cap=8
+        local cap="$local_cap"
         if [ "$load1" -ge 12 ]; then cap=2
         elif [ "$load1" -ge 8 ]; then cap=3
         elif [ "$load1" -ge 4 ]; then cap=4
         fi
+        [ "$cap" -gt "$local_cap" ] && cap="$local_cap"
+        GATE_LOAD_CAP="$cap"
         if [ "$GATE_VITEST_WORKERS" -gt "$cap" ]; then
           GATE_VITEST_WORKERS="$cap"
+          GATE_WORKERS_CLAMPED=1
           GATE_WORKER_MODE="$GATE_WORKER_MODE；按负载 ${load1} 收紧到 ${cap}"
         fi
       fi
@@ -297,6 +328,8 @@ compute_vitest_workers() {
       ''|*[!0-9]*) fail "VITEST_MAX_WORKERS 必须是正整数，收到：$GATE_VITEST_WORKERS" ;;
     esac
     [ "$GATE_VITEST_WORKERS" -ge 1 ] || fail "VITEST_MAX_WORKERS 必须至少为 1"
+    GATE_BASE_WORKERS="$GATE_VITEST_WORKERS"
+    GATE_WORKER_MODE="$GATE_WORKER_MODE；VITEST_MAX_WORKERS=${GATE_VITEST_WORKERS} 显式覆盖（load1=${load1} 未应用）"
   fi
 }
 compute_vitest_workers
@@ -330,6 +363,11 @@ run_stage() {
 RESULTS=()
 FAILED=0
 PR_RISK_GROUPS=""
+# R-156：unit/beta/all 的全量单测拆成串行多片，每片开跑前重新采样负载决定并行度。
+# 默认 8 片（928 个文件时每片约 5–7 分钟，负载升高后下一片就能收紧）；可用环境变量覆盖。
+GATE_UNIT_SHARDS="${GATE_UNIT_SHARDS:-8}"
+# 只有本轮真的分片跑过 test 才把逐片并行度交给 verdict，避免把上一轮的旧文件读进判据。
+GATE_UNIT_SHARDS_FILE=""
 
 # R-058 第二片：beta 档可凭上游单测线的判据跳过重复的 vitest。
 # 三个输入都由 gate.yml 在下载判据产物后注入；缺任何一个就不启用。
@@ -480,6 +518,11 @@ write_verdict() {
   if [ "$STAGE" = "pr" ]; then
     risk_args=(--risk-groups "$PR_RISK_GROUPS")
   fi
+  # R-156：unit 分片的逐片并行度与收紧原因（文件由 run_unit_test_stage 写出）。
+  local -a shard_args=()
+  if [ -n "$GATE_UNIT_SHARDS_FILE" ] && [ -s "$GATE_UNIT_SHARDS_FILE" ]; then
+    shard_args=(--vitest-shards "$GATE_UNIT_SHARDS_FILE")
+  fi
   # 单测线上传的紧凑摘要：仅 CI 打开，本地不开开关时行为逐字节不变。
   local -a summary_args=()
   if [ "$STAGE" = "unit" ] && [ "${GATE_UNIT_SUMMARY:-0}" = "1" ]; then
@@ -502,12 +545,135 @@ write_verdict() {
     --cores "$GATE_RUNNER_CORES" \
     "${selection_args[@]+"${selection_args[@]}"}" \
     "${risk_args[@]+"${risk_args[@]}"}" \
+    "${shard_args[@]+"${shard_args[@]}"}" \
     "${skip_args[@]+"${skip_args[@]}"}" \
     "${upstream_args[@]+"${upstream_args[@]}"}" \
     "${summary_args[@]+"${summary_args[@]}"}" \
     "${RESULTS[@]+"${RESULTS[@]}"}" \
     9>&-
 }
+
+# >>> R-156 unit 分片块（守门测试按这两行标记整段抽取执行）>>>
+# R-156：全量单测拆成串行多片，每片开跑前重新调用 compute_vitest_workers（重新采样 load1）
+# 决定这一片的 --maxWorkers；已经开跑的片不中断。文件清单来自 `vitest list --filesOnly --json`
+# （vitest 自己的发现结果），由 shard-unit-tests.mjs 恰好分完所有文件 —— 不重不漏、不拆文件、
+# 不做任何测试选择或过滤；各片报告用 merge-test-reports.mjs 合并成 verdict.mjs 读的那一份。
+run_unit_test_stage() {
+  local started="$1"
+  local shards="$GATE_UNIT_SHARDS"
+  case "$shards" in
+    ''|*[!0-9]*) printf '\n[gate] GATE_UNIT_SHARDS 必须是正整数，收到：%s\n' "$shards" >&2; return 1 ;;
+  esac
+  [ "$shards" -ge 1 ] || { printf '\n[gate] GATE_UNIT_SHARDS 必须至少为 1\n' >&2; return 1; }
+  local list_json="$CI_DIR/unit-test-files.json"
+  local plan_json="$CI_DIR/unit-shards-plan.json"
+  local meta_tsv="$CI_DIR/unit-shards.tsv"
+  local meta_json="$CI_DIR/unit-shards.json"
+  rm -f "$CI_DIR"/unit-shard-*.json "$list_json" "$plan_json" "$meta_tsv" "$meta_json" "$CI_DIR/vitest.json"
+  if ! pnpm exec vitest list --filesOnly --json > "$list_json" 9>&-; then
+    printf '\n[gate] 枚举 unit 档测试文件失败（vitest list --filesOnly --json）\n' >&2
+    return 1
+  fi
+  if ! node "$ROOT/scripts/ci/shard-unit-tests.mjs" \
+    --list "$list_json" --shards "$shards" --app "$APP" --out "$plan_json" 9>&-; then
+    printf '\n[gate] unit 档分片失败（shard-unit-tests.mjs）\n' >&2
+    return 1
+  fi
+  local shard_total
+  shard_total="$(node -e '
+    const fs = require("node:fs");
+    const plan = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    console.log((plan.shards ?? []).length);
+  ' "$plan_json" 9>&-)" || shard_total=0
+  if [ -z "$shard_total" ] || [ "$shard_total" -lt 1 ]; then
+    printf '\n[gate] unit 档没有发现任何测试文件，拒绝空跑判绿\n' >&2
+    return 1
+  fi
+  local shard_idx shard_report shard_ok=1 max_workers=0
+  local -a shard_files=()
+  : > "$meta_tsv"
+  for shard_idx in $(seq 0 $((shard_total - 1))); do
+    mapfile -t shard_files < <(node -e '
+      const fs = require("node:fs");
+      const plan = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const shard = (plan.shards ?? [])[Number(process.argv[2])];
+      for (const file of shard?.files ?? []) console.log(file);
+    ' "$plan_json" "$shard_idx" 9>&-)
+    if [ "${#shard_files[@]}" -eq 0 ]; then
+      printf '\n[gate] unit 分片 %s/%s 没有文件，拒绝继续\n' "$((shard_idx + 1))" "$shard_total" >&2
+      shard_ok=0
+      continue
+    fi
+    # 每片开跑前重新采样负载，决定这一片的并行度（已开跑的片不中断）。
+    compute_vitest_workers
+    if [ "$GATE_VITEST_WORKERS" -gt "$max_workers" ]; then
+      max_workers="$GATE_VITEST_WORKERS"
+    fi
+    printf '\n\033[36m[gate] unit 分片 %s/%s：%s 个测试文件；load1=%s，worker 上限=%s（%s）\033[0m\n' \
+      "$((shard_idx + 1))" "$shard_total" "${#shard_files[@]}" \
+      "${GATE_LOAD1:-?}" "$GATE_VITEST_WORKERS" "${GATE_WORKER_MODE:-}"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$((shard_idx + 1))" "$shard_total" "${#shard_files[@]}" \
+      "${GATE_LOAD1:-}" "${GATE_BASE_WORKERS:-}" "${GATE_LOAD_CAP:-}" \
+      "$GATE_VITEST_WORKERS" "${GATE_WORKERS_CLAMPED:-0}" "${GATE_WORKER_MODE:-}" >> "$meta_tsv"
+    shard_report="$CI_DIR/unit-shard-$((shard_idx + 1)).json"
+    rm -f "$shard_report"
+    if ! pnpm exec vitest run --maxWorkers="$GATE_VITEST_WORKERS" "${shard_files[@]}" \
+      --reporter=default --reporter=json --outputFile.json="$shard_report" 9>&-; then
+      shard_ok=0
+    fi
+    if [ ! -s "$shard_report" ]; then
+      printf '\n[gate] unit 分片 %s 没写出测试报告：%s\n' "$((shard_idx + 1))" "$shard_report" >&2
+      shard_ok=0
+    fi
+  done
+  # 多片报告合并成一份再交给 verdict.mjs（total / passed / failed / skipped 口径与单次全量一致）。
+  local -a shard_reports=()
+  for shard_idx in $(seq 1 "$shard_total"); do
+    shard_reports+=("$CI_DIR/unit-shard-$shard_idx.json")
+  done
+  if ! node "$ROOT/scripts/ci/merge-test-reports.mjs" \
+    "${shard_reports[@]}" "$CI_DIR/vitest.json" 9>&-; then
+    shard_ok=0
+  fi
+  # 逐片并行度与收紧原因写进文件，write_verdict 交给 verdict.mjs 写进 runner.vitestShards。
+  if node -e '
+    const fs = require("node:fs");
+    const lines = fs.readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean);
+    const numberOrNull = (value) => (value === "" || value === undefined ? null : Number(value));
+    const shards = lines.map((line) => {
+      const [index, total, files, load1, baseWorkers, loadCap, workers, clamped, reason] = line.split("\t");
+      return {
+        index: Number(index),
+        total: Number(total),
+        files: Number(files),
+        load1: Number(load1),
+        baseWorkers: numberOrNull(baseWorkers),
+        loadCap: numberOrNull(loadCap),
+        workers: Number(workers),
+        clamped: clamped === "1",
+        reason: reason ?? "",
+      };
+    });
+    fs.writeFileSync(process.argv[2], `${JSON.stringify(shards, null, 2)}\n`);
+  ' "$meta_tsv" "$meta_json" 9>&-; then
+    GATE_UNIT_SHARDS_FILE="$meta_json"
+  else
+    printf '\n[gate] 写 unit 分片并行度记录失败：%s\n' "$meta_json" >&2
+    shard_ok=0
+  fi
+  if [ "$max_workers" -gt 0 ]; then
+    # 判据顶层 runner.vitestMaxWorkers 记各片用到的最大上限（逐片明细在 runner.vitestShards）。
+    GATE_VITEST_WORKERS="$max_workers"
+  fi
+  if [ "$shard_ok" -eq 1 ]; then
+    RESULTS+=("--result" "test=passed:$(( $(date +%s%3N 9>&-) - started ))")
+    return 0
+  fi
+  RESULTS+=("--result" "test=failed:$(( $(date +%s%3N 9>&-) - started ))")
+  return 1
+}
+# <<< R-156 unit 分片块 <<<
 
 # 组件复用检查（R-039 第三道门）：框架自带的 check-ui-components.mjs。
 #
@@ -889,10 +1055,8 @@ if [ "$UPSTREAM_UNIT_READY" -eq 1 ]; then
 else
   step test
   started="$(date +%s%3N 9>&-)"
-  if pnpm exec vitest run --maxWorkers="$GATE_VITEST_WORKERS" --reporter=default --reporter=json --outputFile.json="$CI_DIR/vitest.json" 9>&-; then
-    RESULTS+=("--result" "test=passed:$(( $(date +%s%3N 9>&-) - started ))")
-  else
-    RESULTS+=("--result" "test=failed:$(( $(date +%s%3N 9>&-) - started ))")
+  # R-156：全量拆成串行多片，每片开跑前重新采样负载决定并行度。
+  if ! run_unit_test_stage "$started"; then
     FAILED=1
     if [ "$STAGE" = "unit" ]; then
       write_verdict

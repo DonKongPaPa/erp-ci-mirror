@@ -182,6 +182,24 @@ const receiptsOf = async (connection: Conn, workOrderId: string): Promise<Row[]>
     row.workOrderId === workOrderId && row.reason === 'production_receipt') as unknown as Row[];
 };
 
+const fqcReceiptOf = async (
+  session: TestSession,
+  workOrderId: string,
+): Promise<Row> => {
+  const detail = await jsonOf(await session.fetch(`/work-orders/${workOrderId}`, get()));
+  const summary = detail.fqcReceipt as Row | undefined;
+  expect(summary, '工单详情必须带 fqcReceipt 摘要').toBeDefined();
+  return summary!;
+};
+
+const expectReadyMatchesBlockers = (summary: Row): void => {
+  const blockers = summary.blockers;
+  expect(Array.isArray(blockers), 'fqcReceipt.blockers 必须是数组').toBe(true);
+  expect(summary.ready, 'ready 必须等价于 blockers 为空').toBe(
+    (blockers as unknown[]).length === 0,
+  );
+};
+
 interface Fixture {
   readonly shop: TestSession;
   readonly shopId: string;
@@ -658,10 +676,12 @@ test('工单详情回报可一步做完的条件，做完后列出检验单与�
   );
   expect(ready.fqcReceipt).toMatchObject({
     ready: true,
+    blockers: [],
     lastGoodQty: 80,
     inspections: [],
     receipts: [],
   });
+  expectReadyMatchesBlockers(ready.fqcReceipt as Row);
 
   const done = await admin.fetch(
     `/work-orders/${f.order.workOrderId}/fqc-and-receive`,
@@ -673,6 +693,11 @@ test('工单详情回报可一步做完的条件，做完后列出检验单与�
     await admin.fetch(`/work-orders/${f.order.workOrderId}`, get()),
   );
   expect((after.fqcReceipt as Row).ready).toBe(false);
+  expect((after.fqcReceipt as Row).blockers).toEqual([
+    'WO_ALREADY_INSPECTED',
+    'WO_HAS_RECEIPT_DOC',
+  ]);
+  expectReadyMatchesBlockers(after.fqcReceipt as Row);
   const inspections = (after.fqcReceipt as Row).inspections as Row[];
   const receipts = (after.fqcReceipt as Row).receipts as Row[];
   expect(inspections).toHaveLength(1);
@@ -688,6 +713,109 @@ test('工单详情回报可一步做完的条件，做完后列出检验单与�
     docNo: String(result.stockDocNo),
     status: 'posted',
   });
+}, 120_000);
+
+test('工单详情 fqcReceipt 的缺项码：未报工列出良品与已过账报工，ready 与缺项一致', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await fixture(admin, testApp, connection);
+
+  const summary = await fqcReceiptOf(admin, f.order.workOrderId);
+  expect(summary).toMatchObject({
+    ready: false,
+    blockers: ['WO_NO_GOOD_QTY', 'WO_NO_POSTED_REPORT'],
+  });
+  expectReadyMatchesBlockers(summary);
+}, 120_000);
+
+test('工单详情 fqcReceipt 的缺项码：0 工序全列三条，未上线排在最前', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await fixture(admin, testApp, connection, { operations: [] });
+
+  const noOperations = await fqcReceiptOf(admin, f.order.workOrderId);
+  expect(noOperations).toMatchObject({
+    ready: false,
+    blockers: ['WO_NO_OPERATIONS', 'WO_NO_GOOD_QTY', 'WO_NO_POSTED_REPORT'],
+  });
+  expectReadyMatchesBlockers(noOperations);
+
+  const knex = await connection.client<Knex>();
+  await knex('work_orders').where({ id: f.order.workOrderId }).update({ status: 'issued' });
+  const notOnline = await fqcReceiptOf(admin, f.order.workOrderId);
+  expect(notOnline).toMatchObject({
+    ready: false,
+    blockers: ['WO_NOT_ONLINE', 'WO_NO_OPERATIONS', 'WO_NO_GOOD_QTY', 'WO_NO_POSTED_REPORT'],
+  });
+  expectReadyMatchesBlockers(notOnline);
+}, 120_000);
+
+test('工单详情 fqcReceipt 的缺项码：已有检验单与入库单按顺序各命中一条', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await fixture(admin, testApp, connection);
+  await reportLast(f, 50);
+
+  const ready = await fqcReceiptOf(admin, f.order.workOrderId);
+  expect(ready).toMatchObject({ ready: true, blockers: [] });
+  expectReadyMatchesBlockers(ready);
+
+  const pending = await f.inspector.fetch('/inspections', write({
+    scene: 'fqc',
+    sourceId: f.order.workOrderId,
+    verdict: 'pass',
+    lines: [{
+      itemId: f.itemId, inspectionTypeCode: 'full',
+      receivedQty: 10, inspectionQty: 10, qualifiedQty: 10,
+      samplingQty: 0, samplingQualifiedQty: 0,
+    }],
+  }));
+  expect(pending.status).toBe(201);
+  const inspected = await fqcReceiptOf(admin, f.order.workOrderId);
+  expect(inspected).toMatchObject({
+    ready: false,
+    blockers: ['WO_ALREADY_INSPECTED'],
+  });
+  expectReadyMatchesBlockers(inspected);
+
+  const draft = await admin.fetch('/stock-docs', write({
+    docType: 'in',
+    reason: 'production_receipt',
+    workOrderId: f.order.workOrderId,
+    lines: [{ itemId: f.itemId, warehouseId: f.warehouseId, batchNo: '', qty: 10 }],
+  }));
+  expect(draft.status).toBe(201);
+  const withReceipt = await fqcReceiptOf(admin, f.order.workOrderId);
+  expect(withReceipt).toMatchObject({
+    ready: false,
+    blockers: ['WO_ALREADY_INSPECTED', 'WO_HAS_RECEIPT_DOC'],
+  });
+  expectReadyMatchesBlockers(withReceipt);
+}, 120_000);
+
+test('工单详情 fqcReceipt 的缺项码：只有未过账的入库草稿也命中 WO_HAS_RECEIPT_DOC', async ({
+  testApp, connection,
+}) => {
+  const admin = await signIn(testApp, DEFAULT_ADMIN_CREDENTIALS);
+  const f = await fixture(admin, testApp, connection);
+  await reportLast(f, 30);
+
+  const draft = await admin.fetch('/stock-docs', write({
+    docType: 'in',
+    reason: 'production_receipt',
+    workOrderId: f.order.workOrderId,
+    lines: [{ itemId: f.itemId, warehouseId: f.warehouseId, batchNo: '', qty: 10 }],
+  }));
+  expect(draft.status).toBe(201);
+  const summary = await fqcReceiptOf(admin, f.order.workOrderId);
+  expect(summary).toMatchObject({
+    ready: false,
+    blockers: ['WO_HAS_RECEIPT_DOC'],
+  });
+  expectReadyMatchesBlockers(summary);
 }, 120_000);
 
 test('工单详情 fqcReceipt 按查看权裁剪：只有 workOrders.view 看不到检验单与入库单标识', async ({
@@ -715,8 +843,13 @@ test('工单详情 fqcReceipt 按查看权裁剪：只有 workOrders.view 看不
     await craft.session.fetch(`/work-orders/${f.order.workOrderId}`, get()),
   );
   expect(after.fqcReceipt).toMatchObject({
-    ready: false, lastGoodQty: 60, inspections: [], receipts: [],
+    ready: false,
+    blockers: ['WO_ALREADY_INSPECTED', 'WO_HAS_RECEIPT_DOC'],
+    lastGoodQty: 60,
+    inspections: [],
+    receipts: [],
   });
+  expectReadyMatchesBlockers(after.fqcReceipt as Row);
   const serialized = JSON.stringify(after);
   for (const secret of [
     String(result.inspectionId), String(result.inspectionDocNo),

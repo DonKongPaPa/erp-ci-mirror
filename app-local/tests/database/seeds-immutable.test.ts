@@ -167,6 +167,9 @@ const EXECUTED_SEED_HASHES: Readonly<Record<string, string>> = {
   // R-001 S1：群客户对应表、变更记录与微信接入设置页的授权新种子，排在 202612230004 之后；随本片入库后不可改。
   '202612230005_seed_wechat_group_grants.ts':
     'e6bd9582f4a80dbee9a33597aeabd6c678d80e5ab9f34c587026ee0ba17bb783',
+  // R-155 S3：领料走通补仓管 view 与 production/planning 的仓库读、BOM 展开授权，排在 202612230005 之后；随本片入库后不可改。
+  '202612310001_seed_production_issue_grants.ts':
+    '604aee737caf6bda9f24743c1915ff740a287a268af871a90216d6367690f42a',
 };
 
 const RULE =

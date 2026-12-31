@@ -69,8 +69,21 @@ export interface WorkOrder {
   readonly fqcReceipt?: WorkOrderFqcReceipt;
 }
 
+export const FQC_RECEIPT_BLOCKERS = [
+  'WO_NOT_ONLINE',
+  'WO_NO_OPERATIONS',
+  'WO_NO_GOOD_QTY',
+  'WO_NO_POSTED_REPORT',
+  'WO_ALREADY_INSPECTED',
+  'WO_HAS_RECEIPT_DOC',
+] as const;
+
+export type FqcReceiptBlocker = (typeof FQC_RECEIPT_BLOCKERS)[number];
+
 export interface WorkOrderFqcReceipt {
   readonly ready: boolean;
+  /** R-155 S6：缺项码，按固定顺序列出全部命中项；空数组等价于 ready。 */
+  readonly blockers: readonly FqcReceiptBlocker[];
   readonly lastGoodQty: number;
   readonly inspections: readonly {
     readonly id: string;
@@ -125,6 +138,7 @@ export const WORK_ORDER_RULE_REASONS = [
   'WO_INVALID_INPUT',
   'WORK_ORDER_NOT_COPYABLE',
   'INTERNAL_ORDER_NOT_COMPLETED',
+  'WO_NO_OPERATIONS',
 ] as const;
 
 export type WorkOrderRuleReason = (typeof WORK_ORDER_RULE_REASONS)[number];

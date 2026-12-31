@@ -42,6 +42,44 @@ export interface InternalOrderQuery {
   readonly pageSize: number;
 }
 
+/** R-155 S5：建单/改单的明细行与请求体（服务端 InternalLineBody / CreateInternalBody）。 */
+export interface InternalOrderLineInput {
+  readonly section: 'product' | 'material';
+  readonly itemId: string;
+  readonly bomId?: string | null;
+  readonly plannedQty: number;
+  readonly note?: string | null;
+}
+
+export interface CreateInternalOrderInput {
+  readonly demandDate?: string | null;
+  readonly productionDepartmentId: string;
+  readonly productionUserId: string;
+  readonly salesOrderId?: string | null;
+  readonly remark?: string;
+  readonly lines: readonly InternalOrderLineInput[];
+}
+
+export type UpdateInternalOrderInput = Partial<CreateInternalOrderInput>;
+
+export interface IssueOperationInput {
+  readonly operationId: string;
+  readonly planQty: number;
+}
+
+/** 按成品映射的条目：流程与工序一起生效，字段含义与顶层同口径。 */
+export interface IssueItemRouteInput {
+  readonly processRouteId?: string | null;
+  readonly operations?: readonly IssueOperationInput[];
+}
+
+/** R-155 S2/S5：下达请求体；空 body 仍合法，routesByItemId 按成品行的 itemId 查表。 */
+export interface IssueInternalOrderInput {
+  readonly processRouteId?: string | null;
+  readonly operations?: readonly IssueOperationInput[];
+  readonly routesByItemId?: Readonly<Record<string, IssueItemRouteInput>>;
+}
+
 /** 其下工单只画路由需要的窄列；完整工单在工单页看。 */
 export interface ChildWorkOrder {
   readonly id: string;
@@ -77,10 +115,30 @@ export class InternalProductionClient {
     });
   }
 
-  issue(id: string): Promise<{ readonly workOrderIds: readonly string[] }> {
+  create(body: CreateInternalOrderInput): Promise<InternalOrderRow> {
+    return this.api.request<InternalOrderRow>({
+      path: INTERNAL_PRODUCTION_ENDPOINT,
+      method: 'POST',
+      json: body as unknown as Record<string, unknown>,
+    });
+  }
+
+  update(id: string, body: UpdateInternalOrderInput): Promise<InternalOrderRow> {
+    return this.api.request<InternalOrderRow>({
+      path: `${INTERNAL_PRODUCTION_ENDPOINT}/${encodeURIComponent(id)}`,
+      method: 'PATCH',
+      json: body as unknown as Record<string, unknown>,
+    });
+  }
+
+  issue(
+    id: string,
+    body?: IssueInternalOrderInput,
+  ): Promise<{ readonly workOrderIds: readonly string[] }> {
     return this.api.request<{ readonly workOrderIds: readonly string[] }>({
       path: `${INTERNAL_PRODUCTION_ENDPOINT}/${encodeURIComponent(id)}/issue`,
       method: 'POST',
+      ...(body === undefined ? {} : { json: body as unknown as Record<string, unknown> }),
     });
   }
 

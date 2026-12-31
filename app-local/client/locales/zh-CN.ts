@@ -2160,6 +2160,7 @@ const zhCN: AppResource = {
     productUnits: {
       title: '产品单台码',
       hint: '选好工单后逐个扫码或手工输入；一个码对应一台，数量必须与明细合计一致。',
+      workOrderRequired: '未挂工单时不能录入单台码；请先通过「从工单选择」挂上工单并选定 FQC。',
       scanLabel: '产品单台码（扫码或手工输入）',
       placeholder: '扫码或输入单台码',
       action: '录入码',
@@ -6665,22 +6666,29 @@ const zhCN: AppResource = {
     title: '内部生产单',
     description: '内部生产单下达生成工单，全部工单完成后点生产完成。',
     detailTitle: '内部生产单详情',
+    newTitle: '新建内部生产单',
+    newDescription: '填写生产部门、生产人与明细行；保存为草稿，下达时再为每条成品行选工艺流程。',
     empty: '还没有内部生产单。',
     actionsFor: '{{name}} 的操作',
     actions: {
+      new: '新建内部生产单',
       issue: '下达',
       complete: '生产完成',
       issueMaterial: '领料出库',
       returnMaterial: '退料入库',
       receipt: '成品入库',
       openWorkOrder: '打开工单',
+      addLine: '添加明细行',
+      removeLine: '删除明细行',
     },
     status: { draft: '草稿', issued: '已下达', completed: '已完成' },
     filters: { status: '状态' },
     fields: {
       docNo: '单号',
       demandDate: '需求日期',
+      productionDepartment: '生产部门',
       productionUser: '生产人',
+      salesOrder: '销售订单',
       status: '状态',
       remark: '备注',
       createdAt: '创建时间',
@@ -6688,6 +6696,7 @@ const zhCN: AppResource = {
       item: '物品',
       plannedQty: '计划数量',
       note: '备注',
+      lineNote: '行备注',
     },
     sections: {
       header: '基本信息',
@@ -6698,13 +6707,24 @@ const zhCN: AppResource = {
     },
     linesEmpty: '这张内部生产单还没有明细。',
     workOrdersEmpty: '还没有下达生成工单。',
-    issueHint: '下达会按成品行生成工单并锁定 BOM 版本；下达后才能领料与完工入库。',
+    issueHint: '下达会按成品行生成工单并锁定 BOM 版本；选工艺流程会按步骤生成工序，不选则工单 0 工序、不能上线；下达后才能领料与完工入库。',
+    permissions: {
+      noOptions: '当前角色没有部门与人员选项的读取权限，无法在此新建内部生产单；请由计划岗建单。',
+    },
+    issueDialog: {
+      title: '下达内部生产单 {{docNo}}',
+      description: '为每条成品行选择工艺流程，下达后按流程步骤生成工序。',
+      processRoute: '工艺流程',
+      noRouteOption: '不指定工艺流程',
+      noRouteWarning: '该成品没有选工艺流程，下达后工单 0 工序、不能上线',
+    },
     confirm: {
       issue: '下达内部生产单 {{docNo}}？',
       complete: '把内部生产单 {{docNo}} 标记为生产完成？',
       description: '确认后立刻写入；生产完成要求其下工单全部已完成，这一步不能撤销。',
     },
     toasts: {
+      created: '已新建内部生产单',
       issued: '已下达并生成 {{count}} 张工单',
       completed: '内部生产单已完成',
     },
@@ -6770,8 +6790,15 @@ const zhCN: AppResource = {
       receipts: '生产入库单',
       done: '已生成完工检验单与生产入库单并过账',
       warehouseLoadFailed: '读取仓库清单失败。',
-      alreadyReceived: '这批已经入过库，一步入口只支持尚未入库的整批完工；剩余数量请走入库单页面。',
-      alreadyInspected: '这张工单已经建过检验单，请按检验单继续走完再入库。',
+      blockers: {
+        WO_NOT_ONLINE: '工单当前状态不是上线或完成，不能完工检验并入库。',
+        WO_NO_OPERATIONS: '这张工单还没有工序行，不能完工检验并入库。',
+        WO_NO_GOOD_QTY: '末道工序累计良品为 0，不能完工检验并入库。',
+        WO_NO_POSTED_REPORT: '末道工序还没有已过账的报工，不能完工检验并入库。',
+        WO_ALREADY_INSPECTED: '这张工单已有未作废的完工检验单，请按检验单继续走。',
+        WO_HAS_RECEIPT_DOC: '这张工单已有未作废的生产入库单，请到入库单查看。',
+      },
+      noPermission: '你没有「完工检验并入库」动作权限，无法执行一步入口。',
     },
     // R-070 加片二：工单详情的 IPQC 区块，判定 fail 只记录不阻断。
     ipqc: {
@@ -6821,6 +6848,10 @@ const zhCN: AppResource = {
     },
     sections: { header: '基本信息', operations: '工序' },
     mode: { sales: '从销售订单选择', manual: '手工建单' },
+    warnings: {
+      noMatchingRoute:
+        '这个成品没有启用且成品匹配的工艺流程，工单不会有工序，也不能上线。请先为该成品维护工艺流程。',
+    },
     confirm: {
       online: '上线工单 {{docNo}}？',
       complete: '完成工单 {{docNo}}？',
@@ -6846,6 +6877,7 @@ const zhCN: AppResource = {
       WO_INVALID_INPUT: '填写的内容不合法',
       WORK_ORDER_NOT_COPYABLE: '已关闭的工单不能复制',
       INTERNAL_ORDER_NOT_COMPLETED: '内部生产单下还有未完成的工单',
+      WO_NO_OPERATIONS: '工单没有工序，不能上线；请重新建单并从工艺流程带出工序。',
     },
     errors: {
       generic: '这次操作被拒绝，请检查填写的内容后重试。',
@@ -7109,7 +7141,7 @@ const zhCN: AppResource = {
   productionMaterials: {
     status: { draft: '草稿', posted: '已过账', void: '已作废' },
     statusBar: {
-      draft: '草稿 — 仓管在库存单据页过账。',
+      draft: '草稿 — 等待仓管过账。',
       posted: '已过账 — 库存变动已记录。',
       void: '已作废 — 这张单据不再参与库存与占用。',
     },
@@ -7152,6 +7184,7 @@ const zhCN: AppResource = {
       newIssue: '新建领料单',
       newReturn: '新建退料单',
       save: '保存草稿',
+      post: '过账',
       void: '作废',
       confirmVoid: '确认作废',
       addLine: '添加领料行',
@@ -7168,9 +7201,9 @@ const zhCN: AppResource = {
     },
     hints: {
       issueLines: '共 {{count}} 行 — 计划消耗量与已领数量由服务端带出。',
-      overIssue: '累计已领超过计划量；本片不拦截，只标记超耗。',
+      overIssue: '累计已领超过计划消耗量，保存后将标记超耗。',
       takerDepartment: '由服务端按工单带出，不在请求体中提交。',
-      destination: '要过账这张单据，请到库存单据页：',
+      destination: '过账后生成的库存单据可在库存单据页查看：',
     },
     description: {
       issue: '按工单领料，只可选择已上线或已完工的工单。',
@@ -7217,6 +7250,7 @@ const zhCN: AppResource = {
     toasts: {
       issueCreated: '已新建领料草稿',
       returnCreated: '已新建退料草稿',
+      issuePosted: '已过账领料单 {{docNo}}',
       issueVoided: '已作废领料单',
       returnVoided: '已作废退料单',
     },

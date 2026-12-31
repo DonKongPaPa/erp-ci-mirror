@@ -18,7 +18,8 @@ import { DateField } from '#components/erp/date-field';
 import { Input } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 
-import { today } from '../orders/model.js';
+import { round4, today } from '../orders/model.js';
+import { usePageLeave } from '../../routing/route-leave-boundary.js';
 import { CellField, PageField } from '../returns/fields.js';
 import { SelectField } from './fields.js';
 import {
@@ -90,6 +91,10 @@ export default function IssueFormPage(): ReactElement {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const [touched, setTouched] = useState(false);
+  const [saved, setSaved] = useState(false);
+  // 和订单、出入库表单同一套离开守卫：保存成功后先清未保存状态、放行离开，再导航。
+  const leave = usePageLeave(touched && !saved, busy);
   const [workOrders, setWorkOrders] = useState<readonly WorkOrderOption[]>([]);
   const warehouses = useOptionPage<WarehouseOption>('warehouses?status=active', warehouseView.can);
   // 失焦即校验：与对话框表单共用一份逻辑；提交仍走 onSubmit 的全量校验。
@@ -138,9 +143,11 @@ export default function IssueFormPage(): ReactElement {
     void (async () => {
       let totals: readonly ExplodeTotal[] = [];
       let nodeIds = new Map<string, string>();
+      let planQty = 0;
       if (bomExplode.can) {
         try {
           const order = await client.workOrder(id);
+          planQty = order.planQty;
           const asOf = order.lockedBom?.effectiveFrom ?? order.demandDate ?? today();
           const exploded = await client.explode(order.productId, asOf);
           totals = exploded.totals;
@@ -163,7 +170,8 @@ export default function IssueFormPage(): ReactElement {
             key: total.itemId,
             itemId: total.itemId,
             itemLabel: `${total.code} ${total.name}`,
-            plannedQty: total.qty,
+            // R-155 S3（R12Q-08 默认「乘」）：计划消耗量 = BOM 单耗 × 工单计划数。
+            plannedQty: round4(total.qty * planQty),
             bomNodeId: nodeIds.get(total.itemId) ?? total.bomNodeId ?? '',
             issuedQty: issued.get(total.itemId) ?? 0,
             warehouseId: '',
@@ -213,6 +221,9 @@ export default function IssueFormPage(): ReactElement {
     try {
       await client.createIssue(issueInputOf(submitted));
       toaster.show({ type: 'success', title: t('productionMaterials.toasts.issueCreated') });
+      setSaved(true);
+      // 放行这一次的离开，否则慢请求下「未保存」守卫会把成功后的导航挡住。
+      leave.allow();
       await navigate('../');
     } catch (cause) {
       setActionError(errorHint(cause, t));
@@ -221,16 +232,18 @@ export default function IssueFormPage(): ReactElement {
     }
   };
 
-  const setLine = (key: string, patch: Partial<IssueLineDraft>): void =>
+  const setLine = (key: string, patch: Partial<IssueLineDraft>): void => {
+    setTouched(true);
     setValues((old) => ({
       ...old,
       lines: old.lines.map((line) => (line.key === key ? { ...line, ...patch } : line)),
     }));
+  };
 
-  const hintOf = (line: IssueLineDraft): string | undefined => {
+  // 超耗只提示、不拦截：服务端只写 over_issued。
+  const isOverIssued = (line: IssueLineDraft): boolean => {
     const qty = parseQty(line.qty);
-    if (qty === undefined || line.issuedQty + qty <= line.plannedQty) return undefined;
-    return t('productionMaterials.errors.qtyExceed');
+    return qty !== undefined && line.issuedQty + qty > line.plannedQty;
   };
 
   return (
@@ -243,6 +256,7 @@ export default function IssueFormPage(): ReactElement {
         savedValues={initial}
         className='flex flex-col gap-6'
       >
+        {leave.dialog}
         <div className='grid gap-4 sm:grid-cols-2'>
           <SelectField
             id={`${formId}-workOrderId`}
@@ -252,14 +266,15 @@ export default function IssueFormPage(): ReactElement {
             value={values.workOrderId}
             options={workOrderChoices}
             placeholder={t('productionMaterials.placeholders.workOrder')}
-            onChange={(value) =>
+            onChange={(value) => {
+              setTouched(true);
               setValues((old) => ({
                 ...old,
                 workOrderId: value,
                 workOrderLabel: workOrderChoices.find((choice) => choice.value === value)?.label ?? '',
                 lines: [],
-              }))
-            }
+              }));
+            }}
           />
           <SelectField
             id={`${formId}-warehouseId`}
@@ -269,14 +284,20 @@ export default function IssueFormPage(): ReactElement {
             value={effectiveWarehouse}
             options={warehouseChoices}
             placeholder={t('productionMaterials.placeholders.warehouse')}
-            onChange={(value) => setValues((old) => ({ ...old, warehouseId: value }))}
+            onChange={(value) => {
+              setTouched(true);
+              setValues((old) => ({ ...old, warehouseId: value }));
+            }}
           />
           <PageField id={`${formId}-issue-date`} label={t('productionMaterials.fields.issueDate')}>
             <DateField
               id={`${formId}-issue-date`}
               ariaLabel={t('productionMaterials.fields.issueDate')}
               value={values.issueDate}
-              onChange={(value) => setValues((old) => ({ ...old, issueDate: value }))}
+              onChange={(value) => {
+                setTouched(true);
+                setValues((old) => ({ ...old, issueDate: value }));
+              }}
             />
           </PageField>
           <PageField
@@ -295,7 +316,7 @@ export default function IssueFormPage(): ReactElement {
           </p>
           {errors.lines ? <p role='alert' className='text-sm text-destructive'>{errors.lines}</p> : null}
           {values.lines.map((line, index) => {
-            const hint = hintOf(line);
+            const over = isOverIssued(line);
             return (
               <div key={line.key} className='flex flex-col gap-3 rounded-lg border p-4'>
                 <div className='flex flex-wrap items-center gap-2 text-sm'>
@@ -317,7 +338,10 @@ export default function IssueFormPage(): ReactElement {
                       });
                     }}
                   />
-                  <CellField invalid={hint !== undefined} error={hint ?? errors[`qty-${line.key}`]}>
+                  <CellField
+                    invalid={errors[`qty-${line.key}`] !== undefined}
+                    error={errors[`qty-${line.key}`]}
+                  >
                     <NumberField
                       id={`${formId}-qty-${line.key}`}
                       label={t('productionMaterials.fields.thisQty')}
@@ -338,9 +362,13 @@ export default function IssueFormPage(): ReactElement {
                     </span>
                   </PageField>
                 </div>
-                {hint ? (
-                  <p role='alert' className='text-sm text-destructive' data-testid={`issue-over-${line.key}`}>
-                    {hint} {t('productionMaterials.hints.overIssue')}
+                {over ? (
+                  <p
+                    role='status'
+                    className='text-sm text-muted-foreground'
+                    data-testid={`issue-over-${line.key}`}
+                  >
+                    {t('productionMaterials.hints.overIssue')}
                   </p>
                 ) : null}
                 <PageField id={`${formId}-note-${line.key}`} label={t('productionMaterials.fields.note')} error={errors[`note-${line.key}`]}>
@@ -357,7 +385,8 @@ export default function IssueFormPage(): ReactElement {
           <Button
             type='button'
             variant='outline'
-            onClick={() =>
+            onClick={() => {
+              setTouched(true);
               setValues((old) => ({
                 ...old,
                 lines: [...old.lines, {
@@ -365,8 +394,8 @@ export default function IssueFormPage(): ReactElement {
                   itemId: '', itemLabel: '', plannedQty: 0, bomNodeId: '', issuedQty: 0,
                   warehouseId: '', batchNo: '', qty: '', note: '',
                 }],
-              }))
-            }
+              }));
+            }}
           >
             {t('productionMaterials.actions.addLine')}
           </Button>
@@ -377,7 +406,10 @@ export default function IssueFormPage(): ReactElement {
             id={`${formId}-remark`}
             aria-label={t('productionMaterials.fields.remark')}
             value={values.remark}
-            onChange={(event) => setValues((old) => ({ ...old, remark: event.target.value }))}
+            onChange={(event) => {
+              setTouched(true);
+              setValues((old) => ({ ...old, remark: event.target.value }));
+            }}
           />
         </PageField>
         {actionError ? <p role='alert' className='text-sm text-destructive'>{actionError}</p> : null}

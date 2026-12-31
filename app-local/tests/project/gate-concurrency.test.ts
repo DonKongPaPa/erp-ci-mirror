@@ -147,6 +147,8 @@ type WorkerCase = {
   load?: number;
   /** R-148 片 B：pr 档并行度单独算。默认 fast（原算法）。 */
   stage?: string;
+  /** R-156 第 8 次批次后：全量单测的本机 worker 上限环境变量覆盖（默认 4）。 */
+  unitCap?: string;
 };
 
 function runWorkerAlgorithm(options: WorkerCase) {
@@ -163,11 +165,13 @@ function runWorkerAlgorithm(options: WorkerCase) {
     delete env.CI;
     delete env.GITHUB_ACTIONS;
     delete env.VITEST_MAX_WORKERS;
+    delete env.GATE_UNIT_WORKER_CAP;
     // 本机分支的负载收紧：默认 0（机器闲），要测收紧就显式给 load。
     env.HS_GATE_LOAD_OVERRIDE = String(options.load ?? 0);
     if (options.ci) env.CI = 'true';
     if (options.githubActions) env.GITHUB_ACTIONS = 'true';
     if (options.override !== undefined) env.VITEST_MAX_WORKERS = options.override;
+    if (options.unitCap !== undefined) env.GATE_UNIT_WORKER_CAP = options.unitCap;
     const script = [
       'set -uo pipefail',
       'GATE_VITEST_WORKERS=""',
@@ -496,9 +500,39 @@ describe('gate.sh 并发治理（R-055 / R-058 / R-148）', () => {
     expect(result.output, '显式覆盖不被 pr 档改写').toBe('6|16');
   });
 
-  it('全量 unit 的本机上限仍是 8，不升到 12', () => {
-    const result = runWorkerAlgorithm({ cores: 16, stage: 'unit', load: 0 });
-    expect(result.output, 'unit 档上限留在 8').toBe('8|16');
+  it('全量 unit/beta/all 的本机上限是 4（R-156 第 8 次后收紧），负载阶梯照旧', () => {
+    for (const stage of ['unit', 'beta', 'all']) {
+      const result = runWorkerAlgorithm({ cores: 16, stage, load: 0 });
+      expect(
+        result.output,
+        `全量单测（${stage}）的本机上限必须是 4：8 个 worker 本身会把 16 核 load 从 2 顶到 9–10。`,
+      ).toBe('4|16');
+    }
+    // 收紧阶梯保留：≥4 → 4、≥8 → 3、≥12 → 2。
+    expect(runWorkerAlgorithm({ cores: 16, stage: 'unit', load: 5 }).output).toBe('4|16');
+    expect(runWorkerAlgorithm({ cores: 16, stage: 'unit', load: 8 }).output).toBe('3|16');
+    expect(runWorkerAlgorithm({ cores: 16, stage: 'unit', load: 12 }).output).toBe('2|16');
+    // fast / docs 档不动，上限仍是 8。
+    for (const stage of ['fast', 'docs']) {
+      expect(
+        runWorkerAlgorithm({ cores: 16, stage, load: 0 }).output,
+        `${stage} 档不套用全量单测的上限 4。`,
+      ).toBe('8|16');
+    }
+  });
+
+  it('全量单测上限可用 GATE_UNIT_WORKER_CAP 覆盖（默认 4，至少 2）', () => {
+    expect(
+      runWorkerAlgorithm({ cores: 16, stage: 'unit', load: 0, unitCap: '6' }).output,
+    ).toBe('6|16');
+    // 覆盖后的上限仍受负载阶梯约束：≥4 收紧到 4。
+    expect(
+      runWorkerAlgorithm({ cores: 16, stage: 'unit', load: 5, unitCap: '6' }).output,
+    ).toBe('4|16');
+    for (const unitCap of ['0', '1', 'abc']) {
+      const result = runWorkerAlgorithm({ cores: 16, stage: 'unit', load: 0, unitCap });
+      expect(result.status, `非法 GATE_UNIT_WORKER_CAP=${unitCap} 必须报错。`).not.toBe(0);
+    }
   });
 
   it('CI 上不按负载收紧：CI 的判据要可复现', () => {
@@ -560,8 +594,12 @@ describe('gate.sh 并发治理（R-055 / R-058 / R-148）', () => {
       'run_stage 启动的子进程不能继承锁描述符，否则闸门被 kill -9 后锁会被子进程继续持有。',
     ).toBe(true);
     expect(
-      gate.includes('--outputFile.json="$CI_DIR/vitest.json" 9>&-; then'),
-      '全量单测进程也不能继承锁描述符。',
+      gate.includes('--outputFile.json="$shard_report" 9>&-; then'),
+      '全量单测各分片进程也不能继承锁描述符。',
+    ).toBe(true);
+    expect(
+      gate.includes('"$CI_DIR/vitest.json" 9>&-; then'),
+      '合并分片报告的进程也不能继承锁描述符。',
     ).toBe(true);
     expect(
       (gate.match(/9>&-/gu) ?? []).length,

@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import zhCN from '../../client/locales/zh-CN.js';
 import InboundOrdersPage from '../../client/pages/inbound-orders/index.js';
+import InboundOrderEditPage from '../../client/pages/inbound-orders/edit.js';
 import InboundOrderNewPage from '../../client/pages/inbound-orders/new.js';
 import ProductUnitsPage from '../../client/pages/product-units/index.js';
 import { WorkReportForm } from '../../client/pages/work-reports/form.js';
@@ -207,6 +208,7 @@ async function renderStockDoc(grants: AuthorizationSnapshot) {
       <Route path='/inbound-orders' element={<InboundOrdersPage />}>
         <Route path='new' element={<InboundOrderNewPage />} />
       </Route>
+      <Route path='/inbound-orders/:docId/edit' element={<InboundOrderEditPage />} />
     </Routes>,
     '/inbound-orders/new',
     grants,
@@ -707,6 +709,24 @@ describe('完工入库：扫 N 个码与数量一致才保存', () => {
     expect(body).not.toHaveProperty('productUnitCodes');
   });
 
+  it('R-155 S4：挂了工单但不扫码时，不强制码数等于合计，提交体不带 productUnitCodes', async () => {
+    const user = userEvent.setup();
+    await renderStockDoc(full);
+    const qty = await pickWorkOrderAndFqc(user);
+    expect(qty).toHaveValue('7');
+
+    await user.click(
+      await screen.findByRole('button', { name: text('stockDocs.saveDraft') }, WAIT),
+    );
+    await waitFor(() => expect(calls('POST', 'stock-docs')).toHaveLength(1), WAIT);
+    const body = calls('POST', 'stock-docs')[0]!.json as Record<string, unknown>;
+    expect(body).toMatchObject({
+      docType: 'in', reason: 'production_receipt', workOrderId: 'wo1',
+    });
+    expect(body).not.toHaveProperty('productUnitCodes');
+    expect(body.lines).toEqual([expect.objectContaining({ qty: 7 })]);
+  });
+
   it('工单筛选是可搜索下拉，选中后把工单标识写进列表参数', async () => {
     const user = userEvent.setup();
     await renderUnits();
@@ -722,6 +742,118 @@ describe('完工入库：扫 N 个码与数量一致才保存', () => {
           && call.method === 'GET' && call.query?.workOrderId === 'wo1');
       expect(asked, '筛选请求应带选中的工单标识').toBe(true);
     }, WAIT);
+  });
+});
+
+describe('R-155 S4：生产入库客户端校验与服务端一致', () => {
+  it('未挂工单时扫码输入禁用并给出可见说明', async () => {
+    const user = userEvent.setup();
+    await renderStockDoc(full);
+    await chooseProductionReceipt(user);
+    await screen.findByText(text('stockDocs.productUnits.title'), {}, WAIT);
+
+    const scan = screen.queryByRole(
+      'textbox', { name: text('stockDocs.productUnits.scanLabel') },
+    );
+    expect(scan, '未挂工单时扫码框仍在，只是禁用').not.toBeNull();
+    expect(scan).toBeDisabled();
+    const explanation = text('stockDocs.productUnits.workOrderRequired');
+    expect(
+      explanation,
+      '不能用 hint 顶替，也不能只回落到词条键名',
+    ).not.toBe('stockDocs.productUnits.workOrderRequired');
+    expect(explanation).not.toBe(text('stockDocs.productUnits.hint'));
+    expect(screen.getByText(explanation)).toBeVisible();
+  });
+
+  it('手工完工入库不挂工单、不带码：不被静默拦住，提交体不带 productUnitCodes 与 workOrderId', async () => {
+    const user = userEvent.setup();
+    const base = answer;
+    answer = (call: ApiCall) =>
+      call.method === 'GET' && call.path === 'items'
+        ? pageOf({ ...item, status: 'active' })
+        : base(call);
+    await renderStockDoc(full);
+    await chooseProductionReceipt(user);
+
+    await user.click(
+      await screen.findByRole(
+        'combobox', { name: text('stockDocs.lineItem').replace('{{row}}', '1') }, WAIT,
+      ),
+    );
+    await user.click(
+      await screen.findByRole('option', { name: 'P1 编造成品' }, WAIT),
+    );
+    await user.click(
+      await screen.findByRole(
+        'combobox', { name: text('stockDocs.lineWarehouse').replace('{{row}}', '1') }, WAIT,
+      ),
+    );
+    await user.click(await screen.findByRole('option', { name: '编造仓库' }, WAIT));
+    await user.type(
+      await screen.findByRole(
+        'textbox', { name: text('stockDocs.lineQty').replace('{{row}}', '1') }, WAIT,
+      ),
+      '3',
+    );
+
+    await user.click(
+      await screen.findByRole('button', { name: text('stockDocs.saveDraft') }, WAIT),
+    );
+    await waitFor(() => expect(calls('POST', 'stock-docs')).toHaveLength(1), WAIT);
+    const body = calls('POST', 'stock-docs')[0]!.json as Record<string, unknown>;
+    expect(body).toEqual({
+      docType: 'in',
+      reason: 'production_receipt',
+      remark: '',
+      lines: [{ itemId: UUID_ITEM_ID, warehouseId: 'w1', batchNo: '', qty: 3 }],
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('未挂工单时错误仍然渲染：不绑 workOrderId 才显示（编辑态回显码数不符）', async () => {
+    const user = userEvent.setup();
+    answer = (call: ApiCall) => {
+      if (call.method === 'GET' && call.path === 'stock-docs/d1') {
+        return {
+          id: 'd1', docNo: 'RK-20261129-0001', docType: 'in',
+          reason: 'production_receipt', status: 'draft', remark: '',
+          sourceType: null, sourceId: null, createdById: 'u1',
+          postedAt: null, postedById: null, createdAt: AT, updatedAt: AT,
+          workOrderId: null, productUnitCodes: ['SN0001'],
+          lines: [{
+            id: 'l1', docId: 'd1', itemId: UUID_ITEM_ID, warehouseId: 'w1',
+            batchNo: '', qty: 3, unitRelation: null, baseQty: null, auxUnit: null,
+            taxIncludedPrice: null, taxExcludedPrice: null, taxRate: null,
+            productionDate: null, expiryDate: null, note: null,
+          }],
+        };
+      }
+      if (call.method === 'GET' && call.path === 'items') return pageOf(item);
+      if (call.method === 'GET' && call.path === 'warehouses') return pageOf(warehouseRow);
+      if (call.method === 'GET' && call.path === 'work-orders') return pageOf(workOrderRow);
+      if (call.method === 'GET' && call.path === 'inspections/receivable-for-production') {
+        return pageOf(fqc);
+      }
+      return notFound();
+    };
+    await renderApp(
+      <Routes>
+        <Route path='/inbound-orders/:docId/edit' element={<InboundOrderEditPage />} />
+      </Routes>,
+      '/inbound-orders/d1/edit',
+      full,
+    );
+    await user.click(
+      await screen.findByRole('button', { name: text('stockDocs.saveDraft') }, WAIT),
+    );
+    expect(await screen.findByRole('alert', {}, WAIT)).toHaveTextContent(
+      text('stockDocs.errors.unitQtyMismatch')
+        .replace('{{codes}}', '1')
+        .replace('{{qty}}', '3'),
+    );
+    expect(calls('POST', 'stock-docs')).toHaveLength(0);
+    expect(calls('PATCH', 'stock-docs/d1')).toHaveLength(0);
   });
 });
 

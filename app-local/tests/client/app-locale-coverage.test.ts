@@ -158,6 +158,7 @@ const WORK_ORDER_SERVER_KEYS: Readonly<Record<string, string>> = {
   WO_INVALID_INPUT: 'invalid-input',
   WORK_ORDER_NOT_COPYABLE: 'not-copyable',
   INTERNAL_ORDER_NOT_COMPLETED: 'internal-not-completed',
+  WO_NO_OPERATIONS: 'no-operations',
 };
 
 describe('工单规则码两语文案', () => {

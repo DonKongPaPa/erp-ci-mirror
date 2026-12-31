@@ -48,7 +48,9 @@ export type ProductionRuleCode =
   /** RS-MFG-012：已关闭的工单不能复制。 */
   | 'not-copyable'
   /** RS-MFG-015：内部生产单下还有未完成工单。 */
-  | 'internal-not-completed';
+  | 'internal-not-completed'
+  /** R-155 S2：0 工序工单不允许上线。 */
+  | 'no-operations';
 
 export class ProductionRuleError extends Error {
   public constructor(
@@ -88,6 +90,17 @@ export type UpdateInternalInput = Partial<CreateInternalInput>;
 export interface WorkOrderOperationInput {
   readonly operationId: string;
   readonly planQty: number;
+}
+/** R-155 S5：下达按成品映射的流程与工序条目；命中就用条目，未命中回落顶层。 */
+export interface IssueItemRouteInput {
+  readonly processRouteId?: string | null;
+  readonly operations?: readonly WorkOrderOperationInput[];
+}
+/** R-155 S2：内部生产单下达时可选带的工艺流程与工序，规则同 POST /work-orders。 */
+export interface IssueInternalInput {
+  readonly processRouteId?: string | null;
+  readonly operations?: readonly WorkOrderOperationInput[];
+  readonly routesByItemId?: Readonly<Record<string, IssueItemRouteInput>>;
 }
 export interface CreateWorkOrderInput {
   readonly productId: string;
@@ -157,7 +170,9 @@ export interface ProductionOrdersReader {
   detailInternal(id: string): Promise<Row>;
   createInternal(input: CreateInternalInput, actorId: string, requestId: string): Promise<Row>;
   updateInternal(id: string, patch: UpdateInternalInput, actorId: string, requestId: string): Promise<Row>;
-  issueInternal(id: string, actorId: string, requestId: string): Promise<{ workOrderIds: string[] }>;
+  issueInternal(
+    id: string, actorId: string, requestId: string, input?: IssueInternalInput,
+  ): Promise<{ workOrderIds: string[] }>;
   listWorkOrders(query: WorkOrderQuery): Promise<{ items: readonly Row[]; total: number }>;
   detailWorkOrder(id: string, visibility?: WorkOrderDetailVisibility): Promise<Row>;
   createWorkOrder(input: CreateWorkOrderInput, actorId: string, log?: OperationLogCall): Promise<Row>;
@@ -592,7 +607,9 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
     });
   }
 
-  public async issueInternal(id: string, actorId: string, requestId: string): Promise<{ workOrderIds: string[] }> {
+  public async issueInternal(
+    id: string, actorId: string, requestId: string, input?: IssueInternalInput,
+  ): Promise<{ workOrderIds: string[] }> {
     const order = await this.database.repository<Row>('internalProductionOrders').findOne({
       filter: { id } as never,
     });
@@ -638,6 +655,20 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
         });
         workOrderIds.push(String(record.id));
         workOrderNos.push(docNo);
+        // R-155 S2/S5：下达带工艺流程工序，规则复用与 POST /work-orders 同一个方法；
+        // 先按成品查 routesByItemId，命中用该条目的流程与工序，未命中回落顶层。
+        const routesByItemId = input?.routesByItemId;
+        const byItem =
+          routesByItemId !== undefined && Object.hasOwn(routesByItemId, productId)
+            ? routesByItemId[productId]
+            : undefined;
+        await this.operationsFromRoute(
+          tx,
+          String(record.id),
+          productId,
+          byItem === undefined ? input?.processRouteId : byItem.processRouteId,
+          byItem === undefined ? input?.operations : byItem.operations,
+        );
         // 下达代建的工单自己记一行：同一事务、同操作人与 requestId，理由写明来源。
         await recordOperation(knex, await operationActor(knex, actorId), {
           docType: 'workOrders', docId: String(record.id), docNo,
@@ -721,6 +752,7 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
   /**
    * R-099：工单详情的完工检验与入库摘要。只读、不落库；判断一步入口是否可点：
    * 工单 online/completed、末道工序有已过账报工且良品 > 0、还没有未作废的完工入库单与 FQC 单。
+   * R-155 S6：同时回报缺项码 blockers，按固定顺序列出全部命中项，空数组等价于 ready。
    */
   private async fqcReceiptOf(
     row: Row,
@@ -770,8 +802,16 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
       lastGoodQty > 0 &&
       inspectionRows.length === 0 &&
       receiptRows.length === 0;
+    const blockers: string[] = [];
+    if (!['online', 'completed'].includes(status)) blockers.push('WO_NOT_ONLINE');
+    if (operations.length === 0) blockers.push('WO_NO_OPERATIONS');
+    if (!(lastGoodQty > 0)) blockers.push('WO_NO_GOOD_QTY');
+    if (postedReport === undefined) blockers.push('WO_NO_POSTED_REPORT');
+    if (inspectionRows.length > 0) blockers.push('WO_ALREADY_INSPECTED');
+    if (receiptRows.length > 0) blockers.push('WO_HAS_RECEIPT_DOC');
     return {
       ready,
+      blockers,
       lastGoodQty,
       // 按调用者的查看权裁剪：没有检验单查看动作不回检验单段，没有库存查看动作不回入库单段；
       // 链接与单号只给能直接读那两张单的人。
@@ -1048,6 +1088,13 @@ export class DatabaseProductionOrdersService implements ProductionOrdersReader {
         (action === 'close' && status !== 'completed')
       ) {
         fail('state-invalid', status);
+      }
+      if (action === 'online') {
+        // R-155 S2：0 工序工单不允许上线，避免上线后报工、单台码与生产入库全断。
+        const operations = await tx.repository<Row>('workOrderOperations').findMany({
+          filter: { workOrderId: id } as never,
+        });
+        if (operations.length === 0) fail('no-operations', 'online');
       }
       if (action === 'complete') {
         const operations = await tx.repository<Row>('workOrderOperations').findMany({

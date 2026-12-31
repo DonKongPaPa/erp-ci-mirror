@@ -417,6 +417,7 @@ describe('app client routes', () => {
       { name: 'mesWorkTimeEdit', authorizedAs: 'composite:mesSettings' },
       // RS-MFG-015：内部生产单是工单的上游，路由排在工单之前。
       { name: 'internalProductionOrders', authorizedAs: 'composite:internalProductionOrders' },
+      { name: 'internalProductionOrderNew', authorizedAs: 'composite:internalProductionOrders' },
       { name: 'internalProductionOrder', authorizedAs: 'composite:internalProductionOrders' },
       // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
       // R-023 W3-4：报工列表与三个子页继承同一个业务资源授权。
@@ -778,6 +779,7 @@ describe('app client routes', () => {
       { name: 'mesWorkTimeEdit', authorizedAs: 'composite:mesSettings' },
       // RS-MFG-015：内部生产单是工单的上游，路由排在工单之前。
       { name: 'internalProductionOrders', authorizedAs: 'composite:internalProductionOrders' },
+      { name: 'internalProductionOrderNew', authorizedAs: 'composite:internalProductionOrders' },
       { name: 'internalProductionOrder', authorizedAs: 'composite:internalProductionOrders' },
       // R-091：两个只读看板复用服务端那一个只读动作，没有单独的页面授权 id。
       // R-023 W3-4：报工列表与三个子页继承同一个业务资源授权。

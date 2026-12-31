@@ -49,6 +49,8 @@ function parseArgs(argv) {
     checkUpstream: false, summaryOut: null,
     // R-148：档位与选测/风险组只读字段（旧字段含义不变）。
     profile: null, selection: null, riskGroups: null, testReport: null,
+    // R-156：unit 分片逐片并行度与收紧原因（只读字段，旧字段含义不变）。
+    vitestShards: null,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
@@ -67,6 +69,7 @@ function parseArgs(argv) {
     else if (flag === '--profile') options.profile = argv[++index];
     else if (flag === '--selection') options.selection = argv[++index];
     else if (flag === '--test-report') options.testReport = argv[++index];
+    else if (flag === '--vitest-shards') options.vitestShards = argv[++index];
     else if (flag === '--risk-groups') {
       const raw = argv[++index] ?? '';
       options.riskGroups = raw.split(',').map((item) => item.trim()).filter(Boolean);
@@ -167,6 +170,20 @@ function readUpstreamUnit(file, expectedCommit) {
   };
 }
 
+/** R-156：读闸门写出的 unit 分片并行度清单（逐片 load1 / 上限 / 是否钳位 / 原因）。 */
+function readVitestShards(file) {
+  if (!file) return null;
+  try {
+    const data = JSON.parse(readFileSync(resolveEvidencePath(file), 'utf8'));
+    return Array.isArray(data) ? data : null;
+  } catch (error) {
+    process.stderr.write(
+      `[verdict] 读不了分片并行度清单 ${file}：${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    return null;
+  }
+}
+
 /** R-148：把选测器写出的 selected-tests.json 收成判据里的只读字段。 */
 function readSelection(file) {
   if (!file) return null;
@@ -228,6 +245,7 @@ const inherited = Boolean(upstream?.acceptable);
 const upstreamRejected = Boolean(options.upstreamUnit && !inherited);
 const skipped = new Set(options.skip);
 const selection = readSelection(options.selection);
+const vitestShards = readVitestShards(options.vitestShards);
 const testReportFile = options.testReport ?? path.join(REPO_ROOT, '.ci/vitest.json');
 
 const stages = (STAGE_PLANS[options.stage] ?? STAGE_PLANS.unit)
@@ -293,6 +311,8 @@ const verdict = {
     node: process.version,
     vitestMaxWorkers: options.vitestMaxWorkers,
     cores: options.cores,
+    // R-156：unit 档分片时逐片的实际并行度与收紧原因；旧字段含义不变。
+    ...(vitestShards ? { vitestShards } : {}),
   },
   stages,
   tests,
